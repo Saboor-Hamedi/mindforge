@@ -6,12 +6,21 @@ export interface SqlTableSchema {
   rows: Array<Record<string, string | number | boolean | null>>;
 }
 
+export interface SqlResultSet {
+  title: string;
+  statement: string;
+  columns: string[];
+  rows: Array<Record<string, unknown>>;
+  rowCount: number;
+}
+
 export interface SqlExecutionResult {
   ok: boolean;
   dialect: SqlDialect;
   elapsedMs: number;
   output: string;
   rowCount: number;
+  resultSets: SqlResultSet[];
 }
 
 export interface ParameterizedSqlResult {
@@ -1095,21 +1104,35 @@ export function runSqlScript(
       elapsedMs: 1,
       rowCount: 0,
       output: `[${SQL_DIALECT_META[dialect].label}] No executable SQL statements in ${filePath}.`,
+      resultSets: [],
     };
   }
 
   const blocks: string[] = [];
+  const resultSets: SqlResultSet[] = [];
   let totalRows = 0;
 
   try {
-    for (const stmt of statements) {
+    statements.forEach((stmt, idx) => {
       const res = executeSingleStatement(stmt, dialect, db, {
         readOnly: options?.readOnly,
         autoLimit: options?.autoLimit,
       });
       totalRows += res.rowCount;
       blocks.push(res.textSummary);
-    }
+      if (res.columns.length > 0) {
+        const firstLine = stmt.trim().split('\n')[0].replace(/\s+/g, ' ');
+        const title =
+          firstLine.length > 34 ? `Query ${idx + 1}: ${firstLine.slice(0, 34)}…` : `Query ${idx + 1}: ${firstLine}`;
+        resultSets.push({
+          title,
+          statement: stmt.trim(),
+          columns: res.columns,
+          rows: res.rows,
+          rowCount: res.rows.length,
+        });
+      }
+    });
 
     const elapsedMs = Math.max(1, Math.round(performance.now() - start));
     const connBadge = options?.connectionName ? ` · ${options.connectionName}` : '';
@@ -1120,6 +1143,7 @@ export function runSqlScript(
       elapsedMs,
       rowCount: totalRows,
       output: `${header}\n${blocks.join('\n\n')}`,
+      resultSets,
     };
   } catch (err) {
     const elapsedMs = Math.max(1, Math.round(performance.now() - start));
@@ -1129,6 +1153,7 @@ export function runSqlScript(
       elapsedMs,
       rowCount: 0,
       output: `SQL Error (${SQL_DIALECT_META[dialect].label}): ${err instanceof Error ? err.message : String(err)}`,
+      resultSets: [],
     };
   }
 }

@@ -259,24 +259,56 @@ function tokenizeCssLine(line: string, inBlockComment: boolean, enableWikilinks:
   return { tokens, nextBlockComment: blockComment };
 }
 
+interface CachedLineTokens {
+  tokens: SyntaxToken[];
+  nextBlockComment: boolean;
+  nextPythonTriple: '"""' | "'''" | null;
+}
+
+const MAX_LINE_TOKEN_CACHE = 16000;
+const LINE_TOKEN_CACHE = new Map<string, CachedLineTokens>();
+
+function setCachedLineTokens(key: string, value: CachedLineTokens): void {
+  if (LINE_TOKEN_CACHE.size >= MAX_LINE_TOKEN_CACHE) {
+    // Evict oldest 25% batch in O(k) to keep memory bounded without thrashing
+    const evictCount = Math.floor(MAX_LINE_TOKEN_CACHE * 0.25);
+    let removed = 0;
+    for (const k of LINE_TOKEN_CACHE.keys()) {
+      LINE_TOKEN_CACHE.delete(k);
+      if (++removed >= evictCount) break;
+    }
+  }
+  LINE_TOKEN_CACHE.set(key, value);
+}
+
 export function tokenizeDocument(
   source: string,
   language: CodeLanguage,
   enableWikilinksInComments = true
 ): SyntaxToken[][] {
   const lines = source.split('\n');
-  const result: SyntaxToken[][] = [];
+  const result: SyntaxToken[][] = new Array(lines.length);
 
   let inBlockComment = false;
   let inPythonTriple: '"""' | "'''" | null = null;
+  const wikiFlag = enableWikilinksInComments ? '1' : '0';
 
   for (let lineIdx = 0; lineIdx < lines.length; lineIdx++) {
     const line = lines[lineIdx];
+    const cacheKey = `${language}|${wikiFlag}|${inBlockComment ? '1' : '0'}|${inPythonTriple ?? ''}|${line}`;
+    const cached = LINE_TOKEN_CACHE.get(cacheKey);
+    if (cached) {
+      result[lineIdx] = cached.tokens;
+      inBlockComment = cached.nextBlockComment;
+      inPythonTriple = cached.nextPythonTriple;
+      continue;
+    }
 
     if (language === 'css') {
       const { tokens, nextBlockComment } = tokenizeCssLine(line, inBlockComment, enableWikilinksInComments);
       inBlockComment = nextBlockComment;
-      result.push(tokens);
+      setCachedLineTokens(cacheKey, { tokens, nextBlockComment, nextPythonTriple: null });
+      result[lineIdx] = tokens;
       continue;
     }
 
@@ -309,7 +341,8 @@ export function tokenizeDocument(
           tokens.push({ kind: 'plain', value: line.slice(last), colStart: last, colEnd: line.length });
         }
       }
-      result.push(tokens);
+      setCachedLineTokens(cacheKey, { tokens, nextBlockComment: false, nextPythonTriple: null });
+      result[lineIdx] = tokens;
       continue;
     }
 
@@ -540,7 +573,12 @@ export function tokenizeDocument(
       i++;
     }
 
-    result.push(tokens);
+    setCachedLineTokens(cacheKey, {
+      tokens,
+      nextBlockComment: inBlockComment,
+      nextPythonTriple: inPythonTriple,
+    });
+    result[lineIdx] = tokens;
   }
 
   return result;

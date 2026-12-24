@@ -243,26 +243,26 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
     {
       title: activeFileAccessible ? `Explain ${activeFileAccessible.name}` : 'Map project architecture',
       desc: activeFileAccessible
-        ? `Walk through logic, symbols, and edge cases near line ${activeCursorLine}`
+        ? `Walk through logic, symbols, and edge cases near line ${activeCursorLine} without rewriting it`
         : `Trace how all ${accessibleFiles.length} project files connect together`,
       prompt: activeFileAccessible
-        ? `Explain ${activeFileAccessible.path} in detail, especially around line ${activeCursorLine}, and how it interacts with the rest of the project.`
+        ? `Walk me through ${activeFileAccessible.path} around line ${activeCursorLine}, explain how it interacts with the rest of the project, and point out any tricky spots so I can reason about them myself.`
         : 'Give me a clear architecture map of this entire project, explaining how all modules, scripts, and docs connect.',
     },
     {
-      title: 'Audit bugs & edge cases',
-      desc: `Inspect all ${accessibleFiles.length} indexed files for logic bugs or type issues`,
-      prompt: 'Audit the entire project for potential bugs, edge cases, performance bottlenecks, or missing error handling. Cite exact file paths and line numbers.',
+      title: 'Diagnose bugs & edge cases',
+      desc: `Inspect all ${accessibleFiles.length} indexed files for root causes and logic bugs`,
+      prompt: 'Audit the project for real bugs, subtle edge cases, or error-handling gaps. Explain the root cause at exact file paths and line numbers, and guide me step-by-step on how to fix them myself without writing the full code for me.',
     },
     {
       title: `Review ${sqlDialect.toUpperCase()} & data layer`,
-      desc: 'Analyze queries, schema design, and indexing opportunities',
-      prompt: `Review all SQL queries and data-processing files in the project for ${sqlDialect.toUpperCase()} compatibility, query performance, and schema improvements.`,
+      desc: 'Analyze queries, schema tradeoffs, and indexing opportunities',
+      prompt: `Review the SQL queries and database code in this project for ${sqlDialect.toUpperCase()} compatibility, indexing, and failure modes. Explain what to improve and why.`,
     },
     {
-      title: 'Trace dependencies & links',
-      desc: 'Find cross-file imports, comment [[wikilinks]], and unused code',
-      prompt: 'Trace all cross-file dependencies, imports, and comment [[wikilinks]] across the project and highlight any tightly coupled modules.',
+      title: 'Ask about MF IDE docs & workflow',
+      desc: 'Search indexed AppData docs, shortcuts, plugins, and DB drivers',
+      prompt: 'Using the indexed AppData IDE documentation, explain the key workflows for Python, SQL databases, comment wikilinks, and keyboard shortcuts in this IDE.',
     },
   ];
 
@@ -765,12 +765,18 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                   >
                     <Sparkles className="h-4.5 w-4.5" />
                   </div>
-                  <h3 className="text-[15px] font-semibold tracking-tight" style={{ color: palette.text }}>
-                    Full-Project Engineering Agent
-                  </h3>
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-[15px] font-semibold tracking-tight" style={{ color: palette.text }}>
+                      Engineering Mentor
+                    </h3>
+                    <span className="font-mono text-[10px] font-medium" style={{ color: palette.muted }}>
+                      Guides you · No vibe-coding
+                    </span>
+                  </div>
                   <p className="text-xs leading-relaxed" style={{ color: palette.muted }}>
-                    Indexed <strong style={{ color: palette.text }}>{accessibleFiles.length} workspace files</strong>{' '}
-                    ({totalIndexedLines.toLocaleString()} lines) with full source &amp; line-number awareness.
+                    Powered by Vercel AI SDK across{' '}
+                    <strong style={{ color: palette.text }}>{accessibleFiles.length} workspace files</strong>{' '}
+                    ({totalIndexedLines.toLocaleString()} lines) + AppData docs. Pinpoints root causes, explains bugs, and guides your edits—never dumps turnkey code.
                     {excludePatterns.length > 0 && (
                       <>
                         {' '}
@@ -842,7 +848,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                       <div className="space-y-1.5">
                         <div className="flex items-center justify-between text-[11px]">
                           <span className="font-semibold" style={{ color: palette.accent }}>
-                            Agent
+                            Mentor
                           </span>
                           <button
                             type="button"
@@ -1065,8 +1071,8 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                   }}
                   placeholder={
                     activeFileAccessible
-                      ? `Ask about ${activeFileAccessible.name} or any file in your project...`
-                      : 'Ask anything about your project, request a refactor, or debug code...'
+                      ? `Ask Mentor about a bug or design in ${activeFileAccessible.name}... (guides you, no vibe-coding)`
+                      : 'Ask about a bug, stack trace, SQL query, or MF IDE docs... (guides you, no vibe-coding)'
                   }
                   className="max-h-36 w-full resize-none bg-transparent text-[12.5px] leading-relaxed outline-none placeholder:opacity-55"
                   style={{ color: palette.text }}

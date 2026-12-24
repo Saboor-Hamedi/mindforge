@@ -12,7 +12,9 @@
     "release": "tsx scripts/publish-release.ts"
   },
   "dependencies": {
+    "@ai-sdk/google": "^4.0.149",
     "@google/genai": "^3.12.0",
+    "ai": "^7.1.20",
     "express": "^5.1.0",
     "lucide-react": "^0.511.0",
     "react": "^19.1.0",

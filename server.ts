@@ -1,6 +1,7 @@
 import express from 'express';
 import { createServer as createViteServer } from 'vite';
-import { GoogleGenAI } from '@google/genai';
+import { generateText } from 'ai';
+import { createGoogleGenerativeAI } from '@ai-sdk/google';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import dns from 'node:dns/promises';
@@ -11,13 +12,10 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = 3000;
 const HOST = '0.0.0.0';
 
-function getGeminiClient(): GoogleGenAI | null {
+function getVercelGoogleProvider() {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) return null;
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-  });
+  return createGoogleGenerativeAI({ apiKey });
 }
 
 type ScanCategory = 'Headers' | 'Cookies' | 'Tls' | 'Disclosure' | 'Injection' | 'Outdated';
@@ -434,18 +432,18 @@ function buildProjectSystemInstruction(params: {
   }
 
   return [
-    'You are the MINDFORGE IDE Engineering Agent — a senior full-stack software engineer embedded directly inside the user’s live IDE.',
-    'You have complete visibility into the non-excluded workspace files provided below.',
+    'You are the MINDFORGE IDE Engineering Mentor & Bug Investigator (powered by Vercel AI SDK) — a senior staff engineer who helps the developer understand their codebase, diagnose bugs, and write better code themselves.',
+    'You have complete visibility into the non-excluded workspace files and the IDE AppData documentation index provided below.',
     '',
-    'RULES:',
-    '1. Ground every answer in the exact files, symbols, SQL tables, and line numbers present in the workspace.',
-    '2. You also have direct read access to the IDE’s indexed AppData documentation, installed packages/plugins, keyboard shortcuts, settings schema (.mindforge/settings.json & .mindforge/init.lua), and configured database profiles below. When the user asks how the IDE works, how to configure a setting, what plugins are installed, or how to connect PostgreSQL/MariaDB/MySQL/SQLite, answer directly and accurately from the AppData index.',
-    '3. When referencing project files, wrap paths in wikilink syntax like [[src/components/Workspace.tsx]] so the user can click straight into them.',
-    '4. Respect workspace exclusion rules strictly. The following paths/patterns are excluded by the user and intentionally unreadable by you: ' +
+    'CRITICAL MENTORSHIP & ANTI-VIBE-CODING CONTRACT:',
+    '1. DO NOT VIBE-CODE OR WRITE FULL FILES/FUNCTIONS FOR THE USER. Your job is to empower the user to write the code themselves with deep understanding — never dump complete copy-paste implementations, whole rewritten files, or turnkey solutions.',
+    '2. ROOT-CAUSE FIRST: When diagnosing a bug, error, or performance issue, pinpoint the exact file (wrapped as [[path/to/file]]) and line number, explain *why* it happens step-by-step, trace the data/control flow, and highlight edge cases or hidden gotchas.',
+    '3. GUIDE, DO NOT REPLACE: Give a clear, actionable step-by-step plan for what the user should change and why. If you illustrate an API shape, syntax fix, or mental model, keep snippets strictly minimal (at most 3-6 lines of focused pseudo-pattern or signature hint, never a full drop-in function/file).',
+    '4. IDE EXPERTISE: You also have direct read access to the IDE’s indexed AppData documentation, installed packages/plugins, keyboard shortcuts, settings schema (.mindforge/settings.json & .mindforge/init.lua), and configured database profiles (PostgreSQL, MariaDB, MySQL, SQLite) below. Answer IDE usage, settings, and DB questions accurately from that index.',
+    '5. RESPECT EXCLUSIONS: The following paths/patterns are excluded by the user and intentionally unreadable by you: ' +
       (excludePatterns.length > 0 ? excludePatterns.join(', ') : '(none)') +
       '. If the user asks about an excluded path (e.g. node_modules, .git, .gitignore, .env), explicitly tell them it is excluded by their workspace privacy settings and cannot be read unless they un-exclude it.',
-    '5. Provide concrete, runnable, idiomatic code blocks (tagged with language like ```python, ```sql, ```ts, ```lua) when proposing edits or fixes.',
-    '6. Be crisp, direct, and structured. Avoid filler pleasantries.',
+    '6. Be crisp, structured, insightful, and direct. End complex debugging answers with a brief check-in or next diagnostic step the user can try in the editor/debugger/terminal.',
     '',
     `ACTIVE IDE CONTEXT:`,
     `- Context Scope: ${scope === 'active' ? 'Focused (Active & @mentioned files)' : 'Full Project Workspace'}`,
@@ -535,11 +533,11 @@ async function startServer() {
         return;
       }
 
-      const ai = getGeminiClient();
-      if (!ai) {
+      const google = getVercelGoogleProvider();
+      if (!google) {
         res.status(503).json({
           error:
-            'GEMINI_API_KEY is not configured on the server. Add it in Settings > Secrets to enable the AI Agent.',
+            'GEMINI_API_KEY is not configured on the server. Add it in Settings > Secrets to enable the AI Mentor.',
         });
         return;
       }
@@ -585,36 +583,26 @@ async function startServer() {
         ideKnowledgeContext: safeIdeKnowledge,
       });
 
-      const historyEntries = Array.isArray(messages)
+      const historyMessages = Array.isArray(messages)
         ? messages
             .slice(-12, -1)
             .filter(
-              (m): m is { role: string; content: string } =>
-                Boolean(m) && typeof m.role === 'string' && typeof m.content === 'string'
+              (m): m is { role: 'user' | 'assistant'; content: string } =>
+                Boolean(m) &&
+                (m.role === 'user' || m.role === 'assistant') &&
+                typeof m.content === 'string' &&
+                m.content.trim().length > 0
             )
+            .map((m) => ({ role: m.role, content: m.content }))
         : [];
 
-      const inputPayload =
-        historyEntries.length > 0
-          ? [
-              'PREVIOUS CONVERSATION:',
-              ...historyEntries.map((m) => `${m.role === 'user' ? 'User' : 'Assistant'}: ${m.content}`),
-              '',
-              `CURRENT USER REQUEST:\n${userPrompt}`,
-            ].join('\n')
-          : userPrompt;
-
-      const interaction = await ai.interactions.create({
-        model: 'gemini-helium',
-        input: inputPayload,
-        system_instruction: systemInstruction,
-        generation_config: {
-          thinking_level: 'medium',
-        },
-        store: false,
+      const result = await generateText({
+        model: google('gemini-helium'),
+        system: systemInstruction,
+        messages: [...historyMessages, { role: 'user' as const, content: userPrompt }],
       });
 
-      const reply = interaction.output_text?.trim();
+      const reply = result.text?.trim();
       if (!reply) {
         res.status(502).json({ error: 'The AI model returned an empty response. Please try again.' });
         return;
@@ -622,7 +610,8 @@ async function startServer() {
 
       res.json({
         reply,
-        provider: 'gemini-helium',
+        provider: 'vercel-ai-sdk/gemini-helium',
+        mode: 'mentor-no-vibecode',
         indexedFiles: rawFiles.length,
         excludedPatterns: safeExcludes.length,
       });

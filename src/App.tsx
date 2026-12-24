@@ -64,16 +64,26 @@ import { evaluateLuaConfig, serializeSettingsToLua } from './utils/luaEngine';
 import {
   formatPythonCode,
   PythonDebugTrace,
-  runPythonSnippet,
   tracePythonSnippet,
 } from './utils/pythonEngine';
+import {
+  cancelActivePythonRun,
+  runPythonInWorker,
+  searchWorkspaceInWorker,
+} from './utils/workerClient';
 import {
   appendFileSnapshot,
   FileSnapshot,
   loadFileHistory,
   saveFileHistory,
 } from './utils/fileHistory';
-import { formatSqlCode, runSqlScript } from './utils/sqlEngine';
+import {
+  formatSqlCode,
+  resetSqlSandboxDb,
+  runSqlScript,
+  SQL_DIALECT_META,
+  SqlResultSet,
+} from './utils/sqlEngine';
 import {
   eventToKeyCombo,
   formatKeyComboDisplay,
@@ -111,7 +121,7 @@ import { DocsHubView } from './components/DocsHubView';
 import { LunaLine } from './components/LunaLine';
 import { WelcomeDashboard } from './components/WelcomeDashboard';
 import { HelpView, StatsView, WebScanView } from './components/SecondaryViews';
-import { TerminalDrawer } from './components/TerminalDrawer';
+import { InteractiveTerminal, TerminalEntry } from './components/InteractiveTerminal';
 import { EditorTabBar } from './components/EditorTabBar';
 import { CommandDock } from './components/CommandDock';
 import { GlobalTooltipLayer } from './components/IdeTooltip';
@@ -158,7 +168,10 @@ export default function App() {
   } | null>(null);
 
   const [terminalOpen, setTerminalOpen] = useState(false);
-  const [terminalOutput, setTerminalOutput] = useState<string | null>(null);
+  const [terminalTab, setTerminalTab] = useState<'console' | 'sql'>('console');
+  const [terminalEntries, setTerminalEntries] = useState<TerminalEntry[]>([]);
+  const [sqlResultSets, setSqlResultSets] = useState<SqlResultSet[]>([]);
+  const [isRunningPython, setIsRunningPython] = useState(false);
   const [commandDockOpen, setCommandDockOpen] = useState(false);
   const [paletteModal, setPaletteModal] = useState<{
     open: boolean;
@@ -1311,21 +1324,67 @@ export default function App() {
     [activeFile, handleChangeContent]
   );
 
-  // Unified Python + SQL (PostgreSQL / MySQL / SQLite) + JavaScript + Lua runner
-  const runActiveCodeFile = useCallback(() => {
-    setTerminalOpen(true);
-    if (!activeFile) {
-      setTerminalOutput('Open a .py, .sql, .js, or .lua file to run it.');
-      return;
+  const appendTerminalEntry = useCallback(
+    (text: string, kind: TerminalEntry['kind'] = 'output') => {
+      setTerminalEntries((prev) => [
+        ...prev.slice(-180),
+        { id: `term_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`, kind, text },
+      ]);
+    },
+    []
+  );
+
+  const handleJumpToFileLine = useCallback(
+    (targetPathOrName: string, line1Based: number) => {
+      const norm = targetPathOrName.replace(/^\.?\//, '').toLowerCase();
+      const found =
+        files.find((f) => f.path.toLowerCase() === norm) ??
+        files.find((f) => f.path.toLowerCase().endsWith(`/${norm}`)) ??
+        files.find((f) => f.name.toLowerCase() === norm);
+      if (!found) {
+        showToast(`File not found: ${targetPathOrName}`);
+        return;
+      }
+      const linesArr = found.content.split('\n');
+      const clampedLine = Math.max(0, Math.min(line1Based - 1, linesArr.length - 1));
+      let offset = 0;
+      for (let i = 0; i < clampedLine; i++) {
+        offset += linesArr[i].length + 1;
+      }
+      openFileById(found.id, offset);
+      showToast(`Jumped to ${found.path}:${clampedLine + 1}`);
+    },
+    [files, openFileById, showToast]
+  );
+
+  const handleStopPython = useCallback(() => {
+    const stopped = cancelActivePythonRun();
+    if (stopped) {
+      setIsRunningPython(false);
+      showToast('Python execution stopped');
     }
-    if (activeFile.language === 'python') {
-      const result = runPythonSnippet(activeFile.content, activeFile.path, files, activeDatabase);
-      setTerminalOutput(result.output);
-      return;
-    }
-    if (activeFile.language === 'sql') {
-      const dialect = settings.sqlDialect ?? 'postgresql';
-      const result = runSqlScript(activeFile.content, dialect, activeFile.path, {
+  }, [showToast]);
+
+  const runPythonFileAsync = useCallback(
+    async (source: string, filePath: string) => {
+      setTerminalOpen(true);
+      setTerminalTab('console');
+      setIsRunningPython(true);
+      try {
+        const result = await runPythonInWorker(source, filePath, files, activeDatabase);
+        appendTerminalEntry(result.output, result.ok ? 'output' : 'error');
+      } finally {
+        setIsRunningPython(false);
+      }
+    },
+    [files, activeDatabase, appendTerminalEntry]
+  );
+
+  const runQuickSql = useCallback(
+    (sqlText: string, label = 'interactive.sql') => {
+      setTerminalOpen(true);
+      const dialect = activeDatabase?.dialect ?? settings.sqlDialect ?? 'postgresql';
+      const result = runSqlScript(sqlText, dialect, label, {
         connId: activeDatabase?.id ?? 'default',
         connectionName: activeDatabase?.name,
         readOnly: activeDatabase?.readOnly,
@@ -1340,20 +1399,47 @@ export default function App() {
               ? 'mysql'
               : 'sqlite3';
       const header = result.ok
-        ? `▶ ${tag} ${activeFile.path} (${result.elapsedMs}ms · ${result.rowCount} row${result.rowCount === 1 ? '' : 's'})`
-        : `✖ ${tag} ${activeFile.path} (${result.elapsedMs}ms)`;
-      setTerminalOutput(`${header}\n${result.output}`);
+        ? `▶ ${tag} ${label} (${result.elapsedMs}ms · ${result.rowCount} row${result.rowCount === 1 ? '' : 's'})`
+        : `✖ ${tag} ${label} (${result.elapsedMs}ms)`;
+      appendTerminalEntry(`${header}\n${result.output}`, result.ok ? 'output' : 'error');
+      if (result.resultSets.length > 0) {
+        setSqlResultSets(result.resultSets);
+        setTerminalTab('sql');
+      } else {
+        setTerminalTab('console');
+      }
+    },
+    [activeDatabase, settings.sqlDialect, settings.sqlAutoLimit, appendTerminalEntry]
+  );
+
+  // Unified Python (off-thread Web Worker) + SQL (with Interactive Data Grid) + JS/TS + Lua runner
+  const runActiveCodeFile = useCallback(() => {
+    setTerminalOpen(true);
+    if (!activeFile) {
+      setTerminalTab('console');
+      appendTerminalEntry('Open a .py, .sql, .js, or .lua file to run it.', 'info');
+      return;
+    }
+    if (activeFile.language === 'python') {
+      void runPythonFileAsync(activeFile.content, activeFile.path);
+      return;
+    }
+    if (activeFile.language === 'sql') {
+      runQuickSql(activeFile.content, activeFile.path);
       return;
     }
     if (activeFile.language === 'lua') {
       applyLuaConfig(activeFile.content);
-      setTerminalOutput(`▶ Sourced ${activeFile.path} into live IDE configuration.`);
+      setTerminalTab('console');
+      appendTerminalEntry(`▶ Sourced ${activeFile.path} into live IDE configuration.`, 'info');
       return;
     }
     if (activeFile.language !== 'javascript' && activeFile.language !== 'typescript') {
-      setTerminalOutput(`Open a .py, .sql, .js, .ts, or .lua file to execute it.`);
+      setTerminalTab('console');
+      appendTerminalEntry(`Open a .py, .sql, .js, .ts, or .lua file to execute it.`, 'info');
       return;
     }
+    setTerminalTab('console');
     const startMs = performance.now();
     const logs: string[] = [];
     const fmtArg = (a: unknown) => (typeof a === 'object' && a !== null ? JSON.stringify(a, null, 2) : String(a));
@@ -1378,17 +1464,19 @@ export default function App() {
       fn(mockConsole);
       const elapsed = Math.max(1, Math.round(performance.now() - startMs));
       const runnerTag = activeFile.language === 'typescript' ? 'tsx' : 'node';
-      setTerminalOutput(
-        `▶ ${runnerTag} ${activeFile.path}  ·  ${elapsed}ms  ·  exit 0\n${logs.length ? logs.join('\n') : '(completed cleanly · no stdout)'}`
+      appendTerminalEntry(
+        `▶ ${runnerTag} ${activeFile.path}  ·  ${elapsed}ms  ·  exit 0\n${logs.length ? logs.join('\n') : '(completed cleanly · no stdout)'}`,
+        'output'
       );
     } catch (err) {
       const elapsed = Math.max(1, Math.round(performance.now() - startMs));
       const runnerTag = activeFile.language === 'typescript' ? 'tsx' : 'node';
-      setTerminalOutput(
-        `✖ ${runnerTag} ${activeFile.path}  ·  ${elapsed}ms  ·  exit 1\n${err instanceof Error ? `${err.name}: ${err.message}` : String(err)}`
+      appendTerminalEntry(
+        `✖ ${runnerTag} ${activeFile.path}  ·  ${elapsed}ms  ·  exit 1\n${err instanceof Error ? `${err.name}: ${err.message}` : String(err)}`,
+        'error'
       );
     }
-  }, [activeFile, files, settings.sqlDialect, settings.sqlAutoLimit, activeDatabase, applyLuaConfig]);
+  }, [activeFile, runPythonFileAsync, runQuickSql, applyLuaConfig, appendTerminalEntry]);
 
   const runWebScan = useCallback(
     async (url: string, opts: { full: boolean; probeForms: boolean; note: string }) => {
@@ -1825,6 +1913,178 @@ export default function App() {
       updateSettings,
       runWebScan,
       showToast,
+    ]
+  );
+
+  // Interactive Terminal REPL command dispatcher
+  const handleTerminalCommand = useCallback(
+    async (rawCmd: string) => {
+      const trimmed = rawCmd.trim();
+      if (!trimmed) return;
+      appendTerminalEntry(`$ ${trimmed}`, 'command');
+
+      if (trimmed.startsWith(':')) {
+        executeCommand(trimmed);
+        return;
+      }
+
+      const [verbRaw, ...rest] = trimmed.split(/\s+/);
+      const verb = verbRaw.toLowerCase();
+      const arg = trimmed.slice(verbRaw.length).trim();
+
+      if (verb === 'clear' || verb === 'cls') {
+        setTerminalEntries([]);
+        return;
+      }
+
+      if (verb === 'help' || verb === '?') {
+        appendTerminalEntry(
+          [
+            'Interactive MF Console Commands:',
+            '  ls [prefix]         List workspace files (click any path:line in output to jump)',
+            '  cat <file>          Print file contents with line numbers',
+            '  grep <pattern>      Search workspace off-thread via Web Worker (clickable file:line)',
+            '  python <file.py>    Run a Python file in the cancelable Web Worker',
+            '  py <expr/stmt>      Evaluate a Python 3 snippet immediately (REPL)',
+            '  sql <query>         Run SQL on active database and populate the SQL Results Grid',
+            '  db                  Show active database connection & tables',
+            '  reset-db            Reset sandbox tables for active database connection',
+            '  pwd / clear         Print workspace root or clear console',
+            '  :<cmd>              Run any IDE colon command (e.g. :graph, :settings, :run)',
+          ].join('\n'),
+          'info'
+        );
+        return;
+      }
+
+      if (verb === 'pwd') {
+        appendTerminalEntry('/workspace (MF Virtual Workspace)', 'info');
+        return;
+      }
+
+      if (verb === 'ls') {
+        const prefix = arg.toLowerCase();
+        const matching = files.filter((f) => !prefix || f.path.toLowerCase().includes(prefix));
+        appendTerminalEntry(
+          matching.length > 0
+            ? matching.map((f) => `${f.path}:1  (${f.content.split('\n').length}L)`).join('\n')
+            : `No files matching "${arg}".`,
+          'output'
+        );
+        return;
+      }
+
+      if (verb === 'cat') {
+        if (!arg) {
+          appendTerminalEntry('Usage: cat <file-path>', 'error');
+          return;
+        }
+        const norm = arg.toLowerCase();
+        const found =
+          files.find((f) => f.path.toLowerCase() === norm) ??
+          files.find((f) => f.name.toLowerCase() === norm) ??
+          files.find((f) => f.path.toLowerCase().includes(norm));
+        if (!found) {
+          appendTerminalEntry(`cat: ${arg}: No such file in workspace`, 'error');
+          return;
+        }
+        const preview = found.content
+          .split('\n')
+          .slice(0, 80)
+          .map((l, idx) => `${String(idx + 1).padStart(3, ' ')} | ${l}`)
+          .join('\n');
+        appendTerminalEntry(`${found.path}:1\n${preview}`, 'output');
+        return;
+      }
+
+      if (verb === 'grep') {
+        if (!arg) {
+          appendTerminalEntry('Usage: grep <pattern>', 'error');
+          return;
+        }
+        const res = await searchWorkspaceInWorker(files, arg, { maxMatches: 80 });
+        if (res.error) {
+          appendTerminalEntry(`grep error: ${res.error}`, 'error');
+          return;
+        }
+        if (res.hits.length === 0) {
+          appendTerminalEntry(`No matches for "${arg}" across ${files.length} files.`, 'info');
+          return;
+        }
+        appendTerminalEntry(
+          res.hits.map((h) => `${h.filePath}:${h.line}  ${h.preview}`).join('\n'),
+          'output'
+        );
+        return;
+      }
+
+      if (verb === 'db') {
+        const dialect = activeDatabase?.dialect ?? settings.sqlDialect ?? 'postgresql';
+        const meta = SQL_DIALECT_META[dialect];
+        appendTerminalEntry(
+          `Active DB: ${activeDatabase?.name ?? 'Default Sandbox'} (${meta.label} · driver: ${meta.pythonDriver})\nBanner: ${meta.versionBanner}`,
+          'info'
+        );
+        return;
+      }
+
+      if (verb === 'reset-db') {
+        resetSqlSandboxDb(activeDatabase?.id ?? 'default');
+        setSqlResultSets([]);
+        appendTerminalEntry('Sandbox database tables reset to initial seed state.', 'info');
+        return;
+      }
+
+      if (verb === 'sql') {
+        if (!arg) {
+          appendTerminalEntry('Usage: sql SELECT * FROM users;', 'error');
+          return;
+        }
+        runQuickSql(arg, 'console.sql');
+        return;
+      }
+
+      if (verb === 'py') {
+        if (!arg) {
+          appendTerminalEntry('Usage: py <expression or statement>  (e.g. py sum(x*x for x in range(10)))', 'error');
+          return;
+        }
+        const looksLikeStmt = /^(print\b|for\b|if\b|while\b|def\b|class\b|import\b|from\b|with\b|[A-Za-z_]\w*\s*=[^=])/.test(arg);
+        const snippet = looksLikeStmt ? arg : `print(${arg})`;
+        await runPythonFileAsync(snippet, '<repl>');
+        return;
+      }
+
+      if (verb === 'python' || verb === 'python3') {
+        const target = rest.join(' ').trim();
+        const found = target
+          ? files.find((f) => f.path.toLowerCase() === target.toLowerCase()) ??
+            files.find((f) => f.name.toLowerCase() === target.toLowerCase())
+          : activeFile?.language === 'python'
+            ? activeFile
+            : null;
+        if (!found) {
+          appendTerminalEntry(
+            target ? `python: can't open file '${target}'` : 'Usage: python <file.py> (or open a .py file)',
+            'error'
+          );
+          return;
+        }
+        await runPythonFileAsync(found.content, found.path);
+        return;
+      }
+
+      appendTerminalEntry(`Unknown command: "${verb}". Type "help" for available commands.`, 'error');
+    },
+    [
+      appendTerminalEntry,
+      executeCommand,
+      files,
+      activeFile,
+      activeDatabase,
+      settings.sqlDialect,
+      runQuickSql,
+      runPythonFileAsync,
     ]
   );
 
@@ -2746,9 +3006,9 @@ export default function App() {
                       onApplySettingsJson={() => applySettingsJsonConfig(splitFile.content)}
                       onRunCodeFile={() => {
                         if (splitFile.language === 'python') {
-                          const res = runPythonSnippet(splitFile.content, splitFile.path, files);
-                          setTerminalOpen(true);
-                          setTerminalOutput(res.output);
+                          void runPythonFileAsync(splitFile.content, splitFile.path);
+                        } else if (splitFile.language === 'sql') {
+                          runQuickSql(splitFile.content, splitFile.path);
                         } else {
                           runActiveCodeFile();
                         }
@@ -2802,18 +3062,24 @@ export default function App() {
           )}
 
           {terminalOpen && !settings.zenMode && (
-            <TerminalDrawer
-              open={true}
-              nodes={nodes}
+            <InteractiveTerminal
+              entries={terminalEntries}
+              activeTab={terminalTab}
+              onTabChange={setTerminalTab}
+              sqlResultSets={sqlResultSets}
+              activeDatabase={activeDatabase}
+              sqlDialect={settings.sqlDialect ?? 'postgresql'}
+              isRunningPython={isRunningPython}
+              onStopPython={handleStopPython}
+              onExecuteCommand={(cmd) => void handleTerminalCommand(cmd)}
+              onRunQuickSql={(sql) => runQuickSql(sql, 'schema-preview.sql')}
+              onJumpToFileLine={handleJumpToFileLine}
+              onClear={() => setTerminalEntries([])}
+              onClose={() => setTerminalOpen(false)}
               files={files}
-              activeFile={activeFile}
               palette={palette}
               fontFamily={settings.fontFamily}
-              externalOutput={terminalOutput}
-              onConsumeExternalOutput={() => setTerminalOutput(null)}
-              onClose={() => setTerminalOpen(false)}
-              onExecuteColonCommand={executeCommand}
-              onRunActiveCode={runActiveCodeFile}
+              onToast={showToast}
             />
           )}
         </main>

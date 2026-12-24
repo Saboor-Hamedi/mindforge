@@ -313,7 +313,89 @@ interface MultiLineSlice {
   caretCol: number;
 }
 
+interface SearchMatchSlice {
+  colStart: number;
+  colEnd: number;
+  isActive: boolean;
+}
+
+interface BreadcrumbSymbol {
+  name: string;
+  kind: 'class' | 'fn' | 'type' | 'table' | 'heading';
+  line: number; // 0-based
+  indent: number;
+}
+
 const EMPTY_MULTI_SLICES: MultiLineSlice[] = [];
+const EMPTY_SEARCH_SLICES: SearchMatchSlice[] = [];
+
+const VIRTUALIZE_THRESHOLD = 160;
+const VIRTUALIZE_OVERSCAN = 32;
+
+function extractBreadcrumbSymbols(lines: string[], language: FileWithPath['language']): BreadcrumbSymbol[] {
+  const out: BreadcrumbSymbol[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const raw = lines[i];
+    const trimmed = raw.trimStart();
+    if (!trimmed) continue;
+    const indent = raw.length - trimmed.length;
+
+    if (language === 'python') {
+      const cls = trimmed.match(/^class\s+([A-Za-z_]\w*)/);
+      if (cls) {
+        out.push({ name: cls[1], kind: 'class', line: i, indent });
+        continue;
+      }
+      const fn = trimmed.match(/^(?:async\s+)?def\s+([A-Za-z_]\w*)/);
+      if (fn) {
+        out.push({ name: fn[1], kind: 'fn', line: i, indent });
+      }
+    } else if (language === 'typescript' || language === 'javascript') {
+      const cls = trimmed.match(/^(?:export\s+)?(?:abstract\s+)?class\s+([A-Za-z_$]\w*)/);
+      if (cls) {
+        out.push({ name: cls[1], kind: 'class', line: i, indent });
+        continue;
+      }
+      const typ = trimmed.match(/^(?:export\s+)?(?:interface|type|enum)\s+([A-Za-z_$]\w*)/);
+      if (typ) {
+        out.push({ name: typ[1], kind: 'type', line: i, indent });
+        continue;
+      }
+      const fn = trimmed.match(
+        /^(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s+([A-Za-z_$]\w*)|^(?:export\s+)?const\s+([A-Za-z_$]\w*)\s*=\s*(?:async\s+)?(?:\([^)]*\)|[A-Za-z_$]\w*)\s*=>/
+      );
+      if (fn) {
+        out.push({ name: fn[1] || fn[2], kind: 'fn', line: i, indent });
+      }
+    } else if (language === 'sql') {
+      const tbl = trimmed.match(/^CREATE\s+(?:OR\s+REPLACE\s+)?(?:TEMP\s+|TEMPORARY\s+)?(?:TABLE|VIEW|FUNCTION|PROCEDURE|SEQUENCE)\s+(?:IF\s+NOT\s+EXISTS\s+)?["`]?([A-Za-z_][\w.]*)/i);
+      if (tbl) {
+        out.push({ name: tbl[1], kind: 'table', line: i, indent });
+      }
+    } else if (language === 'rust') {
+      const st = trimmed.match(/^(?:pub\s+)?(?:struct|enum|trait|impl)\s+([A-Za-z_]\w*)/);
+      if (st) {
+        out.push({ name: st[1], kind: 'type', line: i, indent });
+        continue;
+      }
+      const fn = trimmed.match(/^(?:pub\s+)?(?:async\s+)?fn\s+([A-Za-z_]\w*)/);
+      if (fn) {
+        out.push({ name: fn[1], kind: 'fn', line: i, indent });
+      }
+    } else if (language === 'lua') {
+      const fn = trimmed.match(/^(?:local\s+)?function\s+([A-Za-z_][\w.:]*)/);
+      if (fn) {
+        out.push({ name: fn[1], kind: 'fn', line: i, indent });
+      }
+    } else if (language === 'markdown') {
+      const hd = trimmed.match(/^(#{1,3})\s+(.+)/);
+      if (hd) {
+        out.push({ name: hd[2].trim(), kind: 'heading', line: i, indent: (hd[1].length - 1) * 2 });
+      }
+    }
+  }
+  return out;
+}
 
 /* ── MEMOIZED SINGLE CODE LINE FOR ZERO-JANK 120FPS TYPING & SELECTION ── */
 interface CodeLineRowProps {
@@ -327,6 +409,7 @@ interface CodeLineRowProps {
   isDebugLine: boolean;
   foldedHiddenCount: number;
   multiSlices: MultiLineSlice[];
+  searchSlices: SearchMatchSlice[];
   highlightActiveLine: boolean;
   dimInactive: boolean;
   showIndentGuides: boolean;
@@ -351,6 +434,7 @@ const MemoizedCodeLine = React.memo<CodeLineRowProps>(
     isDebugLine,
     foldedHiddenCount,
     multiSlices,
+    searchSlices,
     highlightActiveLine,
     dimInactive,
     showIndentGuides,
@@ -472,6 +556,31 @@ const MemoizedCodeLine = React.memo<CodeLineRowProps>(
             />
           );
         })}
+
+        {/* Live In-Editor Find Match Highlights */}
+        {searchSlices.length > 0 &&
+          searchSlices.map((m, idx) => {
+            const vStart = visualColForRawCol(rawLine, m.colStart, tabSize);
+            const vEnd = visualColForRawCol(rawLine, m.colEnd, tabSize);
+            if (vEnd <= vStart) return null;
+            return (
+              <span
+                key={`sm_${idx}`}
+                aria-hidden="true"
+                className="pointer-events-none absolute rounded-[2px]"
+                style={{
+                  left: `${vStart * charWidth}px`,
+                  width: `${Math.max(1, vEnd - vStart) * charWidth}px`,
+                  top: '1px',
+                  bottom: '1px',
+                  backgroundColor: m.isActive
+                    ? hexWithAlpha(palette.accent, palette.isLight ? 0.36 : 0.45)
+                    : hexWithAlpha('#F59E0B', palette.isLight ? 0.24 : 0.28),
+                  boxShadow: m.isActive ? `inset 0 0 0 1px ${hexWithAlpha(palette.accent, 0.9)}` : undefined,
+                }}
+              />
+            );
+          })}
 
         {/* Multi-Cursor Secondary Selections & Carets */}
         {multiSlices.length > 0 &&
@@ -666,6 +775,10 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   const [replaceOpen, setReplaceOpen] = useState(false);
   const [replaceInput, setReplaceInput] = useState('');
   const [searchCaseSensitive, setSearchCaseSensitive] = useState(false);
+  const [searchWholeWord, setSearchWholeWord] = useState(false);
+  const [searchRegex, setSearchRegex] = useState(false);
+  const [symbolMenuOpen, setSymbolMenuOpen] = useState(false);
+  const symbolMenuRef = useRef<HTMLDivElement | null>(null);
   const [popover, setPopover] = useState<ActivePopoverState | null>(null);
   const [containerSize, setContainerSize] = useState({ width: 900, height: 600 });
   const [hoveredCommentLink, setHoveredCommentLink] = useState<WikiLinkMatch | null>(null);
@@ -675,20 +788,58 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   const [historyOpen, setHistoryOpen] = useState(false);
   const autocompleteBoxRef = useRef<HTMLDivElement | null>(null);
 
-  const applyScrollTransform = useCallback((top: number, left: number) => {
-    if (preContentRef.current) {
-      preContentRef.current.style.transform = `translate3d(${-left}px, ${-top}px, 0)`;
-    }
-    if (gutterContentRef.current) {
-      gutterContentRef.current.style.transform = `translate3d(0px, ${-top}px, 0)`;
+  const effectiveFontSize = Math.round(settings.fontSize * settings.zoomLevel * 10) / 10;
+  const lineHeight = Math.round(effectiveFontSize * 1.62);
+
+  // Quantized virtual viewport range for 10,000+ line files (only triggers React update when crossing overscan buffer)
+  const [virtualWindow, setVirtualWindow] = useState<{ start: number; end: number }>({
+    start: 0,
+    end: 120,
+  });
+  const virtualWindowRef = useRef(virtualWindow);
+  virtualWindowRef.current = virtualWindow;
+  const lineHeightRef = useRef(lineHeight);
+  lineHeightRef.current = lineHeight;
+  const containerHeightRef = useRef(containerSize.height);
+  containerHeightRef.current = containerSize.height;
+
+  const updateVirtualWindowForScroll = useCallback((top: number) => {
+    const lh = Math.max(12, lineHeightRef.current);
+    const viewH = Math.max(320, containerHeightRef.current);
+    const firstVisible = Math.max(0, Math.floor(Math.max(0, top - CODE_PAD_TOP) / lh));
+    const visibleCount = Math.ceil(viewH / lh) + 4;
+    const cur = virtualWindowRef.current;
+    // Only re-render when scrolled within half an overscan of rendered edge
+    const margin = Math.floor(VIRTUALIZE_OVERSCAN / 2);
+    if (
+      firstVisible < cur.start + margin &&
+      cur.start > 0
+    ) {
+      const nextStart = Math.max(0, firstVisible - VIRTUALIZE_OVERSCAN);
+      const nextEnd = firstVisible + visibleCount + VIRTUALIZE_OVERSCAN;
+      setVirtualWindow({ start: nextStart, end: nextEnd });
+    } else if (firstVisible + visibleCount > cur.end - margin) {
+      const nextStart = Math.max(0, firstVisible - VIRTUALIZE_OVERSCAN);
+      const nextEnd = firstVisible + visibleCount + VIRTUALIZE_OVERSCAN;
+      setVirtualWindow({ start: nextStart, end: nextEnd });
     }
   }, []);
 
+  const applyScrollTransform = useCallback(
+    (top: number, left: number) => {
+      if (preContentRef.current) {
+        preContentRef.current.style.transform = `translate3d(${-left}px, ${-top}px, 0)`;
+      }
+      if (gutterContentRef.current) {
+        gutterContentRef.current.style.transform = `translate3d(0px, ${-top}px, 0)`;
+      }
+      updateVirtualWindowForScroll(top);
+    },
+    [updateVirtualWindowForScroll]
+  );
+
   // Defer heavy static analysis & wikilink scans so typing stays < 1ms per keystroke!
   const deferredContent = useDeferredValue(file.content);
-
-  const effectiveFontSize = Math.round(settings.fontSize * settings.zoomLevel * 10) / 10;
-  const lineHeight = Math.round(effectiveFontSize * 1.62);
   const [charWidth, setCharWidth] = useState<number>(() => effectiveFontSize * 0.6);
 
   // Measure EXACT DOM monospace glyph width from the live rendered font (re-runs when webfonts finish loading!)
@@ -765,8 +916,22 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     setMultiRanges([]);
     setFoldedStarts(new Set());
     setHistoryOpen(false);
+    setSymbolMenuOpen(false);
+    setVirtualWindow({ start: 0, end: 120 });
     savedAutocompleteScrollTop.current = 0;
   }, [file.id]);
+
+  // Close symbol breadcrumb dropdown on outside click
+  useEffect(() => {
+    if (!symbolMenuOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (symbolMenuRef.current && !symbolMenuRef.current.contains(e.target as Node)) {
+        setSymbolMenuOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', onDown, true);
+    return () => window.removeEventListener('mousedown', onDown, true);
+  }, [symbolMenuOpen]);
 
   // Smoothly scroll editor when Python debugger steps to a new line
   useEffect(() => {
@@ -910,6 +1075,101 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     addOffset(match.close);
     return map;
   }, [showBracketMatch, file.content, cursor, isBlockCursor, lineStartOffsets]);
+
+  // Breadcrumb symbols for instant symbol navigation & live cursor context
+  const breadcrumbSymbols = useMemo(
+    () => extractBreadcrumbSymbols(deferredContent.split('\n'), file.language),
+    [deferredContent, file.language]
+  );
+
+  const activeBreadcrumbChain = useMemo(() => {
+    const chain: BreadcrumbSymbol[] = [];
+    for (const sym of breadcrumbSymbols) {
+      if (sym.line > activeLineIdx) break;
+      while (chain.length > 0 && chain[chain.length - 1].indent >= sym.indent) {
+        chain.pop();
+      }
+      chain.push(sym);
+    }
+    return chain;
+  }, [breadcrumbSymbols, activeLineIdx]);
+
+  // In-editor Find & Replace matches (supports Plain, Case-Sensitive, Whole Word, and Regex) + inline highlights
+  const searchResult = useMemo(() => {
+    const empty = {
+      matches: [] as Array<{ start: number; end: number }>,
+      activeIdx: -1,
+      byLine: new Map<number, SearchMatchSlice[]>(),
+      regexError: null as string | null,
+    };
+    if (!searchOpen || !searchInput) return empty;
+
+    const flags = searchCaseSensitive ? 'g' : 'gi';
+    let rx: RegExp;
+    try {
+      const pattern = searchRegex
+        ? searchInput
+        : searchInput.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const finalPattern = searchWholeWord ? `\\b(?:${pattern})\\b` : pattern;
+      rx = new RegExp(finalPattern, flags);
+    } catch (err) {
+      return {
+        ...empty,
+        regexError: err instanceof Error ? err.message : 'Invalid regex',
+      };
+    }
+
+    const matches: Array<{ start: number; end: number }> = [];
+    let m: RegExpExecArray | null;
+    while ((m = rx.exec(file.content)) !== null) {
+      if (m[0].length === 0) {
+        rx.lastIndex++;
+        continue;
+      }
+      matches.push({ start: m.index, end: m.index + m[0].length });
+      if (matches.length >= 1000) break;
+    }
+
+    const activeIdx =
+      matches.length > 0
+        ? Math.max(
+            0,
+            matches.findIndex((item) => item.start >= cursor)
+          )
+        : -1;
+
+    const byLine = new Map<number, SearchMatchSlice[]>();
+    const findLineForOffset = (off: number) => {
+      let lo = 0;
+      let hi = lineStartOffsets.length - 1;
+      while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        if (lineStartOffsets[mid] <= off) lo = mid + 1;
+        else hi = mid - 1;
+      }
+      return Math.max(0, hi);
+    };
+
+    for (let idx = 0; idx < matches.length; idx++) {
+      const item = matches[idx];
+      const sLine = findLineForOffset(item.start);
+      const eLine = findLineForOffset(Math.max(item.start, item.end - 1));
+      const isActive = idx === activeIdx;
+      for (let li = sLine; li <= eLine; li++) {
+        const lineStart = lineStartOffsets[li] ?? 0;
+        const lineLen = (lines[li] ?? '').length;
+        const colStart = li === sLine ? Math.max(0, item.start - lineStart) : 0;
+        const colEnd = li === eLine ? Math.min(lineLen, item.end - lineStart) : lineLen;
+        if (colEnd > colStart) {
+          const arr = byLine.get(li) ?? [];
+          arr.push({ colStart, colEnd, isActive });
+          byLine.set(li, arr);
+        }
+      }
+    }
+
+    return { matches, activeIdx, byLine, regexError: null };
+  }, [searchOpen, searchInput, searchCaseSensitive, searchWholeWord, searchRegex, file.content, cursor, lineStartOffsets, lines]);
 
   // Unified Selection Bounds in view-text coordinates: Vim Visual Mode OR Native Mouse Drag Selection
   const activeSelection = useMemo<SelectionBounds | null>(() => {
@@ -2132,10 +2392,137 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
         MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM
       </span>
 
+      {/* Slim Clickable Symbol Breadcrumb Strip */}
+      <div
+        className="relative z-20 flex h-7 shrink-0 items-center justify-between gap-2 px-3.5 text-[11px] select-none"
+        style={{
+          backgroundColor: palette.bg,
+          borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
+          fontFamily: "'Plus Jakarta Sans', system-ui, sans-serif",
+        }}
+      >
+        <div className="mf-no-scrollbar flex min-w-0 items-center gap-1 overflow-x-auto whitespace-nowrap">
+          {file.path.split('/').map((seg, idx, arr) => {
+            const isLast = idx === arr.length - 1;
+            return (
+              <React.Fragment key={`${seg}_${idx}`}>
+                {idx > 0 && (
+                  <ChevronRight className="h-3 w-3 shrink-0 opacity-45" style={{ color: palette.muted }} />
+                )}
+                <span
+                  className={isLast ? 'font-medium' : 'opacity-70'}
+                  style={{ color: isLast ? palette.text : palette.muted }}
+                >
+                  {seg}
+                </span>
+              </React.Fragment>
+            );
+          })}
+
+          {activeBreadcrumbChain.map((sym) => (
+            <React.Fragment key={`${sym.line}_${sym.name}`}>
+              <ChevronRight className="h-3 w-3 shrink-0 opacity-45" style={{ color: palette.muted }} />
+              <button
+                type="button"
+                onClick={() => setSymbolMenuOpen((v) => !v)}
+                className="inline-flex cursor-pointer items-center gap-1 rounded px-1 py-0.5 font-mono text-[11px] transition-colors hover:bg-white/5"
+                style={{ color: palette.accent }}
+              >
+                <span className="text-[9.5px] opacity-70">
+                  {sym.kind === 'class' ? 'C' : sym.kind === 'fn' ? 'ƒ' : sym.kind === 'table' ? 'T' : sym.kind === 'heading' ? '#' : 'τ'}
+                </span>
+                <span>{sym.name}</span>
+              </button>
+            </React.Fragment>
+          ))}
+
+          {activeBreadcrumbChain.length === 0 && breadcrumbSymbols.length > 0 && (
+            <>
+              <ChevronRight className="h-3 w-3 shrink-0 opacity-45" style={{ color: palette.muted }} />
+              <button
+                type="button"
+                onClick={() => setSymbolMenuOpen((v) => !v)}
+                className="inline-flex cursor-pointer items-center gap-1 rounded px-1 py-0.5 text-[10.5px] opacity-70 transition-opacity hover:opacity-100"
+                style={{ color: palette.muted }}
+              >
+                <span>{breadcrumbSymbols.length} symbols</span>
+                <ChevronDown className="h-2.5 w-2.5" />
+              </button>
+            </>
+          )}
+        </div>
+
+        <div className="flex shrink-0 items-center gap-2 font-mono text-[10px] tabular-nums" style={{ color: palette.muted }}>
+          {!settings.wordWrap && foldProjection.visibleLines.length > VIRTUALIZE_THRESHOLD && (
+            <span title="Virtualized viewport active for high-FPS scrolling">
+              {foldProjection.visibleLines.length.toLocaleString()}L · Virtual
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              setSearchOpen((v) => !v);
+            }}
+            data-tooltip="Find in file"
+            data-shortcut="Ctrl+F"
+            className="flex cursor-pointer items-center gap-1 rounded px-1 py-0.5 opacity-70 transition-opacity hover:opacity-100"
+            style={{ color: searchOpen ? palette.accent : palette.muted }}
+          >
+            <Search className="h-3 w-3" />
+          </button>
+        </div>
+
+        {/* Clickable Symbol Jump Dropdown */}
+        {symbolMenuOpen && breadcrumbSymbols.length > 0 && (
+          <div
+            ref={symbolMenuRef}
+            className="mf-tooltip-pop absolute top-full left-4 z-40 mt-1 max-h-64 w-72 overflow-y-auto rounded-xl py-1.5 shadow-2xl backdrop-blur-md"
+            style={{
+              backgroundColor: hexWithAlpha(palette.sidebarBg, 0.96),
+              border: `1px solid ${hexWithAlpha(palette.border, 0.7)}`,
+            }}
+          >
+            <div className="px-3 pb-1 text-[10px] font-medium" style={{ color: palette.muted }}>
+              Jump to symbol ({breadcrumbSymbols.length})
+            </div>
+            {breadcrumbSymbols.map((sym) => {
+              const isCurrent = activeBreadcrumbChain[activeBreadcrumbChain.length - 1]?.line === sym.line;
+              return (
+                <button
+                  key={`drop_${sym.line}_${sym.name}`}
+                  type="button"
+                  onClick={() => {
+                    jumpToLine(sym.line);
+                    setSymbolMenuOpen(false);
+                    textareaRef.current?.focus({ preventScroll: true });
+                  }}
+                  className="flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-1 text-left font-mono text-[11px] transition-colors hover:bg-white/5"
+                  style={{
+                    color: isCurrent ? palette.accent : palette.text,
+                    backgroundColor: isCurrent ? hexWithAlpha(palette.accent, 0.12) : 'transparent',
+                    paddingLeft: `${12 + Math.min(24, sym.indent * 3)}px`,
+                  }}
+                >
+                  <span className="flex min-w-0 items-center gap-1.5 truncate">
+                    <span className="w-3 shrink-0 text-[10px] font-bold" style={{ color: palette.accent }}>
+                      {sym.kind === 'class' ? 'C' : sym.kind === 'fn' ? 'ƒ' : sym.kind === 'table' ? 'T' : sym.kind === 'heading' ? '#' : 'τ'}
+                    </span>
+                    <span className="truncate">{sym.name}</span>
+                  </span>
+                  <span className="shrink-0 text-[10px] tabular-nums" style={{ color: palette.muted }}>
+                    :{sym.line + 1}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
       {/* Whisper-quiet floating contextual action dock (fades softly until hovered) */}
       {hasFloatingActions && (
         <div
-          className="absolute top-3 right-5 z-25 flex items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] opacity-80 backdrop-blur-md transition-opacity hover:opacity-100 select-none"
+          className="absolute top-9 right-5 z-25 flex items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] opacity-80 backdrop-blur-md transition-opacity hover:opacity-100 select-none"
           style={{
             backgroundColor: hexWithAlpha(palette.sidebarBg, 0.86),
             border: `1px solid ${hexWithAlpha(palette.border, 0.45)}`,
@@ -2331,84 +2718,72 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
         </div>
       )}
 
-      {/* Floating Find & Replace Bar (Ctrl+F / Ctrl+H / Vim `/`) */}
+      {/* Floating Find & Replace Bar (Ctrl+F / Ctrl+H / Vim `/`) with Regex & Whole Word */}
       {searchOpen && (() => {
         const needle = searchInput;
-        const matchOffsets: number[] = [];
-        if (needle.length > 0) {
-          const hay = searchCaseSensitive ? file.content : file.content.toLowerCase();
-          const q = searchCaseSensitive ? needle : needle.toLowerCase();
-          let pos = 0;
-          while (pos <= hay.length - q.length) {
-            const idx = hay.indexOf(q, pos);
-            if (idx === -1) break;
-            matchOffsets.push(idx);
-            pos = idx + Math.max(1, q.length);
-            if (matchOffsets.length >= 500) break;
-          }
-        }
-        const activeMatchIdx =
-          matchOffsets.length > 0
-            ? Math.max(
-                0,
-                matchOffsets.findIndex((o) => o >= cursor)
-              )
-            : -1;
+        const { matches, activeIdx: activeMatchIdx, regexError } = searchResult;
 
         const jumpToMatch = (dir: 1 | -1) => {
-          if (matchOffsets.length === 0) {
-            if (needle) onStatusToast(`No matches for "${needle}"`);
+          if (matches.length === 0) {
+            if (needle) onStatusToast(regexError ? `Regex error: ${regexError}` : `No matches for "${needle}"`);
             return;
           }
           onVimChange({ ...vim, searchQuery: needle });
           let targetIdx: number;
           if (dir === 1) {
-            const next = matchOffsets.findIndex((o) => o > cursor);
+            const next = matches.findIndex((m) => m.start > cursor);
             targetIdx = next !== -1 ? next : 0;
           } else {
             let prev = -1;
-            for (let k = matchOffsets.length - 1; k >= 0; k--) {
-              if (matchOffsets[k] < cursor) {
+            for (let k = matches.length - 1; k >= 0; k--) {
+              if (matches[k].start < cursor) {
                 prev = k;
                 break;
               }
             }
-            targetIdx = prev !== -1 ? prev : matchOffsets.length - 1;
+            targetIdx = prev !== -1 ? prev : matches.length - 1;
           }
-          const offset = matchOffsets[targetIdx];
+          const offset = matches[targetIdx].start;
           pendingProgrammaticCursorRef.current = offset;
           onCursorChange(offset, Math.round((offset / Math.max(1, file.content.length)) * 100));
         };
 
         const replaceCurrent = () => {
-          if (matchOffsets.length === 0 || !needle) return;
-          const exactIdx = matchOffsets.findIndex((o) => o >= cursor);
-          const targetOffset = matchOffsets[exactIdx !== -1 ? exactIdx : 0];
+          if (matches.length === 0 || !needle) return;
+          const exactIdx = matches.findIndex((m) => m.start >= cursor);
+          const target = matches[exactIdx !== -1 ? exactIdx : 0];
           const nextContent =
-            file.content.slice(0, targetOffset) + replaceInput + file.content.slice(targetOffset + needle.length);
-          const nextCursor = targetOffset + replaceInput.length;
+            file.content.slice(0, target.start) + replaceInput + file.content.slice(target.end);
+          const nextCursor = target.start + replaceInput.length;
           pendingProgrammaticCursorRef.current = nextCursor;
           onChangeContent(nextContent, nextCursor);
           onStatusToast(`Replaced 1 occurrence`);
         };
 
         const replaceAllMatches = () => {
-          if (matchOffsets.length === 0 || !needle) return;
-          const escaped = needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-          const rx = new RegExp(escaped, searchCaseSensitive ? 'g' : 'gi');
-          const nextContent = file.content.replace(rx, replaceInput);
-          const nextCursor = Math.min(cursor, nextContent.length);
-          pendingProgrammaticCursorRef.current = nextCursor;
-          onChangeContent(nextContent, nextCursor);
-          onStatusToast(`Replaced ${matchOffsets.length} occurrence${matchOffsets.length === 1 ? '' : 's'}`);
+          if (matches.length === 0 || !needle || regexError) return;
+          try {
+            const pattern = searchRegex
+              ? needle
+              : needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            const finalPattern = searchWholeWord ? `\\b(?:${pattern})\\b` : pattern;
+            const rx = new RegExp(finalPattern, searchCaseSensitive ? 'g' : 'gi');
+            const nextContent = file.content.replace(rx, replaceInput);
+            const nextCursor = Math.min(cursor, nextContent.length);
+            pendingProgrammaticCursorRef.current = nextCursor;
+            onChangeContent(nextContent, nextCursor);
+            onStatusToast(`Replaced ${matches.length} occurrence${matches.length === 1 ? '' : 's'}`);
+          } catch {
+            onStatusToast('Invalid regex replacement');
+          }
         };
 
         return (
           <div
-            className="mf-tooltip-pop absolute top-12 right-5 z-30 flex w-80 flex-col gap-1.5 rounded-xl p-2.5 shadow-2xl backdrop-blur-md"
+            className="mf-tooltip-pop absolute top-[4.5rem] right-5 z-30 flex w-[356px] flex-col gap-1.5 rounded-xl p-2.5 shadow-2xl backdrop-blur-md"
             style={{
-              backgroundColor: hexWithAlpha(palette.sidebarBg, 0.94),
-              border: `1px solid ${hexWithAlpha(palette.border, 0.65)}`,
+              backgroundColor: hexWithAlpha(palette.sidebarBg, 0.96),
+              border: `1px solid ${hexWithAlpha(regexError ? '#F43F5E' : palette.border, 0.72)}`,
             }}
           >
             <div className="flex items-center gap-1.5">
@@ -2432,8 +2807,12 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
                 style={{ color: palette.text }}
               />
               {needle && (
-                <span className="shrink-0 text-[10px] tabular-nums" style={{ color: matchOffsets.length > 0 ? palette.muted : '#FB7185' }}>
-                  {matchOffsets.length > 0 ? `${activeMatchIdx + 1}/${matchOffsets.length}` : '0'}
+                <span
+                  className="shrink-0 font-mono text-[10px] tabular-nums"
+                  style={{ color: regexError || matches.length === 0 ? '#FB7185' : palette.muted }}
+                  title={regexError ?? undefined}
+                >
+                  {regexError ? 'err' : matches.length > 0 ? `${activeMatchIdx + 1}/${matches.length}` : '0'}
                 </span>
               )}
               <button
@@ -2447,6 +2826,30 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
                 }}
               >
                 Aa
+              </button>
+              <button
+                type="button"
+                onClick={() => setSearchWholeWord((v) => !v)}
+                data-tooltip="Whole word"
+                className="cursor-pointer rounded px-1 py-0.5 font-mono text-[10px] font-semibold transition-colors"
+                style={{
+                  backgroundColor: searchWholeWord ? hexWithAlpha(palette.accent, 0.2) : 'transparent',
+                  color: searchWholeWord ? palette.accent : palette.muted,
+                }}
+              >
+                \b
+              </button>
+              <button
+                type="button"
+                onClick={() => setSearchRegex((v) => !v)}
+                data-tooltip="Regular expression"
+                className="cursor-pointer rounded px-1 py-0.5 font-mono text-[10px] font-semibold transition-colors"
+                style={{
+                  backgroundColor: searchRegex ? hexWithAlpha(palette.accent, 0.2) : 'transparent',
+                  color: searchRegex ? palette.accent : palette.muted,
+                }}
+              >
+                .*
               </button>
               <button
                 type="button"
@@ -2514,7 +2917,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
                 <button
                   type="button"
                   onClick={replaceCurrent}
-                  disabled={matchOffsets.length === 0}
+                  disabled={matches.length === 0}
                   className="cursor-pointer rounded px-1.5 py-0.5 text-[10.5px] font-medium whitespace-nowrap transition-opacity disabled:opacity-35"
                   style={{ backgroundColor: hexWithAlpha(palette.surface, 0.9), color: palette.text }}
                 >
@@ -2523,7 +2926,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
                 <button
                   type="button"
                   onClick={replaceAllMatches}
-                  disabled={matchOffsets.length === 0}
+                  disabled={matches.length === 0}
                   className="cursor-pointer rounded px-1.5 py-0.5 text-[10.5px] font-semibold whitespace-nowrap transition-opacity disabled:opacity-35"
                   style={{ backgroundColor: palette.accent, color: palette.bg }}
                 >
@@ -2536,6 +2939,20 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       })()}
 
       {/* SINGLE UNIFIED CODE & DOCUMENT EDITOR SURFACE */}
+      {(() => {
+        const totalVisible = foldProjection.visibleLines.length;
+        const isVirtualized = !settings.wordWrap && totalVisible > VIRTUALIZE_THRESHOLD;
+        const visStart = isVirtualized ? Math.max(0, Math.min(virtualWindow.start, totalVisible)) : 0;
+        const visEnd = isVirtualized
+          ? Math.min(totalVisible, Math.max(visStart + 1, virtualWindow.end))
+          : totalVisible;
+        const renderedSlice = isVirtualized
+          ? foldProjection.visibleLines.slice(visStart, visEnd)
+          : foldProjection.visibleLines;
+        const topSpacerPx = visStart * lineHeight;
+        const bottomSpacerPx = Math.max(0, totalVisible - visEnd) * lineHeight;
+
+        return (
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
         {settings.showLineNumbers && (
           <div
@@ -2557,7 +2974,9 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
                 paddingBottom: '120px',
               }}
             >
-              {foldProjection.visibleLines.map((_, viewIdx) => {
+              {topSpacerPx > 0 && <div aria-hidden="true" style={{ height: `${topSpacerPx}px` }} />}
+              {renderedSlice.map((_, sliceIdx) => {
+                const viewIdx = visStart + sliceIdx;
                 const realLine = foldProjection.viewToRealLine[viewIdx] ?? viewIdx;
                 const isActive = realLine === activeLineIdx;
                 const isDebugLine = debugActiveLine === realLine + 1;
@@ -2685,6 +3104,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
                   </div>
                 );
               })}
+              {bottomSpacerPx > 0 && <div aria-hidden="true" style={{ height: `${bottomSpacerPx}px` }} />}
             </div>
           </div>
         )}
@@ -2722,7 +3142,9 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
                 width: settings.wordWrap ? '100%' : 'max-content',
               }}
             >
-              {foldProjection.visibleLines.map((rawLine, viewIdx) => {
+              {topSpacerPx > 0 && <div aria-hidden="true" style={{ height: `${topSpacerPx}px` }} />}
+              {renderedSlice.map((rawLine, sliceIdx) => {
+                const viewIdx = visStart + sliceIdx;
                 const realLineIdx = foldProjection.viewToRealLine[viewIdx] ?? viewIdx;
                 const lineTokens = tokenizedLines[realLineIdx] ?? [];
                 let selStartCol = -1;
@@ -2752,6 +3174,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
                     isDebugLine={debugActiveLine === realLineIdx + 1}
                     foldedHiddenCount={foldProjection.hiddenCountByRealStart.get(realLineIdx) ?? 0}
                     multiSlices={multiSlicesByViewLine.get(viewIdx) ?? EMPTY_MULTI_SLICES}
+                    searchSlices={searchResult.byLine.get(realLineIdx) ?? EMPTY_SEARCH_SLICES}
                     highlightActiveLine={settings.highlightActiveLine}
                     dimInactive={zenDimActive && Math.abs(realLineIdx - activeLineIdx) > 6}
                     showIndentGuides={showIndentGuides}
@@ -2765,6 +3188,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
                   />
                 );
               })}
+              {bottomSpacerPx > 0 && <div aria-hidden="true" style={{ height: `${bottomSpacerPx}px` }} />}
             </div>
           </pre>
 
@@ -2977,6 +3401,8 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
           </div>
         )}
       </div>
+        );
+      })()}
 
       {/* BORDERLESS FLOATING LSP AUTOCOMPLETE & WIKILINK MENU */}
       {autocomplete && autocompleteItems.length > 0 && (() => {
