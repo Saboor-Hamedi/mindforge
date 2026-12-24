@@ -1,6 +1,7 @@
 import { CodeLanguage, CompletionItem, FileWithPath, SqlDialect } from '../types';
 import { fuzzyScore } from './wikilinks';
 import { getSqlCompletions } from './sqlEngine';
+import { getSettingSchemaByKey, SETTINGS_SCHEMA_DOCS } from './vscodeImport';
 
 const PYTHON_KEYWORDS: CompletionItem[] = [
   { id: 'py_def', label: 'def', insertText: 'def name(self) -> None:\n    ', kind: 'snippet', detail: 'Function definition', documentation: 'Define a Python function with return type annotation.' },
@@ -365,8 +366,13 @@ const LUA_COMPLETIONS: CompletionItem[] = [
   { id: 'lua_fontsize', label: 'vim.opt.fontsize', insertText: 'vim.opt.fontsize = 14', kind: 'property', detail: 'Base font size in px', documentation: 'Set base monospace font size.' },
   { id: 'lua_tabstop', label: 'vim.opt.tabstop', insertText: 'vim.opt.tabstop = 4', kind: 'property', detail: 'Indentation width', documentation: 'Spaces inserted per Tab press.' },
   { id: 'lua_keymap', label: 'vim.keymap.set', insertText: 'vim.keymap.set("n", "<leader>p", ":plugins", { desc = "Open Marketplace" })', kind: 'function', detail: 'Bind custom Normal-mode shortcut', documentation: 'Map a Normal-mode key sequence to any IDE command.' },
+  { id: 'lua_colorscheme', label: 'vim.cmd.colorscheme', insertText: 'vim.cmd.colorscheme("tokyonight")', kind: 'function', detail: 'Switch Neovim colorscheme', documentation: 'Standard Neovim colorscheme command mapped directly to MINDFORGE themes.' },
+  { id: 'lua_sql', label: 'vim.g.sql_dialect', insertText: 'vim.g.sql_dialect = "postgresql"', kind: 'property', detail: 'SQL engine dialect', documentation: 'Choose postgresql, mysql, or sqlite for SQL linting & execution.' },
+  { id: 'lua_lunaline', label: 'vim.g.lunaline_style', insertText: 'vim.g.lunaline_style = "pill"', kind: 'property', detail: 'Status bar geometry', documentation: 'Select pill, powerline, floating, or minimal status bar.' },
+  { id: 'lua_guifont', label: 'vim.opt.guifont', insertText: 'vim.opt.guifont = "JetBrains Mono:h14"', kind: 'property', detail: 'Neovim GUI font + size', documentation: 'Standard Neovim guifont format (FontName:hSize).' },
   { id: 'lua_plugin', label: 'mindforge.plugin', insertText: 'mindforge.plugin("ms-python.python")', kind: 'function', detail: 'Install & enable plugin', documentation: 'Ensure a Marketplace extension is installed and active.' },
-  { id: 'lua_setup', label: 'mindforge.setup', insertText: 'mindforge.setup({\n  inline_markdown = true,\n  caret_animations = true,\n})', kind: 'function', detail: 'Configure IDE setup table', documentation: 'Apply declarative MINDFORGE workspace options.' },
+  { id: 'lua_setup', label: 'mindforge.setup', insertText: 'mindforge.setup({\n  inline_markdown = true,\n  caret_animations = true,\n  show_cmd_hud = true,\n})', kind: 'function', detail: 'Configure IDE setup table', documentation: 'Apply declarative MINDFORGE workspace options.' },
+  { id: 'lua_ui', label: 'mindforge.ui', insertText: 'mindforge.ui({\n  sidebar = true,\n  statusbar = true,\n  lunaline_color = "dynamic",\n})', kind: 'function', detail: 'Customize IDE layout & status bar', documentation: 'Control sidebar, status bar segments, Zen mode, and workspace exclusions.' },
 ];
 
 const CSS_COMPLETIONS: CompletionItem[] = [
@@ -775,6 +781,101 @@ export function getCodeCompletions(
 
   // Never annoy user with completions while typing the name of a brand-new class or function (`class MyFoo`, `def my_bar`)
   if (language === 'python' && !forceManual && PYTHON_DECLARATION_NAME_RE.test(lineBefore)) {
+    return null;
+  }
+
+  // 0. JSON settings.json IntelliSense (keys + enum/boolean value completions like VS Code!)
+  if (language === 'json') {
+    // 0a. Enum / boolean value completion after `"setting.key": "` or `"setting.key": `
+    const valQuoteMatch = lineBefore.match(/"([A-Za-z0-9_.]+)"\s*:\s*"([^"]*)$/);
+    if (valQuoteMatch) {
+      const settingKey = valQuoteMatch[1];
+      const prefix = valQuoteMatch[2];
+      const schema = getSettingSchemaByKey(settingKey);
+      if (schema?.enumValues && schema.enumValues.length > 0) {
+        const triggerStart = cursor - prefix.length;
+        const pool: CompletionItem[] = schema.enumValues.map((val) => ({
+          id: `json_val_${settingKey}_${val}`,
+          label: val,
+          insertText: val,
+          kind: 'property',
+          detail: `${schema.label}`,
+          documentation: schema.description,
+        }));
+        const scored = pool
+          .map((item) => ({ item, score: scoreCompletion(prefix, item, true) }))
+          .filter((x): x is { item: CompletionItem; score: number } => x.score !== null)
+          .sort((a, b) => b.score - a.score)
+          .slice(0, 14)
+          .map((x) => x.item);
+        if (scored.length > 0) {
+          return { triggerStart, query: prefix, items: scored, isMemberAccess: true };
+        }
+      }
+      return null;
+    }
+
+    const valBareMatch = lineBefore.match(/"([A-Za-z0-9_.]+)"\s*:\s*([A-Za-z0-9_-]*)$/);
+    if (valBareMatch) {
+      const settingKey = valBareMatch[1];
+      const prefix = valBareMatch[2];
+      const schema = getSettingSchemaByKey(settingKey);
+      if (schema && (prefix.length >= 1 || forceManual)) {
+        const triggerStart = cursor - prefix.length;
+        let pool: CompletionItem[] = [];
+        if (schema.type === 'boolean') {
+          pool = [
+            { id: `json_bool_t_${settingKey}`, label: 'true', insertText: 'true', kind: 'keyword', detail: 'boolean', documentation: schema.description },
+            { id: `json_bool_f_${settingKey}`, label: 'false', insertText: 'false', kind: 'keyword', detail: 'boolean', documentation: schema.description },
+          ];
+        } else if (schema.enumValues) {
+          pool = schema.enumValues.map((val) => ({
+            id: `json_eval_${settingKey}_${val}`,
+            label: `"${val}"`,
+            insertText: `"${val}"`,
+            kind: 'property',
+            detail: schema.label,
+            documentation: schema.description,
+          }));
+        }
+        const scored = pool
+          .map((item) => ({ item, score: scoreCompletion(prefix, item, true) }))
+          .filter((x): x is { item: CompletionItem; score: number } => x.score !== null)
+          .sort((a, b) => b.score - a.score)
+          .slice(0, 12)
+          .map((x) => x.item);
+        if (scored.length > 0) {
+          return { triggerStart, query: prefix, items: scored, isMemberAccess: true };
+        }
+      }
+      return null;
+    }
+
+    // 0b. Setting key completion inside leading quotes `"editor.fo` or Ctrl+Space on empty line
+    const keyMatch = lineBefore.match(/^\s*"([A-Za-z0-9_.]*)$/);
+    if (keyMatch && (keyMatch[1].length >= 1 || forceManual)) {
+      const prefix = keyMatch[1];
+      const triggerStart = cursor - prefix.length;
+      const afterCursor = content.slice(cursor, cursor + 2);
+      const hasClosingQuote = afterCursor.startsWith('"');
+      const pool: CompletionItem[] = SETTINGS_SCHEMA_DOCS.map((doc) => ({
+        id: `json_key_${doc.key}`,
+        label: doc.key,
+        insertText: hasClosingQuote ? doc.key : `${doc.key}": ${doc.defaultValue}`,
+        kind: 'property',
+        detail: `${doc.category} · ${doc.defaultValue}`,
+        documentation: `${doc.description} (Lua: ${doc.luaKey})`,
+      }));
+      const scored = pool
+        .map((item) => ({ item, score: scoreCompletion(prefix, item, true) }))
+        .filter((x): x is { item: CompletionItem; score: number } => x.score !== null)
+        .sort((a, b) => b.score - a.score)
+        .slice(0, 14)
+        .map((x) => x.item);
+      if (scored.length > 0) {
+        return { triggerStart, query: prefix, items: scored, isMemberAccess: true };
+      }
+    }
     return null;
   }
 

@@ -2,7 +2,9 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   BarChart3,
   BookOpen,
+  Braces,
   Command,
+  Download,
   EyeOff,
   FileCode2,
   Maximize2,
@@ -57,7 +59,13 @@ import { countExcludedNodes, filterVisibleFiles } from './utils/excludeFilter';
 import { evaluateLuaConfig, serializeSettingsToLua } from './utils/luaEngine';
 import { formatPythonCode, runPythonSnippet } from './utils/pythonEngine';
 import { formatSqlCode, runSqlScript } from './utils/sqlEngine';
-import { eventToKeyCombo, formatKeyComboDisplay, normalizeKeyCombo } from './utils/vscodeImport';
+import {
+  eventToKeyCombo,
+  formatKeyComboDisplay,
+  importVsCodeSettingsJson,
+  normalizeKeyCombo,
+  serializeSettingsToVsCodeJson,
+} from './utils/vscodeImport';
 import { createInitialVimState, VimState } from './utils/vimEngine';
 import {
   loadActiveFileId,
@@ -91,6 +99,7 @@ import { HelpView, StatsView, WebScanView } from './components/SecondaryViews';
 import { TerminalDrawer } from './components/TerminalDrawer';
 import { CommandDock } from './components/CommandDock';
 import { GlobalTooltipLayer } from './components/IdeTooltip';
+import { UpdateWizardModal } from './components/UpdateWizardModal';
 import {
   CreateNodeModal,
   DeleteConfirmModal,
@@ -126,6 +135,8 @@ export default function App() {
     mode: 'files',
   });
   const [settingsInitialSection, setSettingsInitialSection] = useState<SettingsSection>('appearance');
+  const [docsInitialPageId, setDocsInitialPageId] = useState<string | undefined>(undefined);
+  const [updateWizardOpen, setUpdateWizardOpen] = useState(false);
   const [createRequest, setCreateRequest] = useState<{
     kind: 'file' | 'folder';
     parentId: string | null;
@@ -224,6 +235,10 @@ export default function App() {
   const splitFile = useMemo(() => files.find((f) => f.id === splitFileId) ?? null, [files, splitFileId]);
   const initLuaFile = useMemo(
     () => files.find((f) => f.path.toLowerCase().endsWith('init.lua')) ?? null,
+    [files]
+  );
+  const settingsJsonFile = useMemo(
+    () => files.find((f) => f.path.toLowerCase().endsWith('settings.json')) ?? null,
     [files]
   );
 
@@ -403,6 +418,107 @@ export default function App() {
       showToast('Created init.lua from settings');
     }
   }, [settings, customKeymaps, initLuaFile, showToast]);
+
+  const applySettingsJsonConfig = useCallback(
+    (sourceOverride?: string) => {
+      const jsonText = sourceOverride ?? settingsJsonFile?.content;
+      if (!jsonText) {
+        showToast('No .mindforge/settings.json found');
+        return;
+      }
+      const res = importVsCodeSettingsJson(jsonText, settings);
+      if (!res.ok) {
+        showToast(res.error ?? 'Invalid settings.json syntax');
+        return;
+      }
+      setSettings((prev) => {
+        const installedSet = new Set(prev.installedPlugins);
+        const disabledSet = new Set(prev.disabledPlugins);
+        res.pluginAdditions.forEach((id) => {
+          installedSet.add(id);
+          disabledSet.delete(id);
+        });
+        res.pluginDisables.forEach((id) => disabledSet.add(id));
+        return {
+          ...prev,
+          ...res.patch,
+          installedPlugins: Array.from(installedSet),
+          disabledPlugins: Array.from(disabledSet),
+        };
+      });
+      const compatNote =
+        res.unsupportedKeys.length > 0
+          ? ` · ${res.unsupportedKeys.length} VS Code compat key${res.unsupportedKeys.length === 1 ? '' : 's'} preserved`
+          : '';
+      showToast(`Applied settings.json (${res.appliedKeys.length} setting${res.appliedKeys.length === 1 ? '' : 's'}${compatNote})`);
+    },
+    [settingsJsonFile, settings, showToast]
+  );
+
+  const syncSettingsToJson = useCallback(() => {
+    const generated = serializeSettingsToVsCodeJson(settings);
+    if (settingsJsonFile) {
+      setNodes((prev) =>
+        prev.map((n) =>
+          n.id === settingsJsonFile.id ? { ...n, content: generated, updatedAt: new Date().toISOString() } : n
+        )
+      );
+      setSavedBaselines((prev) => ({ ...prev, [settingsJsonFile.id]: generated }));
+      showToast('Synced IDE settings to .mindforge/settings.json');
+    } else {
+      const now = new Date().toISOString();
+      const mindforgeDir = nodes.find((n) => n.kind === 'folder' && n.name === '.mindforge' && n.parentId === null);
+      const id = `file_settings_${Date.now()}`;
+      setNodes((prev) => [
+        ...prev,
+        {
+          id,
+          name: 'settings.json',
+          kind: 'file',
+          parentId: mindforgeDir?.id ?? null,
+          language: 'json',
+          content: generated,
+          createdAt: now,
+          updatedAt: now,
+        },
+      ]);
+      setSavedBaselines((prev) => ({ ...prev, [id]: generated }));
+      showToast('Created .mindforge/settings.json');
+    }
+  }, [settings, settingsJsonFile, nodes, showToast]);
+
+  const importInitLuaSource = useCallback(
+    (luaSource: string) => {
+      if (initLuaFile) {
+        setNodes((prev) =>
+          prev.map((n) =>
+            n.id === initLuaFile.id ? { ...n, content: luaSource, updatedAt: new Date().toISOString() } : n
+          )
+        );
+        setSavedBaselines((prev) => ({ ...prev, [initLuaFile.id]: luaSource }));
+      } else {
+        const now = new Date().toISOString();
+        const mindforgeDir = nodes.find((n) => n.kind === 'folder' && n.name === '.mindforge' && n.parentId === null);
+        const id = `file_lua_${Date.now()}`;
+        setNodes((prev) => [
+          ...prev,
+          {
+            id,
+            name: 'init.lua',
+            kind: 'file',
+            parentId: mindforgeDir?.id ?? null,
+            language: 'lua',
+            content: luaSource,
+            createdAt: now,
+            updatedAt: now,
+          },
+        ]);
+        setSavedBaselines((prev) => ({ ...prev, [id]: luaSource }));
+      }
+      applyLuaConfig(luaSource);
+    },
+    [initLuaFile, nodes, applyLuaConfig]
+  );
 
   const bumpActivity = useCallback((delta: Partial<DailyActivity>) => {
     const key = todayKey();
@@ -854,6 +970,8 @@ export default function App() {
           }
           if (activeFile?.path.toLowerCase().endsWith('init.lua')) {
             applyLuaConfig(activeFile.content);
+          } else if (activeFile?.path.toLowerCase().endsWith('settings.json')) {
+            applySettingsJsonConfig(activeFile.content);
           } else {
             showToast(`Saved ${activeFile?.path ?? 'workspace'}`);
           }
@@ -870,6 +988,7 @@ export default function App() {
             setSavedBaselines((prev) => ({ ...prev, [activeFile.id]: activeFile.content }));
           }
           if (activeFile?.path.toLowerCase().endsWith('init.lua')) applyLuaConfig(activeFile.content);
+          else if (activeFile?.path.toLowerCase().endsWith('settings.json')) applySettingsJsonConfig(activeFile.content);
           if (activeFileId) closeTab(activeFileId);
           break;
         case 'new':
@@ -894,8 +1013,18 @@ export default function App() {
           if (initLuaFile) openFileById(initLuaFile.id);
           else createNodeByPath('file', null, '.mindforge/init.lua', serializeSettingsToLua(settings, customKeymaps));
           break;
+        case 'settings-json':
+        case 'json':
+          if (settingsJsonFile) openFileById(settingsJsonFile.id);
+          else createNodeByPath('file', null, '.mindforge/settings.json', serializeSettingsToVsCodeJson(settings));
+          break;
+        case 'update':
+        case 'updates':
+          setUpdateWizardOpen(true);
+          break;
         case 'source':
-          applyLuaConfig();
+          if (activeFile?.path.toLowerCase().endsWith('settings.json')) applySettingsJsonConfig(activeFile.content);
+          else applyLuaConfig();
           break;
         case 'plugins':
         case 'marketplace':
@@ -1114,11 +1243,13 @@ export default function App() {
       activeFileId,
       appMode,
       initLuaFile,
+      settingsJsonFile,
       settings,
       customKeymaps,
       rightPaneOpen,
       rightPaneTab,
       applyLuaConfig,
+      applySettingsJsonConfig,
       closeTab,
       createNodeByPath,
       handleRenameNode,
@@ -1137,6 +1268,21 @@ export default function App() {
     if (initLuaFile) openFileById(initLuaFile.id);
     else executeCommand(':lua');
   }, [initLuaFile, openFileById, executeCommand]);
+
+  const handleOpenSettingsJson = useCallback(() => {
+    const generated = serializeSettingsToVsCodeJson(settings);
+    if (settingsJsonFile) {
+      setNodes((prev) =>
+        prev.map((n) =>
+          n.id === settingsJsonFile.id ? { ...n, content: generated, updatedAt: new Date().toISOString() } : n
+        )
+      );
+      setSavedBaselines((prev) => ({ ...prev, [settingsJsonFile.id]: generated }));
+      openFileById(settingsJsonFile.id);
+    } else {
+      createNodeByPath('file', null, '.mindforge/settings.json', generated);
+    }
+  }, [settings, settingsJsonFile, openFileById, createNodeByPath]);
 
   const getShortcutLabel = useCallback(
     (actionId: KeybindingActionId): string | undefined => {
@@ -1194,6 +1340,7 @@ export default function App() {
               setSavedBaselines((prev) => ({ ...prev, [activeFile.id]: activeFile.content }));
             }
             if (activeFile?.path.toLowerCase().endsWith('init.lua')) applyLuaConfig(activeFile.content);
+            else if (activeFile?.path.toLowerCase().endsWith('settings.json')) applySettingsJsonConfig(activeFile.content);
             else showToast(`Saved ${activeFile?.path ?? 'workspace'}`);
             return;
           case 'newFile':
@@ -1626,6 +1773,11 @@ export default function App() {
                         onClick: () => setAppMode('marketplace'),
                       },
                       {
+                        label: 'Edit settings.json',
+                        icon: <Braces className="h-3.5 w-3.5" />,
+                        onClick: handleOpenSettingsJson,
+                      },
+                      {
                         label: 'Edit init.lua',
                         icon: <FileCode2 className="h-3.5 w-3.5" />,
                         onClick: handleOpenInitLua,
@@ -1633,7 +1785,15 @@ export default function App() {
                       {
                         label: 'Documentation',
                         icon: <BookOpen className="h-3.5 w-3.5" />,
-                        onClick: () => setAppMode('doc'),
+                        onClick: () => {
+                          setDocsInitialPageId(undefined);
+                          setAppMode('doc');
+                        },
+                      },
+                      {
+                        label: 'Updates & macOS Install',
+                        icon: <Download className="h-3.5 w-3.5" />,
+                        onClick: () => setUpdateWizardOpen(true),
                       },
                       {
                         label: 'Security Scan',
@@ -1730,6 +1890,14 @@ export default function App() {
               onUpdateSettings={updateSettings}
               onSyncSettingsToLua={syncSettingsToLua}
               onOpenInitLua={() => (initLuaFile ? openFileById(initLuaFile.id) : executeCommand(':lua'))}
+              onOpenSettingsJson={handleOpenSettingsJson}
+              onSyncSettingsToJson={syncSettingsToJson}
+              onImportInitLuaSource={importInitLuaSource}
+              onOpenSettingsDocs={() => {
+                setDocsInitialPageId('settings-reference');
+                setAppMode('doc');
+              }}
+              onOpenUpdateWizard={() => setUpdateWizardOpen(true)}
               onOpenMarketplace={() => setAppMode('marketplace')}
               onExportVault={exportVaultJson}
               onImportFiles={(fl) => void importFiles(fl)}
@@ -1781,9 +1949,12 @@ export default function App() {
             <DocsHubView
               files={files}
               palette={palette}
+              initialPageId={docsInitialPageId}
               onOpenFileById={openFileById}
               onCreatePythonExample={(path, content) => createNodeByPath('file', null, path, content)}
               onOpenInitLua={() => (initLuaFile ? openFileById(initLuaFile.id) : executeCommand(':lua'))}
+              onOpenSettingsJson={handleOpenSettingsJson}
+              onOpenUpdateWizard={() => setUpdateWizardOpen(true)}
               onOpenMarketplace={() => setAppMode('marketplace')}
               onOpenGraph={() => setAppMode('graph')}
               onExecuteCommand={(cmd) => {
@@ -1838,6 +2009,7 @@ export default function App() {
               onOpenCommandDock={() => setCommandDockOpen(true)}
               onDispatchCommand={executeCommand}
               onApplyLuaConfig={() => applyLuaConfig(activeFile.content)}
+              onApplySettingsJson={() => applySettingsJsonConfig(activeFile.content)}
               onRunCodeFile={runActiveCodeFile}
               onChangeSqlDialect={(dialect) => {
                 updateSettings({ sqlDialect: dialect });
@@ -2002,6 +2174,13 @@ export default function App() {
         fontFamily={settings.fontFamily}
         onConfirm={handleDeleteNodes}
         onClose={() => setDeleteTargets([])}
+      />
+
+      <UpdateWizardModal
+        open={updateWizardOpen}
+        palette={palette}
+        onStatusToast={showToast}
+        onClose={() => setUpdateWizardOpen(false)}
       />
 
       <GlobalTooltipLayer palette={palette} />

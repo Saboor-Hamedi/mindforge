@@ -74,6 +74,53 @@ mindforge.setup({
 `,
   },
 
+  // VS Code-compatible JSON settings (editable directly in the unified CodeEditor tab!)
+  {
+    id: 'file_settings_json',
+    name: 'settings.json',
+    kind: 'file',
+    parentId: 'dir_mindforge',
+    language: 'json',
+    createdAt: now,
+    updatedAt: now,
+    content: `{
+  // MINDFORGE IDE — VS Code-Compatible Settings (Press Ctrl+S or click Apply to hot-reload)
+  "workbench.colorTheme": "ayu",
+  "editor.fontFamily": "JetBrains Mono",
+  "editor.fontSize": 14,
+  "window.zoomLevel": 0,
+  "editor.tabSize": 4,
+  "editor.wordWrap": "off",
+  "editor.lineNumbers": "on",
+  "editor.renderLineHighlight": "all",
+  "editor.cursorBlinking": "blink",
+  "mindforge.inputMode": "vim",
+  "vim.leader": " ",
+  "mindforge.caret": "neon",
+  "mindforge.caretAnimations": true,
+  "mindforge.sound": "off",
+  "mindforge.showCmdHud": true,
+  "mindforge.wikilinksInComments": true,
+  "mindforge.inlineMarkdown": true,
+  "workbench.sideBar.visible": true,
+  "mindforge.sidebarWidth": 250,
+  "workbench.statusBar.visible": true,
+  "mindforge.lunaline.style": "pill",
+  "mindforge.lunaline.colorMode": "dynamic",
+  "sqltools.defaultDialect": "postgresql",
+  "files.exclude": {
+    "**/node_modules": true,
+    "**/.git": true,
+    ".gitignore": true,
+    "**/dist": true,
+    "**/__pycache__": true,
+    "**/.venv": true,
+    "**/.env": true
+  }
+}
+`,
+  },
+
   // TypeScript + React + Tailwind component with comment wikilinks
   {
     id: 'file_workspace_tsx',

@@ -1,11 +1,13 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   ArrowUpRight,
   BookOpen,
+  Braces,
   Check,
   Code2,
   Copy,
+  Download,
   FileCode2,
   FolderTree,
   GitFork,
@@ -13,19 +15,21 @@ import {
   Package,
   Play,
   Search,
+  Settings2,
   Terminal,
   X,
 } from 'lucide-react';
 import { FileWithPath, ThemePalette } from '../types';
 import { hexWithAlpha } from '../data/themes';
 import { COMMAND_CATALOG } from '../utils/commands';
+import { SETTINGS_SCHEMA_DOCS } from '../utils/vscodeImport';
 
 interface DocCodeExample {
   title: string;
-  language: 'python' | 'lua' | 'shell';
+  language: 'python' | 'lua' | 'shell' | 'json';
   code: string;
   actionLabel?: string;
-  actionKind?: 'create_python' | 'open_lua' | 'open_marketplace' | 'open_graph' | 'run_command';
+  actionKind?: 'create_python' | 'open_lua' | 'open_settings_json' | 'open_updater' | 'open_marketplace' | 'open_graph' | 'run_command';
   actionPayload?: string;
 }
 
@@ -196,6 +200,36 @@ vim.keymap.set("n", "<leader>f", ":format", { desc = "Format with Black" })`,
           'Code-to-Docs: Press K on a comment [[wikilink]] to open a hover preview, or gd / gf to jump straight to the target file.',
         ],
       },
+      {
+        id: 'bring-your-own-config',
+        heading: 'Bringing Existing Neovim & VS Code Configs',
+        body: 'Paste or import your existing Neovim init.lua or VS Code settings.json directly in Preferences → Sync or edit .mindforge/settings.json in the main editor. Supported idioms apply immediately; desktop-only options are preserved as calm info notices instead of errors.',
+        bullets: [
+          'Neovim idioms supported natively: local opt = vim.opt, vim.o.*, vim.wo.*, vim.bo.*, vim.cmd.colorscheme("..."), vim.opt.guifont, vim.keymap.set({"n","v"}, ...), vim.api.nvim_set_keymap, and mindforge.ui({ ... }).',
+          'Desktop-only calls like require("lazy"), vim.opt.clipboard, vim.opt.termguicolors, or vim.api.nvim_create_autocmd never error out—they display a subtle compat notice in the gutter.',
+          'VS Code settings.json opens directly in the unified CodeEditor tab with JSONC comments, key/value IntelliSense, live diagnostics, and Ctrl+S hot-reload.',
+        ],
+        example: {
+          title: 'Compatible Neovim + MINDFORGE init.lua',
+          language: 'lua',
+          code: `local opt = vim.opt
+opt.number = true
+opt.relativenumber = true
+opt.tabstop = 2
+opt.clipboard = "unnamedplus" -- Handled gracefully in compat mode
+
+vim.cmd.colorscheme("tokyonight")
+vim.keymap.set({"n", "v"}, "<leader>w", ":w", { desc = "Save" })
+
+mindforge.ui({
+  sidebar = true,
+  statusbar = true,
+  lunaline_color = "dynamic",
+})`,
+          actionLabel: 'Open .mindforge/init.lua',
+          actionKind: 'open_lua',
+        },
+      },
     ],
   },
   {
@@ -218,6 +252,63 @@ vim.keymap.set("n", "<leader>f", ":format", { desc = "Format with Black" })`,
 # Editor configuration: [[.mindforge/init.lua]]`,
           actionLabel: 'Open Knowledge Graph',
           actionKind: 'open_graph',
+        },
+      },
+    ],
+  },
+  {
+    id: 'settings-reference',
+    group: 'Reference',
+    title: 'Settings Reference (JSON & Lua)',
+    subtitle: 'Complete live-searchable catalog of every customizable IDE setting across Preferences UI, .mindforge/settings.json, and .mindforge/init.lua.',
+    readMinutes: 3,
+    icon: <Settings2 className="h-3.5 w-3.5" />,
+    sections: [],
+  },
+  {
+    id: 'release-updates',
+    group: 'Reference',
+    title: 'Releases, macOS Install & Auto-Update',
+    subtitle: 'One-command npm run publish releases, automated GitHub Actions CI/CD for all macOS architectures, and guided in-app updates.',
+    readMinutes: 2,
+    icon: <Download className="h-3.5 w-3.5" />,
+    sections: [
+      {
+        id: 'one-command-publish',
+        heading: 'One-Command Release (npm run publish)',
+        body: 'Releasing a new version requires only one command. The release script runs TypeScript lint and production build verification, bumps package.json, release-manifest.json, and CHANGELOG.md, commits, tags vX.Y.Z, and pushes to trigger automated CI/CD.',
+        example: {
+          title: 'Automated Release CLI',
+          language: 'shell',
+          code: `# Bump patch version (e.g. 0.1.14 -> 0.1.15), tag, and trigger CI/CD
+npm run publish
+
+# Bump minor or major, or specify an explicit version
+npm run publish -- minor
+npm run publish -- 1.0.0`,
+          actionLabel: 'Open Update Wizard',
+          actionKind: 'open_updater',
+        },
+      },
+      {
+        id: 'macos-universal',
+        heading: 'Universal macOS Global Installation (Apple Silicon + Intel)',
+        body: 'Every tagged release is automatically packaged by GitHub Actions into universal macOS artifacts (arm64 + x86_64) compatible across macOS 12 Monterey through macOS 15 Sequoia+, complete with SHA-256 checksums, Homebrew Cask auto-updates, and a zero-config shell installer.',
+        bullets: [
+          'In-App Guided Updater (:update): Check version → Pick macOS Universal / Homebrew / CLI → Verify SHA-256 → Done.',
+          'Homebrew Cask: brew install --cask mindforge (auto-updated on every v*.*.* tag).',
+          'Universal Shell Script: scripts/install-macos.sh detects Apple Silicon vs Intel and installs the global mindforge CLI.',
+        ],
+        example: {
+          title: 'macOS Universal Install',
+          language: 'shell',
+          code: `# Homebrew Cask (all macOS versions, Apple Silicon & Intel)
+brew install --cask mindforge
+
+# Direct universal shell installer
+curl -fsSL https://raw.githubusercontent.com/mindforge-ide/mindforge/main/scripts/install-macos.sh | bash`,
+          actionLabel: 'Launch Guided Updater',
+          actionKind: 'open_updater',
         },
       },
     ],
@@ -256,9 +347,12 @@ const KEYBOARD_SHORTCUTS: Array<{ keys: string[]; action: string; category: stri
 interface DocsHubViewProps {
   files: FileWithPath[];
   palette: ThemePalette;
+  initialPageId?: string;
   onOpenFileById: (id: string) => void;
   onCreatePythonExample: (path: string, content: string) => void;
   onOpenInitLua: () => void;
+  onOpenSettingsJson?: () => void;
+  onOpenUpdateWizard?: () => void;
   onOpenMarketplace: () => void;
   onOpenGraph: () => void;
   onExecuteCommand: (cmd: string) => void;
@@ -268,18 +362,43 @@ interface DocsHubViewProps {
 export const DocsHubView: React.FC<DocsHubViewProps> = ({
   files,
   palette,
+  initialPageId,
   onOpenFileById,
   onCreatePythonExample,
   onOpenInitLua,
+  onOpenSettingsJson,
+  onOpenUpdateWizard,
   onOpenMarketplace,
   onOpenGraph,
   onExecuteCommand,
   onClose,
 }) => {
-  const [activePageId, setActivePageId] = useState<string>(DOC_PAGES[0].id);
+  const [activePageId, setActivePageId] = useState<string>(initialPageId ?? DOC_PAGES[0].id);
   const [navSearch, setNavSearch] = useState('');
   const [refFilter, setRefFilter] = useState('');
+  const [settingsCat, setSettingsCat] = useState<string>('All');
   const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (initialPageId) setActivePageId(initialPageId);
+  }, [initialPageId]);
+
+  const settingsCategories = ['All', 'Appearance', 'Editor', 'Neovim & Caret', 'Layout & Status Bar', 'SQL & Privacy', 'Extensions'];
+
+  const filteredSettingsDocs = useMemo(() => {
+    const q = refFilter.trim().toLowerCase();
+    return SETTINGS_SCHEMA_DOCS.filter((doc) => {
+      if (settingsCat !== 'All' && doc.category !== settingsCat) return false;
+      if (!q) return true;
+      return (
+        doc.key.toLowerCase().includes(q) ||
+        doc.luaKey.toLowerCase().includes(q) ||
+        doc.label.toLowerCase().includes(q) ||
+        doc.description.toLowerCase().includes(q) ||
+        doc.category.toLowerCase().includes(q)
+      );
+    });
+  }, [refFilter, settingsCat]);
 
   const filteredPages = useMemo(() => {
     const q = navSearch.trim().toLowerCase();
@@ -331,6 +450,10 @@ export const DocsHubView: React.FC<DocsHubViewProps> = ({
       onCreatePythonExample(ex.actionPayload ?? 'python/example.py', ex.code);
     } else if (ex.actionKind === 'open_lua') {
       onOpenInitLua();
+    } else if (ex.actionKind === 'open_settings_json') {
+      onOpenSettingsJson?.();
+    } else if (ex.actionKind === 'open_updater') {
+      onOpenUpdateWizard?.();
     } else if (ex.actionKind === 'open_marketplace') {
       onOpenMarketplace();
     } else if (ex.actionKind === 'open_graph') {
@@ -381,19 +504,21 @@ export const DocsHubView: React.FC<DocsHubViewProps> = ({
         </div>
 
         <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={onOpenMarketplace}
-            className="flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium whitespace-nowrap"
-            style={{
-              backgroundColor: palette.surface,
-              border: `1px solid ${hexWithAlpha(palette.border, 0.8)}`,
-              color: palette.text,
-            }}
-          >
-            <Package className="h-3.5 w-3.5" style={{ color: palette.accent }} />
-            Extensions
-          </button>
+          {onOpenSettingsJson && (
+            <button
+              type="button"
+              onClick={onOpenSettingsJson}
+              className="flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium whitespace-nowrap"
+              style={{
+                backgroundColor: palette.surface,
+                border: `1px solid ${hexWithAlpha(palette.border, 0.8)}`,
+                color: palette.text,
+              }}
+            >
+              <Braces className="h-3.5 w-3.5" style={{ color: palette.accent }} />
+              settings.json
+            </button>
+          )}
           <button
             type="button"
             onClick={onOpenInitLua}
@@ -498,8 +623,99 @@ export const DocsHubView: React.FC<DocsHubViewProps> = ({
 
             <div className="my-7 h-px" style={{ backgroundColor: hexWithAlpha(palette.border, 0.7) }} />
 
-            {/* Interactive Reference Table Page */}
-            {activePage.id === 'shortcuts-commands' ? (
+            {/* Complete Settings Reference Interactive Table */}
+            {activePage.id === 'settings-reference' ? (
+              <div className="space-y-5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <div
+                    className="flex min-w-[220px] flex-1 items-center gap-2 rounded-md px-3 py-2"
+                    style={{ backgroundColor: palette.surface, border: `1px solid ${palette.border}` }}
+                  >
+                    <Search className="h-3.5 w-3.5 shrink-0" style={{ color: palette.muted }} />
+                    <input
+                      value={refFilter}
+                      onChange={(e) => setRefFilter(e.target.value)}
+                      placeholder="Filter any setting key (e.g. theme, caret, lunaline, vim, sql, exclude)..."
+                      className="w-full bg-transparent text-xs outline-none"
+                      style={{ color: palette.text }}
+                    />
+                  </div>
+                  {onOpenSettingsJson && (
+                    <button
+                      type="button"
+                      onClick={onOpenSettingsJson}
+                      className="flex cursor-pointer items-center gap-1.5 rounded-md px-3 py-2 text-xs font-semibold whitespace-nowrap"
+                      style={{ backgroundColor: palette.accent, color: palette.bg }}
+                    >
+                      <Braces className="h-3.5 w-3.5" />
+                      Edit settings.json
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {settingsCategories.map((cat) => {
+                    const active = settingsCat === cat;
+                    return (
+                      <button
+                        key={cat}
+                        type="button"
+                        onClick={() => setSettingsCat(cat)}
+                        className="cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium transition-colors"
+                        style={{
+                          backgroundColor: active ? hexWithAlpha(palette.accent, 0.16) : hexWithAlpha(palette.surface, 0.6),
+                          color: active ? palette.accent : palette.muted,
+                        }}
+                      >
+                        {cat}
+                      </button>
+                    );
+                  })}
+                  <span className="ml-auto font-mono text-[11px] tabular-nums" style={{ color: palette.muted }}>
+                    {filteredSettingsDocs.length} settings
+                  </span>
+                </div>
+
+                <div
+                  className="divide-y overflow-hidden rounded-lg"
+                  style={{ border: `1px solid ${hexWithAlpha(palette.border, 0.8)}` }}
+                >
+                  {filteredSettingsDocs.map((doc, idx) => (
+                    <div
+                      key={doc.key}
+                      className="space-y-1.5 px-4 py-3 text-xs"
+                      style={{
+                        backgroundColor: idx % 2 === 0 ? palette.bg : hexWithAlpha(palette.surface, 0.35),
+                        borderColor: hexWithAlpha(palette.border, 0.45),
+                      }}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <code className="font-mono text-[12px] font-semibold" style={{ color: palette.accent }}>
+                            {doc.key}
+                          </code>
+                          <span style={{ color: palette.muted }}>↔</span>
+                          <code className="font-mono text-[11px]" style={{ color: '#4ADE80' }}>
+                            {doc.luaKey}
+                          </code>
+                        </div>
+                        <span className="font-mono text-[11px] tabular-nums" style={{ color: palette.muted }}>
+                          default: <strong style={{ color: palette.text }}>{doc.defaultValue}</strong>
+                        </span>
+                      </div>
+                      <p className="leading-relaxed" style={{ color: hexWithAlpha(palette.text, 0.86) }}>
+                        {doc.description}
+                      </p>
+                      {doc.enumValues && (
+                        <div className="font-mono text-[10.5px]" style={{ color: palette.muted }}>
+                          Allowed: {doc.enumValues.join(', ')}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : activePage.id === 'shortcuts-commands' ? (
               <div className="space-y-8">
                 <div
                   className="flex items-center gap-2 rounded-md px-3 py-2"

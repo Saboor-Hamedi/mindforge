@@ -31,6 +31,7 @@ import { getTokenColor, SyntaxToken, tokenizeDocument } from '../utils/syntaxHig
 import { getCodeCompletions } from '../utils/completionEngine';
 import { analyzePythonCode, formatPythonCode } from '../utils/pythonEngine';
 import { analyzeSqlCode, formatSqlCode } from '../utils/sqlEngine';
+import { analyzeSettingsJson } from '../utils/vscodeImport';
 import { findNextSearchMatch, handleVimKey, VimState } from '../utils/vimEngine';
 import { soundEngine } from '../utils/soundEngine';
 import { CaretCanvas, CaretHandle } from './CaretCanvas';
@@ -55,6 +56,7 @@ interface CodeEditorProps {
   onOpenCommandDock: () => void;
   onDispatchCommand: (cmd: string) => void;
   onApplyLuaConfig: () => void;
+  onApplySettingsJson?: () => void;
   onRunCodeFile?: () => void;
   onChangeSqlDialect?: (dialect: SqlDialect) => void;
   onAdjustZoom: (deltaOrReset: number | 'reset') => void;
@@ -511,6 +513,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   onOpenCommandDock,
   onDispatchCommand,
   onApplyLuaConfig,
+  onApplySettingsJson,
   onRunCodeFile,
   onChangeSqlDialect,
   onAdjustZoom,
@@ -592,6 +595,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     : 0;
 
   const isLuaConfig = file.path.toLowerCase().endsWith('init.lua');
+  const isSettingsJson = file.path.toLowerCase().endsWith('settings.json');
   const isPythonFile = file.language === 'python';
   const isSqlFile = file.language === 'sql';
   const isRunnableJs = file.language === 'javascript';
@@ -646,8 +650,11 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
         message: d.message,
       }));
     }
+    if (isSettingsJson) {
+      return analyzeSettingsJson(deferredContent, settings);
+    }
     return [];
-  }, [isPythonFile, isSqlFile, sqlToolsActive, isLuaConfig, deferredContent, activePlugins, luaDiagnostics, settings.sqlDialect]);
+  }, [isPythonFile, isSqlFile, sqlToolsActive, isLuaConfig, isSettingsJson, deferredContent, activePlugins, luaDiagnostics, settings]);
 
   const diagnosticsByLine = useMemo(() => {
     const map = new Map<number, CodeDiagnostic>();
@@ -1433,8 +1440,9 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     focused && (settings.caretAnimations || isBlockCursor || settings.caretKind !== 'beam');
   const errorCount = diagnostics.filter((d) => d.severity === 'error').length;
   const warnCount = diagnostics.filter((d) => d.severity === 'warning').length;
+  const infoCount = diagnostics.filter((d) => d.severity === 'info').length;
   const hasFloatingActions =
-    isLuaConfig || isSqlFile || isPythonFile || isRunnableJs || errorCount > 0 || warnCount > 0;
+    isLuaConfig || isSettingsJson || isSqlFile || isPythonFile || isRunnableJs || errorCount > 0 || warnCount > 0 || infoCount > 0;
 
   return (
     <div
@@ -1471,7 +1479,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
             border: `1px solid ${hexWithAlpha(palette.border, 0.45)}`,
           }}
         >
-          {(errorCount > 0 || warnCount > 0) && (
+          {(errorCount > 0 || warnCount > 0 || infoCount > 0) && (
             <button
               type="button"
               onClick={() => {
@@ -1491,6 +1499,11 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
                 <span className="flex items-center gap-0.5 text-amber-400 tabular-nums">
                   <AlertTriangle className="h-3 w-3" />
                   {warnCount}
+                </span>
+              )}
+              {infoCount > 0 && errorCount === 0 && warnCount === 0 && (
+                <span className="font-mono text-[10px] tabular-nums" style={{ color: palette.muted }}>
+                  {infoCount} compat
                 </span>
               )}
             </button>
@@ -1547,6 +1560,20 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
               type="button"
               onClick={onApplyLuaConfig}
               data-tooltip="Apply init.lua live"
+              data-shortcut="Ctrl+S"
+              className="flex cursor-pointer items-center gap-1 rounded px-2 py-0.5 text-[10.5px] font-semibold whitespace-nowrap transition-opacity hover:opacity-90"
+              style={{ backgroundColor: palette.accent, color: palette.bg }}
+            >
+              <RefreshCw className="h-3 w-3" />
+              Apply
+            </button>
+          )}
+
+          {isSettingsJson && onApplySettingsJson && (
+            <button
+              type="button"
+              onClick={onApplySettingsJson}
+              data-tooltip="Apply settings.json live"
               data-shortcut="Ctrl+S"
               className="flex cursor-pointer items-center gap-1 rounded px-2 py-0.5 text-[10.5px] font-semibold whitespace-nowrap transition-opacity hover:opacity-90"
               style={{ backgroundColor: palette.accent, color: palette.bg }}
@@ -1662,6 +1689,8 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
                           ? '#FB7185'
                           : diag?.severity === 'warning'
                           ? '#F59E0B'
+                          : diag?.severity === 'info'
+                          ? '#38BDF8'
                           : isActive
                           ? palette.accent
                           : hexWithAlpha(palette.muted, 0.5),
@@ -1679,7 +1708,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
 
                     {diag && (
                       <span className="shrink-0 text-[9px] font-bold">
-                        {diag.severity === 'error' ? '!' : '▲'}
+                        {diag.severity === 'error' ? '!' : diag.severity === 'warning' ? '▲' : 'i'}
                       </span>
                     )}
 

@@ -36,6 +36,8 @@ export const COMMAND_CATALOG: CommandCatalogItem[] = [
   { cmd: 'luna', usage: ':luna [style]', category: 'Appearance', description: 'Switch LunaLine style (pill, powerline, floating, minimal)' },
   { cmd: 'sound', usage: ':sound [profile]', category: 'Appearance', description: 'Mechanical sound (off, thocky, clacky, creamy, marbly, poppy, clicky)' },
   { cmd: 'settings', usage: ':settings', category: 'Appearance', description: 'Open IDE Settings & Lua Sync modal' },
+  { cmd: 'settings-json', usage: ':settings-json', category: 'Appearance', description: 'Open .mindforge/settings.json directly in the CodeEditor tab' },
+  { cmd: 'update', usage: ':update', category: 'Tools', description: 'Open guided MINDFORGE Updater & macOS Universal Installer' },
 
   { cmd: 'plugins', usage: ':plugins', category: 'Views', description: 'Open Plugin Marketplace to install & toggle IDE extensions' },
   { cmd: 'graph', usage: ':graph', category: 'Views', description: 'Open interactive Code ↔ Docs Knowledge Graph' },

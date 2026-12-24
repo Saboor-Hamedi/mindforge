@@ -1,0 +1,45 @@
+{
+  "name": "MINDFORGE IDE",
+  "version": "0.1.14",
+  "channel": "stable",
+  "releasedAt": "2026-12-23T00:00:00Z",
+  "repository": "mindforge-ide/mindforge",
+  "minMacOsVersion": "12.0",
+  "supportedMacOs": [
+    "macOS 15 Sequoia (Apple Silicon & Intel)",
+    "macOS 14 Sonoma (Apple Silicon & Intel)",
+    "macOS 13 Ventura (Apple Silicon & Intel)",
+    "macOS 12 Monterey (Apple Silicon & Intel)"
+  ],
+  "notes": [
+    "Unified CodeEditor tab for .mindforge/settings.json with live VS Code JSONC IntelliSense & diagnostics",
+    "Expanded Neovim init.lua compatibility (local opt = vim.opt, vim.cmd.colorscheme, mindforge.ui, graceful compat notices)",
+    "GPU-locked caret & scroll synchronization with zero visual-mode line gaps",
+    "One-command npm run publish release CLI & universal macOS CI/CD auto-packaging"
+  ],
+  "artifacts": {
+    "macosUniversalDmg": {
+      "label": "macOS Universal Installer (.dmg)",
+      "arch": "universal (arm64 + x86_64)",
+      "filename": "MINDFORGE-0.1.14-universal.dmg",
+      "url": "https://github.com/mindforge-ide/mindforge/releases/download/v0.1.14/MINDFORGE-0.1.14-universal.dmg",
+      "sha256": "auto-generated-by-ci-release-workflow"
+    },
+    "macosUniversalPkg": {
+      "label": "macOS Guided Package (.pkg)",
+      "arch": "universal (arm64 + x86_64)",
+      "filename": "MINDFORGE-0.1.14-universal.pkg",
+      "url": "https://github.com/mindforge-ide/mindforge/releases/download/v0.1.14/MINDFORGE-0.1.14-universal.pkg",
+      "sha256": "auto-generated-by-ci-release-workflow"
+    },
+    "homebrew": {
+      "label": "Homebrew Cask (Global)",
+      "command": "brew install --cask mindforge",
+      "upgradeCommand": "brew upgrade --cask mindforge"
+    },
+    "shell": {
+      "label": "Universal macOS Shell Installer",
+      "command": "curl -fsSL https://raw.githubusercontent.com/mindforge-ide/mindforge/main/scripts/install-macos.sh | bash"
+    }
+  }
+}

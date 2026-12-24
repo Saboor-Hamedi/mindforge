@@ -461,6 +461,24 @@ async function startServer() {
     res.json({ ok: true, app: 'mindforge-web' });
   });
 
+  app.get('/api/release', async (_req, res) => {
+    try {
+      const [pkgRaw, manifestRaw] = await Promise.all([
+        fs.readFile(path.resolve(__dirname, 'package.json'), 'utf-8'),
+        fs.readFile(path.resolve(__dirname, 'release-manifest.json'), 'utf-8').catch(() => '{}'),
+      ]);
+      const pkg = JSON.parse(pkgRaw) as { version?: string };
+      const manifest = JSON.parse(manifestRaw) as Record<string, unknown>;
+      res.json({
+        ...manifest,
+        version: pkg.version ?? manifest.version ?? '0.1.14',
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Unable to read release manifest';
+      res.status(500).json({ error: message });
+    }
+  });
+
   app.post('/api/scan', async (req, res) => {
     try {
       const { url, full, probeForms, delayMs, timeoutSecs, note } = req.body ?? {};

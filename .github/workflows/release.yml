@@ -1,398 +1,163 @@
-name: Release
+name: Release MINDFORGE IDE (macOS Universal + Global Auto-Update)
 
 on:
   push:
     tags:
-      - "v*"
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version override (e.g. 0.1.15)'
+        required: false
 
 permissions:
   contents: write
 
-# ──────────────────────────────────────────────────────────────────────────────
-# Each OS gets its own native installer:
-#   Windows  →  mindforge-v{ver}-windows-setup.exe   (NSIS wizard, Next/Next/Finish)
-#   macOS    →  mindforge-v{ver}-macos.dmg            (drag-to-Applications)
-#   Linux    →  mindforge-v{ver}-linux.deb            (apt install / double-click)
-# ──────────────────────────────────────────────────────────────────────────────
-
 jobs:
-  # ── Tests first ─────────────────────────────────────────────────────────────
-  test:
-    name: Tests
+  verify:
+    name: Verify Lint & Production Build
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - name: Linux build deps
-        run: |
-          sudo apt-get update -y
-          sudo apt-get install -y libgtk-3-dev libxdo-dev libxcb1-dev \
-            libxrandr-dev libxss-dev libasound2-dev pkg-config
-      - name: Cache
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: test-${{ hashFiles('**/Cargo.lock') }}
-      - run: cargo test --workspace
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-  # ── Windows NSIS installer (.exe wizard) ────────────────────────────────────
-  build-windows:
-    name: Windows installer
-    needs: test
-    runs-on: windows-latest
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: TypeScript typecheck
+        run: npm run lint
+
+      - name: Build production bundle
+        run: npm run build
+
+  package-macos-universal:
+    name: Build macOS Universal (Apple Silicon arm64 + Intel x86_64)
+    needs: verify
+    runs-on: macos-14
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-      - uses: dtolnay/rust-toolchain@stable
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
         with:
-          targets: x86_64-pc-windows-msvc
+          node-version: '22'
+          cache: 'npm'
 
-      - name: Cache
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: windows-${{ hashFiles('**/Cargo.lock') }}
+      - name: Install & Build
+        run: |
+          npm ci
+          npm run build
 
-      - name: Build
-        run: cargo build --release --target x86_64-pc-windows-msvc -p app
-
-      - name: Get version
-        id: ver
+      - name: Package Universal macOS .app, .pkg & .dmg (macOS 12–15+)
         shell: bash
-        run: echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
-
-      - name: Prepare binary
-        shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path dist | Out-Null
-          Copy-Item "target\x86_64-pc-windows-msvc\release\app.exe" "dist\mindforge.exe"
+          VERSION="${GITHUB_REF_NAME#v}"
+          if [ -z "$VERSION" ] || [ "$VERSION" = "main" ]; then
+            VERSION="$(node -p "require('./package.json').version")"
+          fi
+          echo "VERSION=${VERSION}" >> "$GITHUB_ENV"
 
-      - name: Install NSIS
-        shell: pwsh
-        run: |
-          choco install nsis -y --no-progress
-          $nsisDir = if (Test-Path "C:\Program Files (x86)\NSIS\makensis.exe") {
-            "C:\Program Files (x86)\NSIS"
-          } elseif (Test-Path "C:\Program Files\NSIS\makensis.exe") {
-            "C:\Program Files\NSIS"
-          } else {
-            (Get-ChildItem -Path "C:\Program Files*" -Filter "makensis.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1)?.DirectoryName
-          }
-          if ($nsisDir) {
-            echo "$nsisDir" | Out-File -FilePath $env:GITHUB_PATH -Append
-            Write-Host "Added $nsisDir to GITHUB_PATH"
-          }
+          STAGE="release-stage"
+          APP_BUNDLE="${STAGE}/MINDFORGE.app"
+          mkdir -p "${APP_BUNDLE}/Contents/MacOS" "${APP_BUNDLE}/Contents/Resources/app" dist-release
 
-      - name: Write installer.nsi
-        shell: pwsh
-        env:
-          VER: ${{ steps.ver.outputs.VERSION }}
-        run: |
-          $ver = $env:VER
-          $out = "dist\mindforge-v${ver}-windows-setup.exe"
-          $nsi = @"
-          Unicode True
-          !define APPNAME    "MindForge"
-          !define APPVER     "$ver"
-          !define PUBLISHER  "Saboor Hamedi"
-          !define WEBSITE    "https://github.com/Saboor-Hamedi/my_first_project"
-          !define MUI_ICON   "icon.ico"
-          !define MUI_UNICON "icon.ico"
+          # Copy production build + server runtime
+          cp -R dist package.json package-lock.json server.ts release-manifest.json "${APP_BUNDLE}/Contents/Resources/app/"
+          (cd "${APP_BUNDLE}/Contents/Resources/app" && npm ci --omit=dev)
 
-          Name "`${APPNAME} `${APPVER}"
-          OutFile "$out"
-          InstallDir "`$PROGRAMFILES64\MindForge"
-          InstallDirRegKey HKLM "Software\MindForge" "InstallDir"
-          RequestExecutionLevel admin
-          SetCompressor /SOLID lzma
+          # Universal POSIX launcher (works natively on arm64 & x86_64 across all macOS versions)
+          cat <<'EOF' > "${APP_BUNDLE}/Contents/MacOS/mindforge"
+          #!/usr/bin/env bash
+          set -euo pipefail
+          APP_DIR="$(cd "$(dirname "$0")/../Resources/app" && pwd)"
+          export NODE_ENV=production
+          cd "$APP_DIR"
+          exec node --experimental-strip-types server.ts "$@"
+          EOF
+          chmod +x "${APP_BUNDLE}/Contents/MacOS/mindforge"
 
-          ; ── Wizard pages ────────────────────────────────────────────────────
-          !include "MUI2.nsh"
-          !insertmacro MUI_PAGE_WELCOME
-          !insertmacro MUI_PAGE_LICENSE "LICENSE"
-          !insertmacro MUI_PAGE_DIRECTORY
-          !insertmacro MUI_PAGE_INSTFILES
-          !insertmacro MUI_PAGE_FINISH
-          !insertmacro MUI_UNPAGE_CONFIRM
-          !insertmacro MUI_UNPAGE_INSTFILES
-          !insertmacro MUI_LANGUAGE "English"
-
-          ; ── Install ─────────────────────────────────────────────────────────
-          Section "MindForge" SEC01
-            SectionIn RO
-            SetOutPath "`$INSTDIR"
-            File "dist\mindforge.exe"
-
-            CreateDirectory "`$SMPROGRAMS\MindForge"
-            CreateShortCut  "`$SMPROGRAMS\MindForge\MindForge.lnk"           "`$INSTDIR\mindforge.exe" "" "`$INSTDIR\mindforge.exe" 0
-            CreateShortCut  "`$SMPROGRAMS\MindForge\Uninstall MindForge.lnk" "`$INSTDIR\Uninstall.exe" "" "`$INSTDIR\Uninstall.exe" 0
-            CreateShortCut  "`$DESKTOP\MindForge.lnk"                        "`$INSTDIR\mindforge.exe" "" "`$INSTDIR\mindforge.exe" 0
-
-            WriteRegStr   HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\MindForge" "DisplayName"     "`${APPNAME}"
-            WriteRegStr   HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\MindForge" "DisplayVersion"  "`${APPVER}"
-            WriteRegStr   HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\MindForge" "Publisher"       "`${PUBLISHER}"
-            WriteRegStr   HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\MindForge" "URLInfoAbout"    "`${WEBSITE}"
-            WriteRegStr   HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\MindForge" "DisplayIcon"     "`$INSTDIR\mindforge.exe,0"
-            WriteRegStr   HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\MindForge" "InstallLocation" "`$INSTDIR"
-            WriteRegStr   HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\MindForge" "UninstallString" "`$INSTDIR\Uninstall.exe"
-            WriteRegDWORD HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\MindForge" "NoModify" 1
-            WriteRegDWORD HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\MindForge" "NoRepair"  1
-
-            WriteUninstaller "`$INSTDIR\Uninstall.exe"
-          SectionEnd
-
-          ; ── Uninstall ────────────────────────────────────────────────────────
-          Section "Uninstall"
-            Delete "`$INSTDIR\mindforge.exe"
-            Delete "`$INSTDIR\Uninstall.exe"
-            RMDir  "`$INSTDIR"
-            Delete "`$SMPROGRAMS\MindForge\MindForge.lnk"
-            Delete "`$SMPROGRAMS\MindForge\Uninstall MindForge.lnk"
-            RMDir  "`$SMPROGRAMS\MindForge"
-            Delete "`$DESKTOP\MindForge.lnk"
-            DeleteRegKey HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\MindForge"
-            DeleteRegKey HKLM "Software\MindForge"
-          SectionEnd
-          "@
-          $nsi | Out-File -FilePath "installer.nsi" -Encoding UTF8
-
-      - name: Build NSIS installer
-        shell: pwsh
-        run: |
-          $makensis = (Get-Command makensis -ErrorAction SilentlyContinue)?.Source
-          if (-not $makensis) {
-            $makensis = @(
-              "C:\Program Files (x86)\NSIS\makensis.exe",
-              "C:\Program Files\NSIS\makensis.exe"
-            ) | Where-Object { Test-Path $_ } | Select-Object -First 1
-          }
-          if (-not $makensis) {
-            throw "makensis.exe could not be found!"
-          }
-          Write-Host "Using makensis at: $makensis"
-          & $makensis installer.nsi
-
-      - name: Upload
-        uses: actions/upload-artifact@v4
-        with:
-          name: windows-setup
-          path: dist/mindforge-v${{ steps.ver.outputs.VERSION }}-windows-setup.exe
-
-  # ── macOS Intel DMG ─────────────────────────────────────────────────────────
-  build-macos-intel:
-    name: macOS Intel DMG
-    needs: test
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: x86_64-apple-darwin
-      - name: Cache
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: macos-intel-${{ hashFiles('**/Cargo.lock') }}
-      - name: Build
-        run: cargo build --release --target x86_64-apple-darwin -p app
-      - name: Get version
-        id: ver
-        run: echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
-      - name: Build .app + .dmg
-        run: |
-          ver="${{ steps.ver.outputs.VERSION }}"
-          mkdir -p dist staging
-          app="staging/MindForge.app"
-          mkdir -p "${app}/Contents/MacOS" "${app}/Contents/Resources"
-          cp "target/x86_64-apple-darwin/release/app" "${app}/Contents/MacOS/MindForge"
-          chmod +x "${app}/Contents/MacOS/MindForge"
-          cat > "${app}/Contents/Info.plist" <<PLIST
+          # macOS Info.plist supporting macOS 12.0+ Universal
+          cat <<EOF > "${APP_BUNDLE}/Contents/Info.plist"
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-          <plist version="1.0"><dict>
-            <key>CFBundleExecutable</key><string>MindForge</string>
-            <key>CFBundleIdentifier</key><string>app.mindforge.MindForge</string>
-            <key>CFBundleName</key><string>MindForge</string>
-            <key>CFBundleDisplayName</key><string>MindForge</string>
-            <key>CFBundleVersion</key><string>${ver}</string>
-            <key>CFBundleShortVersionString</key><string>${ver}</string>
-            <key>CFBundlePackageType</key><string>APPL</string>
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleName</key><string>MINDFORGE</string>
+            <key>CFBundleDisplayName</key><string>MINDFORGE IDE</string>
+            <key>CFBundleIdentifier</key><string>dev.mindforge.ide</string>
+            <key>CFBundleVersion</key><string>${VERSION}</string>
+            <key>CFBundleShortVersionString</key><string>${VERSION}</string>
+            <key>CFBundleExecutable</key><string>mindforge</string>
+            <key>LSMinimumSystemVersion</key><string>12.0</string>
             <key>NSHighResolutionCapable</key><true/>
-          </dict></plist>
-          PLIST
-          ln -s /Applications "staging/Applications"
-          hdiutil create \
-            -volname "MindForge ${ver}" \
-            -srcfolder staging \
-            -ov -format UDZO \
-            "dist/mindforge-v${ver}-macos-intel.dmg"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: macos-intel-dmg
-          path: dist/mindforge-v${{ steps.ver.outputs.VERSION }}-macos-intel.dmg
-
-  # ── macOS Apple Silicon DMG ──────────────────────────────────────────────────
-  build-macos-arm:
-    name: macOS Apple Silicon DMG
-    needs: test
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-apple-darwin
-      - name: Cache
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: macos-arm64-${{ hashFiles('**/Cargo.lock') }}
-      - name: Build
-        run: cargo build --release --target aarch64-apple-darwin -p app
-      - name: Get version
-        id: ver
-        run: echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
-      - name: Build .app + .dmg
-        run: |
-          ver="${{ steps.ver.outputs.VERSION }}"
-          mkdir -p dist staging
-          app="staging/MindForge.app"
-          mkdir -p "${app}/Contents/MacOS" "${app}/Contents/Resources"
-          cp "target/aarch64-apple-darwin/release/app" "${app}/Contents/MacOS/MindForge"
-          chmod +x "${app}/Contents/MacOS/MindForge"
-          cat > "${app}/Contents/Info.plist" <<PLIST
-          <?xml version="1.0" encoding="UTF-8"?>
-          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-          <plist version="1.0"><dict>
-            <key>CFBundleExecutable</key><string>MindForge</string>
-            <key>CFBundleIdentifier</key><string>app.mindforge.MindForge</string>
-            <key>CFBundleName</key><string>MindForge</string>
-            <key>CFBundleDisplayName</key><string>MindForge</string>
-            <key>CFBundleVersion</key><string>${ver}</string>
-            <key>CFBundleShortVersionString</key><string>${ver}</string>
-            <key>CFBundlePackageType</key><string>APPL</string>
-            <key>NSHighResolutionCapable</key><true/>
-          </dict></plist>
-          PLIST
-          ln -s /Applications "staging/Applications"
-          hdiutil create \
-            -volname "MindForge ${ver}" \
-            -srcfolder staging \
-            -ov -format UDZO \
-            "dist/mindforge-v${ver}-macos-arm64.dmg"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: macos-arm64-dmg
-          path: dist/mindforge-v${{ steps.ver.outputs.VERSION }}-macos-arm64.dmg
-
-  # ── Linux .deb (apt install / double-click in file manager) ─────────────────
-  build-linux:
-    name: Linux .deb
-    needs: test
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - name: Build deps
-        run: |
-          sudo apt-get update -y
-          sudo apt-get install -y libgtk-3-dev libxdo-dev libxcb1-dev \
-            libxrandr-dev libxss-dev libasound2-dev pkg-config
-
-      - name: Cache
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: linux-${{ hashFiles('**/Cargo.lock') }}
-
-      - name: Build
-        run: cargo build --release --target x86_64-unknown-linux-gnu -p app
-
-      - name: Get version
-        id: ver
-        run: echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
-
-      - name: Build .deb
-        run: |
-          ver="${{ steps.ver.outputs.VERSION }}"
-          pkg="mindforge_${ver}_amd64"
-          mkdir -p dist "deb/${pkg}/DEBIAN" "deb/${pkg}/usr/bin" \
-                        "deb/${pkg}/usr/share/applications" \
-                        "deb/${pkg}/usr/share/doc/mindforge"
-
-          cp target/x86_64-unknown-linux-gnu/release/app "deb/${pkg}/usr/bin/mindforge"
-          chmod +x "deb/${pkg}/usr/bin/mindforge"
-
-          cat > "deb/${pkg}/DEBIAN/control" <<EOF
-          Package: mindforge
-          Version: ${ver}
-          Section: editors
-          Priority: optional
-          Architecture: amd64
-          Maintainer: Saboor Hamedi <saboor@mindforge.app>
-          Homepage: https://github.com/Saboor-Hamedi/my_first_project
-          Description: MindForge
-           A distraction-free, Vim-powered note editor for focused writing.
+          </dict>
+          </plist>
           EOF
 
-          cat > "deb/${pkg}/usr/share/applications/mindforge.desktop" <<EOF
-          [Desktop Entry]
-          Name=MindForge
-          Comment=Distraction-free Vim-powered note editor
-          Exec=mindforge
-          Icon=mindforge
-          Type=Application
-          Categories=Utility;TextEditor;
-          Terminal=false
-          StartupNotify=true
-          EOF
+          # 1. Universal .dmg
+          hdiutil create -volname "MINDFORGE ${VERSION}" \
+            -srcfolder "${STAGE}" -ov -format UDZO \
+            "dist-release/MINDFORGE-${VERSION}-universal.dmg"
 
-          cp LICENSE "deb/${pkg}/usr/share/doc/mindforge/copyright" 2>/dev/null || true
+          # 2. Universal Guided Installer .pkg (Next -> Next -> Done)
+          pkgbuild --root "${STAGE}" \
+            --identifier "dev.mindforge.ide" \
+            --version "${VERSION}" \
+            --install-location "/Applications" \
+            "dist-release/MINDFORGE-${VERSION}-universal.pkg"
 
-          dpkg-deb --build "deb/${pkg}" "dist/${pkg}.deb"
+          # 3. Universal tarball for scripts/install-macos.sh
+          tar -czf "dist-release/MINDFORGE-${VERSION}-macos-universal.tar.gz" -C "${STAGE}" MINDFORGE.app
 
-      - name: Upload
+          # 4. SHA-256 checksums + updated release-manifest.json
+          (cd dist-release && shasum -a 256 * > SHA256SUMS.txt)
+          DMG_SHA="$(shasum -a 256 "dist-release/MINDFORGE-${VERSION}-universal.dmg" | awk '{print $1}')"
+          PKG_SHA="$(shasum -a 256 "dist-release/MINDFORGE-${VERSION}-universal.pkg" | awk '{print $1}')"
+
+          node -e "
+            const fs = require('fs');
+            const m = JSON.parse(fs.readFileSync('release-manifest.json', 'utf8'));
+            m.version = '${VERSION}';
+            m.releasedAt = new Date().toISOString();
+            m.artifacts.macosUniversalDmg.sha256 = '${DMG_SHA}';
+            m.artifacts.macosUniversalPkg.sha256 = '${PKG_SHA}';
+            fs.writeFileSync('dist-release/release-manifest.json', JSON.stringify(m, null, 2) + '\n');
+          "
+
+      - name: Upload macOS Universal Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: linux-deb
-          path: dist/mindforge_${{ steps.ver.outputs.VERSION }}_amd64.deb
+          name: macos-universal-artifacts
+          path: dist-release/*
 
-  # ── Collect everything and publish GitHub Release ───────────────────────────
-  release:
-    name: Publish Release
-    needs: [build-windows, build-macos-intel, build-macos-arm, build-linux]
+  publish-github-release:
+    name: Publish GitHub Release & Auto-Update Feed
+    needs: package-macos-universal
     runs-on: ubuntu-latest
     steps:
-      - name: Download all installers
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download macOS Universal Artifacts
         uses: actions/download-artifact@v4
         with:
-          path: release-assets
-          merge-multiple: true
-
-      - name: Show what we're releasing
-        run: ls -lh release-assets/
+          name: macos-universal-artifacts
+          path: dist-release
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          name: "MindForge ${{ github.ref_name }}"
           generate_release_notes: true
-          files: release-assets/*
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          files: |
+            dist-release/MINDFORGE-*-universal.dmg
+            dist-release/MINDFORGE-*-universal.pkg
+            dist-release/MINDFORGE-*-macos-universal.tar.gz
+            dist-release/SHA256SUMS.txt
+            dist-release/release-manifest.json

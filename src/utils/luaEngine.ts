@@ -3,53 +3,108 @@ import {
   CaretKind,
   CustomKeymap,
   EditorFont,
+  EditorInputMode,
   LuaDiagnostic,
   LuaEvalResult,
+  LunaColorMode,
   LunaStyle,
+  SqlDialect,
 } from '../types';
 import { parseThemeKind } from '../data/themes';
 import { parseSoundProfile } from './soundEngine';
 
-const VALID_CARETS: CaretKind[] = [
+const VALID_CARETS = new Set<CaretKind>([
   'block', 'beam', 'underline', 'candle', 'fire', 'water', 'snow',
   'neon', 'rainbow', 'electric', 'comet', 'matrix', 'ice', 'glitch', 'heartbeat',
-];
+]);
 
-const VALID_LUNA_STYLES: LunaStyle[] = ['pill', 'powerline', 'floating', 'minimal'];
+const VALID_LUNA_STYLES = new Set<LunaStyle>(['pill', 'powerline', 'floating', 'minimal']);
+const VALID_LUNA_COLORS = new Set<LunaColorMode>(['dynamic', 'theme_accent', 'monochrome']);
 
-function stripLuaComment(line: string): string {
+function stripLuaInlineComment(line: string): string {
   let inSingle = false;
   let inDouble = false;
   for (let i = 0; i < line.length; i++) {
     const ch = line[i];
-    if (ch === "'" && !inDouble && line[i - 1] !== '\\') inSingle = !inSingle;
-    else if (ch === '"' && !inSingle && line[i - 1] !== '\\') inDouble = !inDouble;
+    if (ch === '"' && !inSingle && line[i - 1] !== '\\') inDouble = !inDouble;
+    else if (ch === "'" && !inDouble && line[i - 1] !== '\\') inSingle = !inSingle;
     else if (ch === '-' && line[i + 1] === '-' && !inSingle && !inDouble) {
-      return line.slice(0, i);
+      return line.slice(0, i).trim();
     }
   }
-  return line;
+  return line.trim();
 }
 
-function parseLuaValue(raw: string): string | number | boolean | null {
-  const s = raw.trim().replace(/,$/, '').trim();
-  if (s === 'true') return true;
-  if (s === 'false') return false;
-  if (s === 'nil') return null;
-  if (/^-?\d+(\.\d+)?$/.test(s)) return Number(s);
-  const strMatch = s.match(/^["']([\s\S]*)["']$/);
-  if (strMatch) return strMatch[1];
-  return s;
+function unquote(val: string): string {
+  const t = val.trim();
+  if ((t.startsWith('"') && t.endsWith('"')) || (t.startsWith("'") && t.endsWith("'"))) {
+    return t.slice(1, -1);
+  }
+  return t;
 }
 
-function resolveFont(val: string): EditorFont | null {
-  const low = val.toLowerCase();
-  if (low.includes('fira')) return 'Fira Code';
-  if (low.includes('victor')) return 'Victor Mono';
-  if (low.includes('jet')) return 'JetBrains Mono';
+function parseBool(val: string): boolean | null {
+  const low = val.trim().toLowerCase();
+  if (low === 'true') return true;
+  if (low === 'false') return false;
   return null;
 }
 
+function parseFont(val: string): EditorFont | null {
+  const low = unquote(val).toLowerCase();
+  if (low.includes('fira')) return 'Fira Code';
+  if (low.includes('victor')) return 'Victor Mono';
+  if (low.includes('jet') || low.includes('mono')) return 'JetBrains Mono';
+  return null;
+}
+
+function parseSqlDialect(val: string): SqlDialect | null {
+  const low = unquote(val).toLowerCase();
+  if (low.includes('mysql') || low.includes('maria')) return 'mysql';
+  if (low.includes('sqlite')) return 'sqlite';
+  if (low.includes('pg') || low.includes('postgres')) return 'postgresql';
+  return null;
+}
+
+function parseModes(rawMode: string): Array<'n' | 'i' | 'v'> {
+  const trimmed = rawMode.trim();
+  const out: Array<'n' | 'i' | 'v'> = [];
+  if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+    const inner = trimmed.slice(1, -1);
+    for (const part of inner.split(',')) {
+      const m = unquote(part).toLowerCase();
+      if (m === 'n' || m === 'i' || m === 'v') out.push(m);
+    }
+  } else {
+    const m = unquote(trimmed).toLowerCase();
+    if (m === 'n' || m === 'i' || m === 'v') out.push(m);
+  }
+  return out.length > 0 ? out : ['n'];
+}
+
+// Known standard Neovim desktop options that don't need to error in web MINDFORGE
+const KNOWN_NEOVIM_COMPAT_OPTS = new Set([
+  'clipboard', 'termguicolors', 'signcolumn', 'scrolloff', 'sidescrolloff',
+  'expandtab', 'smartindent', 'autoindent', 'cindent', 'ignorecase', 'smartcase',
+  'incsearch', 'hlsearch', 'updatetime', 'timeoutlen', 'splitright', 'splitbelow',
+  'swapfile', 'backup', 'undofile', 'hidden', 'mouse', 'completeopt', 'pumheight',
+  'cmdheight', 'laststatus', 'showmode', 'fillchars', 'list', 'listchars',
+  'colorcolumn', 'textwidth', 'linebreak', 'breakindent', 'foldmethod', 'foldenable',
+  'foldlevel', 'conceallevel', 'fileencoding', 'encoding', 'autoread', 'confirm',
+  'virtualedit', 'inccommand', 'winblend', 'pumblend',
+]);
+
+/**
+ * Evaluates Neovim-compatible Lua configuration (`init.lua`) cleanly and deterministically.
+ * Supports:
+ * - Standard Neovim aliases: `local opt = vim.opt`, `local g = vim.g`, `local o = vim.o`
+ * - `vim.opt.*`, `vim.o.*`, `vim.wo.*`, `vim.bo.*`, `vim.g.*`
+ * - `vim.cmd("colorscheme ...")`, `vim.cmd.colorscheme("...")`, `vim.cmd("set ...")`
+ * - `vim.keymap.set("n" | {"n","v"}, lhs, rhs, { desc = "..." })`
+ * - `vim.api.nvim_set_keymap("n", lhs, rhs, { ... })`
+ * - `mindforge.plugin("...")`, `mindforge.setup({ ... })`, `mindforge.ui({ ... })`
+ * - Graceful non-blocking `info` notices for desktop-only Neovim directives (never breaks user configs!)
+ */
 export function evaluateLuaConfig(source: string): LuaEvalResult {
   const settingsPatch: Partial<AppSettings> = {};
   const lunalinePatch: Partial<AppSettings['lunaline']> = {};
@@ -57,246 +112,478 @@ export function evaluateLuaConfig(source: string): LuaEvalResult {
   const keymaps: CustomKeymap[] = [];
   const plugins: string[] = [];
   const diagnostics: LuaDiagnostic[] = [];
+
   let leader = ' ';
   let appliedCount = 0;
+  let activeTableBlock: 'none' | 'setup' | 'ui' | 'lazy' = 'none';
+  let tableBraceDepth = 0;
 
-  const lines = source.split('\n');
-  let inSetupBlock = false;
+  // Track user aliases like `local opt = vim.opt`, `local g = vim.g`, `local map = vim.keymap.set`
+  const aliases = new Map<string, string>();
 
-  const applyKeyValue = (key: string, val: string | number | boolean | null, lineNum: number) => {
-    switch (key) {
-      case 'mapleader':
-        if (typeof val === 'string' && val.length > 0) {
-          leader = val;
-          settingsPatch.leaderKey = val;
+  const applyOptSetting = (key: string, valRaw: string, lineNo: number) => {
+    const lowKey = key.toLowerCase();
+    if (lowKey === 'number' || lowKey === 'nu') {
+      const b = parseBool(valRaw);
+      if (b !== null) {
+        settingsPatch.showLineNumbers = b;
+        appliedCount++;
+      }
+    } else if (lowKey === 'relativenumber' || lowKey === 'rnu') {
+      const b = parseBool(valRaw);
+      if (b !== null) {
+        settingsPatch.relativeLineNumbers = b;
+        appliedCount++;
+      }
+    } else if (lowKey === 'wrap') {
+      const b = parseBool(valRaw);
+      if (b !== null) {
+        settingsPatch.wordWrap = b;
+        appliedCount++;
+      }
+    } else if (lowKey === 'tabstop' || lowKey === 'shiftwidth' || lowKey === 'softtabstop') {
+      const num = Number(valRaw);
+      if (!Number.isNaN(num) && num >= 2 && num <= 8) {
+        settingsPatch.tabSize = Math.round(num);
+        appliedCount++;
+      }
+    } else if (lowKey === 'fontsize' || lowKey === 'font_size') {
+      const num = Number(valRaw);
+      if (!Number.isNaN(num) && num >= 11 && num <= 22) {
+        settingsPatch.fontSize = Math.round(num);
+        appliedCount++;
+      }
+    } else if (lowKey === 'guifont') {
+      const rawFont = unquote(valRaw);
+      const parsedFont = parseFont(rawFont);
+      if (parsedFont) {
+        settingsPatch.fontFamily = parsedFont;
+        appliedCount++;
+      }
+      const sizeMatch = rawFont.match(/:h(\d+)/i);
+      if (sizeMatch) {
+        const sz = Number(sizeMatch[1]);
+        if (sz >= 11 && sz <= 22) {
+          settingsPatch.fontSize = sz;
           appliedCount++;
         }
-        break;
-      case 'theme':
-        if (typeof val === 'string') {
-          const parsed = parseThemeKind(val);
-          if (parsed) {
-            settingsPatch.themeKind = parsed;
-            appliedCount++;
-          } else {
-            diagnostics.push({ line: lineNum, severity: 'warning', message: `Unknown theme "${val}"` });
-          }
-        }
-        break;
-      case 'accent':
-        if (val === null || val === '') {
-          accentPatch.accent = null;
-          appliedCount++;
-        } else if (typeof val === 'string' && /^#[0-9a-fA-F]{6}$/.test(val.trim())) {
-          accentPatch.accent = val.trim().toUpperCase();
-          appliedCount++;
-        } else {
-          diagnostics.push({ line: lineNum, severity: 'warning', message: `Expected 6-digit hex color for accent (e.g. "#F43F5E")` });
-        }
-        break;
-      case 'text_color':
-        if (val === null || val === '') {
-          accentPatch.text = null;
-          appliedCount++;
-        } else if (typeof val === 'string' && /^#[0-9a-fA-F]{6}$/.test(val.trim())) {
-          accentPatch.text = val.trim().toUpperCase();
+      }
+    } else if (lowKey === 'zoom' || lowKey === 'zoom_level') {
+      const num = Number(valRaw);
+      if (!Number.isNaN(num)) {
+        const normalized = num > 10 ? num / 100 : num;
+        if (normalized >= 0.7 && normalized <= 2.0) {
+          settingsPatch.zoomLevel = Math.round(normalized * 10) / 10;
           appliedCount++;
         }
-        break;
-      case 'caret':
-        if (typeof val === 'string' && VALID_CARETS.includes(val.toLowerCase() as CaretKind)) {
-          settingsPatch.caretKind = val.toLowerCase() as CaretKind;
-          appliedCount++;
-        } else {
-          diagnostics.push({ line: lineNum, severity: 'warning', message: `Unknown caret style "${String(val)}"` });
-        }
-        break;
-      case 'mode':
-        if (val === 'vim' || val === 'hybrid') {
-          settingsPatch.editorInputMode = val;
-          appliedCount++;
-        } else {
-          diagnostics.push({ line: lineNum, severity: 'warning', message: `Mode must be "vim" or "hybrid"` });
-        }
-        break;
-      case 'sound':
-        if (typeof val === 'string') {
-          const sp = parseSoundProfile(val);
-          if (sp) {
-            settingsPatch.soundProfile = sp;
-            appliedCount++;
-          } else {
-            diagnostics.push({ line: lineNum, severity: 'warning', message: `Unknown sound profile "${val}"` });
-          }
-        }
-        break;
-      case 'lunaline_style':
-        if (typeof val === 'string' && VALID_LUNA_STYLES.includes(val.toLowerCase() as LunaStyle)) {
-          lunalinePatch.style = val.toLowerCase() as LunaStyle;
-          appliedCount++;
-        }
-        break;
-      case 'lunaline':
-        if (typeof val === 'boolean') {
-          lunalinePatch.enabled = val;
-          appliedCount++;
-        }
-        break;
-      case 'wikilinks_in_comments':
-        if (typeof val === 'boolean') {
-          settingsPatch.wikilinksInComments = val;
-          appliedCount++;
-        }
-        break;
-      case 'number':
-      case 'nu':
-        if (typeof val === 'boolean') {
-          settingsPatch.showLineNumbers = val;
-          appliedCount++;
-        }
-        break;
-      case 'relativenumber':
-      case 'rnu':
-        if (typeof val === 'boolean') {
-          settingsPatch.relativeLineNumbers = val;
-          appliedCount++;
-        }
-        break;
-      case 'tabstop':
-      case 'shiftwidth':
-        if (typeof val === 'number' && val >= 2 && val <= 8) {
-          settingsPatch.tabSize = Math.round(val);
-          appliedCount++;
-        }
-        break;
-      case 'fontsize':
-      case 'font_size':
-        if (typeof val === 'number' && val >= 11 && val <= 24) {
-          settingsPatch.fontSize = Math.round(val);
-          appliedCount++;
-        }
-        break;
-      case 'zoom':
-      case 'zoom_level':
-        if (typeof val === 'number') {
-          const normalized = val > 5 ? val / 100 : val;
-          if (normalized >= 0.7 && normalized <= 2.0) {
-            settingsPatch.zoomLevel = Math.round(normalized * 100) / 100;
-            appliedCount++;
-          }
-        }
-        break;
-      case 'font':
-        if (typeof val === 'string') {
-          const f = resolveFont(val);
-          if (f) {
-            settingsPatch.fontFamily = f;
-            appliedCount++;
-          } else {
-            diagnostics.push({ line: lineNum, severity: 'warning', message: `Unknown font "${val}". Use JetBrains Mono, Fira Code, or Victor Mono.` });
-          }
-        }
-        break;
-      case 'wrap':
-        if (typeof val === 'boolean') {
-          settingsPatch.wordWrap = val;
-          appliedCount++;
-        }
-        break;
-      case 'cursorline':
-        if (typeof val === 'boolean') {
-          settingsPatch.highlightActiveLine = val;
-          appliedCount++;
-        }
-        break;
-      case 'show_cmd_hud':
-      case 'showcmd':
-        if (typeof val === 'boolean') {
-          settingsPatch.showCmdHud = val;
-          appliedCount++;
-        }
-        break;
-      case 'inline_markdown':
-        if (typeof val === 'boolean') {
-          settingsPatch.inlineMode = val;
-          appliedCount++;
-        }
-        break;
-      case 'caret_animations':
-        if (typeof val === 'boolean') {
-          settingsPatch.caretAnimations = val;
-          appliedCount++;
-        }
-        break;
-      case 'caret_blink':
-        if (typeof val === 'boolean') {
-          settingsPatch.caretBlink = val;
-          appliedCount++;
-        }
-        break;
-      default:
-        diagnostics.push({ line: lineNum, severity: 'info', message: `Unrecognized option "${key}" ignored` });
+      }
+    } else if (lowKey === 'font' || lowKey === 'fontfamily') {
+      const f = parseFont(valRaw);
+      if (f) {
+        settingsPatch.fontFamily = f;
+        appliedCount++;
+      } else {
+        diagnostics.push({
+          line: lineNo,
+          severity: 'info',
+          message: `Font ${valRaw} not bundled in web runtime — kept active monospace font.`,
+        });
+      }
+    } else if (lowKey === 'cursorline' || lowKey === 'cul') {
+      const b = parseBool(valRaw);
+      if (b !== null) {
+        settingsPatch.highlightActiveLine = b;
+        appliedCount++;
+      }
+    } else if (lowKey === 'showcmd') {
+      const b = parseBool(valRaw);
+      if (b !== null) {
+        settingsPatch.showCmdHud = b;
+        appliedCount++;
+      }
+    } else if (KNOWN_NEOVIM_COMPAT_OPTS.has(lowKey)) {
+      // Standard Neovim desktop option — accept gracefully without red errors
+      diagnostics.push({
+        line: lineNo,
+        severity: 'info',
+        message: `Neovim compat: vim.opt.${key} acknowledged (browser IDE manages this automatically).`,
+      });
+    } else {
+      diagnostics.push({
+        line: lineNo,
+        severity: 'info',
+        message: `Neovim option vim.opt.${key} is not mapped in MINDFORGE — safely ignored.`,
+      });
     }
   };
 
-  for (let i = 0; i < lines.length; i++) {
-    const lineNum = i + 1;
-    const stripped = stripLuaComment(lines[i]).trim();
-    if (!stripped) continue;
-
-    if (/^mindforge\.setup\s*\(\s*\{/.test(stripped)) {
-      inSetupBlock = true;
-      continue;
-    }
-    if (inSetupBlock) {
-      if (/^\}\s*\)/.test(stripped)) {
-        inSetupBlock = false;
-        continue;
+  const applyGlobalSetting = (key: string, valRaw: string, lineNo: number) => {
+    const lowKey = key.toLowerCase();
+    if (lowKey === 'mapleader' || lowKey === 'maplocalleader') {
+      const str = unquote(valRaw);
+      if (str.length > 0) {
+        leader = str;
+        settingsPatch.leaderKey = str;
+        appliedCount++;
       }
-      const kv = stripped.match(/^([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*(.+)$/);
-      if (kv) {
-        applyKeyValue(kv[1].toLowerCase(), parseLuaValue(kv[2]), lineNum);
+    } else if (lowKey === 'theme' || lowKey === 'colorscheme') {
+      const parsed = parseThemeKind(unquote(valRaw));
+      if (parsed) {
+        settingsPatch.themeKind = parsed;
+        appliedCount++;
+      } else {
+        diagnostics.push({
+          line: lineNo,
+          severity: 'warning',
+          message: `Theme "${unquote(valRaw)}" not found — try ayu, tokyonight, dracula, catppuccin, nord, gruvbox.`,
+        });
       }
-      continue;
-    }
-
-    // mindforge.plugin("plugin-id")
-    const pluginMatch = stripped.match(/^mindforge\.plugin\s*\(\s*["']([^"']+)["']\s*\)/);
-    if (pluginMatch) {
-      if (!plugins.includes(pluginMatch[1])) plugins.push(pluginMatch[1]);
-      appliedCount++;
-      continue;
-    }
-
-    // vim.keymap.set("n", "<leader>w", ":w", { desc = "..." })
-    const keymapMatch = stripped.match(
-      /^vim\.keymap\.set\s*\(\s*["']([niv])["']\s*,\s*["']([^"']+)["']\s*,\s*["']([^"']+)["'](?:\s*,\s*\{\s*desc\s*=\s*["']([^"']+)["']\s*\})?\s*\)/
-    );
-    if (keymapMatch) {
-      keymaps.push({
-        mode: keymapMatch[1] as 'n' | 'i' | 'v',
-        lhs: keymapMatch[2],
-        rhs: keymapMatch[3],
-        desc: keymapMatch[4],
-      });
-      appliedCount++;
-      continue;
-    }
-
-    // vim.g.<key> = <value> or vim.opt.<key> = <value>
-    const assignMatch = stripped.match(/^vim\.(?:g|opt|o|wo|bo)\.([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*(.+)$/);
-    if (assignMatch) {
-      applyKeyValue(assignMatch[1].toLowerCase(), parseLuaValue(assignMatch[2]), lineNum);
-      continue;
-    }
-
-    // Warn on likely typo in vim.* line
-    if (stripped.startsWith('vim.')) {
+    } else if (lowKey === 'accent') {
+      const hex = unquote(valRaw);
+      if (hex === 'nil' || hex === 'none' || hex === '') {
+        accentPatch.accent = null;
+        appliedCount++;
+      } else if (/^#[0-9a-fA-F]{6}$/.test(hex)) {
+        accentPatch.accent = hex;
+        appliedCount++;
+      } else {
+        diagnostics.push({
+          line: lineNo,
+          severity: 'warning',
+          message: `vim.g.accent expects a 6-digit hex color like "#F43F5E" or nil.`,
+        });
+      }
+    } else if (lowKey === 'caret') {
+      const c = unquote(valRaw).toLowerCase() as CaretKind;
+      if (VALID_CARETS.has(c)) {
+        settingsPatch.caretKind = c;
+        appliedCount++;
+      } else {
+        diagnostics.push({
+          line: lineNo,
+          severity: 'warning',
+          message: `Unknown caret "${c}". Valid styles: neon, beam, block, fire, water, electric, matrix.`,
+        });
+      }
+    } else if (lowKey === 'mode' || lowKey === 'input_mode') {
+      const m = unquote(valRaw).toLowerCase();
+      if (m === 'vim' || m === 'hybrid') {
+        settingsPatch.editorInputMode = m as EditorInputMode;
+        appliedCount++;
+      }
+    } else if (lowKey === 'sound') {
+      const sp = parseSoundProfile(unquote(valRaw));
+      if (sp) {
+        settingsPatch.soundProfile = sp;
+        appliedCount++;
+      }
+    } else if (lowKey === 'lunaline_style') {
+      const st = unquote(valRaw).toLowerCase() as LunaStyle;
+      if (VALID_LUNA_STYLES.has(st)) {
+        lunalinePatch.style = st;
+        appliedCount++;
+      }
+    } else if (lowKey === 'wikilinks_in_comments') {
+      const b = parseBool(valRaw);
+      if (b !== null) {
+        settingsPatch.wikilinksInComments = b;
+        appliedCount++;
+      }
+    } else if (lowKey === 'sql_dialect') {
+      const d = parseSqlDialect(valRaw);
+      if (d) {
+        settingsPatch.sqlDialect = d;
+        appliedCount++;
+      }
+    } else {
       diagnostics.push({
-        line: lineNum,
-        severity: 'error',
-        message: `Could not parse Lua directive: ${stripped.slice(0, 48)}`,
+        line: lineNo,
+        severity: 'info',
+        message: `Global vim.g.${key} preserved (no MINDFORGE override needed).`,
       });
+    }
+  };
+
+  const lines = source.split('\n');
+
+  for (let i = 0; i < lines.length; i++) {
+    const lineNo = i + 1;
+    let clean = stripLuaInlineComment(lines[i]);
+    if (!clean) continue;
+
+    // Track local aliases: `local opt = vim.opt`, `local g = vim.g`, `local keymap = vim.keymap.set`
+    const aliasMatch = clean.match(
+      /^local\s+([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*(vim\.(?:opt|o|wo|bo|g|keymap\.set|api\.nvim_set_keymap))$/
+    );
+    if (aliasMatch) {
+      aliases.set(aliasMatch[1], aliasMatch[2]);
+      continue;
+    }
+
+    // Resolve aliases at start of line
+    for (const [alias, target] of aliases.entries()) {
+      if (clean.startsWith(`${alias}.`) || clean.startsWith(`${alias}(`)) {
+        clean = target + clean.slice(alias.length);
+        break;
+      }
+    }
+
+    // Track mindforge.setup({ ... }) and mindforge.ui({ ... }) table blocks
+    if (/^mindforge\.setup\s*\(\s*\{/.test(clean)) {
+      activeTableBlock = 'setup';
+      tableBraceDepth = (clean.match(/\{/g)?.length ?? 0) - (clean.match(/\}/g)?.length ?? 0);
+      if (tableBraceDepth <= 0) activeTableBlock = 'none';
+      continue;
+    }
+    if (/^mindforge\.ui\s*\(\s*\{/.test(clean)) {
+      activeTableBlock = 'ui';
+      tableBraceDepth = (clean.match(/\{/g)?.length ?? 0) - (clean.match(/\}/g)?.length ?? 0);
+      if (tableBraceDepth <= 0) activeTableBlock = 'none';
+      continue;
+    }
+
+    // Gracefully accept lazy.nvim / packer.nvim / require("...").setup({ ... }) blocks
+    if (/^require\s*\(\s*["'][^"']+["']\s*\)/.test(clean)) {
+      const modMatch = clean.match(/^require\s*\(\s*["']([^"']+)["']\s*\)/);
+      const modName = modMatch?.[1] ?? 'module';
+      if (clean.includes('{')) {
+        const delta = (clean.match(/\{/g)?.length ?? 0) - (clean.match(/\}/g)?.length ?? 0);
+        if (delta > 0) {
+          activeTableBlock = 'lazy';
+          tableBraceDepth = delta;
+        }
+      }
+      diagnostics.push({
+        line: lineNo,
+        severity: 'info',
+        message: `External Neovim require("${modName}") detected — handled gracefully in compatibility mode.`,
+      });
+      continue;
+    }
+
+    if (activeTableBlock !== 'none') {
+      const openCount = clean.match(/\{/g)?.length ?? 0;
+      const closeCount = clean.match(/\}/g)?.length ?? 0;
+      tableBraceDepth += openCount - closeCount;
+
+      if (activeTableBlock === 'setup' || activeTableBlock === 'ui') {
+        const kv = clean.match(/^([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*(.+?)\s*,?$/);
+        if (kv) {
+          const [, k, vRaw] = kv;
+          const v = vRaw.replace(/,$/, '').trim();
+          const lowK = k.toLowerCase();
+          if (lowK === 'theme') applyGlobalSetting('theme', v, lineNo);
+          else if (lowK === 'accent') applyGlobalSetting('accent', v, lineNo);
+          else if (lowK === 'caret') applyGlobalSetting('caret', v, lineNo);
+          else if (lowK === 'mode' || lowK === 'input_mode') applyGlobalSetting('mode', v, lineNo);
+          else if (lowK === 'sound') applyGlobalSetting('sound', v, lineNo);
+          else if (lowK === 'sql_dialect') applyGlobalSetting('sql_dialect', v, lineNo);
+          else if (lowK === 'font') applyOptSetting('font', v, lineNo);
+          else if (lowK === 'fontsize' || lowK === 'font_size') applyOptSetting('fontsize', v, lineNo);
+          else if (lowK === 'zoom') applyOptSetting('zoom', v, lineNo);
+          else if (lowK === 'tabstop') applyOptSetting('tabstop', v, lineNo);
+          else if (lowK === 'number') applyOptSetting('number', v, lineNo);
+          else if (lowK === 'relativenumber') applyOptSetting('relativenumber', v, lineNo);
+          else if (lowK === 'wrap') applyOptSetting('wrap', v, lineNo);
+          else if (lowK === 'cursorline') applyOptSetting('cursorline', v, lineNo);
+          else if (lowK === 'inline_markdown') {
+            const b = parseBool(v);
+            if (b !== null) {
+              settingsPatch.inlineMode = b;
+              appliedCount++;
+            }
+          } else if (lowK === 'show_cmd_hud') {
+            const b = parseBool(v);
+            if (b !== null) {
+              settingsPatch.showCmdHud = b;
+              appliedCount++;
+            }
+          } else if (lowK === 'caret_animations') {
+            const b = parseBool(v);
+            if (b !== null) {
+              settingsPatch.caretAnimations = b;
+              appliedCount++;
+            }
+          } else if (lowK === 'caret_blink') {
+            const b = parseBool(v);
+            if (b !== null) {
+              settingsPatch.caretBlink = b;
+              appliedCount++;
+            }
+          } else if (lowK === 'sidebar') {
+            const b = parseBool(v);
+            if (b !== null) {
+              settingsPatch.sidebarOpen = b;
+              appliedCount++;
+            }
+          } else if (lowK === 'sidebar_width') {
+            const num = Number(v);
+            if (!Number.isNaN(num) && num >= 180 && num <= 420) {
+              settingsPatch.sidebarWidth = Math.round(num);
+              appliedCount++;
+            }
+          } else if (lowK === 'zen') {
+            const b = parseBool(v);
+            if (b !== null) {
+              settingsPatch.zenMode = b;
+              appliedCount++;
+            }
+          } else if (lowK === 'statusbar' || lowK === 'lunaline') {
+            const b = parseBool(v);
+            if (b !== null) {
+              lunalinePatch.enabled = b;
+              appliedCount++;
+            }
+          } else if (lowK === 'lunaline_style') {
+            const st = unquote(v).toLowerCase() as LunaStyle;
+            if (VALID_LUNA_STYLES.has(st)) {
+              lunalinePatch.style = st;
+              appliedCount++;
+            }
+          } else if (lowK === 'lunaline_color') {
+            const cm = unquote(v).toLowerCase() as LunaColorMode;
+            if (VALID_LUNA_COLORS.has(cm)) {
+              lunalinePatch.colorMode = cm;
+              appliedCount++;
+            }
+          } else if (lowK === 'show_cursor_pos') {
+            const b = parseBool(v);
+            if (b !== null) {
+              lunalinePatch.showCursorPos = b;
+              appliedCount++;
+            }
+          } else if (lowK === 'show_progress') {
+            const b = parseBool(v);
+            if (b !== null) {
+              lunalinePatch.showProgress = b;
+              appliedCount++;
+            }
+          } else if (lowK === 'show_word_count') {
+            const b = parseBool(v);
+            if (b !== null) {
+              lunalinePatch.showWordCount = b;
+              appliedCount++;
+            }
+          } else if (lowK === 'exclude' && v.startsWith('{') && v.endsWith('}')) {
+            const items = v
+              .slice(1, -1)
+              .split(',')
+              .map((s) => unquote(s).trim())
+              .filter(Boolean);
+            if (items.length > 0) {
+              settingsPatch.excludePatterns = items;
+              appliedCount++;
+            }
+          }
+        }
+      } else if (activeTableBlock === 'lazy') {
+        // Detect recognizable plugin strings inside lazy.nvim tables like `"folke/tokyonight.nvim"`
+        const lazyPlug = clean.match(/["']([a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+)["']/);
+        if (lazyPlug) {
+          const slug = lazyPlug[1].toLowerCase();
+          if (slug.includes('tokyonight')) plugins.push('folke.tokyonight-pack');
+          else if (slug.includes('autopairs')) plugins.push('windwp.nvim-autopairs');
+          else if (slug.includes('indent-blankline')) plugins.push('lukas-reineke.indent-blankline');
+          else if (slug.includes('rainbow-delimiters')) plugins.push('hiphish.rainbow-delimiters');
+          else if (slug.includes('gitsigns')) plugins.push('lewis6991.gitsigns');
+          else if (slug.includes('todo-comments')) plugins.push('folke.todo-comments');
+          else if (slug.includes('twilight')) plugins.push('folke.twilight');
+        }
+      }
+
+      if (tableBraceDepth <= 0) {
+        activeTableBlock = 'none';
+        tableBraceDepth = 0;
+      }
+      continue;
+    }
+
+    // mindforge.plugin("...")
+    const pluginMatch = clean.match(/^mindforge\.plugin\s*\(\s*["']([^"']+)["']\s*\)/);
+    if (pluginMatch) {
+      const pluginId = pluginMatch[1].trim();
+      if (pluginId && !plugins.includes(pluginId)) {
+        plugins.push(pluginId);
+        appliedCount++;
+      }
+      continue;
+    }
+
+    // vim.cmd.colorscheme("tokyonight") or vim.cmd("colorscheme tokyonight") or vim.cmd[[colorscheme dracula]]
+    const cmdColorMatch =
+      clean.match(/^vim\.cmd\.colorscheme\s*\(\s*["']([^"']+)["']\s*\)/) ||
+      clean.match(/^vim\.cmd\s*(?:\(\s*["']|\[\[)\s*colorscheme\s+([^\s"'\]\)]+)/);
+    if (cmdColorMatch) {
+      applyGlobalSetting('theme', `"${cmdColorMatch[1]}"`, lineNo);
+      continue;
+    }
+
+    // vim.cmd("set relativenumber") / vim.cmd("set nowrap")
+    const cmdSetMatch = clean.match(/^vim\.cmd\s*\(\s*["']set\s+([^"']+)["']\s*\)/);
+    if (cmdSetMatch) {
+      const arg = cmdSetMatch[1].trim().toLowerCase();
+      if (arg === 'number' || arg === 'nu') applyOptSetting('number', 'true', lineNo);
+      else if (arg === 'nonumber' || arg === 'nonu') applyOptSetting('number', 'false', lineNo);
+      else if (arg === 'relativenumber' || arg === 'rnu') applyOptSetting('relativenumber', 'true', lineNo);
+      else if (arg === 'norelativenumber' || arg === 'nornu') applyOptSetting('relativenumber', 'false', lineNo);
+      else if (arg === 'wrap') applyOptSetting('wrap', 'true', lineNo);
+      else if (arg === 'nowrap') applyOptSetting('wrap', 'false', lineNo);
+      continue;
+    }
+
+    // vim.keymap.set(mode | {modes}, lhs, rhs, opts?) OR vim.api.nvim_set_keymap(mode, lhs, rhs, opts?)
+    const kmMatch =
+      clean.match(
+        /^vim\.keymap\.set\s*\(\s*(\{[^}]+\}|["'][niv]["'])\s*,\s*["']([^"']+)["']\s*,\s*["']([^"']+)["'](?:\s*,\s*\{([^}]*)\})?\s*\)/
+      ) ||
+      clean.match(
+        /^vim\.api\.nvim_set_keymap\s*\(\s*(["'][niv]["'])\s*,\s*["']([^"']+)["']\s*,\s*["']([^"']+)["'](?:\s*,\s*\{([^}]*)\})?\s*\)/
+      );
+    if (kmMatch) {
+      const modes = parseModes(kmMatch[1]);
+      const lhs = kmMatch[2];
+      const rhs = kmMatch[3].replace(/<CR>$/i, '');
+      const opts = kmMatch[4] ?? '';
+      const descMatch = opts.match(/desc\s*=\s*["']([^"']+)["']/);
+      for (const mode of modes) {
+        keymaps.push({ mode, lhs, rhs, desc: descMatch?.[1] });
+      }
+      appliedCount++;
+      continue;
+    }
+
+    // vim.opt.* / vim.o.* / vim.wo.* / vim.bo.*
+    const optMatch = clean.match(/^vim\.(?:opt|o|wo|bo)\.([a-zA-Z0-9_]+)\s*=\s*(.+)$/);
+    if (optMatch) {
+      applyOptSetting(optMatch[1], optMatch[2].trim(), lineNo);
+      continue;
+    }
+
+    // vim.opt.foo:append(...) — standard Neovim method call, gracefully accepted
+    if (/^vim\.opt\.[a-zA-Z0-9_]+:(?:append|prepend|remove)\s*\(/.test(clean)) {
+      diagnostics.push({
+        line: lineNo,
+        severity: 'info',
+        message: `Neovim list option modifier accepted in compatibility mode.`,
+      });
+      continue;
+    }
+
+    // vim.g.*
+    const gMatch = clean.match(/^vim\.g\.([a-zA-Z0-9_]+)\s*=\s*(.+)$/);
+    if (gMatch) {
+      applyGlobalSetting(gMatch[1], gMatch[2].trim(), lineNo);
+      continue;
+    }
+
+    // vim.api.nvim_create_autocmd / vim.api.nvim_create_augroup / vim.diagnostic.config — graceful compat notice
+    if (/^vim\.(?:api|diagnostic|lsp|fn|treesitter|cmd)\b/.test(clean)) {
+      diagnostics.push({
+        line: lineNo,
+        severity: 'info',
+        message: `Neovim API directive preserved in compatibility mode.`,
+      });
+      continue;
     }
   }
 
@@ -313,57 +600,81 @@ export function evaluateLuaConfig(source: string): LuaEvalResult {
 }
 
 export function serializeSettingsToLua(settings: AppSettings, keymaps: CustomKeymap[]): string {
-  const accentVal = settings.accentOverrides.accent ? `"${settings.accentOverrides.accent}"` : 'nil';
-  const keymapLines = keymaps.map(
-    (k) =>
-      `vim.keymap.set("${k.mode}", "${k.lhs}", "${k.rhs}"${k.desc ? `, { desc = "${k.desc}" }` : ''})`
+  const activePluginIds = settings.installedPlugins.filter(
+    (id) => !settings.disabledPlugins.includes(id)
   );
-  const pluginLines = settings.installedPlugins
-    .filter((id) => !settings.disabledPlugins.includes(id))
-    .map((id) => `mindforge.plugin("${id}")`);
+  const pluginLines =
+    activePluginIds.length > 0
+      ? activePluginIds.map((id) => `mindforge.plugin("${id}")`)
+      : ['-- Install plugins from the Marketplace (:plugins)'];
+
+  const kmLines =
+    keymaps.length > 0
+      ? keymaps.map(
+          (k) =>
+            `vim.keymap.set("${k.mode}", "${k.lhs}", "${k.rhs}"${k.desc ? `, { desc = "${k.desc}" }` : ''})`
+        )
+      : [
+          'vim.keymap.set("n", "<leader>w", ":w", { desc = "Save active buffer" })',
+          'vim.keymap.set("n", "<leader>r", ":run", { desc = "Run active Python / JS file" })',
+          'vim.keymap.set("n", "<leader>g", ":graph", { desc = "Open Knowledge Graph" })',
+          'vim.keymap.set("n", "<leader>m", ":plugins", { desc = "Open Plugin Marketplace" })',
+          'vim.keymap.set("n", "<leader>t", ":term", { desc = "Toggle Terminal" })',
+          'vim.keymap.set("n", "<leader>p", ":preview", { desc = "Toggle Live Preview" })',
+          'vim.keymap.set("n", "<leader>e", ":sidebar", { desc = "Toggle Explorer Sidebar" })',
+        ];
+
+  const excludeLua = (settings.excludePatterns ?? []).map((p) => `"${p}"`).join(', ');
 
   return [
     '-- MINDFORGE IDE — Live Neovim Lua Configuration',
-    '-- Edit any option below and press Ctrl+S (or run :source) to apply live!',
-    '-- Reference docs: [[docs/Architecture]] | [[docs/Neovim Guide]]',
+    '-- Edit any option below and press Ctrl+S (or run :source) to apply immediately!',
+    '-- Full settings reference: [[docs/Neovim Guide]] | JSON mirror: [[.mindforge/settings.json]]',
     '',
     `vim.g.mapleader = "${settings.leaderKey}"`,
     `vim.g.theme = "${settings.themeKind}"`,
-    `vim.g.accent = ${accentVal}`,
+    `vim.g.accent = ${settings.accentOverrides.accent ? `"${settings.accentOverrides.accent}"` : 'nil'}`,
     `vim.g.caret = "${settings.caretKind}"`,
     `vim.g.mode = "${settings.editorInputMode}"`,
     `vim.g.sound = "${settings.soundProfile}"`,
+    `vim.g.sql_dialect = "${settings.sqlDialect}"`,
     `vim.g.lunaline_style = "${settings.lunaline.style}"`,
     `vim.g.wikilinks_in_comments = ${settings.wikilinksInComments}`,
     '',
-    '-- Editor options (Neovim vim.opt syntax)',
+    '-- Standard Neovim Editor Options',
     `vim.opt.number = ${settings.showLineNumbers}`,
     `vim.opt.relativenumber = ${settings.relativeLineNumbers}`,
     `vim.opt.tabstop = ${settings.tabSize}`,
     `vim.opt.fontsize = ${settings.fontSize}`,
-    `vim.opt.zoom = ${settings.zoomLevel}`,
+    `vim.opt.zoom = ${Math.round(settings.zoomLevel * 100)}`,
     `vim.opt.font = "${settings.fontFamily}"`,
     `vim.opt.wrap = ${settings.wordWrap}`,
     `vim.opt.cursorline = ${settings.highlightActiveLine}`,
     '',
-    '-- Installed Marketplace Plugins (live-synced)',
-    ...(pluginLines.length > 0 ? pluginLines : ['-- mindforge.plugin("python-intellisense")']),
+    '-- Active IDE Extensions',
+    ...pluginLines,
     '',
-    '-- Custom Normal-mode keymaps',
-    ...(keymapLines.length > 0
-      ? keymapLines
-      : [
-          'vim.keymap.set("n", "<leader>w", ":w", { desc = "Save active buffer" })',
-          'vim.keymap.set("n", "<leader>g", ":graph", { desc = "Open Knowledge Graph" })',
-          'vim.keymap.set("n", "<leader>p", ":plugins", { desc = "Open Plugin Marketplace" })',
-          'vim.keymap.set("n", "<leader>t", ":term", { desc = "Toggle Embedded Terminal" })',
-        ]),
+    '-- Custom Neovim Keymaps',
+    ...kmLines,
     '',
+    '-- Customizable IDE Layout, Status Bar & Behavior',
     'mindforge.setup({',
     `  show_cmd_hud = ${settings.showCmdHud},`,
     `  inline_markdown = ${settings.inlineMode},`,
     `  caret_animations = ${settings.caretAnimations},`,
     `  caret_blink = ${settings.caretBlink},`,
+    '})',
+    '',
+    'mindforge.ui({',
+    `  sidebar = ${settings.sidebarOpen},`,
+    `  sidebar_width = ${settings.sidebarWidth},`,
+    `  statusbar = ${settings.lunaline.enabled},`,
+    `  lunaline_color = "${settings.lunaline.colorMode}",`,
+    `  show_cursor_pos = ${settings.lunaline.showCursorPos},`,
+    `  show_progress = ${settings.lunaline.showProgress},`,
+    `  show_word_count = ${settings.lunaline.showWordCount},`,
+    `  zen = ${settings.zenMode},`,
+    `  exclude = { ${excludeLua} },`,
     '})',
     '',
   ].join('\n');

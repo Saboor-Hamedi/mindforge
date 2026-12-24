@@ -206,7 +206,7 @@ export interface PluginManifest {
 export interface CodeDiagnostic {
   line: number;
   severity: 'error' | 'warning' | 'info';
-  source: 'pyforge' | 'ruff' | 'lua' | 'sql';
+  source: 'pyforge' | 'ruff' | 'lua' | 'sql' | 'json';
   message: string;
 }
 
