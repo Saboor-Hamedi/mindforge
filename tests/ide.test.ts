@@ -22,7 +22,14 @@ import {
 } from '../src/utils/codeFolding';
 import {
   computeDiffHunks,
+  createLocalCommit,
+  createLocalStash,
+  getUnpushedCommitCount,
+  initLocalRepo,
+  markCommitsPushed,
+  popLocalStash,
   revertSingleHunk,
+  setGitRemote,
 } from '../src/utils/localGit';
 import {
   findSymbolDefinitions,
@@ -171,6 +178,33 @@ describe('Editor Intelligence (Folding, Diffs, Symbol Navigation & Test Discover
     assert.equal(reverted, base);
   });
 
+  it('initializes repos, connects remotes, commits, tracks pushes, and stashes changes', () => {
+    const f1 = makeFile('g1', 'app.py', 'python', 'print("v1")\n');
+    let repo = initLocalRepo([f1], { repoName: 'demo-repo', branch: 'main' });
+    assert.equal(repo.initialized, true);
+    assert.equal(repo.repoName, 'demo-repo');
+    assert.equal(getUnpushedCommitCount(repo), 1);
+
+    repo = setGitRemote(repo, 'https://github.com/acme/demo-repo.git');
+    assert.equal(repo.remoteUrl, 'https://github.com/acme/demo-repo.git');
+
+    const edited = makeFile('g1', 'app.py', 'python', 'print("v2")\n');
+    const stashed = createLocalStash(repo, [edited], 'wip');
+    assert.ok(stashed);
+    assert.equal(stashed.nextState.stashes.length, 1);
+
+    const popped = popLocalStash(stashed.nextState, stashed.nextState.stashes[0].id);
+    assert.ok(popped);
+    assert.equal(popped.entry.snapshot['app.py'], 'print("v2")\n');
+
+    const committed = createLocalCommit(popped.nextState, [edited], 'feat: v2');
+    assert.ok(committed);
+    assert.equal(getUnpushedCommitCount(committed), 2);
+
+    const pushed = markCommitsPushed(committed);
+    assert.equal(getUnpushedCommitCount(pushed), 0);
+  });
+
   it('resolves symbol definitions, references, and workspace test discovery', () => {
     const pyFile = makeFile(
       'f1',
@@ -227,7 +261,11 @@ describe('Project, Tauri v2 & Release Pipeline Integrity', () => {
     };
     const tauriConf = JSON.parse(
       await fs.readFile(path.join(ROOT, 'src-tauri', 'tauri.conf.json'), 'utf-8')
-    ) as { version: string; build: { devUrl: string; beforeDevCommand: string } };
+    ) as {
+      version: string;
+      build: { devUrl: string; beforeDevCommand: string };
+      app: { windows: Array<{ decorations?: boolean }> };
+    };
     const cargoToml = await fs.readFile(path.join(ROOT, 'src-tauri', 'Cargo.toml'), 'utf-8');
     const manifest = JSON.parse(
       await fs.readFile(path.join(ROOT, 'release-manifest.json'), 'utf-8')
@@ -237,6 +275,7 @@ describe('Project, Tauri v2 & Release Pipeline Integrity', () => {
     assert.equal(manifest.version, pkg.version);
     assert.match(cargoToml, new RegExp(`version\\s*=\\s*"${pkg.version.replace(/\./g, '\\.')}"`));
     assert.equal(tauriConf.build.devUrl, 'http://localhost:3000');
-    assert.equal(tauriConf.build.beforeDevCommand, 'npm run dev');
+    assert.match(tauriConf.build.beforeDevCommand, /^npm run dev(?::web)?$/);
+    assert.equal(tauriConf.app.windows[0]?.decorations, false);
   });
 });

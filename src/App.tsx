@@ -10,6 +10,7 @@ import {
   FileCode2,
   Maximize2,
   Minimize2,
+  Minus,
   Network,
   Package,
   PanelLeftClose,
@@ -18,6 +19,7 @@ import {
   Shield,
   SlidersHorizontal,
   Sparkles,
+  Square,
   Terminal as TerminalIcon,
   X,
 } from 'lucide-react';
@@ -122,15 +124,21 @@ import { LunaLine } from './components/LunaLine';
 import { WelcomeDashboard } from './components/WelcomeDashboard';
 import { HelpView, StatsView, WebScanView } from './components/SecondaryViews';
 import { InteractiveTerminal, TerminalEntry } from './components/InteractiveTerminal';
-import { GitPanel } from './components/GitPanel';
+import { CreateRepoPayload, GitPanel } from './components/GitPanel';
 import { TestRunnerPanel } from './components/TestRunnerPanel';
 import {
   computeGitStatus,
   createLocalCommit,
+  createLocalStash,
+  deleteLocalBranch,
   GitFileStatus,
+  initLocalRepo,
   loadLocalGitState,
   LocalGitState,
+  markCommitsPushed,
+  popLocalStash,
   saveLocalGitState,
+  setGitRemote,
 } from './utils/localGit';
 import {
   DiscoveredTest,
@@ -146,9 +154,14 @@ import {
 } from './utils/symbolNav';
 import {
   isTauriRuntime,
+  tauriCloseWindow,
   tauriGetSystemInfo,
+  tauriIsMaximized,
+  tauriMinimizeWindow,
   tauriRunShellCommand,
   tauriSetWindowTitle,
+  tauriStartDragging,
+  tauriToggleMaximizeWindow,
 } from './utils/tauriBridge';
 import { EditorTabBar } from './components/EditorTabBar';
 import { CommandDock } from './components/CommandDock';
@@ -210,6 +223,8 @@ export default function App() {
   const [gitState, setGitState] = useState<LocalGitState>(() =>
     loadLocalGitState(getAllFilesWithPaths(loadWorkspace()))
   );
+  const [gitBusy, setGitBusy] = useState(false);
+  const [isWindowMaximized, setIsWindowMaximized] = useState(false);
   const [testResultsById, setTestResultsById] = useState<Record<string, TestRunResult>>({});
   const [isRunningTests, setIsRunningTests] = useState(false);
   const [commandDockOpen, setCommandDockOpen] = useState(false);
@@ -2306,17 +2321,265 @@ export default function App() {
     setGitState((prev) => ({ ...prev, stagedPaths: [] }));
   }, []);
 
+  // Sync native desktop maximize state for custom global title bar
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let alive = true;
+    const syncMax = async () => {
+      const m = await tauriIsMaximized();
+      if (alive) setIsWindowMaximized(m);
+    };
+    void syncMax();
+    window.addEventListener('resize', syncMax);
+    return () => {
+      alive = false;
+      window.removeEventListener('resize', syncMax);
+    };
+  }, []);
+
+  const handleToggleMaximizeWindow = useCallback(async () => {
+    if (isTauriRuntime()) {
+      const next = await tauriToggleMaximizeWindow();
+      setIsWindowMaximized(next);
+      return;
+    }
+    if (document.fullscreenElement) {
+      await document.exitFullscreen().catch(() => {});
+      setIsWindowMaximized(false);
+    } else {
+      await document.documentElement.requestFullscreen?.().catch(() => {});
+      setIsWindowMaximized(true);
+    }
+  }, []);
+
+  const runNativeGit = useCallback(
+    async (cmd: string): Promise<{ ok: boolean; output: string }> => {
+      if (!isTauriRuntime()) return { ok: true, output: '' };
+      try {
+        const res = await tauriRunShellCommand(cmd);
+        const output = [res.stdout.trim(), res.stderr.trim()].filter(Boolean).join('\n');
+        appendTerminalEntry(`$ ${cmd}`, 'command');
+        if (output) appendTerminalEntry(output, res.ok ? 'output' : 'error');
+        return { ok: res.ok, output };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        appendTerminalEntry(msg, 'error');
+        return { ok: false, output: msg };
+      }
+    },
+    [appendTerminalEntry]
+  );
+
+  const handleCreateRepo = useCallback(
+    async (payload: CreateRepoPayload) => {
+      setGitBusy(true);
+      try {
+        const existingPaths = new Set(files.map((f) => f.path.toLowerCase()));
+        if (payload.createGitignore && !existingPaths.has('.gitignore')) {
+          createNodeByPath(
+            'file',
+            null,
+            '.gitignore',
+            'node_modules/\ndist/\n.env\n.env.local\n__pycache__/\n*.pyc\n.DS_Store\n'
+          );
+        }
+        if (payload.createReadme && !existingPaths.has('readme.md')) {
+          createNodeByPath(
+            'file',
+            null,
+            'README.md',
+            `# ${payload.repoName}\n\nInitialized in MF IDE on branch \`${payload.branch}\`.\n`
+          );
+        }
+
+        const safeBranch = payload.branch.replace(/[^A-Za-z0-9._/-]/g, '-') || 'main';
+        const nextRepo = initLocalRepo(visibleFiles, {
+          repoName: payload.repoName,
+          branch: safeBranch,
+          remoteUrl: payload.remoteUrl,
+          visibility: payload.visibility,
+        });
+        setGitState(nextRepo);
+
+        if (isTauriRuntime()) {
+          await runNativeGit(`git init -b ${safeBranch}`);
+          if (payload.remoteUrl) {
+            const safeUrl = payload.remoteUrl.replace(/["`$]/g, '');
+            const setRes = await runNativeGit(`git remote set-url origin "${safeUrl}"`);
+            if (!setRes.ok) {
+              await runNativeGit(`git remote add origin "${safeUrl}"`);
+            }
+          }
+          showToast(`Initialized Git repo '${payload.repoName}' (${safeBranch})`);
+        } else {
+          showToast(`Created workspace repo '${payload.repoName}' on ${safeBranch}`);
+        }
+      } finally {
+        setGitBusy(false);
+      }
+    },
+    [files, visibleFiles, createNodeByPath, runNativeGit, showToast]
+  );
+
+  const handleSetGitRemote = useCallback(
+    async (remoteUrl: string) => {
+      const cleanUrl = remoteUrl.trim();
+      setGitState((prev) => setGitRemote(prev, cleanUrl));
+      if (isTauriRuntime() && cleanUrl) {
+        setGitBusy(true);
+        try {
+          const safeUrl = cleanUrl.replace(/["`$]/g, '');
+          const updated = await runNativeGit(`git remote set-url origin "${safeUrl}"`);
+          if (!updated.ok) {
+            await runNativeGit(`git remote add origin "${safeUrl}"`);
+          }
+        } finally {
+          setGitBusy(false);
+        }
+      }
+      showToast(cleanUrl ? `Connected remote origin` : 'Cleared remote URL');
+    },
+    [runNativeGit, showToast]
+  );
+
+  const handlePushGit = useCallback(async () => {
+    setGitBusy(true);
+    try {
+      if (isTauriRuntime()) {
+        const res = await runNativeGit(`git push -u ${gitState.remoteName || 'origin'} ${gitState.branch}`);
+        if (!res.ok) {
+          showToast(`git push failed — check Console output`);
+          setTerminalOpen(true);
+          return;
+        }
+      }
+      setGitState((prev) => markCommitsPushed(prev));
+      showToast(`Pushed ${gitState.branch} to ${gitState.remoteName || 'origin'}`);
+    } finally {
+      setGitBusy(false);
+    }
+  }, [gitState.remoteName, gitState.branch, runNativeGit, showToast]);
+
+  const handlePullGit = useCallback(async () => {
+    setGitBusy(true);
+    try {
+      if (isTauriRuntime()) {
+        const res = await runNativeGit(`git pull ${gitState.remoteName || 'origin'} ${gitState.branch}`);
+        if (!res.ok) {
+          showToast(`git pull failed — check Console output`);
+          setTerminalOpen(true);
+          return;
+        }
+      }
+      setGitState((prev) => ({ ...prev, lastSyncedAt: new Date().toISOString() }));
+      showToast(`Pulled latest on ${gitState.branch}`);
+    } finally {
+      setGitBusy(false);
+    }
+  }, [gitState.remoteName, gitState.branch, runNativeGit, showToast]);
+
+  const handleFetchGit = useCallback(async () => {
+    setGitBusy(true);
+    try {
+      if (isTauriRuntime()) {
+        await runNativeGit('git fetch --all --prune');
+      }
+      setGitState((prev) => ({ ...prev, lastSyncedAt: new Date().toISOString() }));
+      showToast('Fetched remote refs');
+    } finally {
+      setGitBusy(false);
+    }
+  }, [runNativeGit, showToast]);
+
   const handleCommitGit = useCallback(
-    (message: string) => {
-      const next = createLocalCommit(gitState, visibleFiles, message);
+    async (message: string, opts?: { amend?: boolean; pushAfter?: boolean }) => {
+      const next = createLocalCommit(gitState, visibleFiles, message, { amend: opts?.amend });
       if (!next) {
         showToast('Nothing to commit');
         return;
       }
       setGitState(next);
-      showToast(`Committed ${next.commits[0].shortHash}: ${message}`);
+
+      if (isTauriRuntime()) {
+        setGitBusy(true);
+        try {
+          await runNativeGit('git add -A');
+          const safeMsg = message.replace(/"/g, '\\"');
+          const amendFlag = opts?.amend ? ' --amend' : '';
+          await runNativeGit(`git commit${amendFlag} -m "${safeMsg}"`);
+          if (opts?.pushAfter) {
+            const pushRes = await runNativeGit(`git push -u ${next.remoteName || 'origin'} ${next.branch}`);
+            if (pushRes.ok) {
+              setGitState((prev) => markCommitsPushed(prev));
+              showToast(`Committed & pushed ${next.commits[0].shortHash}`);
+              return;
+            }
+          }
+        } finally {
+          setGitBusy(false);
+        }
+      } else if (opts?.pushAfter) {
+        setGitState((prev) => markCommitsPushed(prev));
+        showToast(`Committed & pushed ${next.commits[0].shortHash}: ${message}`);
+        return;
+      }
+
+      showToast(
+        `${opts?.amend ? 'Amended' : 'Committed'} ${next.commits[0].shortHash}: ${message}`
+      );
     },
-    [gitState, visibleFiles, showToast]
+    [gitState, visibleFiles, runNativeGit, showToast]
+  );
+
+  const handleStashGit = useCallback(
+    (message?: string) => {
+      const res = createLocalStash(gitState, visibleFiles, message);
+      if (!res) {
+        showToast('No changes to stash');
+        return;
+      }
+      // Restore working files back to HEAD snapshot
+      for (const file of visibleFiles) {
+        const base = res.restoreSnapshot[file.path];
+        if (base !== undefined && base !== file.content) {
+          handleChangeFileContent(file.id, base, 0, 'primary');
+        }
+      }
+      setGitState(res.nextState);
+      showToast('Saved working changes to stash');
+    },
+    [gitState, visibleFiles, handleChangeFileContent, showToast]
+  );
+
+  const handlePopStash = useCallback(
+    (stashId: string) => {
+      const res = popLocalStash(gitState, stashId);
+      if (!res) return;
+      for (const path of res.entry.changedPaths) {
+        const saved = res.entry.snapshot[path];
+        if (saved === undefined) continue;
+        const existing = visibleFiles.find((f) => f.path === path);
+        if (existing) {
+          handleChangeFileContent(existing.id, saved, 0, 'primary');
+        } else {
+          createNodeByPath('file', null, path, saved);
+        }
+      }
+      setGitState(res.nextState);
+      showToast(`Applied stash: ${res.entry.message}`);
+    },
+    [gitState, visibleFiles, handleChangeFileContent, createNodeByPath, showToast]
+  );
+
+  const handleDropStash = useCallback(
+    (stashId: string) => {
+      setGitState((prev) => ({
+        ...prev,
+        stashes: prev.stashes.filter((s) => s.id !== stashId),
+      }));
+      showToast('Dropped stash');
+    },
+    [showToast]
   );
 
   const handleRevertGitFile = useCallback(
@@ -2352,17 +2615,34 @@ export default function App() {
         branch: clean,
         branches: prev.branches.includes(clean) ? prev.branches : [...prev.branches, clean],
       }));
+      if (isTauriRuntime()) {
+        void runNativeGit(`git checkout -b ${clean}`);
+      }
       showToast(`Switched to new branch '${clean}'`);
     },
-    [showToast]
+    [runNativeGit, showToast]
   );
 
   const handleSwitchBranch = useCallback(
     (branchName: string) => {
       setGitState((prev) => ({ ...prev, branch: branchName }));
+      if (isTauriRuntime()) {
+        void runNativeGit(`git checkout ${branchName}`);
+      }
       showToast(`Branch: ${branchName}`);
     },
-    [showToast]
+    [runNativeGit, showToast]
+  );
+
+  const handleDeleteBranch = useCallback(
+    (branchName: string) => {
+      setGitState((prev) => deleteLocalBranch(prev, branchName));
+      if (isTauriRuntime()) {
+        void runNativeGit(`git branch -d ${branchName}`);
+      }
+      showToast(`Deleted branch '${branchName}'`);
+    },
+    [runNativeGit, showToast]
   );
 
   // One-click Streaming Mentor helper (opens RightInspector -> Mentor AI and streams explanation)
@@ -2886,12 +3166,26 @@ export default function App() {
         if (e.dataTransfer.files?.length) void importFiles(e.dataTransfer.files);
       }}
     >
-      {/* Calm Architectural Top Bar — Sculpted MF Avatar + Scrollable Tabs + Subtle Utility Icons */}
+      {/* Frameless Custom Global Title Bar — Draggable Window Chrome + MF Toggle + Tabs + Utility + Native Window Controls */}
       {settings.showTitlebar && !settings.zenMode && (
         <header
-          className="mf-no-scrollbar relative z-30 flex h-10 shrink-0 items-center justify-between gap-2.5 px-2.5 text-xs select-none"
+          data-tauri-drag-region
+          onMouseDown={(e) => {
+            if (!isTauriRuntime()) return;
+            const target = e.target as HTMLElement | null;
+            if (target?.closest('button, input, textarea, a, [role="button"], [draggable="true"]')) return;
+            if (e.buttons === 1) {
+              if (e.detail === 2) {
+                void handleToggleMaximizeWindow();
+              } else {
+                void tauriStartDragging();
+              }
+            }
+          }}
+          className="mf-no-scrollbar relative z-30 flex h-10 shrink-0 items-center justify-between gap-2 pl-2.5 pr-1 text-xs select-none"
           style={{
-            backgroundColor: 'transparent',
+            backgroundColor: palette.sidebarBg,
+            borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.34)}`,
             fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
           }}
         >
@@ -3163,6 +3457,66 @@ export default function App() {
                 </>
               )}
             </div>
+
+            <span
+              aria-hidden="true"
+              className="mx-1 h-3.5 w-px"
+              style={{ backgroundColor: hexWithAlpha(palette.border, 0.45) }}
+            />
+
+            {/* Global Native Frameless Window Controls (Minimize / Maximize-Restore / Close) */}
+            <div className="flex shrink-0 items-center gap-0.5 pl-0.5">
+              <button
+                type="button"
+                aria-label="Minimize window"
+                data-tooltip="Minimize"
+                onClick={() => {
+                  if (isTauriRuntime()) {
+                    void tauriMinimizeWindow();
+                  } else {
+                    updateSettings({ sidebarOpen: false });
+                  }
+                }}
+                className="flex h-7 w-8 cursor-pointer items-center justify-center rounded-md opacity-70 transition-colors hover:bg-white/10 hover:opacity-100"
+                style={{ color: palette.text }}
+              >
+                <Minus className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                aria-label={isWindowMaximized ? 'Restore window' : 'Maximize window'}
+                data-tooltip={isWindowMaximized ? 'Restore' : 'Maximize'}
+                onClick={() => void handleToggleMaximizeWindow()}
+                className="flex h-7 w-8 cursor-pointer items-center justify-center rounded-md opacity-70 transition-colors hover:bg-white/10 hover:opacity-100"
+                style={{ color: palette.text }}
+              >
+                {isWindowMaximized ? (
+                  <Minimize2 className="h-3 w-3" />
+                ) : (
+                  <Square className="h-3 w-3" />
+                )}
+              </button>
+              <button
+                type="button"
+                aria-label="Close window"
+                data-tooltip="Close"
+                onClick={() => {
+                  if (isTauriRuntime()) {
+                    void tauriCloseWindow();
+                  } else if (appMode !== 'normal') {
+                    setAppMode('normal');
+                  } else if (activeFileId) {
+                    closeTab(activeFileId);
+                  } else {
+                    showToast('Running in browser preview — close tab or run native desktop app');
+                  }
+                }}
+                className="flex h-7 w-8 cursor-pointer items-center justify-center rounded-md opacity-75 transition-colors hover:bg-rose-500/85 hover:text-white hover:opacity-100"
+                style={{ color: palette.text }}
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
           </div>
         </header>
       )}
@@ -3208,16 +3562,28 @@ export default function App() {
               gitState={gitState}
               palette={palette}
               fontFamily={settings.fontFamily}
+              isNativeDesktop={isTauriRuntime()}
+              gitBusy={gitBusy}
+              onCreateRepo={handleCreateRepo}
+              onSetRemote={handleSetGitRemote}
+              onPush={handlePushGit}
+              onPull={handlePullGit}
+              onFetch={handleFetchGit}
               onStagePath={handleStagePath}
               onUnstagePath={handleUnstagePath}
               onStageAll={handleStageAll}
               onUnstageAll={handleUnstageAll}
               onCommit={handleCommitGit}
+              onStash={handleStashGit}
+              onPopStash={handlePopStash}
+              onDropStash={handleDropStash}
               onRevertFile={handleRevertGitFile}
               onApplyHunkRevert={handleApplyHunkRevert}
               onCreateBranch={handleCreateBranch}
               onSwitchBranch={handleSwitchBranch}
+              onDeleteBranch={handleDeleteBranch}
               onOpenFileById={openFileById}
+              onToast={showToast}
             />
           }
           testsFailedCount={testsFailedCount}

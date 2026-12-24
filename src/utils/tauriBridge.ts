@@ -86,3 +86,50 @@ export async function tauriToggleFullscreen(fullscreen: boolean): Promise<void> 
     // ignore outside desktop window
   }
 }
+
+export async function tauriMinimizeWindow(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  try {
+    await getCurrentWindow().minimize();
+  } catch {
+    // ignore outside desktop window
+  }
+}
+
+export async function tauriToggleMaximizeWindow(): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
+  try {
+    const win = getCurrentWindow();
+    await win.toggleMaximize();
+    return await win.isMaximized();
+  } catch {
+    return false;
+  }
+}
+
+export async function tauriIsMaximized(): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
+  try {
+    return await getCurrentWindow().isMaximized();
+  } catch {
+    return false;
+  }
+}
+
+export async function tauriCloseWindow(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  try {
+    await getCurrentWindow().close();
+  } catch {
+    // ignore outside desktop window
+  }
+}
+
+export async function tauriStartDragging(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  try {
+    await getCurrentWindow().startDragging();
+  } catch {
+    // ignore outside desktop window
+  }
+}

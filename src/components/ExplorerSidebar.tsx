@@ -11,11 +11,14 @@ import {
   FileCode2,
   FilePlus2,
   Filter,
+  FlaskConical,
   Folder,
   FolderOpen,
   FolderPlus,
   FolderUp,
+  GitBranch,
   LocateFixed,
+  MoreHorizontal,
   Replace,
   ReplaceAll,
   Search,
@@ -117,6 +120,7 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
   const [focusedFolderId, setFocusedFolderId] = useState<string | null>(null);
   const [treeFilter, setTreeFilter] = useState('');
   const [showFilter, setShowFilter] = useState(false);
+  const [moreActionsOpen, setMoreActionsOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [replaceQuery, setReplaceQuery] = useState('');
   const [showReplace, setShowReplace] = useState(false);
@@ -1022,107 +1026,87 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
         fontFamily: `"${fontFamily}", monospace`,
       }}
     >
-      {/* Minimal Unified Drawer Header */}
-      <div className="flex h-8 shrink-0 items-center justify-between px-2.5">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <button
-            type="button"
-            onClick={() => onChangeView?.('explorer')}
-            className="relative cursor-pointer py-1 text-[11px] font-medium transition-colors"
-            style={{
-              color: view === 'explorer' ? palette.text : hexWithAlpha(palette.muted, 0.7),
-            }}
-          >
-            Files
-            {view === 'explorer' && (
-              <span
-                aria-hidden="true"
-                className="absolute right-0 bottom-0 left-0 h-[1.5px] rounded-full"
-                style={{ backgroundColor: palette.accent }}
-              />
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={() => onChangeView?.('search')}
-            className="relative cursor-pointer py-1 text-[11px] font-medium transition-colors"
-            style={{
-              color: view === 'search' ? palette.text : hexWithAlpha(palette.muted, 0.7),
-            }}
-          >
-            Search
-            {view === 'search' && (
-              <span
-                aria-hidden="true"
-                className="absolute right-0 bottom-0 left-0 h-[1.5px] rounded-full"
-                style={{ backgroundColor: palette.accent }}
-              />
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={() => onChangeView?.('git')}
-            className="relative flex cursor-pointer items-center gap-1 py-1 text-[11px] font-medium transition-colors"
-            style={{
-              color: view === 'git' ? palette.text : hexWithAlpha(palette.muted, 0.7),
-            }}
-          >
-            <span>Git</span>
-            {gitChangedCount > 0 && (
-              <span className="font-mono text-[9.5px] tabular-nums" style={{ color: palette.accent }}>
-                {gitChangedCount}
-              </span>
-            )}
-            {view === 'git' && (
-              <span
-                aria-hidden="true"
-                className="absolute right-0 bottom-0 left-0 h-[1.5px] rounded-full"
-                style={{ backgroundColor: palette.accent }}
-              />
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={() => onChangeView?.('tests')}
-            className="relative flex cursor-pointer items-center gap-1 py-1 text-[11px] font-medium transition-colors"
-            style={{
-              color: view === 'tests' ? palette.text : hexWithAlpha(palette.muted, 0.7),
-            }}
-          >
-            <span>Tests</span>
-            {testsFailedCount > 0 && (
-              <span className="font-mono text-[9.5px] tabular-nums text-rose-400">
-                {testsFailedCount}
-              </span>
-            )}
-            {view === 'tests' && (
-              <span
-                aria-hidden="true"
-                className="absolute right-0 bottom-0 left-0 h-[1.5px] rounded-full"
-                style={{ backgroundColor: palette.accent }}
-              />
-            )}
-          </button>
-          {view === 'explorer' && focusedFolderName && (
-            <button
-              type="button"
-              onClick={() => setFocusedFolderId(null)}
-              data-tooltip={`Target folder: /${focusedFolderName}`}
-              className="max-w-[66px] truncate text-[10px] opacity-75 hover:opacity-100"
-              style={{ color: palette.accent }}
-            >
-              /{focusedFolderName}
-            </button>
-          )}
+      {/* Clean Decluttered Sidebar Header: Row 1 Segmented View Switcher */}
+      <div className="shrink-0 px-2 pt-1.5 pb-1">
+        <div
+          className="grid grid-cols-4 gap-0.5 rounded-lg p-0.5"
+          style={{
+            backgroundColor: hexWithAlpha(palette.bg, 0.55),
+            border: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
+          }}
+        >
+          {(
+            [
+              { id: 'explorer' as const, label: 'Files', icon: Folder, badge: 0, badgeTone: palette.accent },
+              { id: 'search' as const, label: 'Search', icon: Search, badge: 0, badgeTone: palette.accent },
+              { id: 'git' as const, label: 'Git', icon: GitBranch, badge: gitChangedCount, badgeTone: palette.accent },
+              { id: 'tests' as const, label: 'Tests', icon: FlaskConical, badge: testsFailedCount, badgeTone: '#FB7185' },
+            ]
+          ).map((item) => {
+            const active = view === item.id;
+            const Icon = item.icon;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => onChangeView?.(item.id)}
+                data-tooltip={item.label}
+                className="relative flex h-6 cursor-pointer items-center justify-center gap-1 rounded-md px-1 text-[10.5px] font-medium whitespace-nowrap transition-colors"
+                style={{
+                  backgroundColor: active ? palette.surface : 'transparent',
+                  color: active ? palette.text : hexWithAlpha(palette.muted, 0.78),
+                  boxShadow: active ? `0 1px 2px ${hexWithAlpha('#000000', 0.25)}` : 'none',
+                }}
+              >
+                <Icon className="h-3 w-3 shrink-0" style={{ color: active ? palette.accent : 'currentColor' }} />
+                {width >= 235 && <span className="truncate">{item.label}</span>}
+                {item.badge > 0 && (
+                  <span
+                    className="font-mono text-[9.5px] font-semibold tabular-nums"
+                    style={{ color: item.badgeTone }}
+                  >
+                    {item.badge}
+                  </span>
+                )}
+              </button>
+            );
+          })}
         </div>
+      </div>
 
-        {view === 'explorer' && (
+      {/* Row 2 (Explorer Only): Quiet Workspace Sub-header with Minimal Actions */}
+      {view === 'explorer' && (
+        <div
+          className="relative flex h-7 shrink-0 items-center justify-between gap-2 px-2.5"
+          style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.28)}` }}
+        >
+          <div className="flex min-w-0 items-center gap-1.5">
+            {focusedFolderName ? (
+              <button
+                type="button"
+                onClick={() => setFocusedFolderId(null)}
+                data-tooltip={`Target folder: /${focusedFolderName} (click to reset)`}
+                className="truncate text-[10.5px] font-medium transition-opacity hover:opacity-100"
+                style={{ color: palette.accent }}
+              >
+                /{focusedFolderName}
+              </button>
+            ) : (
+              <span
+                className="truncate text-[10.5px] font-medium tracking-wide"
+                style={{ color: hexWithAlpha(palette.muted, 0.85) }}
+              >
+                Workspace
+              </span>
+            )}
+          </div>
+
           <div className="flex shrink-0 items-center gap-0.5">
             <button
               type="button"
               data-tooltip={focusedFolderName ? `New file in /${focusedFolderName}` : 'New file'}
               onClick={() => startInlineCreate('file', focusedFolderId)}
-              className="cursor-pointer rounded p-1 opacity-55 transition-opacity hover:opacity-100"
+              className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md opacity-65 transition-all hover:bg-white/5 hover:opacity-100"
               style={{ color: palette.text }}
             >
               <FilePlus2 className="h-3.5 w-3.5" />
@@ -1131,34 +1115,10 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
               type="button"
               data-tooltip={focusedFolderName ? `New folder in /${focusedFolderName}` : 'New folder'}
               onClick={() => startInlineCreate('folder', focusedFolderId)}
-              className="cursor-pointer rounded p-1 opacity-55 transition-opacity hover:opacity-100"
+              className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md opacity-65 transition-all hover:bg-white/5 hover:opacity-100"
               style={{ color: palette.text }}
             >
               <FolderPlus className="h-3.5 w-3.5" />
-            </button>
-            {activeFileId && (
-              <button
-                type="button"
-                data-tooltip="Reveal active file"
-                onClick={revealActiveFile}
-                className="cursor-pointer rounded p-1 opacity-55 transition-opacity hover:opacity-100"
-                style={{ color: palette.text }}
-              >
-                <LocateFixed className="h-3.5 w-3.5" />
-              </button>
-            )}
-            <button
-              type="button"
-              data-tooltip={anyFolderExpanded ? 'Collapse all folders' : 'Expand all folders'}
-              onClick={toggleAllFolders}
-              className="cursor-pointer rounded p-1 opacity-55 transition-opacity hover:opacity-100"
-              style={{ color: palette.text }}
-            >
-              {anyFolderExpanded ? (
-                <ChevronsDownUp className="h-3.5 w-3.5" />
-              ) : (
-                <ChevronsUpDown className="h-3.5 w-3.5" />
-              )}
             </button>
             <button
               type="button"
@@ -1167,16 +1127,71 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
                 setShowFilter((v) => !v);
                 if (showFilter) setTreeFilter('');
               }}
-              className="cursor-pointer rounded p-1 transition-colors"
+              className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md transition-all hover:bg-white/5"
               style={{
-                color: showFilter ? palette.accent : hexWithAlpha(palette.muted, 0.7),
+                color: showFilter ? palette.accent : hexWithAlpha(palette.muted, 0.78),
+                backgroundColor: showFilter ? hexWithAlpha(palette.accent, 0.14) : 'transparent',
               }}
             >
               <Filter className="h-3.5 w-3.5" />
             </button>
+            <div className="relative">
+              <button
+                type="button"
+                data-tooltip="More tree actions"
+                onClick={() => setMoreActionsOpen((v) => !v)}
+                className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md opacity-65 transition-all hover:bg-white/5 hover:opacity-100"
+                style={{ color: palette.text }}
+              >
+                <MoreHorizontal className="h-3.5 w-3.5" />
+              </button>
+              {moreActionsOpen && (
+                <>
+                  <div className="fixed inset-0 z-30" onClick={() => setMoreActionsOpen(false)} />
+                  <div
+                    className="mf-tooltip-pop absolute top-7 right-0 z-40 w-44 overflow-hidden rounded-lg py-1 text-[11.5px] shadow-xl"
+                    style={{
+                      backgroundColor: palette.surface,
+                      border: `1px solid ${hexWithAlpha(palette.border, 0.65)}`,
+                    }}
+                  >
+                    {activeFileId && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          revealActiveFile();
+                          setMoreActionsOpen(false);
+                        }}
+                        className="flex w-full cursor-pointer items-center gap-2 px-2.5 py-1.5 text-left transition-colors hover:bg-white/5"
+                        style={{ color: palette.text }}
+                      >
+                        <LocateFixed className="h-3.5 w-3.5 opacity-70" />
+                        <span>Reveal active file</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        toggleAllFolders();
+                        setMoreActionsOpen(false);
+                      }}
+                      className="flex w-full cursor-pointer items-center gap-2 px-2.5 py-1.5 text-left transition-colors hover:bg-white/5"
+                      style={{ color: palette.text }}
+                    >
+                      {anyFolderExpanded ? (
+                        <ChevronsDownUp className="h-3.5 w-3.5 opacity-70" />
+                      ) : (
+                        <ChevronsUpDown className="h-3.5 w-3.5 opacity-70" />
+                      )}
+                      <span>{anyFolderExpanded ? 'Collapse all folders' : 'Expand all folders'}</span>
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
           </div>
-        )}
-      </div>
+        </div>
+      )}
 
       {view === 'explorer' ? (
         <>

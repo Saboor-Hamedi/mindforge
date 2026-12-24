@@ -251,7 +251,7 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = ({
   }, [files]);
 
   if (!showTabs && !viewMeta) {
-    return <div className="min-w-0 flex-1" />;
+    return <div data-tauri-drag-region className="h-full min-w-0 flex-1" />;
   }
 
   return (
@@ -497,6 +497,7 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = ({
               />
             </div>
           )}
+          <div data-tauri-drag-region className="h-full min-w-[28px] flex-1" />
         </div>
 
         {canScrollRight && (

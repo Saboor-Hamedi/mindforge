@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "tauri dev",
+    "dev": "tsx scripts/dev.ts",
     "dev:web": "tsx server.ts",
     "build": "vite build",
     "start": "tsx server.ts",

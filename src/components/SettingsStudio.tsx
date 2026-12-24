@@ -39,6 +39,7 @@ import {
 import { DatabaseSettingsPanel } from './DatabaseSettingsPanel';
 import {
   CORE_THEME_KINDS,
+  getThemeMetadata,
   getThemePalette,
   hexWithAlpha,
   PACK_THEME_KINDS,
@@ -452,10 +453,20 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
     settings.installedPlugins.includes('folke.tokyonight-pack') &&
     !settings.disabledPlugins.includes('folke.tokyonight-pack');
 
+  const [themeToneFilter, setThemeToneFilter] = useState<'all' | 'dark' | 'light'>('all');
+
   const availableThemes = useMemo(
     () => (packActive ? [...CORE_THEME_KINDS, ...PACK_THEME_KINDS] : CORE_THEME_KINDS),
     [packActive]
   );
+
+  const filteredThemes = useMemo(() => {
+    if (themeToneFilter === 'all') return availableThemes;
+    return availableThemes.filter((kind) => {
+      const p = getThemePalette(kind);
+      return themeToneFilter === 'dark' ? !p.isLight : p.isLight;
+    });
+  }, [availableThemes, themeToneFilter]);
 
   const navItems: Array<{ id: StudioTab; label: string; subtitle: string; icon: React.ReactNode }> = [
     {
@@ -1061,30 +1072,69 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
                       </div>
                     </div>
 
-                    {/* Theme Swatch Gallery */}
+                    {/* Studio Theme Gallery */}
                     <div
                       className="py-5"
-                      style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.22)}` }}
+                      style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.24)}` }}
                     >
-                      <div className="mb-3 flex items-center justify-between">
-                        <span className="text-[12.5px] font-medium" style={{ color: palette.text }}>
-                          Color theme
-                        </span>
-                        {!packActive && (
-                          <button
-                            type="button"
-                            onClick={onOpenMarketplace}
-                            className="flex cursor-pointer items-center gap-1 text-[11px] font-medium opacity-80 hover:opacity-100"
-                            style={{ color: palette.accent }}
+                      <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <div className="text-[13px] font-semibold" style={{ color: palette.text }}>
+                            Color theme
+                          </div>
+                          <div className="mt-0.5 text-[11px]" style={{ color: palette.muted }}>
+                            Calibrated surfaces, hairline depth, and syntax harmony
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          <div
+                            className="flex items-center gap-0.5 rounded-lg p-0.5"
+                            style={{
+                              backgroundColor: palette.sidebarBg,
+                              border: `1px solid ${hexWithAlpha(palette.border, 0.45)}`,
+                            }}
                           >
-                            <Package className="h-3 w-3" />
-                            <span>More packs</span>
-                          </button>
-                        )}
+                            {(
+                              [
+                                { id: 'all' as const, label: 'All' },
+                                { id: 'dark' as const, label: 'Dark' },
+                                { id: 'light' as const, label: 'Light' },
+                              ]
+                            ).map((tab) => (
+                              <button
+                                key={tab.id}
+                                type="button"
+                                onClick={() => setThemeToneFilter(tab.id)}
+                                className="cursor-pointer rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors"
+                                style={{
+                                  backgroundColor: themeToneFilter === tab.id ? palette.surface : 'transparent',
+                                  color: themeToneFilter === tab.id ? palette.text : palette.muted,
+                                }}
+                              >
+                                {tab.label}
+                              </button>
+                            ))}
+                          </div>
+
+                          {!packActive && (
+                            <button
+                              type="button"
+                              onClick={onOpenMarketplace}
+                              className="flex cursor-pointer items-center gap-1 text-[11px] font-medium opacity-80 transition-opacity hover:opacity-100"
+                              style={{ color: palette.accent }}
+                            >
+                              <Package className="h-3 w-3" />
+                              <span>More packs</span>
+                            </button>
+                          )}
+                        </div>
                       </div>
-                      <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
-                        {availableThemes.map((kind) => {
+
+                      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                        {filteredThemes.map((kind) => {
                           const p = getThemePalette(kind);
+                          const meta = getThemeMetadata(kind);
                           const active = settings.themeKind === kind;
                           return (
                             <button
@@ -1096,40 +1146,142 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
                                   accentOverrides: { accent: null, text: null },
                                 })
                               }
-                              className="flex cursor-pointer flex-col overflow-hidden rounded-lg text-left transition-colors"
+                              className="group flex cursor-pointer flex-col overflow-hidden rounded-xl text-left transition-all duration-150 hover:-translate-y-0.5"
                               style={{
-                                backgroundColor: p.bg,
-                                border: `1px solid ${active ? p.accent : hexWithAlpha(p.border, 0.5)}`,
-                                boxShadow: active ? `0 0 0 1px ${hexWithAlpha(p.accent, 0.45)}` : 'none',
+                                backgroundColor: p.surface,
+                                border: `1px solid ${active ? p.accent : hexWithAlpha(p.border, 0.72)}`,
+                                boxShadow: active
+                                  ? `0 0 0 1px ${hexWithAlpha(p.accent, 0.4)}, 0 10px 24px -12px ${hexWithAlpha('#000000', 0.55)}`
+                                  : `0 4px 14px -10px ${hexWithAlpha('#000000', 0.45)}`,
                               }}
                             >
+                              {/* Miniature IDE Window Chrome + Live Syntax Preview */}
                               <div
-                                className="flex h-8 w-full"
-                                style={{ borderBottom: `1px solid ${hexWithAlpha(p.border, 0.35)}` }}
+                                className="w-full overflow-hidden"
+                                style={{
+                                  backgroundColor: p.bg,
+                                  borderBottom: `1px solid ${hexWithAlpha(p.border, 0.55)}`,
+                                }}
                               >
+                                {/* Mini Titlebar */}
                                 <div
-                                  className="w-4 shrink-0 space-y-1 p-1"
-                                  style={{ backgroundColor: p.sidebarBg }}
+                                  className="flex h-5 items-center justify-between px-2"
+                                  style={{
+                                    backgroundColor: p.sidebarBg,
+                                    borderBottom: `1px solid ${hexWithAlpha(p.border, 0.4)}`,
+                                  }}
                                 >
-                                  <div className="h-1 w-2 rounded-xs" style={{ backgroundColor: p.accent }} />
-                                  <div className="h-1 w-1.5 rounded-xs opacity-40" style={{ backgroundColor: p.muted }} />
-                                </div>
-                                <div className="flex-1 space-y-1 p-1.5">
-                                  <div className="flex gap-1">
-                                    <span className="h-1 w-3.5 rounded-xs" style={{ backgroundColor: p.accent }} />
-                                    <span className="h-1 w-6 rounded-xs opacity-60" style={{ backgroundColor: p.text }} />
+                                  <div className="flex items-center gap-1">
+                                    <span className="h-1.5 w-1.5 rounded-full opacity-45" style={{ backgroundColor: p.muted }} />
+                                    <span className="h-1.5 w-1.5 rounded-full opacity-45" style={{ backgroundColor: p.muted }} />
+                                    <span className="h-1.5 w-1.5 rounded-full opacity-45" style={{ backgroundColor: p.muted }} />
                                   </div>
-                                  <div className="flex gap-1 pl-1">
-                                    <span className="h-1 w-5 rounded-xs" style={{ backgroundColor: p.highlight }} />
-                                    <span className="h-1 w-3 rounded-xs opacity-40" style={{ backgroundColor: p.muted }} />
+                                  <span
+                                    className="font-mono text-[8.5px] opacity-75"
+                                    style={{ color: p.muted }}
+                                  >
+                                    main.py
+                                  </span>
+                                  <span
+                                    className="h-1 w-3 rounded-full"
+                                    style={{ backgroundColor: p.accent }}
+                                  />
+                                </div>
+
+                                {/* Mini Sidebar + Realistic Syntax Code Viewport */}
+                                <div className="flex h-[68px] w-full">
+                                  <div
+                                    className="flex w-8 shrink-0 flex-col gap-1.5 px-1.5 py-2"
+                                    style={{
+                                      backgroundColor: p.sidebarBg,
+                                      borderRight: `1px solid ${hexWithAlpha(p.border, 0.35)}`,
+                                    }}
+                                  >
+                                    <div
+                                      className="h-1 w-full rounded-full"
+                                      style={{ backgroundColor: hexWithAlpha(p.accent, 0.85) }}
+                                    />
+                                    <div
+                                      className="h-1 w-4/5 rounded-full opacity-45"
+                                      style={{ backgroundColor: p.muted }}
+                                    />
+                                    <div
+                                      className="h-1 w-3/5 rounded-full opacity-35"
+                                      style={{ backgroundColor: p.muted }}
+                                    />
+                                    <div
+                                      className="h-1 w-4/5 rounded-full opacity-30"
+                                      style={{ backgroundColor: p.muted }}
+                                    />
+                                  </div>
+
+                                  <div className="min-w-0 flex-1 overflow-hidden px-2.5 py-2 font-mono text-[9.5px] leading-[1.45]">
+                                    <div className="truncate">
+                                      <span style={{ color: p.highlight }}>def</span>{' '}
+                                      <span style={{ color: p.accent }}>solve</span>
+                                      <span style={{ color: p.muted }}>(</span>
+                                      <span style={{ color: p.text }}>data</span>
+                                      <span style={{ color: p.muted }}>):</span>
+                                    </div>
+                                    <div className="truncate pl-2">
+                                      <span style={{ color: p.highlight }}>return</span>{' '}
+                                      <span style={{ color: meta.syntaxString }}>&quot;ready&quot;</span>
+                                    </div>
+                                    <div className="truncate pl-2 opacity-65" style={{ color: p.muted }}>
+                                      # {p.isLight ? 'light' : 'dark'} studio
+                                    </div>
                                   </div>
                                 </div>
                               </div>
-                              <div className="flex items-center justify-between px-2 py-1.5">
-                                <span className="truncate text-[10.5px] font-medium" style={{ color: p.text }}>
-                                  {p.displayName}
-                                </span>
-                                {active && <Check className="h-3 w-3 shrink-0" style={{ color: p.accent }} />}
+
+                              {/* Clean Card Footer: Title, Subtitle & Palette Harmony Dots */}
+                              <div className="flex items-center justify-between gap-2 px-3 py-2.5">
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-center gap-1.5">
+                                    <span
+                                      className="truncate text-[12px] font-semibold"
+                                      style={{ color: p.text }}
+                                    >
+                                      {p.displayName}
+                                    </span>
+                                    {active && (
+                                      <Check
+                                        className="h-3.5 w-3.5 shrink-0"
+                                        style={{ color: p.accent }}
+                                      />
+                                    )}
+                                  </div>
+                                  <div
+                                    className="mt-0.5 truncate text-[10.5px]"
+                                    style={{ color: p.muted }}
+                                  >
+                                    {meta.tagline}
+                                  </div>
+                                </div>
+
+                                <div className="flex shrink-0 items-center gap-1">
+                                  <span
+                                    className="h-2.5 w-2.5 rounded-full"
+                                    style={{
+                                      backgroundColor: p.accent,
+                                      boxShadow: `0 0 0 1px ${hexWithAlpha(p.border, 0.7)}`,
+                                    }}
+                                  />
+                                  <span
+                                    className="h-2.5 w-2.5 rounded-full"
+                                    style={{
+                                      backgroundColor: p.highlight,
+                                      boxShadow: `0 0 0 1px ${hexWithAlpha(p.border, 0.7)}`,
+                                    }}
+                                  />
+                                  <span
+                                    className="h-2.5 w-2.5 rounded-full"
+                                    style={{
+                                      backgroundColor: meta.syntaxString,
+                                      boxShadow: `0 0 0 1px ${hexWithAlpha(p.border, 0.7)}`,
+                                    }}
+                                  />
+                                </div>
                               </div>
                             </button>
                           );

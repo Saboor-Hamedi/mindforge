@@ -10,11 +10,28 @@ export interface GitCommit {
   snapshot: Record<string, string>; // path -> content at commit time
 }
 
+export interface GitStashEntry {
+  id: string;
+  message: string;
+  branch: string;
+  timestamp: string;
+  changedPaths: string[];
+  snapshot: Record<string, string>;
+}
+
 export interface LocalGitState {
+  initialized: boolean;
+  repoName: string;
+  remoteName: string;
+  remoteUrl: string;
+  visibility: 'private' | 'public';
   branch: string;
   branches: string[];
   stagedPaths: string[];
   commits: GitCommit[];
+  pushedCommitIds: string[];
+  lastSyncedAt: string | null;
+  stashes: GitStashEntry[];
   headSnapshot: Record<string, string>; // path -> content at HEAD
 }
 
@@ -65,26 +82,25 @@ export function buildSnapshotFromFiles(files: FileWithPath[]): Record<string, st
   return snap;
 }
 
-export function loadLocalGitState(initialFiles: FileWithPath[]): LocalGitState {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as LocalGitState;
-      if (parsed && parsed.headSnapshot && Array.isArray(parsed.commits)) {
-        return parsed;
-      }
-    }
-  } catch {
-    // ignore storage errors
+export function initLocalRepo(
+  files: FileWithPath[],
+  opts: {
+    repoName: string;
+    branch?: string;
+    remoteUrl?: string;
+    visibility?: 'private' | 'public';
+    initialCommitMessage?: string;
   }
-
-  const snap = buildSnapshotFromFiles(initialFiles);
+): LocalGitState {
+  const snap = buildSnapshotFromFiles(files);
   const now = new Date().toISOString();
+  const branch = (opts.branch || 'main').trim().replace(/\s+/g, '-') || 'main';
+  const repoName = opts.repoName.trim() || 'mindforge-workspace';
   const initialCommit: GitCommit = {
-    id: `commit_${Date.now()}`,
-    shortHash: makeHash(`init:${now}:${Object.keys(snap).length}`),
-    message: 'Initial workspace snapshot',
-    branch: 'main',
+    id: `commit_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    shortHash: makeHash(`init:${repoName}:${now}:${Object.keys(snap).length}`),
+    message: opts.initialCommitMessage?.trim() || `Initial commit (${repoName})`,
+    branch,
     timestamp: now,
     changedFiles: Object.keys(snap).map((p) => ({
       path: p,
@@ -96,25 +112,152 @@ export function loadLocalGitState(initialFiles: FileWithPath[]): LocalGitState {
   };
 
   return {
-    branch: 'main',
-    branches: ['main'],
+    initialized: true,
+    repoName,
+    remoteName: 'origin',
+    remoteUrl: (opts.remoteUrl || '').trim(),
+    visibility: opts.visibility ?? 'private',
+    branch,
+    branches: [branch],
     stagedPaths: [],
     commits: [initialCommit],
+    pushedCommitIds: [],
+    lastSyncedAt: null,
+    stashes: [],
     headSnapshot: snap,
   };
 }
 
+export function loadLocalGitState(initialFiles: FileWithPath[]): LocalGitState {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<LocalGitState>;
+      if (parsed && parsed.headSnapshot && Array.isArray(parsed.commits)) {
+        return {
+          initialized: parsed.initialized ?? true,
+          repoName: parsed.repoName || 'mindforge-workspace',
+          remoteName: parsed.remoteName || 'origin',
+          remoteUrl: parsed.remoteUrl || '',
+          visibility: parsed.visibility === 'public' ? 'public' : 'private',
+          branch: parsed.branch || 'main',
+          branches: Array.isArray(parsed.branches) && parsed.branches.length > 0 ? parsed.branches : ['main'],
+          stagedPaths: Array.isArray(parsed.stagedPaths) ? parsed.stagedPaths : [],
+          commits: parsed.commits,
+          pushedCommitIds: Array.isArray(parsed.pushedCommitIds) ? parsed.pushedCommitIds : [],
+          lastSyncedAt: parsed.lastSyncedAt ?? null,
+          stashes: Array.isArray(parsed.stashes) ? parsed.stashes : [],
+          headSnapshot: parsed.headSnapshot,
+        };
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+
+  return initLocalRepo(initialFiles, {
+    repoName: 'mindforge-workspace',
+    branch: 'main',
+    initialCommitMessage: 'Initial workspace snapshot',
+  });
+}
+
 export function saveLocalGitState(state: LocalGitState): void {
   try {
-    // Keep last 25 commits to stay comfortably within localStorage quota
     const trimmed: LocalGitState = {
       ...state,
-      commits: state.commits.slice(0, 25),
+      commits: state.commits.slice(0, 30),
+      stashes: state.stashes.slice(0, 10),
     };
     localStorage.setItem(STORAGE_KEY, JSON.stringify(trimmed));
   } catch {
     // ignore quota errors
   }
+}
+
+export function setGitRemote(
+  state: LocalGitState,
+  remoteUrl: string,
+  remoteName = 'origin'
+): LocalGitState {
+  const cleanUrl = remoteUrl.trim();
+  const inferredName = cleanUrl
+    ? cleanUrl.replace(/\.git$/i, '').split(/[/:]/).filter(Boolean).pop() || state.repoName
+    : state.repoName;
+  return {
+    ...state,
+    remoteName: remoteName.trim() || 'origin',
+    remoteUrl: cleanUrl,
+    repoName: inferredName,
+  };
+}
+
+export function deleteLocalBranch(state: LocalGitState, branchName: string): LocalGitState {
+  if (branchName === state.branch) return state;
+  return {
+    ...state,
+    branches: state.branches.filter((b) => b !== branchName),
+  };
+}
+
+export function getUnpushedCommitCount(state: LocalGitState): number {
+  const pushedSet = new Set(state.pushedCommitIds);
+  return state.commits.filter((c) => c.branch === state.branch && !pushedSet.has(c.id)).length;
+}
+
+export function markCommitsPushed(state: LocalGitState): LocalGitState {
+  const nextPushed = new Set(state.pushedCommitIds);
+  for (const c of state.commits) {
+    if (c.branch === state.branch) nextPushed.add(c.id);
+  }
+  return {
+    ...state,
+    pushedCommitIds: Array.from(nextPushed),
+    lastSyncedAt: new Date().toISOString(),
+  };
+}
+
+export function createLocalStash(
+  state: LocalGitState,
+  files: FileWithPath[],
+  message?: string
+): { nextState: LocalGitState; restoreSnapshot: Record<string, string> } | null {
+  const statuses = computeGitStatus(files, state);
+  if (statuses.length === 0) return null;
+
+  const snap = buildSnapshotFromFiles(files);
+  const entry: GitStashEntry = {
+    id: `stash_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    message: message?.trim() || `WIP on ${state.branch} (${statuses.length} file${statuses.length === 1 ? '' : 's'})`,
+    branch: state.branch,
+    timestamp: new Date().toISOString(),
+    changedPaths: statuses.map((s) => s.path),
+    snapshot: snap,
+  };
+
+  return {
+    nextState: {
+      ...state,
+      stagedPaths: [],
+      stashes: [entry, ...state.stashes],
+    },
+    restoreSnapshot: { ...state.headSnapshot },
+  };
+}
+
+export function popLocalStash(
+  state: LocalGitState,
+  stashId: string
+): { nextState: LocalGitState; entry: GitStashEntry } | null {
+  const entry = state.stashes.find((s) => s.id === stashId);
+  if (!entry) return null;
+  return {
+    nextState: {
+      ...state,
+      stashes: state.stashes.filter((s) => s.id !== stashId),
+    },
+    entry,
+  };
 }
 
 /**
@@ -124,7 +267,6 @@ export function computeDiffHunks(baseText: string, workingText: string, contextL
   const a = baseText === '' ? [] : baseText.split('\n');
   const b = workingText === '' ? [] : workingText.split('\n');
 
-  // Guard very large files with linear prefix/suffix trim
   let prefix = 0;
   while (prefix < a.length && prefix < b.length && a[prefix] === b[prefix]) prefix++;
 
@@ -145,7 +287,6 @@ export function computeDiffHunks(baseText: string, workingText: string, contextL
     ops.push({ type: 'context', oldLine: i + 1, newLine: i + 1, text: a[i] });
   }
 
-  // DP LCS for reasonable mid-slices (fallback to simple replace if huge)
   if (aMid.length * bMid.length <= 240_000) {
     const m = aMid.length;
     const n = bMid.length;
@@ -199,7 +340,6 @@ export function computeDiffHunks(baseText: string, workingText: string, contextL
     ops.push({ type: 'context', oldLine: aIdx + 1, newLine: bIdx + 1, text: a[aIdx] });
   }
 
-  // Group change runs into hunks with surrounding context
   const changeIndices: number[] = [];
   for (let k = 0; k < ops.length; k++) {
     if (ops[k].type !== 'context') changeIndices.push(k);
@@ -335,7 +475,8 @@ export function computeGitStatus(
 export function createLocalCommit(
   gitState: LocalGitState,
   files: FileWithPath[],
-  message: string
+  message: string,
+  options?: { amend?: boolean }
 ): LocalGitState | null {
   const trimmed = message.trim();
   if (!trimmed) return null;
@@ -346,7 +487,7 @@ export function createLocalCommit(
       ? statuses.filter((s) => s.staged)
       : statuses;
 
-  if (toCommit.length === 0) return null;
+  if (toCommit.length === 0 && !options?.amend) return null;
 
   const nextHead: Record<string, string> = { ...gitState.headSnapshot };
   for (const item of toCommit) {
@@ -358,6 +499,36 @@ export function createLocalCommit(
   }
 
   const now = new Date().toISOString();
+
+  if (options?.amend && gitState.commits.length > 0) {
+    const [latest, ...restCommits] = gitState.commits;
+    const mergedFiles = new Map(latest.changedFiles.map((cf) => [cf.path, cf]));
+    for (const c of toCommit) {
+      mergedFiles.set(c.path, {
+        path: c.path,
+        status: c.status,
+        additions: c.additions,
+        deletions: c.deletions,
+      });
+    }
+    const amended: GitCommit = {
+      ...latest,
+      id: `commit_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      shortHash: makeHash(`amend:${trimmed}:${now}:${mergedFiles.size}`),
+      message: trimmed,
+      timestamp: now,
+      changedFiles: Array.from(mergedFiles.values()),
+      snapshot: { ...nextHead },
+    };
+    return {
+      ...gitState,
+      stagedPaths: [],
+      headSnapshot: nextHead,
+      pushedCommitIds: gitState.pushedCommitIds.filter((id) => id !== latest.id),
+      commits: [amended, ...restCommits],
+    };
+  }
+
   const commit: GitCommit = {
     id: `commit_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
     shortHash: makeHash(`${trimmed}:${now}:${toCommit.length}`),

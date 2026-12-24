@@ -1026,15 +1026,16 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
 
   const diffLines = useMemo(() => {
     if (!showGitGutter) return new Map<number, 'added' | 'modified'>();
+    if (file.content === savedContentBaseline) return new Map<number, 'added' | 'modified'>();
     const baseLines = savedContentBaseline.split('\n');
-    const deferredLines = deferredContent.split('\n');
+    const currentLines = file.content.split('\n');
     const map = new Map<number, 'added' | 'modified'>();
-    for (let i = 0; i < deferredLines.length; i++) {
+    for (let i = 0; i < currentLines.length; i++) {
       if (i >= baseLines.length) map.set(i, 'added');
-      else if (deferredLines[i] !== baseLines[i]) map.set(i, 'modified');
+      else if (currentLines[i] !== baseLines[i]) map.set(i, 'modified');
     }
     return map;
-  }, [showGitGutter, deferredContent, savedContentBaseline]);
+  }, [showGitGutter, file.id, file.content, savedContentBaseline]);
 
   const allWikilinks = useMemo(
     () => extractFileWikilinks(deferredContent, file.language, commentWikilinksEnabled),
@@ -3090,11 +3091,11 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
 
                 return (
                   <div
-                    key={realLine}
+                    key={`${file.id}:${realLine}`}
                     onClick={() => jumpToLine(realLine)}
                     data-tooltip={diag ? `${diag.source.toUpperCase()}: ${diag.message}` : undefined}
                     data-tooltip-pos="right"
-                    className="group relative flex cursor-pointer items-center justify-end gap-1 pr-2 tabular-nums transition-colors"
+                    className="group relative flex cursor-pointer items-center justify-end gap-1 border-0 pr-2 tabular-nums outline-none transition-colors"
                     style={{
                       height: `${lineHeight}px`,
                       backgroundColor: isDebugLine
