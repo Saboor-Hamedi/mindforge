@@ -1,43 +1,252 @@
 import { CodeDiagnostic, FileWithPath } from '../types';
 
+interface LogicalLine {
+  text: string;
+  indent: number;
+  startLine: number;
+  endLine: number;
+}
+
+/**
+ * Splits Python source into logical statements by joining lines with open (), [], {},
+ * trailing backslash continuations, or multi-line triple-quoted string literals.
+ * Preserves exact 1-based startLine/endLine numbers for accurate CPython tracebacks.
+ */
+function buildLogicalLines(source: string): LogicalLine[] {
+  const rawLines = source.replace(/\r\n/g, '\n').split('\n');
+  const result: LogicalLine[] = [];
+
+  let buf = '';
+  let bufIndent = 0;
+  let bufStartLine = 1;
+  let parenDepth = 0;
+  let bracketDepth = 0;
+  let braceDepth = 0;
+  let activeTriple: '"""' | "'''" | null = null;
+
+  for (let i = 0; i < rawLines.length; i++) {
+    const raw = rawLines[i];
+    const lineNum = i + 1;
+    const isFresh: boolean =
+      buf.length === 0 && activeTriple === null && parenDepth === 0 && bracketDepth === 0 && braceDepth === 0;
+
+    if (isFresh) {
+      const trimmed = raw.trim();
+      if (!trimmed || trimmed.startsWith('#')) continue;
+      bufIndent = raw.length - raw.trimStart().length;
+      bufStartLine = lineNum;
+    }
+
+    const wasInTriple = activeTriple !== null;
+    // Scan the current line to strip comments outside strings and track delimiter / triple-quote state
+    let lineSegment = '';
+    let singleQuote: "'" | '"' | null = null;
+    let c = 0;
+    const scanTarget: string = isFresh ? raw.trimStart() : raw;
+
+    while (c < scanTarget.length) {
+      const ch = scanTarget[c];
+
+      if (activeTriple) {
+        if (scanTarget.slice(c, c + 3) === activeTriple) {
+          lineSegment += activeTriple;
+          activeTriple = null;
+          c += 3;
+          continue;
+        }
+        if (ch === '\\' && c + 1 < scanTarget.length) {
+          lineSegment += ch + scanTarget[c + 1];
+          c += 2;
+          continue;
+        }
+        lineSegment += ch;
+        c++;
+        continue;
+      }
+
+      if (singleQuote) {
+        if (ch === '\\' && c + 1 < scanTarget.length) {
+          lineSegment += ch + scanTarget[c + 1];
+          c += 2;
+          continue;
+        }
+        lineSegment += ch;
+        if (ch === singleQuote) singleQuote = null;
+        c++;
+        continue;
+      }
+
+      // Check triple-quoted string opening
+      const tri: string = scanTarget.slice(c, c + 3);
+      if (tri === '"""' || tri === "'''") {
+        activeTriple = tri;
+        lineSegment += tri;
+        c += 3;
+        continue;
+      }
+
+      if (ch === "'" || ch === '"') {
+        singleQuote = ch;
+        lineSegment += ch;
+        c++;
+        continue;
+      }
+
+      if (ch === '#') {
+        break;
+      }
+
+      if (ch === '(') parenDepth++;
+      else if (ch === ')') parenDepth = Math.max(0, parenDepth - 1);
+      else if (ch === '[') bracketDepth++;
+      else if (ch === ']') bracketDepth = Math.max(0, bracketDepth - 1);
+      else if (ch === '{') braceDepth++;
+      else if (ch === '}') braceDepth = Math.max(0, braceDepth - 1);
+
+      lineSegment += ch;
+      c++;
+    }
+
+    const trimmedEnd = lineSegment.trimEnd();
+    const hasLineContinuation = !activeTriple && trimmedEnd.endsWith('\\');
+    const cleanPart = hasLineContinuation ? trimmedEnd.slice(0, -1).trimEnd() : trimmedEnd;
+
+    if (buf.length === 0) {
+      buf = cleanPart;
+    } else if (wasInTriple || activeTriple) {
+      buf += '\n' + lineSegment;
+    } else {
+      buf += ' ' + cleanPart.trimStart();
+    }
+
+    const balanced = parenDepth === 0 && bracketDepth === 0 && braceDepth === 0 && activeTriple === null && !hasLineContinuation;
+    if (balanced) {
+      const finalText = buf.trim();
+      if (finalText) {
+        result.push({
+          text: finalText,
+          indent: bufIndent,
+          startLine: bufStartLine,
+          endLine: lineNum,
+        });
+      }
+      buf = '';
+    }
+  }
+
+  if (buf.trim()) {
+    result.push({
+      text: buf.trim(),
+      indent: bufIndent,
+      startLine: bufStartLine,
+      endLine: rawLines.length,
+    });
+  }
+
+  return result;
+}
+
 /**
  * Fast real-time static analyzer for Python files (PyForge LSP + optional Ruff rules).
+ * Multi-line & triple-quote aware so valid multi-line lists, dicts, calls, and strings never false-alarm.
  */
 export function analyzePythonCode(source: string, enableRuff: boolean): CodeDiagnostic[] {
   const diagnostics: CodeDiagnostic[] = [];
   const lines = source.split('\n');
   const importedNames: Array<{ name: string; line: number }> = [];
 
-  let inTripleDouble = false;
-  let inTripleSingle = false;
+  let activeTriple: '"""' | "'''" | null = null;
+  let parenDepth = 0;
+  let bracketDepth = 0;
+  let braceDepth = 0;
+  let openParenLine = 1;
 
   for (let i = 0; i < lines.length; i++) {
     const raw = lines[i];
     const lineNum = i + 1;
 
-    // Track triple-quoted docstrings
-    const tdCount = (raw.match(/"""/g) || []).length;
-    const tsCount = (raw.match(/'''/g) || []).length;
-    if (tdCount % 2 === 1) inTripleDouble = !inTripleDouble;
-    if (tsCount % 2 === 1) inTripleSingle = !inTripleSingle;
-    if (inTripleDouble || inTripleSingle || tdCount > 0 || tsCount > 0) continue;
-
-    // Strip inline comment outside strings
-    let code = '';
-    let inS = false;
-    let inD = false;
-    for (let c = 0; c < raw.length; c++) {
-      const ch = raw[c];
-      if (ch === "'" && !inD && raw[c - 1] !== '\\') inS = !inS;
-      else if (ch === '"' && !inS && raw[c - 1] !== '\\') inD = !inD;
-      else if (ch === '#' && !inS && !inD) break;
-      code += ch;
+    // Mixed tab + space indentation check (only outside triple-quoted strings)
+    if (!activeTriple) {
+      const indent = raw.match(/^([ \t]+)/)?.[1] ?? '';
+      if (indent.includes('\t') && indent.includes(' ')) {
+        diagnostics.push({
+          line: lineNum,
+          severity: 'error',
+          source: 'pyforge',
+          message: 'Inconsistent use of tabs and spaces in indentation',
+        });
+      }
     }
 
-    const trimmed = code.trim();
-    if (!trimmed) continue;
+    let code = '';
+    let singleQuote: "'" | '"' | null = null;
+    let c = 0;
 
-    if (inS || inD) {
+    while (c < raw.length) {
+      const ch = raw[c];
+
+      if (activeTriple) {
+        if (raw.slice(c, c + 3) === activeTriple) {
+          activeTriple = null;
+          c += 3;
+          continue;
+        }
+        if (ch === '\\' && c + 1 < raw.length) {
+          c += 2;
+          continue;
+        }
+        c++;
+        continue;
+      }
+
+      if (singleQuote) {
+        if (ch === '\\' && c + 1 < raw.length) {
+          code += ch + raw[c + 1];
+          c += 2;
+          continue;
+        }
+        code += ch;
+        if (ch === singleQuote) singleQuote = null;
+        c++;
+        continue;
+      }
+
+      const tri = raw.slice(c, c + 3);
+      if (tri === '"""' || tri === "'''") {
+        activeTriple = tri;
+        c += 3;
+        continue;
+      }
+
+      if (ch === "'" || ch === '"') {
+        singleQuote = ch;
+        code += ch;
+        c++;
+        continue;
+      }
+
+      if (ch === '#') break;
+
+      if (ch === '(') {
+        if (parenDepth === 0) openParenLine = lineNum;
+        parenDepth++;
+      } else if (ch === ')') {
+        parenDepth--;
+      } else if (ch === '[') {
+        bracketDepth++;
+      } else if (ch === ']') {
+        bracketDepth--;
+      } else if (ch === '{') {
+        braceDepth++;
+      } else if (ch === '}') {
+        braceDepth--;
+      }
+
+      code += ch;
+      c++;
+    }
+
+    if (singleQuote && !raw.trimEnd().endsWith('\\')) {
       diagnostics.push({
         line: lineNum,
         severity: 'error',
@@ -47,58 +256,35 @@ export function analyzePythonCode(source: string, enableRuff: boolean): CodeDiag
       continue;
     }
 
-    // Check missing colon on single-line block statements
-    const blockStart = trimmed.match(/^(?:async\s+)?(def|class|if|elif|else|for|while|try|except|finally|with)\b/);
-    if (blockStart && !trimmed.endsWith(':') && !trimmed.endsWith('\\')) {
-      const opens = (trimmed.match(/[([{]/g) || []).length;
-      const closes = (trimmed.match(/[)\]}]/g) || []).length;
-      if (opens === closes) {
-        diagnostics.push({
-          line: lineNum,
-          severity: 'error',
-          source: 'pyforge',
-          message: `Expected ":" at end of "${blockStart[1]}" statement`,
-        });
-      }
-    }
-
-    // Check unbalanced delimiters on single-line expressions
-    let paren = 0;
-    let bracket = 0;
-    let brace = 0;
-    let sQ = false;
-    let dQ = false;
-    for (let c = 0; c < code.length; c++) {
-      const ch = code[c];
-      if (ch === "'" && !dQ && code[c - 1] !== '\\') sQ = !sQ;
-      else if (ch === '"' && !sQ && code[c - 1] !== '\\') dQ = !dQ;
-      else if (!sQ && !dQ) {
-        if (ch === '(') paren++;
-        else if (ch === ')') paren--;
-        else if (ch === '[') bracket++;
-        else if (ch === ']') bracket--;
-        else if (ch === '{') brace++;
-        else if (ch === '}') brace--;
-      }
-    }
-    if (paren < 0 || bracket < 0 || brace < 0) {
+    if (parenDepth < 0 || bracketDepth < 0 || braceDepth < 0) {
       diagnostics.push({
         line: lineNum,
         severity: 'error',
         source: 'pyforge',
         message: 'Unmatched closing delimiter',
       });
+      parenDepth = Math.max(0, parenDepth);
+      bracketDepth = Math.max(0, bracketDepth);
+      braceDepth = Math.max(0, braceDepth);
     }
 
-    // Mixed tab + space indentation check
-    const indent = raw.match(/^([ \t]+)/)?.[1] ?? '';
-    if (indent.includes('\t') && indent.includes(' ')) {
-      diagnostics.push({
-        line: lineNum,
-        severity: 'error',
-        source: 'pyforge',
-        message: 'Inconsistent use of tabs and spaces in indentation',
-      });
+    const trimmed = code.trim();
+    if (!trimmed || activeTriple) continue;
+
+    // Only check missing ":" when all delimiters are balanced on this line
+    if (parenDepth === 0 && bracketDepth === 0 && braceDepth === 0) {
+      const blockStart = trimmed.match(/^(?:async\s+)?(def|class|if|elif|else|for|while|try|except|finally|with)\b/);
+      if (blockStart && !trimmed.endsWith(':') && !trimmed.endsWith('\\')) {
+        // Ignore comprehension/ternary-like lines that don't start a block
+        if (!(blockStart[1] === 'if' && /\belse\b/.test(trimmed))) {
+          diagnostics.push({
+            line: lineNum,
+            severity: 'error',
+            source: 'pyforge',
+            message: `Expected ":" at end of "${blockStart[1]}" statement`,
+          });
+        }
+      }
     }
 
     // Ruff style checks (when ruff-linter plugin is active)
@@ -124,7 +310,7 @@ export function analyzePythonCode(source: string, enableRuff: boolean): CodeDiag
         importedNames.push({ name: impSimple[2] ?? impSimple[1], line: lineNum });
       }
       const impFrom = trimmed.match(/^from\s+\S+\s+import\s+(.+)$/);
-      if (impFrom && !impFrom[1].includes('*')) {
+      if (impFrom && !impFrom[1].includes('*') && !impFrom[1].trim().startsWith('(')) {
         impFrom[1].split(',').forEach((part) => {
           const alias = part.trim().split(/\s+as\s+/).pop()?.trim();
           if (alias && /^[A-Za-z_][A-Za-z0-9_]*$/.test(alias)) {
@@ -133,6 +319,22 @@ export function analyzePythonCode(source: string, enableRuff: boolean): CodeDiag
         });
       }
     }
+  }
+
+  if (activeTriple) {
+    diagnostics.push({
+      line: lines.length,
+      severity: 'error',
+      source: 'pyforge',
+      message: 'Unterminated triple-quoted string literal',
+    });
+  } else if (parenDepth > 0 || bracketDepth > 0 || braceDepth > 0) {
+    diagnostics.push({
+      line: openParenLine,
+      severity: 'error',
+      source: 'pyforge',
+      message: 'Unclosed opening delimiter "(" / "[" / "{"',
+    });
   }
 
   // Ruff F401 unused imports check
@@ -193,86 +395,321 @@ function pyFormatSpec(val: unknown, spec: string): string {
   if (spec === ',' && Number.isFinite(num)) {
     return num.toLocaleString('en-US');
   }
-  const alignMatch = spec.match(/^([<>^])(\d+)$/);
+  const zeroPad = spec.match(/^0(\d+)d$/);
+  if (zeroPad && Number.isFinite(num)) {
+    return String(Math.trunc(num)).padStart(Number(zeroPad[1]), '0');
+  }
+  const alignMatch = spec.match(/^(.?)([<>^])(\d+)$/);
   if (alignMatch) {
+    const fill = alignMatch[1] || ' ';
     const str = pyRepr(val, true);
-    const width = Number(alignMatch[2]);
+    const width = Number(alignMatch[3]);
     if (str.length >= width) return str;
     const pad = width - str.length;
-    if (alignMatch[1] === '>') return ' '.repeat(pad) + str;
-    if (alignMatch[1] === '<') return str + ' '.repeat(pad);
+    if (alignMatch[2] === '>') return fill.repeat(pad) + str;
+    if (alignMatch[2] === '<') return str + fill.repeat(pad);
     const left = Math.floor(pad / 2);
-    return ' '.repeat(left) + str + ' '.repeat(pad - left);
+    return fill.repeat(left) + str + fill.repeat(pad - left);
   }
   return pyRepr(val, true);
 }
 
 /**
- * Strips inline Python comment outside string literals.
+ * Splits a top-level comma-separated argument list while respecting nested (), [], {}.
  */
-function stripInlineComment(line: string): string {
-  let quote: string | null = null;
-  for (let i = 0; i < line.length; i++) {
-    const ch = line[i];
-    if (quote) {
-      if (ch === '\\') {
+function splitTopLevelCommas(src: string): string[] {
+  const parts: string[] = [];
+  let depthParen = 0;
+  let depthBracket = 0;
+  let depthBrace = 0;
+  let start = 0;
+
+  for (let i = 0; i < src.length; i++) {
+    const ch = src[i];
+    if (ch === '(') depthParen++;
+    else if (ch === ')') depthParen--;
+    else if (ch === '[') depthBracket++;
+    else if (ch === ']') depthBracket--;
+    else if (ch === '{') depthBrace++;
+    else if (ch === '}') depthBrace--;
+    else if (ch === ',' && depthParen === 0 && depthBracket === 0 && depthBrace === 0) {
+      parts.push(src.slice(start, i));
+      start = i + 1;
+    }
+  }
+  parts.push(src.slice(start));
+  return parts;
+}
+
+/**
+ * Balanced keyword-argument rewriter: transforms `foo(a, key=bar(1, 2))` into `foo(a, __kw("key", bar(1, 2)))`
+ * without breaking on nested commas, dicts, or comparisons (==, !=, <=, >=).
+ */
+function rewriteCallKeywordArgs(expr: string): string {
+  let out = '';
+  let i = 0;
+
+  while (i < expr.length) {
+    // Detect identifier/close-paren/close-bracket immediately followed by "(" (a function call)
+    if (expr[i] === '(' && i > 0 && /[A-Za-z0-9_.)\]]/.test(expr[i - 1])) {
+      // Skip JS control keywords or arrow functions
+      const before = expr.slice(0, i).trimEnd();
+      if (/\b(if|while|for|switch|catch|return|function)$/.test(before)) {
+        out += '(';
         i++;
         continue;
       }
-      if (ch === quote) quote = null;
-    } else if (ch === '"' || ch === "'") {
-      quote = ch;
-    } else if (ch === '#') {
-      return line.slice(0, i).trimEnd();
+
+      // Find matching ")"
+      let depth = 1;
+      let j = i + 1;
+      while (j < expr.length && depth > 0) {
+        if (expr[j] === '(') depth++;
+        else if (expr[j] === ')') depth--;
+        j++;
+      }
+      if (depth !== 0) {
+        out += '(';
+        i++;
+        continue;
+      }
+
+      const inner = expr.slice(i + 1, j - 1);
+      // Skip generator expressions inside calls like sum(x * 2 for x in nums)
+      const trimmedInner = inner.trim();
+      const args = splitTopLevelCommas(inner);
+      const rewrittenArgs = args
+        .map((rawArg) => {
+          const t = rawArg.trim();
+          if (!t) return '';
+          // Check top-level `ident = value` (not ==, !=, <=, >=, =>)
+          const kwMatch = t.match(/^([A-Za-z_][A-Za-z0-9_]*)\s*=(?![=>])(.*)$/s);
+          if (kwMatch) {
+            return `__kw(${JSON.stringify(kwMatch[1])}, ${rewriteCallKeywordArgs(kwMatch[2].trim())})`;
+          }
+          return rewriteCallKeywordArgs(t);
+        })
+        .filter((a, idx, arr) => a !== '' || idx < arr.length - 1);
+
+      out += `(${trimmedInner === '' ? '' : rewrittenArgs.join(', ')})`;
+      i = j;
+      continue;
     }
+
+    out += expr[i];
+    i++;
   }
-  return line.trimEnd();
+
+  return out;
+}
+
+/**
+ * Decodes Python single/double/triple string literal contents into a safe JS JSON string literal.
+ */
+function pyBodyToJsString(body: string, isRaw: boolean): string {
+  if (isRaw) {
+    return JSON.stringify(body);
+  }
+  // Interpret standard Python escapes so JS never trips on single-quote or newline escapes
+  let decoded = '';
+  for (let i = 0; i < body.length; i++) {
+    const ch = body[i];
+    if (ch === '\\' && i + 1 < body.length) {
+      const next = body[i + 1];
+      if (next === 'n') { decoded += '\n'; i++; continue; }
+      if (next === 't') { decoded += '\t'; i++; continue; }
+      if (next === 'r') { decoded += '\r'; i++; continue; }
+      if (next === '\\') { decoded += '\\'; i++; continue; }
+      if (next === "'") { decoded += "'"; i++; continue; }
+      if (next === '"') { decoded += '"'; i++; continue; }
+      if (next === '0') { decoded += '\0'; i++; continue; }
+      if (next === '\n') { i++; continue; } // escaped line break
+      decoded += ch + next;
+      i++;
+      continue;
+    }
+    decoded += ch;
+  }
+  return JSON.stringify(decoded);
+}
+
+/**
+ * Balanced f-string parser supporting nested `{d['key']}`, `{expr:spec}`, `{expr=}`, and `{{`/`}}`.
+ */
+function transformFStringBody(body: string, isRaw: boolean, insideClassMethod: boolean): string {
+  let out = '`';
+  let i = 0;
+  while (i < body.length) {
+    const ch = body[i];
+    if (ch === '{' && body[i + 1] === '{') {
+      out += '{';
+      i += 2;
+      continue;
+    }
+    if (ch === '}' && body[i + 1] === '}') {
+      out += '}';
+      i += 2;
+      continue;
+    }
+    if (ch === '{') {
+      // Find matching '}' respecting nested quotes & braces
+      let depth = 1;
+      let j = i + 1;
+      let q: string | null = null;
+      while (j < body.length && depth > 0) {
+        const c = body[j];
+        if (q) {
+          if (c === '\\') { j += 2; continue; }
+          if (c === q) q = null;
+        } else {
+          if (c === "'" || c === '"') q = c;
+          else if (c === '{') depth++;
+          else if (c === '}') depth--;
+        }
+        j++;
+      }
+      const innerRaw = body.slice(i + 1, j - 1);
+      // Find top-level format specifier ':' outside quotes/parens/brackets
+      let colonIdx = -1;
+      let dP = 0;
+      let dB = 0;
+      let dC = 0;
+      let iq: string | null = null;
+      for (let k = 0; k < innerRaw.length; k++) {
+        const c = innerRaw[k];
+        if (iq) {
+          if (c === '\\') { k++; continue; }
+          if (c === iq) iq = null;
+        } else {
+          if (c === "'" || c === '"') iq = c;
+          else if (c === '(') dP++;
+          else if (c === ')') dP--;
+          else if (c === '[') dB++;
+          else if (c === ']') dB--;
+          else if (c === '{') dC++;
+          else if (c === '}') dC--;
+          else if (c === ':' && dP === 0 && dB === 0 && dC === 0) {
+            colonIdx = k;
+            break;
+          }
+        }
+      }
+
+      if (colonIdx > 0) {
+        const exprPart = innerRaw.slice(0, colonIdx).trim();
+        const specPart = innerRaw.slice(colonIdx + 1).trim();
+        // Support debug f-string: f"{val=:.2f}"
+        if (exprPart.endsWith('=')) {
+          const cleanName = exprPart.slice(0, -1).trim();
+          const jsExpr = transformPyExpr(cleanName, insideClassMethod);
+          out += `${cleanName}=\${__pyFmt(${jsExpr}, ${JSON.stringify(specPart)})}`;
+        } else {
+          const jsExpr = transformPyExpr(exprPart, insideClassMethod);
+          out += `\${__pyFmt(${jsExpr}, ${JSON.stringify(specPart)})}`;
+        }
+      } else {
+        const trimmedInner = innerRaw.trim();
+        if (trimmedInner.endsWith('=') && !/[=!<>]=$/.test(trimmedInner)) {
+          const cleanName = trimmedInner.slice(0, -1).trim();
+          const jsExpr = transformPyExpr(cleanName, insideClassMethod);
+          out += `${cleanName}=\${__pyRepr(${jsExpr}, false)}`;
+        } else {
+          const jsExpr = transformPyExpr(trimmedInner, insideClassMethod);
+          out += `\${__pyStr(${jsExpr})}`;
+        }
+      }
+      i = j;
+      continue;
+    }
+
+    if (ch === '\\' && !isRaw && i + 1 < body.length) {
+      const next = body[i + 1];
+      if (next === "'" || next === '"') {
+        out += next;
+        i += 2;
+        continue;
+      }
+      out += ch + next;
+      i += 2;
+      continue;
+    }
+    if (ch === '\\' && isRaw) {
+      out += '\\\\';
+      i++;
+      continue;
+    }
+    if (ch === '`') {
+      out += '\\`';
+      i++;
+      continue;
+    }
+    if (ch === '$' && body[i + 1] === '{') {
+      out += '\\${';
+      i += 2;
+      continue;
+    }
+    out += ch;
+    i++;
+  }
+  out += '`';
+  return out;
 }
 
 /**
  * String-aware Python expression transformer to safe JavaScript.
+ * Handles single/double/triple quotes, raw/f-strings, implicit adjacent string concatenation,
+ * slices, negative indexing, lambdas, comprehensions, ternary, string multiplication, and balanced kwargs.
  */
 function transformPyExpr(rawExpr: string, insideClassMethod = false): string {
-  // 1. Protect string literals (raw strings, f-strings, normal strings) into placeholders
+  // 1. Protect ALL string literals (triple-quoted, single/double, f/r/b/u prefixed) into safe placeholders
   const literals: string[] = [];
   let tokenized = '';
   let i = 0;
 
   while (i < rawExpr.length) {
     const ch = rawExpr[i];
-    const next = rawExpr[i + 1];
+    const prevCh = i > 0 ? rawExpr[i - 1] : '';
+    const canStartPrefix = !/[A-Za-z0-9_]/.test(prevCh);
 
-    // Check prefixed strings: f"...", r"...", fr"...", rf"..."
     let prefix = '';
-    let quoteChar: string | null = null;
-    if ((ch === 'f' || ch === 'F' || ch === 'r' || ch === 'R') && (next === '"' || next === "'")) {
-      prefix = ch.toLowerCase();
-      quoteChar = next;
-      i += 2;
-    } else if (
-      ((ch === 'f' || ch === 'F') && (next === 'r' || next === 'R')) ||
-      ((ch === 'r' || ch === 'R') && (next === 'f' || next === 'F'))
-    ) {
-      if (rawExpr[i + 2] === '"' || rawExpr[i + 2] === "'") {
-        prefix = 'fr';
-        quoteChar = rawExpr[i + 2];
-        i += 3;
+    let delim: string | null = null;
+    let advance = 0;
+
+    if (canStartPrefix) {
+      const prefMatch = rawExpr.slice(i).match(/^([fFrRbBuU]{1,2})("""|'''|"|')/);
+      if (prefMatch) {
+        prefix = prefMatch[1].toLowerCase();
+        delim = prefMatch[2];
+        advance = prefMatch[0].length;
       }
-    } else if (ch === '"' || ch === "'") {
-      quoteChar = ch;
-      i += 1;
+    }
+    if (!delim) {
+      const tri = rawExpr.slice(i, i + 3);
+      if (tri === '"""' || tri === "'''") {
+        delim = tri;
+        advance = 3;
+      } else if (ch === '"' || ch === "'") {
+        delim = ch;
+        advance = 1;
+      }
     }
 
-    if (quoteChar) {
+    if (delim) {
+      i += advance;
       let body = '';
+      const isTriple = delim.length === 3;
       while (i < rawExpr.length) {
+        if (isTriple && rawExpr.slice(i, i + 3) === delim) {
+          i += 3;
+          break;
+        }
         const c = rawExpr[i];
         if (c === '\\' && i + 1 < rawExpr.length) {
           body += c + rawExpr[i + 1];
           i += 2;
           continue;
         }
-        if (c === quoteChar) {
+        if (!isTriple && c === delim) {
           i++;
           break;
         }
@@ -282,22 +719,9 @@ function transformPyExpr(rawExpr: string, insideClassMethod = false): string {
 
       let jsLiteral: string;
       if (prefix.includes('f')) {
-        // Transform f-string {expr} and {expr:spec}
-        const escaped = body.replace(/`/g, '\\`');
-        const interpolated = escaped.replace(/\{([^{}]+)\}/g, (_, inner: string) => {
-          const colonIdx = inner.lastIndexOf(':');
-          if (colonIdx > 0 && !inner.slice(colonIdx + 1).includes(')') && !inner.slice(colonIdx + 1).includes(']')) {
-            const exprPart = transformPyExpr(inner.slice(0, colonIdx).trim(), insideClassMethod);
-            const specPart = inner.slice(colonIdx + 1).trim();
-            return `\${__pyFmt(${exprPart}, ${JSON.stringify(specPart)})}`;
-          }
-          return `\${__pyStr(${transformPyExpr(inner.trim(), insideClassMethod)})}`;
-        });
-        jsLiteral = '`' + interpolated + '`';
-      } else if (prefix.includes('r')) {
-        jsLiteral = JSON.stringify(body);
+        jsLiteral = transformFStringBody(body, prefix.includes('r'), insideClassMethod);
       } else {
-        jsLiteral = `${quoteChar}${body}${quoteChar}`;
+        jsLiteral = pyBodyToJsString(body, prefix.includes('r'));
       }
 
       const idx = literals.length;
@@ -312,7 +736,38 @@ function transformPyExpr(rawExpr: string, insideClassMethod = false): string {
 
   let expr = tokenized;
 
-  // 2. List comprehensions: [expr for var in iter if cond] or [expr for var in iter]
+  // 1b. Python implicit adjacent string concatenation: `'hello ' 'world'` -> `'hello ' + 'world'`
+  // (This is a classic Python idiom that throws JS `SyntaxError: Unexpected string` if unjoined!)
+  expr = expr.replace(/(__STR_\d+__)(?:\s+(__STR_\d+__))+/g, (match) =>
+    match.trim().split(/\s+/).join(' + ')
+  );
+
+  // 2. Python lambda: `lambda a, b: expr` -> `((a, b) => (expr))`
+  expr = expr.replace(
+    /\blambda\s*([A-Za-z0-9_,\s=*]*)\s*:\s*([^,)\]}]+)/g,
+    (_, params: string, body: string) => {
+      const cleanParams = params.trim();
+      const cleanBody = transformPyExpr(body.trim(), insideClassMethod);
+      return `((${cleanParams}) => (${cleanBody}))`;
+    }
+  );
+
+  // 3. Dict comprehensions: `{k: v for var in iter if cond}`
+  expr = expr.replace(
+    /\{\s*([^{}:]+?)\s*:\s*([^{}]+?)\s+for\s+([A-Za-z_][A-Za-z0-9_]*(?:\s*,\s*[A-Za-z_][A-Za-z0-9_]*)?)\s+in\s+([^{}]+?)(?:\s+if\s+([^{}]+?))?\s*\}/g,
+    (_, keyExpr: string, valExpr: string, iterVar: string, iterableExpr: string, condExpr?: string) => {
+      const varBinding = iterVar.includes(',') ? `[${iterVar}]` : iterVar;
+      const cleanIter = transformPyExpr(iterableExpr.trim(), insideClassMethod);
+      const cleanKey = transformPyExpr(keyExpr.trim(), insideClassMethod);
+      const cleanVal = transformPyExpr(valExpr.trim(), insideClassMethod);
+      const filterPart = condExpr
+        ? `.filter((${varBinding}) => (${transformPyExpr(condExpr.trim(), insideClassMethod)}))`
+        : '';
+      return `Object.fromEntries(Array.from(${cleanIter})${filterPart}.map((${varBinding}) => [${cleanKey}, ${cleanVal}]))`;
+    }
+  );
+
+  // 4. List comprehensions: `[expr for var in iter if cond]`
   expr = expr.replace(
     /\[\s*([^[\]]+?)\s+for\s+([A-Za-z_][A-Za-z0-9_]*(?:\s*,\s*[A-Za-z_][A-Za-z0-9_]*)?)\s+in\s+([^[\]]+?)(?:\s+if\s+([^[\]]+?))?\s*\]/g,
     (_, bodyExpr: string, iterVar: string, iterableExpr: string, condExpr?: string) => {
@@ -327,45 +782,146 @@ function transformPyExpr(rawExpr: string, insideClassMethod = false): string {
     }
   );
 
-  // 3. Python ternary: a if cond else b (only when not inside comprehension)
+  // 5. Generator expressions inside calls: `sum(x * 2 for x in nums if x > 0)`
+  expr = expr.replace(
+    /\(\s*([^()]+?)\s+for\s+([A-Za-z_][A-Za-z0-9_]*(?:\s*,\s*[A-Za-z_][A-Za-z0-9_]*)?)\s+in\s+([^()]+?)(?:\s+if\s+([^()]+?))?\s*\)/g,
+    (_, bodyExpr: string, iterVar: string, iterableExpr: string, condExpr?: string) => {
+      const varBinding = iterVar.includes(',') ? `[${iterVar}]` : iterVar;
+      const cleanIter = transformPyExpr(iterableExpr.trim(), insideClassMethod);
+      const cleanBody = transformPyExpr(bodyExpr.trim(), insideClassMethod);
+      if (condExpr) {
+        const cleanCond = transformPyExpr(condExpr.trim(), insideClassMethod);
+        return `(Array.from(${cleanIter}).filter((${varBinding}) => (${cleanCond})).map((${varBinding}) => (${cleanBody})))`;
+      }
+      return `(Array.from(${cleanIter}).map((${varBinding}) => (${cleanBody})))`;
+    }
+  );
+
+  // 6. Python ternary: `a if cond else b`
   const ternaryMatch = expr.match(/^(.+?)\s+if\s+(.+?)\s+else\s+(.+)$/);
   if (ternaryMatch && !expr.includes('for ')) {
     expr = `((${ternaryMatch[2]}) ? (${ternaryMatch[1]}) : (${ternaryMatch[3]}))`;
   }
 
-  // 4. Keyword args in function/constructor calls: foo(a, key=val) -> foo(a, __kw("key", val))
+  // 7. Balanced keyword arguments in function/constructor calls
+  expr = rewriteCallKeywordArgs(expr);
+
+  // 8. Balanced Python slices (including chained slices like `nums[::-1][:2]`) & negative index `target[-1]`
+  const rewriteSlices = (src: string): string => {
+    let cur = src;
+    for (let pass = 0; pass < 8; pass++) {
+      let changed = false;
+      for (let idx = 0; idx < cur.length; idx++) {
+        if (cur[idx] !== '[') continue;
+        // Find matching ']'
+        let d = 1;
+        let end = idx + 1;
+        while (end < cur.length && d > 0) {
+          if (cur[end] === '[') d++;
+          else if (cur[end] === ']') d--;
+          end++;
+        }
+        if (d !== 0) continue;
+        const inner = cur.slice(idx + 1, end - 1);
+        // Check for top-level ':' inside [...]
+        let colons: number[] = [];
+        let dp = 0;
+        let db = 0;
+        let dc = 0;
+        for (let k = 0; k < inner.length; k++) {
+          const ch = inner[k];
+          if (ch === '(') dp++;
+          else if (ch === ')') dp--;
+          else if (ch === '[') db++;
+          else if (ch === ']') db--;
+          else if (ch === '{') dc++;
+          else if (ch === '}') dc--;
+          else if (ch === ':' && dp === 0 && db === 0 && dc === 0) colons.push(k);
+        }
+        if (colons.length === 0 || colons.length > 2) continue;
+
+        // Walk backward to capture the full target expression (identifier, member access, or balanced call/group)
+        let tEnd = idx;
+        while (tEnd > 0 && cur[tEnd - 1] === ' ') tEnd--;
+        let tStart = tEnd;
+        while (tStart > 0) {
+          const prev = cur[tStart - 1];
+          if (prev === ')' || prev === ']') {
+            const closeCh = prev;
+            const openCh = closeCh === ')' ? '(' : '[';
+            let bd = 1;
+            tStart -= 2;
+            while (tStart >= 0 && bd > 0) {
+              if (cur[tStart] === closeCh) bd++;
+              else if (cur[tStart] === openCh) bd--;
+              tStart--;
+            }
+            tStart++;
+          } else if (/[A-Za-z0-9_.]/.test(prev)) {
+            tStart--;
+          } else {
+            break;
+          }
+        }
+        const target = cur.slice(tStart, tEnd).trim();
+        if (!target) continue;
+
+        const p0 = inner.slice(0, colons[0]).trim() || 'null';
+        const p1 = (colons.length === 2 ? inner.slice(colons[0] + 1, colons[1]) : inner.slice(colons[0] + 1)).trim() || 'null';
+        const p2 = colons.length === 2 ? inner.slice(colons[1] + 1).trim() || 'null' : 'null';
+        const replacement = `__pySlice(${target}, ${p0}, ${p1}, ${p2})`;
+        cur = cur.slice(0, tStart) + replacement + cur.slice(end);
+        changed = true;
+        break;
+      }
+      if (!changed) break;
+    }
+    return cur;
+  };
+  expr = rewriteSlices(expr);
   expr = expr.replace(
-    /([(,]\s*)([A-Za-z_][A-Za-z0-9_]*)\s*=(?!=)\s*([^,)]+)/g,
-    (_, lead: string, key: string, val: string) => `${lead}__kw(${JSON.stringify(key)}, ${val.trim()})`
+    /([A-Za-z_][A-Za-z0-9_.]*)\s*\[\s*(-\d+)\s*\]/g,
+    (_, target: string, negIdx: string) => `__pyAt(${target}, ${negIdx})`
   );
 
-  // 5. Python operators & literals
+  // 9. Python string repetition: `'=' * 40` or `40 * '='`
+  expr = expr
+    .replace(/(__STR_\d+__)\s*\*\s*(\d+|[A-Za-z_][A-Za-z0-9_]*)/g, '__pyMul($1, $2)')
+    .replace(/(\d+|[A-Za-z_][A-Za-z0-9_]*)\s*\*\s*(__STR_\d+__)/g, '__pyMul($1, $2)');
+
+  // 10. Python operators & literals
   expr = expr
     .replace(/\bTrue\b/g, 'true')
     .replace(/\bFalse\b/g, 'false')
     .replace(/\bNone\b/g, 'null')
     .replace(/\bis\s+not\s+null\b/g, '!== null')
     .replace(/\bis\s+null\b/g, '=== null')
+    .replace(/\bis\s+not\b/g, '!==')
+    .replace(/\bis\b/g, '===')
     .replace(/\band\b/g, '&&')
     .replace(/\bor\b/g, '||')
     .replace(/\bnot\s+in\b/g, '__NOT_IN__')
-    .replace(/\bnot\s+/g, '!')
+    .replace(/\bnot\b(?=\s|[(!])/g, '!')
     .replace(/([A-Za-z0-9_.)\]"]+)\s+__NOT_IN__\s+([A-Za-z0-9_.(\[__]+)/g, '(!__pyIn($1, $2))')
     .replace(/([A-Za-z0-9_.)\]"]+)\s+in\s+([A-Za-z0-9_.(\[__]+)/g, '__pyIn($1, $2)')
     .replace(/([A-Za-z0-9_.)\]]+)\s*\/\/\s*([A-Za-z0-9_.(\[]+)/g, 'Math.floor(($1) / ($2))');
 
-  // 6. Python method mappings (prototype-safe via helpers)
+  // 11. Python method mappings (prototype-safe via helpers)
   expr = expr
     .replace(/\.append\s*\(/g, '.push(')
     .replace(/\.extend\s*\(([^)]+)\)/g, '.push(...($1))')
     .replace(/\.lower\s*\(\s*\)/g, '.toLowerCase()')
     .replace(/\.upper\s*\(\s*\)/g, '.toUpperCase()')
+    .replace(/\.title\s*\(\s*\)/g, '.replace(/\\b\\w/g, (c) => c.toUpperCase())')
     .replace(/\.strip\s*\(\s*\)/g, '.trim()')
     .replace(/\.lstrip\s*\(\s*\)/g, '.trimStart()')
     .replace(/\.rstrip\s*\(\s*\)/g, '.trimEnd()')
     .replace(/\.startswith\s*\(/g, '.startsWith(')
     .replace(/\.endswith\s*\(/g, '.endsWith(')
+    .replace(/\.isdigit\s*\(\s*\)/g, '.match(/^\\d+$/) !== null')
+    .replace(/\.isalpha\s*\(\s*\)/g, '.match(/^[A-Za-z]+$/) !== null')
     .replace(/\.splitlines\s*\(\s*\)/g, '.split(/\\r?\\n/)')
+    .replace(/([A-Za-z0-9_.)\]]+)\.replace\s*\(([^)]+)\)/g, '__pyReplace($1, $2)')
     .replace(/([A-Za-z0-9_.)\]]+)\.split\s*\(([^)]*)\)/g, '__pySplit($1, $2)')
     .replace(/([A-Za-z0-9_.)\]]+)\.items\s*\(\s*\)/g, '__pyItems($1)')
     .replace(/([A-Za-z0-9_.)\]]+)\.keys\s*\(\s*\)/g, '__pyKeys($1)')
@@ -377,17 +933,56 @@ function transformPyExpr(rawExpr: string, insideClassMethod = false): string {
     expr = expr.replace(/\bself\b/g, 'this');
   }
 
-  // 7. Restore protected string literals
+  // 12. Restore protected string literals
   expr = expr.replace(/__STR_(\d+)__/g, (_, idxStr: string) => literals[Number(idxStr)] ?? '""');
 
   return expr;
 }
 
 /**
- * Rich in-browser Python 3 execution engine supporting dataclasses, classes, methods,
- * comprehensions, tuple unpacking, try/except, f-strings with format specs, stdlib modules
- * (math, json, re, random, datetime, collections, statistics, pathlib.Path wired to live workspace files),
- * and authentic CPython output + tracebacks.
+ * Checks if an assignment statement has a top-level `=` (not `==`, `!=`, `<=`, `>=`, or inside quotes/parens).
+ */
+function findTopLevelAssignIndex(stmt: string): number {
+  let q: string | null = null;
+  let depth = 0;
+  for (let i = 0; i < stmt.length; i++) {
+    const ch = stmt[i];
+    if (q) {
+      if (ch === '\\') { i++; continue; }
+      if (stmt.slice(i, i + q.length) === q) {
+        i += q.length - 1;
+        q = null;
+      }
+      continue;
+    }
+    const tri = stmt.slice(i, i + 3);
+    if (tri === '"""' || tri === "'''") {
+      q = tri;
+      i += 2;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      q = ch;
+      continue;
+    }
+    if (ch === '(' || ch === '[' || ch === '{') depth++;
+    else if (ch === ')' || ch === ']' || ch === '}') depth = Math.max(0, depth - 1);
+    else if (ch === '=' && depth === 0) {
+      const prev = stmt[i - 1] ?? '';
+      const next = stmt[i + 1] ?? '';
+      if (next !== '=' && prev !== '=' && prev !== '!' && prev !== '<' && prev !== '>' && prev !== '+' && prev !== '-' && prev !== '*' && prev !== '/') {
+        return i;
+      }
+    }
+  }
+  return -1;
+}
+
+/**
+ * Rich in-browser Python 3 execution engine supporting multi-line statements, single/double/triple quotes,
+ * dataclasses, classes, methods, lambdas, slices, negative indices, comprehensions, tuple unpacking,
+ * with/open() wired to workspace files, try/except, f-strings with format specs, stdlib modules
+ * (math, json, re, random, datetime, collections, statistics, pathlib.Path), and authentic CPython output.
  */
 export function runPythonSnippet(
   source: string,
@@ -413,13 +1008,13 @@ export function runPythonSnippet(
     };
   }
 
-  const stdout: string[] = [];
+  let stdoutBuf = '';
   const lineState = { current: 1 };
 
   try {
+    const logicalLines = buildLogicalLines(source);
     const jsLines: string[] = [];
     const indentStack: Array<{ indent: number; kind: 'block' | 'class' | 'method' }> = [{ indent: 0, kind: 'block' }];
-    let inDocstring: string | null = null;
     let nextIsDataclass = false;
     let activeDataclass: {
       name: string;
@@ -470,42 +1065,53 @@ export function runPythonSnippet(
     const inClassMethod = () => indentStack.some((s) => s.kind === 'method');
     const inClassDirectBody = () => indentStack[indentStack.length - 1].kind === 'class';
 
-    for (let idx = 0; idx < sourceLines.length; idx++) {
-      const raw = sourceLines[idx];
-      const lineNum = idx + 1;
-      const trimmed = raw.trim();
+    for (const stmt of logicalLines) {
+      const noComment = stmt.text;
+      const ind = stmt.indent;
+      const lineNum = stmt.startLine;
 
-      // Track triple-quoted docstrings
-      if (inDocstring) {
-        if (trimmed.includes(inDocstring)) inDocstring = null;
-        continue;
-      }
-      if (trimmed.startsWith('"""') || trimmed.startsWith("'''")) {
-        const marker = trimmed.slice(0, 3);
-        const count = trimmed.split(marker).length - 1;
-        if (count === 1) inDocstring = marker;
+      // Skip standalone docstrings (triple-quoted string with nothing else)
+      if (
+        (noComment.startsWith('"""') && noComment.endsWith('"""') && noComment.length >= 6) ||
+        (noComment.startsWith("'''") && noComment.endsWith("'''") && noComment.length >= 6)
+      ) {
         continue;
       }
 
-      if (!trimmed || trimmed.startsWith('#')) continue;
-
-      if (trimmed.startsWith('@dataclass')) {
+      if (noComment.startsWith('@dataclass')) {
         nextIsDataclass = true;
         continue;
       }
-      if (trimmed.startsWith('@')) continue;
-      if (trimmed.startsWith('import ') || trimmed.startsWith('from ')) continue;
-      if (trimmed === 'pass') continue;
+      if (noComment.startsWith('@')) continue;
+      if (noComment.startsWith('import ') || noComment.startsWith('from ')) continue;
+      if (noComment === 'pass') continue;
+      if (noComment === 'break' || noComment === 'continue') {
+        closeIndents(ind);
+        jsLines.push(`${' '.repeat(ind)}__line(${lineNum}); ${noComment};`);
+        continue;
+      }
+      if (noComment.startsWith('global ') || noComment.startsWith('nonlocal ')) continue;
 
-      const ind = raw.length - raw.trimStart().length;
       closeIndents(ind);
-
-      const noComment = stripInlineComment(trimmed);
-      if (!noComment) continue;
 
       // if __name__ == "__main__":
       if (/^if\s+__name__\s*==\s*["']__main__["']\s*:$/.test(noComment)) {
         jsLines.push(`${' '.repeat(ind)}__line(${lineNum}); if (true) {`);
+        indentStack.push({ indent: ind + 1, kind: 'block' });
+        continue;
+      }
+
+      // with expr as var:
+      const withMatch = noComment.match(/^with\s+(.+?)(?:\s+as\s+([A-Za-z_][A-Za-z0-9_]*))?\s*:$/);
+      if (withMatch) {
+        const ctxExpr = transformPyExpr(withMatch[1], inClassMethod());
+        const varName = withMatch[2];
+        jsLines.push(`${' '.repeat(ind)}__line(${lineNum}); {`);
+        if (varName) {
+          jsLines.push(`${' '.repeat(ind + 2)}const ${varName} = ${ctxExpr};`);
+        } else {
+          jsLines.push(`${' '.repeat(ind + 2)}${ctxExpr};`);
+        }
         indentStack.push({ indent: ind + 1, kind: 'block' });
         continue;
       }
@@ -522,7 +1128,6 @@ export function runPythonSnippet(
           emittedCtor: !nextIsDataclass,
         };
         if (!nextIsDataclass) {
-          // Regular class: emit default __repr__
           jsLines.push(`${' '.repeat(ind + 2)}__repr__() { return \`<${clsName} object>\`; }`);
         }
         nextIsDataclass = false;
@@ -530,24 +1135,23 @@ export function runPythonSnippet(
         continue;
       }
 
-      // Inside class body: field declarations for @dataclass or class attributes
+      // Inside class body: methods or @dataclass fields
       if (inClassDirectBody() && activeDataclass) {
-        const methodMatch = noComment.match(/^(?:async\s+)?def\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\).*?:$/);
+        const methodMatch = noComment.match(/^(?:async\s+)?def\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(([\s\S]*?)\)\s*(?:->[^:]+)?\s*:$/);
         if (methodMatch) {
           emitDataclassCtorIfNeeded();
           const methodName = methodMatch[1] === '__init__' ? 'constructor' : methodMatch[1];
-          const cleanParams = methodMatch[2]
-            .split(',')
+          const cleanParams = splitTopLevelCommas(methodMatch[2])
             .map((p) => p.trim())
-            .filter((p) => p && p !== 'self' && p !== 'cls')
+            .filter((p) => p && p !== 'self' && p !== 'cls' && p !== '*' && p !== '/')
             .map((p) => {
-              const eqIdx = p.indexOf('=');
+              const eqIdx = findTopLevelAssignIndex(p);
               if (eqIdx !== -1) {
-                const lhs = p.slice(0, eqIdx).replace(/:.*$/, '').trim();
+                const lhs = p.slice(0, eqIdx).replace(/:.*$/, '').trim().replace(/^\*+/, '...');
                 const rhs = transformPyExpr(p.slice(eqIdx + 1).trim(), true);
                 return `${lhs} = ${rhs}`;
               }
-              return p.replace(/:.*$/, '').trim();
+              return p.replace(/:.*$/, '').trim().replace(/^\*+/, '...');
             })
             .join(', ');
           jsLines.push(`${' '.repeat(ind)}${methodName}(${cleanParams}) {`);
@@ -555,8 +1159,7 @@ export function runPythonSnippet(
           continue;
         }
 
-        // Dataclass field: name: Type = default
-        const dcField = noComment.match(/^([A-Za-z_][A-Za-z0-9_]*)\s*:\s*([^=]+?)(?:\s*=\s*(.+))?$/);
+        const dcField = noComment.match(/^([A-Za-z_][A-Za-z0-9_]*)\s*:\s*([^=]+?)(?:\s*=\s*([\s\S]+))?$/);
         if (dcField) {
           activeDataclass.fields.push({
             name: dcField[1],
@@ -566,21 +1169,20 @@ export function runPythonSnippet(
         }
       }
 
-      // Top-level or nested def foo(a: int, b: str = "x") -> Return:
-      const defMatch = noComment.match(/^(?:async\s+)?def\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\).*?:$/);
+      // Top-level or nested def foo(a: int, b: str = 'x') -> Return:
+      const defMatch = noComment.match(/^(?:async\s+)?def\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(([\s\S]*?)\)\s*(?:->[^:]+)?\s*:$/);
       if (defMatch) {
-        const cleanParams = defMatch[2]
-          .split(',')
+        const cleanParams = splitTopLevelCommas(defMatch[2])
           .map((p) => p.trim())
-          .filter((p) => p && p !== 'self')
+          .filter((p) => p && p !== 'self' && p !== '*' && p !== '/')
           .map((p) => {
-            const eqIdx = p.indexOf('=');
+            const eqIdx = findTopLevelAssignIndex(p);
             if (eqIdx !== -1) {
-              const lhs = p.slice(0, eqIdx).replace(/:.*$/, '').trim();
+              const lhs = p.slice(0, eqIdx).replace(/:.*$/, '').trim().replace(/^\*+/, '...');
               const rhs = transformPyExpr(p.slice(eqIdx + 1).trim(), inClassMethod());
               return `${lhs} = ${rhs}`;
             }
-            return p.replace(/:.*$/, '').trim();
+            return p.replace(/:.*$/, '').trim().replace(/^\*+/, '...');
           })
           .join(', ');
         jsLines.push(`${' '.repeat(ind)}function ${defMatch[1]}(${cleanParams}) {`);
@@ -588,8 +1190,8 @@ export function runPythonSnippet(
         continue;
       }
 
-      // for a, b in iter:  OR  for item in iter:
-      const forMatch = noComment.match(/^for\s+([A-Za-z_][A-Za-z0-9_]*(?:\s*,\s*[A-Za-z_][A-Za-z0-9_]*)*)\s+in\s+(.+):$/);
+      // for a, b in iter:
+      const forMatch = noComment.match(/^for\s+([A-Za-z_][A-Za-z0-9_]*(?:\s*,\s*[A-Za-z_][A-Za-z0-9_]*)*)\s+in\s+([\s\S]+):$/);
       if (forMatch) {
         const target = forMatch[1].includes(',') ? `[${forMatch[1]}]` : forMatch[1];
         jsLines.push(`${' '.repeat(ind)}__line(${lineNum}); for (const ${target} of ${transformPyExpr(forMatch[2], inClassMethod())}) {`);
@@ -598,14 +1200,14 @@ export function runPythonSnippet(
       }
 
       // if / elif / else / while / try / except / finally
-      const ifMatch = noComment.match(/^if\s+(.+):$/);
+      const ifMatch = noComment.match(/^if\s+([\s\S]+):$/);
       if (ifMatch) {
         jsLines.push(`${' '.repeat(ind)}__line(${lineNum}); if (${transformPyExpr(ifMatch[1], inClassMethod())}) {`);
         indentStack.push({ indent: ind + 1, kind: 'block' });
         continue;
       }
 
-      const elifMatch = noComment.match(/^elif\s+(.+):$/);
+      const elifMatch = noComment.match(/^elif\s+([\s\S]+):$/);
       if (elifMatch) {
         jsLines.push(`${' '.repeat(ind)}else if (${transformPyExpr(elifMatch[1], inClassMethod())}) {`);
         indentStack.push({ indent: ind + 1, kind: 'block' });
@@ -618,7 +1220,7 @@ export function runPythonSnippet(
         continue;
       }
 
-      const whileMatch = noComment.match(/^while\s+(.+):$/);
+      const whileMatch = noComment.match(/^while\s+([\s\S]+):$/);
       if (whileMatch) {
         jsLines.push(`${' '.repeat(ind)}__line(${lineNum}); while (${transformPyExpr(whileMatch[1], inClassMethod())}) {`);
         indentStack.push({ indent: ind + 1, kind: 'block' });
@@ -645,55 +1247,62 @@ export function runPythonSnippet(
         continue;
       }
 
-      // raise Exception("msg")
-      const raiseMatch = noComment.match(/^raise(?:\s+(.+))?$/);
+      // raise / assert / del / return
+      const raiseMatch = noComment.match(/^raise(?:\s+([\s\S]+))?$/);
       if (raiseMatch) {
         jsLines.push(`${' '.repeat(ind)}__line(${lineNum}); throw new Error(${raiseMatch[1] ? `String(${transformPyExpr(raiseMatch[1], inClassMethod())})` : '"RuntimeError"'});`);
         continue;
       }
 
-      // assert cond, msg
-      const assertMatch = noComment.match(/^assert\s+(.+)$/);
+      const assertMatch = noComment.match(/^assert\s+([\s\S]+)$/);
       if (assertMatch) {
         jsLines.push(`${' '.repeat(ind)}__line(${lineNum}); if (!(${transformPyExpr(assertMatch[1], inClassMethod())})) throw new Error("AssertionError");`);
         continue;
       }
 
-      // return ...
-      const retMatch = noComment.match(/^return(?:\s+(.*))?$/);
+      const delMatch = noComment.match(/^del\s+([\s\S]+)$/);
+      if (delMatch) {
+        jsLines.push(`${' '.repeat(ind)}__line(${lineNum}); delete ${transformPyExpr(delMatch[1], inClassMethod())};`);
+        continue;
+      }
+
+      const retMatch = noComment.match(/^return(?:\s+([\s\S]*))?$/);
       if (retMatch) {
         jsLines.push(`${' '.repeat(ind)}__line(${lineNum}); return ${retMatch[1] ? transformPyExpr(retMatch[1], inClassMethod()) : ''};`);
         continue;
       }
 
-      // Augmented assignments: x += 1, self.count += 1
-      const augMatch = noComment.match(/^([A-Za-z_][A-Za-z0-9_.]*)\s*(\+=|-=|\*=|\/=)\s*(.+)$/);
+      // Augmented assignments: x += 1, self.count += 1, arr[0] += 2
+      const augMatch = noComment.match(/^([A-Za-z_][A-Za-z0-9_.\[\]'"]*)\s*(\+=|-=|\*=|\/=|%=)\s*([\s\S]+)$/);
       if (augMatch) {
         const lhs = inClassMethod() ? augMatch[1].replace(/\bself\b/g, 'this') : augMatch[1];
         jsLines.push(`${' '.repeat(ind)}__line(${lineNum}); ${lhs} ${augMatch[2]} ${transformPyExpr(augMatch[3], inClassMethod())};`);
         continue;
       }
 
-      // Tuple unpacking assignment: a, b = expr
-      const tupleAssign = noComment.match(/^([A-Za-z_][A-Za-z0-9_]*(?:\s*,\s*[A-Za-z_][A-Za-z0-9_]*)+)\s*=\s*(.+)$/);
-      if (tupleAssign && !noComment.includes('==')) {
-        jsLines.push(`${' '.repeat(ind)}__line(${lineNum}); var [${tupleAssign[1]}] = ${transformPyExpr(tupleAssign[2], inClassMethod())};`);
-        continue;
-      }
+      // Top-level assignment detection (quote- and delimiter-safe!)
+      const assignIdx = findTopLevelAssignIndex(noComment);
+      if (assignIdx !== -1) {
+        const rawLhs = noComment.slice(0, assignIdx).trim();
+        const rawRhs = noComment.slice(assignIdx + 1).trim();
 
-      // Attribute assignment: self.x = val or obj.x = val
-      const attrAssign = noComment.match(/^([A-Za-z_][A-Za-z0-9_]*\.[A-Za-z0-9_.]+)\s*=\s*(.+)$/);
-      if (attrAssign && !noComment.includes('==')) {
-        const lhs = inClassMethod() ? attrAssign[1].replace(/\bself\b/g, 'this') : attrAssign[1];
-        jsLines.push(`${' '.repeat(ind)}__line(${lineNum}); ${lhs} = ${transformPyExpr(attrAssign[2], inClassMethod())};`);
-        continue;
-      }
-
-      // Variable assignment (with optional type annotation): found: list[LinkEdge] = []
-      const assignMatch = noComment.match(/^([A-Za-z_][A-Za-z0-9_]*)\s*(?::[^=]+)?=\s*(.+)$/);
-      if (assignMatch && !noComment.includes('==') && !noComment.includes('!=') && !noComment.includes('<=') && !noComment.includes('>=')) {
-        jsLines.push(`${' '.repeat(ind)}__line(${lineNum}); var ${assignMatch[1]} = ${transformPyExpr(assignMatch[2], inClassMethod())};`);
-        continue;
+        // Tuple unpacking: a, b = expr
+        if (/^[A-Za-z_][A-Za-z0-9_]*(?:\s*,\s*[A-Za-z_][A-Za-z0-9_]*)+$/.test(rawLhs)) {
+          jsLines.push(`${' '.repeat(ind)}__line(${lineNum}); var [${rawLhs}] = ${transformPyExpr(rawRhs, inClassMethod())};`);
+          continue;
+        }
+        // Attribute or subscript assignment: self.x = val, obj.x = val, d['k'] = val
+        if (/^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+|\[[\s\S]+\])+$/.test(rawLhs)) {
+          const lhs = inClassMethod() ? rawLhs.replace(/\bself\b/g, 'this') : rawLhs;
+          jsLines.push(`${' '.repeat(ind)}__line(${lineNum}); ${lhs} = ${transformPyExpr(rawRhs, inClassMethod())};`);
+          continue;
+        }
+        // Simple or type-annotated variable: name: list[str] = [...]
+        const simpleVar = rawLhs.match(/^([A-Za-z_][A-Za-z0-9_]*)(?:\s*:[\s\S]+)?$/);
+        if (simpleVar) {
+          jsLines.push(`${' '.repeat(ind)}__line(${lineNum}); var ${simpleVar[1]} = ${transformPyExpr(rawRhs, inClassMethod())};`);
+          continue;
+        }
       }
 
       jsLines.push(`${' '.repeat(ind)}__line(${lineNum}); ${transformPyExpr(noComment, inClassMethod())};`);
@@ -717,7 +1326,6 @@ export function runPythonSnippet(
       return { pos, kw };
     };
 
-    // Python dataclass field(default_factory=list) helper
     const FIELD_FACTORY_TAG = Symbol('py_field_factory');
     const field = (...rawArgs: unknown[]) => {
       const { kw } = __unpackArgs(rawArgs);
@@ -734,7 +1342,14 @@ export function runPythonSnippet(
       return val;
     };
 
-    // Workspace-backed pathlib.Path implementation
+    // Workspace-backed pathlib.Path & open() implementation
+    const findWorkspaceFile = (rawPath: string) => {
+      const normalized = rawPath.replace(/^\.\//, '');
+      return workspaceFiles.find(
+        (f) => f.path === normalized || f.path.endsWith(`/${normalized}`) || f.name === normalized
+      );
+    };
+
     const createPathObj = (rawPath: string) => {
       const normalized = rawPath.replace(/^\.\//, '');
       const segments = normalized.split('/').filter(Boolean);
@@ -744,16 +1359,13 @@ export function runPythonSnippet(
       const suffix = dotIdx > 0 ? name.slice(dotIdx) : '';
       const parent = segments.length > 1 ? segments.slice(0, -1).join('/') : '.';
 
-      const findFile = () =>
-        workspaceFiles.find(
-          (f) => f.path === normalized || f.path.endsWith(`/${normalized}`) || f.name === normalized
-        );
+      const findFile = () => findWorkspaceFile(normalized);
 
       return {
         name,
         stem,
         suffix,
-        parent: parent,
+        parent,
         exists: () => Boolean(findFile()),
         is_file: () => Boolean(findFile()),
         read_text: () => {
@@ -770,11 +1382,23 @@ export function runPythonSnippet(
         glob: (pattern: string) => {
           const ext = pattern.replace(/^\*/, '');
           return workspaceFiles
-            .filter((f) => (!ext || f.path.endsWith(ext)))
+            .filter((f) => !ext || f.path.endsWith(ext))
             .map((f) => createPathObj(f.path));
         },
         toString: () => normalized,
         __repr__: () => `PosixPath('${normalized}')`,
+      };
+    };
+
+    const openFile = (rawPath: string) => {
+      const found = findWorkspaceFile(String(rawPath));
+      if (!found) throw new Error(`FileNotFoundError: [Errno 2] No such file in workspace: '${rawPath}'`);
+      const text = found.content;
+      return {
+        read: () => text,
+        readlines: () => text.split('\n').map((l) => l + '\n'),
+        close: () => undefined,
+        [Symbol.iterator]: () => text.split('\n')[Symbol.iterator](),
       };
     };
 
@@ -987,6 +1611,48 @@ export function runPythonSnippet(
       __pyRepr: pyRepr,
       __pyStr: (v: unknown) => pyRepr(v, true),
       __pyFmt: pyFormatSpec,
+      __pyMul: (a: unknown, b: unknown) => {
+        if (typeof a === 'string' && typeof b === 'number') return a.repeat(Math.max(0, Math.trunc(b)));
+        if (typeof b === 'string' && typeof a === 'number') return b.repeat(Math.max(0, Math.trunc(a)));
+        return Number(a) * Number(b);
+      },
+      __pyAt: (seq: unknown, idx: number) => {
+        if (typeof seq === 'string' || Array.isArray(seq)) {
+          const real = idx < 0 ? seq.length + idx : idx;
+          return seq[real];
+        }
+        return undefined;
+      },
+      __pySlice: (seq: unknown, s: number | null, e: number | null, step: number | null) => {
+        const st = step === null ? 1 : step;
+        if (st === 0) throw new Error('ValueError: slice step cannot be zero');
+        const isStr = typeof seq === 'string';
+        const items = isStr ? Array.from(seq as string) : Array.isArray(seq) ? (seq as unknown[]) : [];
+        const len = items.length;
+        const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+        const out: unknown[] = [];
+        if (st > 0) {
+          const startIdx = s === null ? 0 : clamp(s < 0 ? len + s : s, 0, len);
+          const endIdx = e === null ? len : clamp(e < 0 ? len + e : e, 0, len);
+          for (let k = startIdx; k < endIdx; k += st) out.push(items[k]);
+        } else {
+          const startIdx = s === null ? len - 1 : clamp(s < 0 ? len + s : s, -1, len - 1);
+          const endIdx = e === null ? -1 : clamp(e < 0 ? len + e : e, -1, len - 1);
+          for (let k = startIdx; k > endIdx; k += st) out.push(items[k]);
+        }
+        return isStr ? out.join('') : out;
+      },
+      __pyReplace: (target: unknown, oldVal: string, newVal: string, count?: number) => {
+        const s = String(target);
+        if (count === undefined) return s.split(oldVal).join(newVal);
+        let res = s;
+        for (let k = 0; k < count; k++) {
+          const idx = res.indexOf(oldVal);
+          if (idx === -1) break;
+          res = res.slice(0, idx) + newVal + res.slice(idx + oldVal.length);
+        }
+        return res;
+      },
       __pyIn: (needle: unknown, haystack: unknown) => {
         if (typeof haystack === 'string') return haystack.includes(String(needle));
         if (Array.isArray(haystack)) return haystack.includes(needle);
@@ -1021,8 +1687,10 @@ export function runPythonSnippet(
       print: (...rawArgs: unknown[]) => {
         const { pos, kw } = __unpackArgs(rawArgs);
         const sep = typeof kw.sep === 'string' ? kw.sep : ' ';
-        stdout.push(pos.map((a) => pyRepr(a, true)).join(sep));
+        const end = typeof kw.end === 'string' ? kw.end : '\n';
+        stdoutBuf += pos.map((a) => pyRepr(a, true)).join(sep) + end;
       },
+      open: openFile,
       len: (x: unknown) => {
         if (typeof x === 'string' || Array.isArray(x)) return x.length;
         if (x instanceof Set) return x.size;
@@ -1059,6 +1727,7 @@ export function runPythonSnippet(
         return arr.map((v, idx) => [idx + startIdx, v]);
       },
       zip: (...iters: unknown[][]) => {
+        if (iters.length === 0) return [];
         const minLen = Math.min(...iters.map((it) => it.length));
         const res: unknown[][] = [];
         for (let k = 0; k < minLen; k++) res.push(iters.map((it) => it[k]));
@@ -1122,15 +1791,24 @@ export function runPythonSnippet(
 
     const elapsedMs = Math.max(1, Math.round(performance.now() - start));
     const header = `▶ python3 ${filePath}  ·  ${elapsedMs}ms  ·  exit 0`;
+    const cleanOut = stdoutBuf.endsWith('\n') ? stdoutBuf.slice(0, -1) : stdoutBuf;
     return {
       ok: true,
       elapsedMs,
-      output: stdout.length > 0 ? `${header}\n${stdout.join('\n')}` : `${header}\n(completed cleanly · no stdout)`,
+      output: cleanOut.length > 0 ? `${header}\n${cleanOut}` : `${header}\n(completed cleanly · no stdout)`,
     };
   } catch (err) {
     const elapsedMs = Math.max(1, Math.round(performance.now() - start));
     const offendingLine = sourceLines[lineState.current - 1] ?? '';
     const errMsg = err instanceof Error ? err.message : String(err);
+    const errKind =
+      err instanceof SyntaxError
+        ? 'SyntaxError'
+        : err instanceof TypeError
+          ? 'TypeError'
+          : err instanceof ReferenceError
+            ? 'NameError'
+            : 'RuntimeError';
     return {
       ok: false,
       elapsedMs,
@@ -1139,7 +1817,7 @@ export function runPythonSnippet(
         'Traceback (most recent call last):',
         `  File "${filePath}", line ${lineState.current}`,
         offendingLine.trim() ? `    ${offendingLine.trim()}` : '',
-        `${err instanceof TypeError ? 'TypeError' : err instanceof ReferenceError ? 'NameError' : 'RuntimeError'}: ${errMsg}`,
+        `${errKind}: ${errMsg}`,
       ]
         .filter(Boolean)
         .join('\n'),
@@ -1172,80 +1850,63 @@ export function formatPythonCode(source: string): string {
       if (consecutiveBlanks <= 2) formatted.push('');
       continue;
     }
-
-    const leadingRaw = line.slice(0, line.length - line.trimStart().length).replace(/\t/g, '    ');
-    const indentLen = leadingRaw.length;
-    const isTopLevelDef = indentLen === 0 && /^(?:async\s+)?(?:def|class)\s+/.test(trimmed);
-
-    if (isTopLevelDef && formatted.length > 0) {
-      const prevNonEmpty = [...formatted].reverse().find((l) => l.trim() !== '') ?? '';
-      if (!prevNonEmpty.trim().startsWith('@') && !prevNonEmpty.trim().startsWith('#')) {
-        while (formatted.length > 0 && formatted[formatted.length - 1] === '') formatted.pop();
-        formatted.push('', '');
-      }
-    }
     consecutiveBlanks = 0;
 
-    const tqMatch = trimmed.match(/^([fFrRbBuU]{0,2}("""|'''))/);
-    if (tqMatch) {
-      const q = tqMatch[2];
-      const count = trimmed.split(q).length - 1;
-      if (count === 1) inTripleQuote = q;
-      formatted.push(`${leadingRaw}${trimmed}`);
+    if (trimmed.startsWith('"""') || trimmed.startsWith("'''")) {
+      const marker = trimmed.slice(0, 3);
+      if (trimmed.split(marker).length - 1 === 1) inTripleQuote = marker;
+      formatted.push(line);
       continue;
     }
 
-    let codePart = trimmed;
-    let commentPart = '';
-    let quote: string | null = null;
-    for (let c = 0; c < trimmed.length; c++) {
-      const ch = trimmed[c];
-      if (quote) {
-        if (ch === '\\') {
-          c++;
+    // Expand leading tabs to 4 spaces
+    const leadingMatch = line.match(/^([ \t]*)/);
+    const leading = (leadingMatch ? leadingMatch[1] : '').replace(/\t/g, '    ');
+    let body = line.slice(leadingMatch ? leadingMatch[0].length : 0);
+
+    // Ensure two blank lines before top-level def/class (PEP 8)
+    if (leading.length === 0 && /^(def |class |@dataclass)/.test(body) && formatted.length > 0) {
+      const prev1 = formatted[formatted.length - 1];
+      const prev2 = formatted[formatted.length - 2];
+      if (prev1 !== '' && !prev1.startsWith('@')) {
+        formatted.push('', '');
+      } else if (prev1 === '' && prev2 !== '' && !prev2?.startsWith('@')) {
+        formatted.push('');
+      }
+    }
+
+    // Safely normalize comma spacing outside string literals & comments
+    let out = '';
+    let q: string | null = null;
+    for (let c = 0; c < body.length; c++) {
+      const ch = body[c];
+      if (q) {
+        out += ch;
+        if (ch === '\\' && c + 1 < body.length) {
+          out += body[++c];
           continue;
         }
-        if (ch === quote) quote = null;
-      } else if (ch === '"' || ch === "'") {
-        quote = ch;
-      } else if (ch === '#') {
-        codePart = trimmed.slice(0, c).trimEnd();
-        commentPart = trimmed.slice(c);
+        if (ch === q) q = null;
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        q = ch;
+        out += ch;
+        continue;
+      }
+      if (ch === '#') {
+        out += body.slice(c);
         break;
       }
-    }
-
-    if (codePart) {
-      let out = '';
-      let q: string | null = null;
-      for (let c = 0; c < codePart.length; c++) {
-        const ch = codePart[c];
-        if (q) {
-          out += ch;
-          if (ch === '\\' && c + 1 < codePart.length) {
-            out += codePart[++c];
-            continue;
-          }
-          if (ch === q) q = null;
-        } else if (ch === '"' || ch === "'") {
-          q = ch;
-          out += ch;
-        } else if (ch === ',') {
-          out = out.trimEnd() + ',';
-          if (c + 1 < codePart.length && codePart[c + 1] !== ' ' && codePart[c + 1] !== ')' && codePart[c + 1] !== ']' && codePart[c + 1] !== '}') {
-            out += ' ';
-          }
-        } else {
-          out += ch;
-        }
+      if (ch === ',' && body[c + 1] && body[c + 1] !== ' ' && body[c + 1] !== '\n') {
+        out += ', ';
+        continue;
       }
-      codePart = out;
+      out += ch;
     }
 
-    const joined = codePart && commentPart ? `${codePart}  ${commentPart}` : codePart || commentPart;
-    formatted.push(`${leadingRaw}${joined}`);
+    formatted.push(leading + out);
   }
 
-  while (formatted.length > 0 && formatted[formatted.length - 1] === '') formatted.pop();
-  return formatted.join('\n') + '\n';
+  return formatted.join('\n').replace(/\n{3,}$/, '\n');
 }

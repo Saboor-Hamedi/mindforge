@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Play, Terminal as TerminalIcon, Trash2, X } from 'lucide-react';
+import { Terminal as TerminalIcon, Trash2, X } from 'lucide-react';
 import { FileWithPath, ThemePalette, WorkspaceNode } from '../types';
 import { hexWithAlpha } from '../data/themes';
 import { countWords } from '../utils/wikilinks';
@@ -221,12 +221,6 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({
     }
   };
 
-  const canRunActive =
-    activeFile?.language === 'python' ||
-    activeFile?.language === 'sql' ||
-    activeFile?.language === 'javascript' ||
-    activeFile?.language === 'lua';
-
   const renderStructuredBlock = (entry: TerminalLine) => {
     if (entry.kind === 'cmd') {
       return (
@@ -307,17 +301,6 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({
           <span>Output & Shell</span>
         </div>
         <div className="flex items-center gap-1.5">
-          {canRunActive && activeFile && (
-            <button
-              type="button"
-              onClick={onRunActiveCode}
-              className="flex cursor-pointer items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium transition-colors"
-              style={{ backgroundColor: hexWithAlpha(palette.accent, 0.16), color: palette.accent }}
-            >
-              <Play className="h-3 w-3" />
-              Run {activeFile.name}
-            </button>
-          )}
           <button
             type="button"
             onClick={() => setLines([])}

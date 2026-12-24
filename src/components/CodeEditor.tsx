@@ -2,9 +2,12 @@ import React, { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMe
 import {
   AlertCircle,
   AlertTriangle,
+  ChevronDown,
+  ChevronUp,
   Link2,
   Play,
   RefreshCw,
+  Replace,
   Search,
   X,
 } from 'lucide-react';
@@ -32,7 +35,7 @@ import { getCodeCompletions } from '../utils/completionEngine';
 import { analyzePythonCode, formatPythonCode } from '../utils/pythonEngine';
 import { analyzeSqlCode, formatSqlCode } from '../utils/sqlEngine';
 import { analyzeSettingsJson } from '../utils/vscodeImport';
-import { findNextSearchMatch, handleVimKey, VimState } from '../utils/vimEngine';
+import { handleVimKey, VimState } from '../utils/vimEngine';
 import { soundEngine } from '../utils/soundEngine';
 import { CaretCanvas, CaretHandle } from './CaretCanvas';
 import { ActivePopoverState, WikilinkPopover } from './WikilinkPopover';
@@ -538,12 +541,20 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   const isMouseDraggingRef = useRef<boolean>(false);
   const prevCursorForScrollRef = useRef<number>(cursor);
   const prevFileIdForScrollRef = useRef<string>(file.id);
+  const prevFocusSignalRef = useRef<number>(editorFocusSignal);
+  const pendingProgrammaticCursorRef = useRef<number | null>(null);
+  const suppressNextSelectOffsetRef = useRef<number | null>(null);
+  const lastSoundTimeRef = useRef<number>(0);
+  const lastKeyEventRef = useRef<{ key: string; repeat: boolean }>({ key: '', repeat: false });
 
   const [focused, setFocused] = useState(true);
   const [autocomplete, setAutocomplete] = useState<AutocompleteState | null>(null);
   const [autocompleteScrollRev, setAutocompleteScrollRev] = useState(0);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchInput, setSearchInput] = useState('');
+  const [replaceOpen, setReplaceOpen] = useState(false);
+  const [replaceInput, setReplaceInput] = useState('');
+  const [searchCaseSensitive, setSearchCaseSensitive] = useState(false);
   const [popover, setPopover] = useState<ActivePopoverState | null>(null);
   const [containerSize, setContainerSize] = useState({ width: 900, height: 600 });
   const [hoveredCommentLink, setHoveredCommentLink] = useState<WikiLinkMatch | null>(null);
@@ -598,7 +609,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   const isSettingsJson = file.path.toLowerCase().endsWith('settings.json');
   const isPythonFile = file.language === 'python';
   const isSqlFile = file.language === 'sql';
-  const isRunnableJs = file.language === 'javascript';
+  const isRunnableJs = file.language === 'javascript' || file.language === 'typescript';
   const showMinimap = activePlugins.has('wfxr.minimap');
   const showGitGutter = activePlugins.has('lewis6991.gitsigns');
   const showIndentGuides = activePlugins.has('lukas-reineke.indent-blankline');
@@ -822,29 +833,6 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     }
   }, [settings.zoomLevel, settings.fontSize, autocomplete]);
 
-  useEffect(() => {
-    const target = textareaRef.current;
-    if (target) {
-      target.focus();
-      setFocused(true);
-    }
-  }, [editorFocusSignal, file.id]);
-
-  // Sync textarea cursor ONLY when there is NO active mouse drag selection!
-  useEffect(() => {
-    const el = textareaRef.current;
-    if (!el || isMouseDraggingRef.current || mouseSelection !== null) return;
-    if (
-      document.activeElement === el &&
-      el.selectionStart === el.selectionEnd &&
-      el.selectionStart !== cursor &&
-      vim.subMode !== 'visual' &&
-      vim.subMode !== 'visual_line'
-    ) {
-      el.setSelectionRange(cursor, cursor);
-    }
-  }, [cursor, vim.subMode, mouseSelection]);
-
   // Close autocomplete immediately if user clicks outside editor/menu or presses Escape anywhere
   useEffect(() => {
     if (!autocomplete) return;
@@ -862,21 +850,58 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     return () => window.removeEventListener('mousedown', onGlobalPointerDown, true);
   }, [autocomplete]);
 
-  // Single-pass O(line) auto-scroll + instant 0-frame GPU caret snap (reads live textarea offset during fast typing!)
+  // Single-pass atomic selection sync + O(line) auto-scroll + instant 0-frame GPU caret snap.
+  // Never calls setSelectionRange during native typing or held Backspace so key-repeat runs at 60Hz.
   useLayoutEffect(() => {
-    const cursorChanged =
-      prevCursorForScrollRef.current !== cursor || prevFileIdForScrollRef.current !== file.id;
-    prevCursorForScrollRef.current = cursor;
+    const fileChanged = prevFileIdForScrollRef.current !== file.id;
+    const focusSignalChanged = prevFocusSignalRef.current !== editorFocusSignal;
     prevFileIdForScrollRef.current = file.id;
+    prevFocusSignalRef.current = editorFocusSignal;
 
     const ta = textareaRef.current;
     if (!ta) return;
 
+    if (fileChanged || focusSignalChanged) {
+      ta.focus({ preventScroll: true });
+      setFocused(true);
+    }
+
     const liveText = ta.value;
-    const liveOffset =
-      !isBlockCursor && document.activeElement === ta && ta.selectionStart === ta.selectionEnd
-        ? ta.selectionStart
-        : cursor;
+    const canSyncSelection =
+      !isMouseDraggingRef.current &&
+      mouseSelection === null &&
+      document.activeElement === ta &&
+      vim.subMode !== 'visual' &&
+      vim.subMode !== 'visual_line';
+
+    let liveOffset: number;
+    const programmaticTarget = pendingProgrammaticCursorRef.current;
+    if (programmaticTarget !== null) {
+      pendingProgrammaticCursorRef.current = null;
+      const target = Math.max(0, Math.min(programmaticTarget, liveText.length));
+      if (canSyncSelection && (ta.selectionStart !== target || ta.selectionEnd !== target)) {
+        suppressNextSelectOffsetRef.current = target;
+        ta.setSelectionRange(target, target);
+      }
+      liveOffset = target;
+    } else if (fileChanged || focusSignalChanged) {
+      const target = Math.max(0, Math.min(cursor, liveText.length));
+      if (canSyncSelection && (ta.selectionStart !== target || ta.selectionEnd !== target)) {
+        suppressNextSelectOffsetRef.current = target;
+        ta.setSelectionRange(target, target);
+      }
+      liveOffset = target;
+    } else if (isBlockCursor) {
+      liveOffset = Math.max(0, Math.min(cursor, liveText.length));
+    } else if (document.activeElement === ta && ta.selectionStart === ta.selectionEnd) {
+      liveOffset = ta.selectionStart;
+    } else {
+      liveOffset = Math.max(0, Math.min(cursor, liveText.length));
+    }
+
+    const cursorChanged =
+      prevCursorForScrollRef.current !== liveOffset || fileChanged || focusSignalChanged;
+    prevCursorForScrollRef.current = liveOffset;
 
     let contentX: number;
     let contentY: number;
@@ -934,6 +959,9 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     cursor,
     file.id,
     file.content,
+    editorFocusSignal,
+    isBlockCursor,
+    vim.subMode,
     effectiveFontSize,
     lineHeight,
     charWidth,
@@ -1042,15 +1070,46 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     [commentWikilinksEnabled, file.language, files, activePlugins, settings.sqlDialect]
   );
 
+  const playTypingSound = (isRepeat: boolean) => {
+    const now = performance.now();
+    if (isRepeat && now - lastSoundTimeRef.current < 55) return;
+    lastSoundTimeRef.current = now;
+    soundEngine.play(settings.soundProfile);
+  };
+
+  const snapCaretImmediately = (text: string, offset: number, ta: HTMLTextAreaElement | null) => {
+    if (!ta || settings.wordWrap) return;
+    const fast = computeFastMonospaceCaret(
+      text,
+      offset,
+      lineHeight,
+      charWidth,
+      settings.tabSize,
+      ta.scrollLeft,
+      ta.scrollTop
+    );
+    caretCoordsRef.current = { x: fast.x, y: fast.y };
+    caretRef.current?.setPosition(fast.x, fast.y, true);
+  };
+
   const acceptCompletion = (item: CompletionItem) => {
     if (!autocomplete) return;
-    const before = file.content.slice(0, autocomplete.triggerOffset);
-    const after = file.content.slice(cursor);
+    const ta = textareaRef.current;
+    const liveVal = ta ? ta.value : file.content;
+    const currentOffset =
+      ta && document.activeElement === ta && ta.selectionStart === ta.selectionEnd
+        ? ta.selectionStart
+        : cursor;
+    const before = liveVal.slice(0, autocomplete.triggerOffset);
+    const after = liveVal.slice(currentOffset);
     const nextContent = before + item.insertText + after;
     const nextCursor = before.length + item.insertText.length - (item.cursorBack ?? 0);
+    pendingProgrammaticCursorRef.current = nextCursor;
+    snapCaretImmediately(nextContent, nextCursor, ta);
     setAutocomplete(null);
     savedAutocompleteScrollTop.current = 0;
     onChangeContent(nextContent, nextCursor);
+    ta?.focus({ preventScroll: true });
   };
 
   const toggleCheckboxAtLine = (lineIndex: number) => {
@@ -1060,6 +1119,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     if (/^(\s*[-*+]\s+)\[ \]/.test(line)) nextLines[lineIndex] = line.replace(/^(\s*[-*+]\s+)\[ \]/, '$1[x]');
     else if (/^(\s*[-*+]\s+)\[[xX]\]/.test(line)) nextLines[lineIndex] = line.replace(/^(\s*[-*+]\s+)\[[xX]\]/, '$1[ ]');
     else return;
+    pendingProgrammaticCursorRef.current = cursor;
     onChangeContent(nextLines.join('\n'), cursor);
   };
 
@@ -1071,6 +1131,139 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       e.stopPropagation();
       if (e.key === '0') onAdjustZoom('reset');
       else onAdjustZoom(e.key === '-' ? -0.1 : 0.1);
+      return;
+    }
+
+    // Ctrl/Cmd + F (Find) and Ctrl/Cmd + H (Find & Replace)
+    if (mod && !e.altKey && (e.key.toLowerCase() === 'f' || e.key.toLowerCase() === 'h')) {
+      e.preventDefault();
+      e.stopPropagation();
+      const ta = e.currentTarget;
+      const selText =
+        ta.selectionEnd > ta.selectionStart && ta.selectionEnd - ta.selectionStart < 80
+          ? ta.value.slice(ta.selectionStart, ta.selectionEnd)
+          : '';
+      if (selText && !selText.includes('\n')) setSearchInput(selText);
+      setSearchOpen(true);
+      if (e.key.toLowerCase() === 'h') setReplaceOpen(true);
+      return;
+    }
+
+    // Ctrl/Cmd + Enter -> Run active code file directly
+    if (mod && e.key === 'Enter' && (isPythonFile || isRunnableJs || isSqlFile) && onRunCodeFile) {
+      e.preventDefault();
+      e.stopPropagation();
+      onRunCodeFile();
+      return;
+    }
+
+    // Alt + Shift + F -> Format Python / SQL file
+    if (e.altKey && e.shiftKey && e.key.toLowerCase() === 'f' && ((isPythonFile && blackFormatterActive) || isSqlFile)) {
+      e.preventDefault();
+      e.stopPropagation();
+      const formatted = isSqlFile ? formatSqlCode(e.currentTarget.value) : formatPythonCode(e.currentTarget.value);
+      if (formatted === e.currentTarget.value) {
+        onStatusToast(isSqlFile ? 'SQL already formatted' : 'Already formatted');
+      } else {
+        const nextC = Math.min(e.currentTarget.selectionStart ?? cursor, formatted.length);
+        pendingProgrammaticCursorRef.current = nextC;
+        onChangeContent(formatted, nextC);
+        onStatusToast(isSqlFile ? `Formatted SQL (${settings.sqlDialect})` : 'Formatted Python');
+      }
+      return;
+    }
+
+    // Ctrl/Cmd + / -> Language-aware Toggle Line Comment (single line or multi-line selection)
+    if (mod && e.key === '/') {
+      e.preventDefault();
+      e.stopPropagation();
+      const ta = e.currentTarget;
+      const liveVal = ta.value;
+      const sStart = ta.selectionStart ?? cursor;
+      const sEnd = ta.selectionEnd ?? cursor;
+      const prefix =
+        file.language === 'python' || file.language === 'bash'
+          ? '#'
+          : file.language === 'sql' || file.language === 'lua'
+            ? '--'
+            : '//';
+      const allLines = liveVal.split('\n');
+      const startLineIdx = liveVal.slice(0, sStart).split('\n').length - 1;
+      const endLineIdx = liveVal.slice(0, sEnd).split('\n').length - 1;
+      const targetSlice = allLines.slice(startLineIdx, endLineIdx + 1);
+      const allCommented = targetSlice.every((ln) => ln.trim() === '' || ln.trimStart().startsWith(prefix));
+      let delta = 0;
+      for (let li = startLineIdx; li <= endLineIdx; li++) {
+        const ln = allLines[li];
+        if (!ln.trim()) continue;
+        if (allCommented) {
+          const idx = ln.indexOf(prefix);
+          if (idx !== -1) {
+            const removeLen = ln[idx + prefix.length] === ' ' ? prefix.length + 1 : prefix.length;
+            allLines[li] = ln.slice(0, idx) + ln.slice(idx + removeLen);
+            if (li === startLineIdx) delta -= removeLen;
+          }
+        } else {
+          const indentLen = ln.length - ln.trimStart().length;
+          allLines[li] = ln.slice(0, indentLen) + `${prefix} ` + ln.slice(indentLen);
+          if (li === startLineIdx) delta += prefix.length + 1;
+        }
+      }
+      const nextContent = allLines.join('\n');
+      const nextCursor = Math.max(0, Math.min(nextContent.length, sStart + delta));
+      pendingProgrammaticCursorRef.current = nextCursor;
+      snapCaretImmediately(nextContent, nextCursor, ta);
+      setMouseSelection(null);
+      onChangeContent(nextContent, nextCursor);
+      return;
+    }
+
+    // Alt + ArrowUp / ArrowDown -> Move current line up or down
+    if (e.altKey && !mod && !e.shiftKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+      e.preventDefault();
+      e.stopPropagation();
+      const ta = e.currentTarget;
+      const liveVal = ta.value;
+      const pos = ta.selectionStart ?? cursor;
+      const allLines = liveVal.split('\n');
+      const lineIdx = liveVal.slice(0, pos).split('\n').length - 1;
+      const lineStart = liveVal.lastIndexOf('\n', pos - 1) + 1;
+      const colInLine = pos - lineStart;
+      const swapIdx = e.key === 'ArrowUp' ? lineIdx - 1 : lineIdx + 1;
+      if (swapIdx >= 0 && swapIdx < allLines.length) {
+        [allLines[lineIdx], allLines[swapIdx]] = [allLines[swapIdx], allLines[lineIdx]];
+        const nextContent = allLines.join('\n');
+        let newLineStart = 0;
+        for (let k = 0; k < swapIdx; k++) newLineStart += allLines[k].length + 1;
+        const nextCursor = newLineStart + Math.min(colInLine, allLines[swapIdx].length);
+        pendingProgrammaticCursorRef.current = nextCursor;
+        snapCaretImmediately(nextContent, nextCursor, ta);
+        setMouseSelection(null);
+        onChangeContent(nextContent, nextCursor);
+      }
+      return;
+    }
+
+    // Ctrl/Cmd + Shift + D -> Duplicate current line below
+    if (mod && e.shiftKey && e.key.toLowerCase() === 'd') {
+      e.preventDefault();
+      e.stopPropagation();
+      const ta = e.currentTarget;
+      const liveVal = ta.value;
+      const pos = ta.selectionStart ?? cursor;
+      const allLines = liveVal.split('\n');
+      const lineIdx = liveVal.slice(0, pos).split('\n').length - 1;
+      const lineStart = liveVal.lastIndexOf('\n', pos - 1) + 1;
+      const colInLine = pos - lineStart;
+      allLines.splice(lineIdx + 1, 0, allLines[lineIdx]);
+      const nextContent = allLines.join('\n');
+      let nextLineStart = 0;
+      for (let k = 0; k <= lineIdx; k++) nextLineStart += allLines[k].length + 1;
+      const nextCursor = nextLineStart + Math.min(colInLine, allLines[lineIdx + 1].length);
+      pendingProgrammaticCursorRef.current = nextCursor;
+      snapCaretImmediately(nextContent, nextCursor, ta);
+      setMouseSelection(null);
+      onChangeContent(nextContent, nextCursor);
       return;
     }
 
@@ -1124,38 +1317,88 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
 
     const isInsertLike = settings.editorInputMode === 'hybrid' || vim.subMode === 'insert';
     const ta = e.currentTarget;
+    const liveVal = ta.value;
     const selStart = ta.selectionStart ?? cursor;
     const selEnd = ta.selectionEnd ?? cursor;
+    lastKeyEventRef.current = { key: e.key, repeat: e.repeat };
 
-    // nvim-autopairs plugin
+    // nvim-autopairs plugin (live DOM value + synchronous programmatic caret sync)
     if (isInsertLike && activePlugins.has('windwp.nvim-autopairs') && !mod && !e.altKey) {
-      const nextChar = file.content[selEnd];
+      // Single-press Backspace inside an empty pair deletes both brackets cleanly;
+      // held Backspace (e.repeat) falls through to native browser repeat for 60Hz speed.
+      if (e.key === 'Backspace' && !e.repeat && selStart === selEnd && selStart > 0) {
+        const prevChar = liveVal[selStart - 1];
+        const nextChar = liveVal[selStart];
+        if (prevChar && AUTO_PAIR_MAP[prevChar] === nextChar) {
+          e.preventDefault();
+          const nextContent = liveVal.slice(0, selStart - 1) + liveVal.slice(selStart + 1);
+          const nextCursor = selStart - 1;
+          pendingProgrammaticCursorRef.current = nextCursor;
+          snapCaretImmediately(nextContent, nextCursor, ta);
+          setMouseSelection(null);
+          onChangeContent(nextContent, nextCursor);
+          playTypingSound(false);
+          return;
+        }
+      }
+
+      const nextChar = liveVal[selEnd];
       if (selStart === selEnd && CLOSING_CHARS.has(e.key) && nextChar === e.key) {
         e.preventDefault();
-        onCursorChange(cursor + 1, Math.round(((cursor + 1) / Math.max(1, file.content.length)) * 100));
+        const nextPos = selStart + 1;
+        pendingProgrammaticCursorRef.current = nextPos;
+        suppressNextSelectOffsetRef.current = nextPos;
+        ta.setSelectionRange(nextPos, nextPos);
+        snapCaretImmediately(liveVal, nextPos, ta);
+        onCursorChange(nextPos, Math.round((nextPos / Math.max(1, liveVal.length)) * 100));
+        playTypingSound(e.repeat);
         return;
       }
+
       const closing = AUTO_PAIR_MAP[e.key];
-      if (closing && ((e.key !== '"' && e.key !== "'") || !/[A-Za-z0-9_]/.test(file.content[selStart - 1] ?? ''))) {
+      if (closing && ((e.key !== '"' && e.key !== "'") || !/[A-Za-z0-9_]/.test(liveVal[selStart - 1] ?? ''))) {
         e.preventDefault();
-        const selectedText = file.content.slice(selStart, selEnd);
+        const selectedText = liveVal.slice(selStart, selEnd);
         const nextContent =
-          file.content.slice(0, selStart) + e.key + selectedText + closing + file.content.slice(selEnd);
+          liveVal.slice(0, selStart) + e.key + selectedText + closing + liveVal.slice(selEnd);
+        const nextCursor = selStart + 1 + selectedText.length;
+        pendingProgrammaticCursorRef.current = nextCursor;
+        snapCaretImmediately(nextContent, nextCursor, ta);
         setMouseSelection(null);
-        onChangeContent(nextContent, selStart + 1 + selectedText.length);
-        soundEngine.play(settings.soundProfile);
+        onChangeContent(nextContent, nextCursor);
+        playTypingSound(e.repeat);
         return;
       }
     }
 
-    // Smart Auto-Indent on Enter
+    // Smart Auto-Indent on Enter (including clean pair expansion for {}, (), [])
     if (e.key === 'Enter' && isInsertLike && !e.shiftKey) {
       e.preventDefault();
-      const currLine = lines[activeLineIdx] ?? '';
-      const lineStart = lineStartOffsets[activeLineIdx] ?? 0;
-      const beforeInLine = currLine.slice(0, Math.max(0, selStart - lineStart));
+      const lineStart = liveVal.lastIndexOf('\n', selStart - 1) + 1;
+      const beforeInLine = liveVal.slice(lineStart, selStart);
       const baseIndent = beforeInLine.match(/^(\s*)/)?.[1] ?? '';
       const trimmedBefore = beforeInLine.trimEnd();
+      const prevChar = liveVal[selStart - 1];
+      const nextChar = liveVal[selEnd];
+      const betweenBracketPair =
+        selStart === selEnd &&
+        ((prevChar === '{' && nextChar === '}') ||
+          (prevChar === '(' && nextChar === ')') ||
+          (prevChar === '[' && nextChar === ']'));
+
+      if (betweenBracketPair) {
+        const innerIndent = baseIndent + ' '.repeat(settings.tabSize);
+        const insert = `\n${innerIndent}\n${baseIndent}`;
+        const nextContent = liveVal.slice(0, selStart) + insert + liveVal.slice(selEnd);
+        const nextCursor = selStart + 1 + innerIndent.length;
+        pendingProgrammaticCursorRef.current = nextCursor;
+        snapCaretImmediately(nextContent, nextCursor, ta);
+        setMouseSelection(null);
+        onChangeContent(nextContent, nextCursor);
+        playTypingSound(e.repeat);
+        return;
+      }
+
       const shouldIncrease =
         (file.language === 'python' && trimmedBefore.endsWith(':')) ||
         trimmedBefore.endsWith('{') ||
@@ -1163,10 +1406,13 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
         (file.language === 'lua' && /\b(then|do|function\([^)]*\))$/.test(trimmedBefore));
       const extraIndent = shouldIncrease ? ' '.repeat(settings.tabSize) : '';
       const insert = `\n${baseIndent}${extraIndent}`;
-      const nextContent = file.content.slice(0, selStart) + insert + file.content.slice(selEnd);
+      const nextContent = liveVal.slice(0, selStart) + insert + liveVal.slice(selEnd);
+      const nextCursor = selStart + insert.length;
+      pendingProgrammaticCursorRef.current = nextCursor;
+      snapCaretImmediately(nextContent, nextCursor, ta);
       setMouseSelection(null);
-      onChangeContent(nextContent, selStart + insert.length);
-      soundEngine.play(settings.soundProfile);
+      onChangeContent(nextContent, nextCursor);
+      playTypingSound(e.repeat);
       return;
     }
 
@@ -1174,17 +1420,20 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     if (e.key === 'Tab' && isInsertLike) {
       e.preventDefault();
       const spaces = ' '.repeat(settings.tabSize);
-      const nextContent = file.content.slice(0, selStart) + spaces + file.content.slice(selEnd);
+      const nextContent = liveVal.slice(0, selStart) + spaces + liveVal.slice(selEnd);
+      const nextCursor = selStart + spaces.length;
+      pendingProgrammaticCursorRef.current = nextCursor;
+      snapCaretImmediately(nextContent, nextCursor, ta);
       setMouseSelection(null);
-      onChangeContent(nextContent, selStart + spaces.length);
+      onChangeContent(nextContent, nextCursor);
       return;
     }
 
     if (!mod && !e.altKey && e.key.length === 1) {
-      soundEngine.play(settings.soundProfile);
-      onRecordKeystroke();
+      playTypingSound(e.repeat);
+      if (!e.repeat) onRecordKeystroke();
     } else if (e.key === 'Backspace' || e.key === 'Enter') {
-      soundEngine.play(settings.soundProfile);
+      playTypingSound(e.repeat);
     }
 
     if (mod && e.shiftKey && e.key.toLowerCase() === 'x' && file.language === 'markdown') {
@@ -1194,7 +1443,9 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       else {
         const nextLines = [...lines];
         nextLines[activeLineIdx] = `- [ ] ${line}`;
-        onChangeContent(nextLines.join('\n'), cursor + 6);
+        const nextCursor = cursor + 6;
+        pendingProgrammaticCursorRef.current = nextCursor;
+        onChangeContent(nextLines.join('\n'), nextCursor);
       }
       return;
     }
@@ -1216,22 +1467,10 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
           if (e.key === 'Escape') setAutocomplete(null);
           if (mouseSelection) {
             setMouseSelection(null);
-            ta.setSelectionRange(res.cursor, res.cursor);
           }
+          pendingProgrammaticCursorRef.current = res.cursor;
           // Instant 0ms GPU caret snap BEFORE React schedules a render
-          if (!settings.wordWrap) {
-            const fast = computeFastMonospaceCaret(
-              res.text,
-              res.cursor,
-              lineHeight,
-              charWidth,
-              settings.tabSize,
-              ta.scrollLeft,
-              ta.scrollTop
-            );
-            caretCoordsRef.current = { x: fast.x, y: fast.y };
-            caretRef.current?.setPosition(fast.x, fast.y, true);
-          }
+          snapCaretImmediately(res.text, res.cursor, ta);
           onVimChange(res.vim);
           if (res.text !== file.content) {
             onChangeContent(res.text, res.cursor);
@@ -1325,10 +1564,16 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     const top = el.scrollTop;
     const left = el.scrollLeft;
     applyScrollTransform(top, left);
+    const liveOffset =
+      pendingProgrammaticCursorRef.current !== null
+        ? pendingProgrammaticCursorRef.current
+        : !isBlockCursor && document.activeElement === el && el.selectionStart === el.selectionEnd
+          ? el.selectionStart
+          : cursor;
     if (!settings.wordWrap) {
       const fast = computeFastMonospaceCaret(
-        file.content,
-        cursor,
+        el.value,
+        liveOffset,
         lineHeight,
         charWidth,
         settings.tabSize,
@@ -1338,7 +1583,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       caretCoordsRef.current = { x: fast.x, y: fast.y };
       caretRef.current?.setPosition(fast.x, fast.y, false);
     } else {
-      const measured = measureWrappedTextareaCaret(el, cursor);
+      const measured = measureWrappedTextareaCaret(el, liveOffset);
       caretCoordsRef.current = measured;
       caretRef.current?.setPosition(measured.x, measured.y, false);
     }
@@ -1351,21 +1596,27 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     scrollRafRef.current = window.requestAnimationFrame(() => {
       scrollRafRef.current = null;
       const max = Math.max(1, el.scrollHeight - el.clientHeight);
-      onCursorChange(cursor, Math.round((el.scrollTop / max) * 100));
+      const currentPos =
+        !isBlockCursor && document.activeElement === el && el.selectionStart === el.selectionEnd
+          ? el.selectionStart
+          : cursor;
+      onCursorChange(currentPos, Math.round((el.scrollTop / max) * 100));
     });
   };
 
   const jumpToLine = (lineIdx: number) => {
     const clampedIdx = Math.max(0, Math.min(lineIdx, lines.length - 1));
     const offset = lineStartOffsets[clampedIdx] ?? 0;
+    pendingProgrammaticCursorRef.current = offset;
     setMouseSelection(null);
     onCursorChange(offset, Math.round((clampedIdx / Math.max(1, lines.length - 1)) * 100));
     if (textareaRef.current) {
       const targetScrollTop = Math.max(0, clampedIdx * lineHeight - textareaRef.current.clientHeight * 0.35);
       textareaRef.current.scrollTo({ top: targetScrollTop, behavior: 'auto' });
       applyScrollTransform(textareaRef.current.scrollTop, textareaRef.current.scrollLeft);
+      suppressNextSelectOffsetRef.current = offset;
       textareaRef.current.setSelectionRange(offset, offset);
-      textareaRef.current.focus();
+      textareaRef.current.focus({ preventScroll: true });
     }
   };
 
@@ -1599,47 +1850,209 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
         </div>
       )}
 
-      {/* Vim `/` Search Bar */}
-      {searchOpen && (
-        <div
-          className="absolute top-12 right-6 z-30 flex items-center gap-2 rounded-lg px-3 py-1.5 shadow-xl"
-          style={{ backgroundColor: palette.surface, border: `1px solid ${palette.accent}` }}
-        >
-          <Search className="h-3.5 w-3.5" style={{ color: palette.accent }} />
-          <input
-            autoFocus
-            value={searchInput}
-            onChange={(e) => setSearchInput(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                e.preventDefault();
-                onVimChange({ ...vim, searchQuery: searchInput });
-                const idx = findNextSearchMatch(file.content, searchInput, cursor, false);
-                if (idx !== null) {
-                  onCursorChange(idx, Math.round((idx / Math.max(1, file.content.length)) * 100));
-                  onStatusToast(`/${searchInput}`);
-                } else if (searchInput) {
-                  onStatusToast(`Pattern not found: ${searchInput}`);
-                }
-                setSearchOpen(false);
-              } else if (e.key === 'Escape') {
-                setSearchOpen(false);
+      {/* Floating Find & Replace Bar (Ctrl+F / Ctrl+H / Vim `/`) */}
+      {searchOpen && (() => {
+        const needle = searchInput;
+        const matchOffsets: number[] = [];
+        if (needle.length > 0) {
+          const hay = searchCaseSensitive ? file.content : file.content.toLowerCase();
+          const q = searchCaseSensitive ? needle : needle.toLowerCase();
+          let pos = 0;
+          while (pos <= hay.length - q.length) {
+            const idx = hay.indexOf(q, pos);
+            if (idx === -1) break;
+            matchOffsets.push(idx);
+            pos = idx + Math.max(1, q.length);
+            if (matchOffsets.length >= 500) break;
+          }
+        }
+        const activeMatchIdx =
+          matchOffsets.length > 0
+            ? Math.max(
+                0,
+                matchOffsets.findIndex((o) => o >= cursor)
+              )
+            : -1;
+
+        const jumpToMatch = (dir: 1 | -1) => {
+          if (matchOffsets.length === 0) {
+            if (needle) onStatusToast(`No matches for "${needle}"`);
+            return;
+          }
+          onVimChange({ ...vim, searchQuery: needle });
+          let targetIdx: number;
+          if (dir === 1) {
+            const next = matchOffsets.findIndex((o) => o > cursor);
+            targetIdx = next !== -1 ? next : 0;
+          } else {
+            let prev = -1;
+            for (let k = matchOffsets.length - 1; k >= 0; k--) {
+              if (matchOffsets[k] < cursor) {
+                prev = k;
+                break;
               }
+            }
+            targetIdx = prev !== -1 ? prev : matchOffsets.length - 1;
+          }
+          const offset = matchOffsets[targetIdx];
+          pendingProgrammaticCursorRef.current = offset;
+          onCursorChange(offset, Math.round((offset / Math.max(1, file.content.length)) * 100));
+        };
+
+        const replaceCurrent = () => {
+          if (matchOffsets.length === 0 || !needle) return;
+          const exactIdx = matchOffsets.findIndex((o) => o >= cursor);
+          const targetOffset = matchOffsets[exactIdx !== -1 ? exactIdx : 0];
+          const nextContent =
+            file.content.slice(0, targetOffset) + replaceInput + file.content.slice(targetOffset + needle.length);
+          const nextCursor = targetOffset + replaceInput.length;
+          pendingProgrammaticCursorRef.current = nextCursor;
+          onChangeContent(nextContent, nextCursor);
+          onStatusToast(`Replaced 1 occurrence`);
+        };
+
+        const replaceAllMatches = () => {
+          if (matchOffsets.length === 0 || !needle) return;
+          const escaped = needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          const rx = new RegExp(escaped, searchCaseSensitive ? 'g' : 'gi');
+          const nextContent = file.content.replace(rx, replaceInput);
+          const nextCursor = Math.min(cursor, nextContent.length);
+          pendingProgrammaticCursorRef.current = nextCursor;
+          onChangeContent(nextContent, nextCursor);
+          onStatusToast(`Replaced ${matchOffsets.length} occurrence${matchOffsets.length === 1 ? '' : 's'}`);
+        };
+
+        return (
+          <div
+            className="mf-tooltip-pop absolute top-12 right-5 z-30 flex w-80 flex-col gap-1.5 rounded-xl p-2.5 shadow-2xl backdrop-blur-md"
+            style={{
+              backgroundColor: hexWithAlpha(palette.sidebarBg, 0.94),
+              border: `1px solid ${hexWithAlpha(palette.border, 0.65)}`,
             }}
-            placeholder="Search in file..."
-            className="w-48 bg-transparent text-xs outline-none"
-            style={{ color: palette.text }}
-          />
-          <button
-            type="button"
-            onClick={() => setSearchOpen(false)}
-            className="cursor-pointer opacity-70 hover:opacity-100"
-            style={{ color: palette.muted }}
           >
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      )}
+            <div className="flex items-center gap-1.5">
+              <Search className="h-3.5 w-3.5 shrink-0" style={{ color: palette.accent }} />
+              <input
+                autoFocus
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    jumpToMatch(e.shiftKey ? -1 : 1);
+                  } else if (e.key === 'Escape') {
+                    e.preventDefault();
+                    setSearchOpen(false);
+                    textareaRef.current?.focus({ preventScroll: true });
+                  }
+                }}
+                placeholder="Find in file..."
+                className="min-w-0 flex-1 bg-transparent text-xs outline-none"
+                style={{ color: palette.text }}
+              />
+              {needle && (
+                <span className="shrink-0 text-[10px] tabular-nums" style={{ color: matchOffsets.length > 0 ? palette.muted : '#FB7185' }}>
+                  {matchOffsets.length > 0 ? `${activeMatchIdx + 1}/${matchOffsets.length}` : '0'}
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={() => setSearchCaseSensitive((v) => !v)}
+                data-tooltip="Match case"
+                className="cursor-pointer rounded px-1 py-0.5 font-mono text-[10px] font-semibold transition-colors"
+                style={{
+                  backgroundColor: searchCaseSensitive ? hexWithAlpha(palette.accent, 0.2) : 'transparent',
+                  color: searchCaseSensitive ? palette.accent : palette.muted,
+                }}
+              >
+                Aa
+              </button>
+              <button
+                type="button"
+                onClick={() => jumpToMatch(-1)}
+                data-tooltip="Previous match (Shift+Enter)"
+                className="cursor-pointer rounded p-0.5 opacity-75 hover:opacity-100"
+                style={{ color: palette.muted }}
+              >
+                <ChevronUp className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => jumpToMatch(1)}
+                data-tooltip="Next match (Enter)"
+                className="cursor-pointer rounded p-0.5 opacity-75 hover:opacity-100"
+                style={{ color: palette.muted }}
+              >
+                <ChevronDown className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setReplaceOpen((v) => !v)}
+                data-tooltip="Toggle replace"
+                className="cursor-pointer rounded p-0.5 transition-colors"
+                style={{ color: replaceOpen ? palette.accent : palette.muted }}
+              >
+                <Replace className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchOpen(false);
+                  textareaRef.current?.focus({ preventScroll: true });
+                }}
+                className="cursor-pointer rounded p-0.5 opacity-70 hover:opacity-100"
+                style={{ color: palette.muted }}
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+
+            {replaceOpen && (
+              <div
+                className="flex items-center gap-1.5 pt-1.5"
+                style={{ borderTop: `1px solid ${hexWithAlpha(palette.border, 0.35)}` }}
+              >
+                <Replace className="h-3.5 w-3.5 shrink-0 opacity-60" style={{ color: palette.muted }} />
+                <input
+                  value={replaceInput}
+                  onChange={(e) => setReplaceInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      replaceCurrent();
+                    } else if (e.key === 'Escape') {
+                      e.preventDefault();
+                      setSearchOpen(false);
+                      textareaRef.current?.focus({ preventScroll: true });
+                    }
+                  }}
+                  placeholder="Replace with..."
+                  className="min-w-0 flex-1 bg-transparent text-xs outline-none"
+                  style={{ color: palette.text }}
+                />
+                <button
+                  type="button"
+                  onClick={replaceCurrent}
+                  disabled={matchOffsets.length === 0}
+                  className="cursor-pointer rounded px-1.5 py-0.5 text-[10.5px] font-medium whitespace-nowrap transition-opacity disabled:opacity-35"
+                  style={{ backgroundColor: hexWithAlpha(palette.surface, 0.9), color: palette.text }}
+                >
+                  Replace
+                </button>
+                <button
+                  type="button"
+                  onClick={replaceAllMatches}
+                  disabled={matchOffsets.length === 0}
+                  className="cursor-pointer rounded px-1.5 py-0.5 text-[10.5px] font-semibold whitespace-nowrap transition-opacity disabled:opacity-35"
+                  style={{ backgroundColor: palette.accent, color: palette.bg }}
+                >
+                  All
+                </button>
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {/* SINGLE UNIFIED CODE & DOCUMENT EDITOR SURFACE */}
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
@@ -1869,7 +2282,8 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
               if (settings.editorInputMode === 'vim' && vim.subMode !== 'insert') return;
               const nextBody = e.target.value;
               const nextCursor = e.target.selectionStart ?? nextBody.length;
-              setMouseSelection(null);
+              suppressNextSelectOffsetRef.current = nextCursor;
+              setMouseSelection((prev) => (prev ? null : prev));
               if (!settings.wordWrap) {
                 const fast = computeFastMonospaceCaret(
                   nextBody,
@@ -1884,13 +2298,28 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
                 caretRef.current?.setPosition(fast.x, fast.y, true);
               }
               onChangeContent(nextBody, nextCursor);
-              updateAutocompleteTrigger(nextBody, nextCursor);
+              // During held Backspace/Delete repeat, skip expensive completion scans for 60Hz smoothness
+              if (
+                lastKeyEventRef.current.repeat &&
+                (lastKeyEventRef.current.key === 'Backspace' || lastKeyEventRef.current.key === 'Delete')
+              ) {
+                setAutocomplete((prev) => (prev ? null : prev));
+              } else {
+                updateAutocompleteTrigger(nextBody, nextCursor);
+              }
             }}
             onSelect={(e) => {
+              // Ignore transient browser selection reset while a programmatic cursor edit is pending
+              if (pendingProgrammaticCursorRef.current !== null) return;
               const el = e.currentTarget;
               const start = el.selectionStart ?? 0;
               const end = el.selectionEnd ?? 0;
               const pos = el.selectionDirection === 'backward' ? start : end;
+              if (end === start && suppressNextSelectOffsetRef.current === pos) {
+                suppressNextSelectOffsetRef.current = null;
+                return;
+              }
+              suppressNextSelectOffsetRef.current = null;
               if (end > start) {
                 setMouseSelection((prev) =>
                   prev && prev.start === start && prev.end === end ? prev : { start, end }

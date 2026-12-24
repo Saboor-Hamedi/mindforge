@@ -847,23 +847,43 @@ export default function App() {
       setTerminalOutput(`▶ Sourced ${activeFile.path} into live IDE configuration.`);
       return;
     }
-    if (activeFile.language !== 'javascript') {
-      setTerminalOutput(`Open a .py, .sql, .js, or .lua file to execute it.`);
+    if (activeFile.language !== 'javascript' && activeFile.language !== 'typescript') {
+      setTerminalOutput(`Open a .py, .sql, .js, .ts, or .lua file to execute it.`);
       return;
     }
+    const startMs = performance.now();
     const logs: string[] = [];
+    const fmtArg = (a: unknown) => (typeof a === 'object' && a !== null ? JSON.stringify(a, null, 2) : String(a));
     const mockConsole = {
-      log: (...args: unknown[]) => logs.push(args.map((a) => (typeof a === 'object' ? JSON.stringify(a, null, 2) : String(a))).join(' ')),
-      warn: (...args: unknown[]) => logs.push('[warn] ' + args.map(String).join(' ')),
-      error: (...args: unknown[]) => logs.push('[error] ' + args.map(String).join(' ')),
+      log: (...args: unknown[]) => logs.push(args.map(fmtArg).join(' ')),
+      info: (...args: unknown[]) => logs.push(args.map(fmtArg).join(' ')),
+      warn: (...args: unknown[]) => logs.push('[warn] ' + args.map(fmtArg).join(' ')),
+      error: (...args: unknown[]) => logs.push('[error] ' + args.map(fmtArg).join(' ')),
+      table: (data: unknown) => logs.push(JSON.stringify(data, null, 2)),
     };
     try {
-      const runnable = activeFile.content.replace(/\bexport\s+(default\s+)?/g, '');
+      let runnable = activeFile.content
+        .replace(/^\s*import\s+[\s\S]*?from\s+['"][^'"]+['"];?\s*$/gm, '')
+        .replace(/\bexport\s+(default\s+)?/g, '');
+      if (activeFile.language === 'typescript') {
+        runnable = runnable
+          .replace(/^\s*(?:interface|type)\s+[A-Za-z_][A-Za-z0-9_]*(?:<[^>]+>)?\s*(?:=\s*[^;]+;|\{[\s\S]*?\})/gm, '')
+          .replace(/(:\s*[A-Za-z_][A-Za-z0-9_<>\[\]|&\s.?]*)(?=\s*[,)=;])/g, '')
+          .replace(/\s+as\s+[A-Za-z_][A-Za-z0-9_<>\[\]|&]+/g, '');
+      }
       const fn = new Function('console', runnable);
       fn(mockConsole);
-      setTerminalOutput(`▶ node ${activeFile.path}\n${logs.length ? logs.join('\n') : '(completed with no console output)'}`);
+      const elapsed = Math.max(1, Math.round(performance.now() - startMs));
+      const runnerTag = activeFile.language === 'typescript' ? 'tsx' : 'node';
+      setTerminalOutput(
+        `▶ ${runnerTag} ${activeFile.path}  ·  ${elapsed}ms  ·  exit 0\n${logs.length ? logs.join('\n') : '(completed cleanly · no stdout)'}`
+      );
     } catch (err) {
-      setTerminalOutput(`✖ Runtime error in ${activeFile.path}: ${err instanceof Error ? err.message : String(err)}`);
+      const elapsed = Math.max(1, Math.round(performance.now() - startMs));
+      const runnerTag = activeFile.language === 'typescript' ? 'tsx' : 'node';
+      setTerminalOutput(
+        `✖ ${runnerTag} ${activeFile.path}  ·  ${elapsed}ms  ·  exit 1\n${err instanceof Error ? `${err.name}: ${err.message}` : String(err)}`
+      );
     }
   }, [activeFile, files, settings.sqlDialect, applyLuaConfig]);
 

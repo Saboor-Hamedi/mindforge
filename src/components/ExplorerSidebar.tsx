@@ -3,6 +3,8 @@ import {
   CheckSquare,
   ChevronDown,
   ChevronRight,
+  ChevronsDownUp,
+  ChevronsUpDown,
   Copy,
   Edit3,
   EyeOff,
@@ -97,6 +99,8 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
   const [treeFilter, setTreeFilter] = useState('');
   const [showFilter, setShowFilter] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [searchCase, setSearchCase] = useState(false);
+  const [searchRegex, setSearchRegex] = useState(false);
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [lastClickedId, setLastClickedId] = useState<string | null>(null);
@@ -251,29 +255,86 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
     return flat;
   }, [childrenByParent, expanded, visibleByFilter]);
 
-  // Global cross-file search hits (strictly respects excludePatterns)
-  const searchHits = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return [];
-    const results: Array<{ file: FileWithPath; lineNumber: number; text: string; offset: number }> = [];
+  // Global cross-file search hits (strictly respects excludePatterns, supports Case + Regex + match range)
+  const searchData = useMemo(() => {
+    const raw = searchQuery.trim();
+    if (!raw) return { hits: [] as Array<{ file: FileWithPath; lineNumber: number; text: string; offset: number; matchStart: number; matchEnd: number }>, invalidRegex: false };
+
+    let rx: RegExp | null = null;
+    if (searchRegex) {
+      try {
+        rx = new RegExp(raw, searchCase ? '' : 'i');
+      } catch {
+        return { hits: [], invalidRegex: true };
+      }
+    }
+
+    const qCmp = searchCase ? raw : raw.toLowerCase();
+    const results: Array<{ file: FileWithPath; lineNumber: number; text: string; offset: number; matchStart: number; matchEnd: number }> = [];
+
     for (const file of visibleFiles) {
       const lines = file.content.split('\n');
       let offset = 0;
       for (let i = 0; i < lines.length; i++) {
-        if (lines[i].toLowerCase().includes(q)) {
+        const line = lines[i];
+        const trimmedStart = line.length - line.trimStart().length;
+        const trimmedLine = line.trim();
+        let matchIdx = -1;
+        let matchLen = raw.length;
+        if (rx) {
+          const m = rx.exec(trimmedLine);
+          if (m) {
+            matchIdx = m.index;
+            matchLen = Math.max(1, m[0].length);
+          }
+        } else {
+          const hay = searchCase ? trimmedLine : trimmedLine.toLowerCase();
+          matchIdx = hay.indexOf(qCmp);
+        }
+
+        if (matchIdx !== -1) {
           results.push({
             file,
             lineNumber: i + 1,
-            text: lines[i].trim().slice(0, 96),
-            offset,
+            text: trimmedLine.slice(0, 108),
+            offset: offset + trimmedStart + matchIdx,
+            matchStart: matchIdx,
+            matchEnd: Math.min(108, matchIdx + matchLen),
           });
-          if (results.length >= 80) return results;
+          if (results.length >= 120) return { hits: results, invalidRegex: false };
         }
-        offset += lines[i].length + 1;
+        offset += line.length + 1;
       }
     }
-    return results;
-  }, [searchQuery, visibleFiles]);
+    return { hits: results, invalidRegex: false };
+  }, [searchQuery, searchCase, searchRegex, visibleFiles]);
+
+  const searchHits = searchData.hits;
+  const searchGroups = useMemo(() => {
+    const map = new Map<string, { file: FileWithPath; hits: typeof searchHits }>();
+    for (const h of searchHits) {
+      const g = map.get(h.file.id);
+      if (g) g.hits.push(h);
+      else map.set(h.file.id, { file: h.file, hits: [h] });
+    }
+    return Array.from(map.values());
+  }, [searchHits]);
+
+  const anyFolderExpanded = useMemo(
+    () => visibleNodes.some((n) => n.kind === 'folder' && (expanded[n.id] ?? true)),
+    [visibleNodes, expanded]
+  );
+
+  const toggleAllFolders = () => {
+    const targetOpen = !anyFolderExpanded;
+    setExpanded((prev) => {
+      const next = { ...prev };
+      for (const n of visibleNodes) {
+        if (n.kind === 'folder') next[n.id] = targetOpen;
+      }
+      return next;
+    });
+  };
 
   if (!open) return null;
 
@@ -857,6 +918,19 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
             </button>
             <button
               type="button"
+              data-tooltip={anyFolderExpanded ? 'Collapse all folders' : 'Expand all folders'}
+              onClick={toggleAllFolders}
+              className="cursor-pointer rounded p-1 opacity-70 transition-opacity hover:opacity-100"
+              style={{ color: palette.text }}
+            >
+              {anyFolderExpanded ? (
+                <ChevronsDownUp className="h-3.5 w-3.5" />
+              ) : (
+                <ChevronsUpDown className="h-3.5 w-3.5" />
+              )}
+            </button>
+            <button
+              type="button"
               data-tooltip="Filter tree"
               onClick={() => {
                 setShowFilter((v) => !v);
@@ -1134,10 +1208,10 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
         <div className="flex min-h-0 flex-1 flex-col">
           <div className="p-2.5">
             <div
-              className="flex items-center gap-1.5 rounded-md px-2.5 py-1.5"
+              className="flex items-center gap-1 rounded-md px-2 py-1.5"
               style={{
                 backgroundColor: hexWithAlpha(palette.bg, 0.65),
-                border: `1px solid ${hexWithAlpha(palette.border, 0.5)}`,
+                border: `1px solid ${searchData.invalidRegex ? '#FB7185' : hexWithAlpha(palette.border, 0.5)}`,
               }}
             >
               <Search className="h-3.5 w-3.5 shrink-0" style={{ color: palette.muted }} />
@@ -1146,62 +1220,107 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Search across project..."
-                className="w-full bg-transparent text-xs outline-none"
+                className="min-w-0 flex-1 bg-transparent text-xs outline-none"
                 style={{ color: palette.text }}
               />
+              <button
+                type="button"
+                onClick={() => setSearchCase((v) => !v)}
+                data-tooltip="Match case"
+                className="cursor-pointer rounded px-1 py-0.5 font-mono text-[10px] font-semibold transition-colors"
+                style={{
+                  backgroundColor: searchCase ? hexWithAlpha(palette.accent, 0.2) : 'transparent',
+                  color: searchCase ? palette.accent : palette.muted,
+                }}
+              >
+                Aa
+              </button>
+              <button
+                type="button"
+                onClick={() => setSearchRegex((v) => !v)}
+                data-tooltip="Use regular expression"
+                className="cursor-pointer rounded px-1 py-0.5 font-mono text-[10px] font-semibold transition-colors"
+                style={{
+                  backgroundColor: searchRegex ? hexWithAlpha(palette.accent, 0.2) : 'transparent',
+                  color: searchRegex ? palette.accent : palette.muted,
+                }}
+              >
+                .*
+              </button>
             </div>
-            {excludePatterns.length > 0 && (
-              <div className="mt-2 flex items-center justify-between text-[10.5px]" style={{ color: palette.muted }}>
+            <div className="mt-2 flex items-center justify-between text-[10.5px] tabular-nums" style={{ color: palette.muted }}>
+              {searchQuery.trim() ? (
+                <span style={{ color: searchData.invalidRegex ? '#FB7185' : palette.muted }}>
+                  {searchData.invalidRegex
+                    ? 'Invalid regex pattern'
+                    : `${searchHits.length} hit${searchHits.length === 1 ? '' : 's'} · ${searchGroups.length} file${searchGroups.length === 1 ? '' : 's'}`}
+                </span>
+              ) : excludePatterns.length > 0 ? (
                 <span className="flex items-center gap-1 truncate">
                   <EyeOff className="h-3 w-3 shrink-0" />
                   <span>Excluding {excludePatterns.length} patterns</span>
                 </span>
-                {onOpenExcludeSettings && (
-                  <button
-                    type="button"
-                    onClick={onOpenExcludeSettings}
-                    className="shrink-0 cursor-pointer font-medium hover:underline"
-                    style={{ color: palette.accent }}
-                  >
-                    Edit
-                  </button>
-                )}
-              </div>
-            )}
+              ) : (
+                <span>{visibleFiles.length} searchable files</span>
+              )}
+              {excludePatterns.length > 0 && onOpenExcludeSettings && (
+                <button
+                  type="button"
+                  onClick={onOpenExcludeSettings}
+                  className="shrink-0 cursor-pointer font-medium hover:underline"
+                  style={{ color: palette.accent }}
+                >
+                  Excludes
+                </button>
+              )}
+            </div>
           </div>
-          <div className="flex-1 space-y-1 overflow-y-auto p-2 text-xs">
+          <div className="flex-1 space-y-2.5 overflow-y-auto px-2 pb-3 text-xs">
             {!searchQuery.trim() ? (
               <div className="px-2 py-6 text-center text-[11px]" style={{ color: palette.muted }}>
-                Type to search across all directories, source files, and Markdown notes.
+                Search across source files, SQL schemas, and Markdown notes.
               </div>
-            ) : searchHits.length === 0 ? (
+            ) : searchGroups.length === 0 ? (
               <div className="px-2 py-6 text-center text-[11px]" style={{ color: palette.muted }}>
                 No matches for &ldquo;{searchQuery}&rdquo;.
               </div>
             ) : (
-              searchHits.map((hit, idx) => (
-                <button
-                  key={`${hit.file.id}_${hit.lineNumber}_${idx}`}
-                  type="button"
-                  onClick={() => onSelectFile(hit.file.id, hit.offset)}
-                  className="block w-full cursor-pointer rounded-md p-2 text-left transition-colors"
-                  style={{
-                    backgroundColor: palette.surface,
-                    border: `1px solid ${hexWithAlpha(palette.border, 0.6)}`,
-                  }}
-                >
-                  <div className="flex items-center justify-between text-[11px]">
+              searchGroups.map((group) => (
+                <div key={group.file.id} className="space-y-0.5">
+                  <div className="flex items-center justify-between px-1.5 py-0.5 text-[11px]">
                     <span className="truncate font-semibold" style={{ color: palette.accent }}>
-                      {hit.file.path}
+                      {group.file.path}
                     </span>
-                    <span className="ml-2 shrink-0 tabular-nums" style={{ color: palette.muted }}>
-                      L{hit.lineNumber}
+                    <span className="ml-2 shrink-0 text-[10px] tabular-nums" style={{ color: palette.muted }}>
+                      {group.hits.length}
                     </span>
                   </div>
-                  <div className="mt-1 truncate text-[11px]" style={{ color: palette.text }}>
-                    {hit.text}
-                  </div>
-                </button>
+                  {group.hits.map((hit, idx) => (
+                    <button
+                      key={`${hit.file.id}_${hit.lineNumber}_${idx}`}
+                      type="button"
+                      onClick={() => onSelectFile(hit.file.id, hit.offset)}
+                      className="flex w-full cursor-pointer items-baseline gap-2 rounded-md px-2 py-1 text-left transition-colors hover:bg-white/5"
+                    >
+                      <span className="w-6 shrink-0 text-right text-[10px] tabular-nums opacity-60" style={{ color: palette.muted }}>
+                        {hit.lineNumber}
+                      </span>
+                      <span className="min-w-0 flex-1 truncate text-[11px]" style={{ color: palette.text }}>
+                        {hit.text.slice(0, hit.matchStart)}
+                        <mark
+                          className="rounded-xs px-0.5"
+                          style={{
+                            backgroundColor: hexWithAlpha(palette.accent, 0.28),
+                            color: palette.text,
+                          }}
+                        >
+                          {hit.text.slice(hit.matchStart, hit.matchEnd)}
+                        </mark>
+                        {hit.text.slice(hit.matchEnd)}
+                      </span>
+                    </button>
+                  ))}
+                </div>
               ))
             )}
           </div>
