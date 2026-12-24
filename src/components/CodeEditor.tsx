@@ -2,8 +2,11 @@ import React, { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMe
 import {
   AlertCircle,
   AlertTriangle,
+  Bug,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
+  History,
   Link2,
   Play,
   RefreshCw,
@@ -39,6 +42,22 @@ import { handleVimKey, VimState } from '../utils/vimEngine';
 import { KeySoundKind, soundEngine } from '../utils/soundEngine';
 import { CaretCanvas, CaretHandle } from './CaretCanvas';
 import { ActivePopoverState, WikilinkPopover } from './WikilinkPopover';
+import { DiffHistoryPanel } from './DiffHistoryPanel';
+import {
+  MultiCursorRange,
+  MultiEditOp,
+  applyMultiCursorOp,
+  buildFoldProjection,
+  computeFoldRanges,
+  findAllOccurrences,
+  findNextOccurrence,
+  getWordBoundsAt,
+  normalizeMultiRanges,
+  realOffsetToViewOffset,
+  reconcileFoldedEdit,
+  viewOffsetToRealOffset,
+} from '../utils/codeFolding';
+import { FileSnapshot } from '../utils/fileHistory';
 
 interface CodeEditorProps {
   file: FileWithPath;
@@ -61,11 +80,19 @@ interface CodeEditorProps {
   onApplyLuaConfig: () => void;
   onApplySettingsJson?: () => void;
   onRunCodeFile?: () => void;
+  onDebugCodeFile?: () => void;
   onChangeSqlDialect?: (dialect: SqlDialect) => void;
   onAdjustZoom: (deltaOrReset: number | 'reset') => void;
   onStatusToast: (msg: string) => void;
   onRecordKeystroke: () => void;
   editorFocusSignal: number;
+  breakpoints?: number[];
+  debugActiveLine?: number | null;
+  onToggleBreakpoint?: (line1Based: number) => void;
+  snapshots?: FileSnapshot[];
+  onSaveSnapshot?: (label?: string) => void;
+  onRestoreSnapshot?: (content: string, label: string) => void;
+  onFocusPane?: () => void;
 }
 
 interface AutocompleteState {
@@ -280,6 +307,14 @@ function computeSelectionBounds(
   return { linewise, startLine, startCol, endLine, endCol };
 }
 
+interface MultiLineSlice {
+  startCol: number;
+  endCol: number;
+  caretCol: number;
+}
+
+const EMPTY_MULTI_SLICES: MultiLineSlice[] = [];
+
 /* ── MEMOIZED SINGLE CODE LINE FOR ZERO-JANK 120FPS TYPING & SELECTION ── */
 interface CodeLineRowProps {
   tokens: SyntaxToken[];
@@ -289,6 +324,9 @@ interface CodeLineRowProps {
   tabSize: number;
   wordWrap: boolean;
   isActive: boolean;
+  isDebugLine: boolean;
+  foldedHiddenCount: number;
+  multiSlices: MultiLineSlice[];
   highlightActiveLine: boolean;
   dimInactive: boolean;
   showIndentGuides: boolean;
@@ -310,6 +348,9 @@ const MemoizedCodeLine = React.memo<CodeLineRowProps>(
     tabSize,
     wordWrap,
     isActive,
+    isDebugLine,
+    foldedHiddenCount,
+    multiSlices,
     highlightActiveLine,
     dimInactive,
     showIndentGuides,
@@ -344,8 +385,22 @@ const MemoizedCodeLine = React.memo<CodeLineRowProps>(
           transition: 'opacity 140ms ease',
         }}
       >
+        {/* Active Python Debugger Execution Line Highlight */}
+        {isDebugLine && (
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute top-0 bottom-0"
+            style={{
+              left: `${-CODE_PAD_LEFT}px`,
+              right: '-48px',
+              backgroundColor: 'rgba(245, 158, 11, 0.16)',
+              boxShadow: 'inset 0 1px 0 rgba(245, 158, 11, 0.34), inset 0 -1px 0 rgba(245, 158, 11, 0.34)',
+            }}
+          />
+        )}
+
         {/* Seamless Full-Width Active Line Highlight (flows cleanly across gutter boundary) */}
-        {!selFullLine && isActive && highlightActiveLine && (
+        {!selFullLine && !isDebugLine && isActive && highlightActiveLine && (
           <span
             aria-hidden="true"
             className="pointer-events-none absolute top-0 bottom-0"
@@ -418,6 +473,40 @@ const MemoizedCodeLine = React.memo<CodeLineRowProps>(
           );
         })}
 
+        {/* Multi-Cursor Secondary Selections & Carets */}
+        {multiSlices.length > 0 &&
+          multiSlices.map((sl, idx) => {
+            const vStart = visualColForRawCol(rawLine, sl.startCol, tabSize);
+            const vEnd = visualColForRawCol(rawLine, sl.endCol, tabSize);
+            const vCaret = visualColForRawCol(rawLine, sl.caretCol, tabSize);
+            return (
+              <React.Fragment key={`mc_${idx}`}>
+                {vEnd > vStart && (
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute"
+                    style={{
+                      left: `${vStart * charWidth}px`,
+                      width: `${Math.max(1, vEnd - vStart) * charWidth}px`,
+                      top: '-0.5px',
+                      bottom: '-0.5px',
+                      backgroundColor: hexWithAlpha(palette.accent, palette.isLight ? 0.24 : 0.34),
+                    }}
+                  />
+                )}
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute top-[2px] bottom-[2px] w-[2px] rounded-full"
+                  style={{
+                    left: `${vCaret * charWidth}px`,
+                    backgroundColor: palette.accent,
+                    boxShadow: `0 0 6px ${hexWithAlpha(palette.accent, 0.55)}`,
+                  }}
+                />
+              </React.Fragment>
+            );
+          })}
+
         {/* Strict 400 normal weight/style on all spans so <pre> and <textarea> align to 0.00px */}
         {tokens.length === 0 ? (
           '\u200B'
@@ -484,6 +573,21 @@ const MemoizedCodeLine = React.memo<CodeLineRowProps>(
             );
           })
         )}
+
+        {/* Inline Folded Block Hint (pure visual decoration outside caret track) */}
+        {foldedHiddenCount > 0 && (
+          <span
+            aria-hidden="true"
+            className="pointer-events-none ml-2 inline-block rounded px-1.5 text-[10px] align-baseline"
+            style={{
+              backgroundColor: hexWithAlpha(palette.accent, 0.14),
+              color: palette.accent,
+              fontFamily: "'Plus Jakarta Sans', system-ui, sans-serif",
+            }}
+          >
+            ··· {foldedHiddenCount} {foldedHiddenCount === 1 ? 'line' : 'lines'}
+          </span>
+        )}
       </div>
     );
   }
@@ -518,11 +622,19 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   onApplyLuaConfig,
   onApplySettingsJson,
   onRunCodeFile,
+  onDebugCodeFile,
   onChangeSqlDialect,
   onAdjustZoom,
   onStatusToast,
   onRecordKeystroke,
   editorFocusSignal,
+  breakpoints,
+  debugActiveLine,
+  onToggleBreakpoint,
+  snapshots,
+  onSaveSnapshot,
+  onRestoreSnapshot,
+  onFocusPane,
 }) => {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const preRef = useRef<HTMLPreElement | null>(null);
@@ -558,6 +670,9 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   const [containerSize, setContainerSize] = useState({ width: 900, height: 600 });
   const [hoveredCommentLink, setHoveredCommentLink] = useState<WikiLinkMatch | null>(null);
   const [mouseSelection, setMouseSelection] = useState<{ start: number; end: number } | null>(null);
+  const [foldedStarts, setFoldedStarts] = useState<Set<number>>(() => new Set());
+  const [multiRanges, setMultiRanges] = useState<MultiCursorRange[]>([]);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const autocompleteBoxRef = useRef<HTMLDivElement | null>(null);
 
   const applyScrollTransform = useCallback((top: number, left: number) => {
@@ -600,15 +715,30 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     settings.wikilinksInComments && activePlugins.has('mindforge.comment-wikilinks');
   const lines = useMemo(() => file.content.split('\n'), [file.content]);
   const lineDigits = String(Math.max(99, lines.length)).length;
-  const gutterWidth = settings.showLineNumbers
-    ? Math.max(52, Math.ceil(lineDigits * charWidth + 28))
-    : 0;
-
   const isLuaConfig = file.path.toLowerCase().endsWith('init.lua');
   const isSettingsJson = file.path.toLowerCase().endsWith('settings.json');
   const isPythonFile = file.language === 'python';
   const isSqlFile = file.language === 'sql';
   const isRunnableJs = file.language === 'javascript' || file.language === 'typescript';
+
+  const foldRanges = useMemo(
+    () => computeFoldRanges(lines, file.language),
+    [lines, file.language]
+  );
+  const foldProjection = useMemo(
+    () => buildFoldProjection(file.content, lines, foldRanges, foldedStarts),
+    [file.content, lines, foldRanges, foldedStarts]
+  );
+  const viewCursor = useMemo(
+    () => realOffsetToViewOffset(cursor, lines, foldProjection),
+    [cursor, lines, foldProjection]
+  );
+  const breakpointSet = useMemo(() => new Set(breakpoints ?? []), [breakpoints]);
+
+  const gutterExtra = (isPythonFile && onToggleBreakpoint ? 14 : 0) + (foldRanges.size > 0 ? 14 : 0);
+  const gutterWidth = settings.showLineNumbers
+    ? Math.max(58, Math.ceil(lineDigits * charWidth + 28 + gutterExtra))
+    : 0;
   const showMinimap = activePlugins.has('wfxr.minimap');
   const showGitGutter = activePlugins.has('lewis6991.gitsigns');
   const showIndentGuides = activePlugins.has('lukas-reineke.indent-blankline');
@@ -632,8 +762,35 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   useEffect(() => {
     setAutocomplete(null);
     setMouseSelection(null);
+    setMultiRanges([]);
+    setFoldedStarts(new Set());
+    setHistoryOpen(false);
     savedAutocompleteScrollTop.current = 0;
   }, [file.id]);
+
+  // Smoothly scroll editor when Python debugger steps to a new line
+  useEffect(() => {
+    if (!debugActiveLine || debugActiveLine < 1) return;
+    const realLineIdx = Math.max(0, Math.min(debugActiveLine - 1, lines.length - 1));
+    const viewLineIdx = foldProjection.realToViewLine[realLineIdx] ?? realLineIdx;
+    const ta = textareaRef.current;
+    if (ta) {
+      const targetTop = Math.max(0, viewLineIdx * lineHeight - ta.clientHeight * 0.35);
+      ta.scrollTo({ top: targetTop, behavior: 'auto' });
+      applyScrollTransform(ta.scrollTop, ta.scrollLeft);
+    }
+  }, [debugActiveLine, lines.length, foldProjection.realToViewLine, lineHeight, applyScrollTransform]);
+
+  const toggleFoldAtRealLine = useCallback((realLine: number) => {
+    setMultiRanges([]);
+    setMouseSelection(null);
+    setFoldedStarts((prev) => {
+      const next = new Set(prev);
+      if (next.has(realLine)) next.delete(realLine);
+      else next.add(realLine);
+      return next;
+    });
+  }, []);
 
   const tokenizedLines = useMemo(
     () => tokenizeDocument(file.content, file.language, commentWikilinksEnabled),
@@ -754,24 +911,26 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     return map;
   }, [showBracketMatch, file.content, cursor, isBlockCursor, lineStartOffsets]);
 
-  // Unified Selection Bounds: Vim Visual Mode OR Native Mouse Drag Selection
+  // Unified Selection Bounds in view-text coordinates: Vim Visual Mode OR Native Mouse Drag Selection
   const activeSelection = useMemo<SelectionBounds | null>(() => {
+    if (multiRanges.length > 1) return null;
     if (
       settings.editorInputMode === 'vim' &&
       (vim.subMode === 'visual' || vim.subMode === 'visual_line') &&
       vim.anchor !== null
     ) {
+      const aView = realOffsetToViewOffset(vim.anchor, lines, foldProjection);
       return computeSelectionBounds(
-        file.content,
-        Math.min(vim.anchor, cursor),
-        Math.max(vim.anchor, cursor),
+        foldProjection.viewText,
+        Math.min(aView, viewCursor),
+        Math.max(aView, viewCursor),
         vim.subMode === 'visual_line',
         true
       );
     }
     if (mouseSelection && mouseSelection.end > mouseSelection.start) {
       return computeSelectionBounds(
-        file.content,
+        foldProjection.viewText,
         mouseSelection.start,
         mouseSelection.end,
         false,
@@ -779,7 +938,40 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       );
     }
     return null;
-  }, [settings.editorInputMode, vim.subMode, vim.anchor, cursor, mouseSelection, file.content]);
+  }, [settings.editorInputMode, vim.subMode, vim.anchor, viewCursor, mouseSelection, lines, foldProjection, multiRanges.length]);
+
+  // Pre-group multi-cursor ranges by visible line index for O(1) lookup in render
+  const multiSlicesByViewLine = useMemo(() => {
+    const map = new Map<number, MultiLineSlice[]>();
+    if (multiRanges.length < 2) return map;
+    const starts = foldProjection.viewLineStarts;
+    const visLines = foldProjection.visibleLines;
+    const findLineForOffset = (off: number) => {
+      let lo = 0;
+      let hi = starts.length - 1;
+      while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        if (starts[mid] <= off) lo = mid + 1;
+        else hi = mid - 1;
+      }
+      return Math.max(0, hi);
+    };
+    for (const r of multiRanges) {
+      const sLine = findLineForOffset(r.start);
+      const eLine = findLineForOffset(r.end);
+      for (let li = sLine; li <= eLine; li++) {
+        const lineStart = starts[li] ?? 0;
+        const lineLen = (visLines[li] ?? '').length;
+        const startCol = li === sLine ? Math.max(0, r.start - lineStart) : 0;
+        const endCol = li === eLine ? Math.max(0, r.end - lineStart) : lineLen;
+        const caretCol = li === eLine ? endCol : -1;
+        const arr = map.get(li) ?? [];
+        arr.push({ startCol, endCol, caretCol: caretCol >= 0 ? caretCol : endCol });
+        map.set(li, arr);
+      }
+    }
+    return map;
+  }, [multiRanges, foldProjection]);
 
   const autocompleteItems: CompletionItem[] = useMemo(() => {
     if (!autocomplete) return [];
@@ -877,25 +1069,26 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     const programmaticTarget = pendingProgrammaticCursorRef.current;
     if (programmaticTarget !== null) {
       pendingProgrammaticCursorRef.current = null;
-      const target = Math.max(0, Math.min(programmaticTarget, liveText.length));
+      const viewTarget = realOffsetToViewOffset(programmaticTarget, lines, foldProjection);
+      const target = Math.max(0, Math.min(viewTarget, liveText.length));
       if (canSyncSelection && (ta.selectionStart !== target || ta.selectionEnd !== target)) {
         suppressNextSelectOffsetRef.current = target;
         ta.setSelectionRange(target, target);
       }
       liveOffset = target;
     } else if (fileChanged || focusSignalChanged) {
-      const target = Math.max(0, Math.min(cursor, liveText.length));
+      const target = Math.max(0, Math.min(viewCursor, liveText.length));
       if (canSyncSelection && (ta.selectionStart !== target || ta.selectionEnd !== target)) {
         suppressNextSelectOffsetRef.current = target;
         ta.setSelectionRange(target, target);
       }
       liveOffset = target;
     } else if (isBlockCursor) {
-      liveOffset = Math.max(0, Math.min(cursor, liveText.length));
+      liveOffset = Math.max(0, Math.min(viewCursor, liveText.length));
     } else if (document.activeElement === ta && ta.selectionStart === ta.selectionEnd) {
       liveOffset = ta.selectionStart;
     } else {
-      liveOffset = Math.max(0, Math.min(cursor, liveText.length));
+      liveOffset = Math.max(0, Math.min(viewCursor, liveText.length));
     }
 
     const cursorChanged =
@@ -1303,20 +1496,189 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       }
     }
 
+    // Alt + H -> Toggle File History & Inline Diff view
+    if (e.altKey && !mod && !e.shiftKey && e.key.toLowerCase() === 'h' && onRestoreSnapshot) {
+      e.preventDefault();
+      e.stopPropagation();
+      setHistoryOpen((v) => !v);
+      return;
+    }
+
+    // Ctrl/Cmd + Shift + [ / ] -> Fold / Unfold current block
+    if (mod && e.shiftKey && (e.key === '{' || e.key === '[' || e.key === '}' || e.key === ']')) {
+      const targetLine = activeLineIdx;
+      // Find nearest enclosing or current foldable line
+      let foldStart = foldRanges.has(targetLine) ? targetLine : -1;
+      if (foldStart === -1) {
+        for (const [s, end] of foldRanges.entries()) {
+          if (s <= targetLine && targetLine <= end && s > foldStart) foldStart = s;
+        }
+      }
+      if (foldStart !== -1) {
+        e.preventDefault();
+        e.stopPropagation();
+        setFoldedStarts((prev) => {
+          const next = new Set(prev);
+          if (e.key === '{' || e.key === '[') next.add(foldStart);
+          else next.delete(foldStart);
+          return next;
+        });
+        return;
+      }
+    }
+
+    // Ctrl/Cmd + D (without Shift) -> Multi-Cursor: Select word / Add next occurrence
+    if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'd') {
+      e.preventDefault();
+      e.stopPropagation();
+      const taEl = e.currentTarget;
+      const text = taEl.value;
+      const sStart = taEl.selectionStart ?? viewCursor;
+      const sEnd = taEl.selectionEnd ?? viewCursor;
+
+      if (multiRanges.length === 0 && sStart === sEnd) {
+        const word = getWordBoundsAt(text, sStart);
+        if (word.end > word.start) {
+          setMultiRanges([word]);
+          setMouseSelection(null);
+          suppressNextSelectOffsetRef.current = word.end;
+          taEl.setSelectionRange(word.start, word.end);
+          onStatusToast(`Selected "${text.slice(word.start, word.end)}"`);
+        }
+        return;
+      }
+
+      const baseRanges: MultiCursorRange[] =
+        multiRanges.length > 0 ? multiRanges : [{ start: sStart, end: sEnd }];
+      const first = baseRanges[0];
+      const needle = text.slice(first.start, first.end);
+      const nextMatch = findNextOccurrence(text, needle, baseRanges);
+      if (nextMatch) {
+        const updated = normalizeMultiRanges([...baseRanges, nextMatch]);
+        setMultiRanges(updated);
+        setMouseSelection(null);
+        suppressNextSelectOffsetRef.current = nextMatch.end;
+        taEl.setSelectionRange(nextMatch.start, nextMatch.end);
+        onStatusToast(`${updated.length} cursors active`);
+      } else {
+        onStatusToast('No more occurrences found');
+      }
+      return;
+    }
+
+    // Ctrl/Cmd + Shift + L -> Multi-Cursor: Select all occurrences of word/selection
+    if (mod && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'l') {
+      e.preventDefault();
+      e.stopPropagation();
+      const taEl = e.currentTarget;
+      const text = taEl.value;
+      const sStart = taEl.selectionStart ?? viewCursor;
+      const sEnd = taEl.selectionEnd ?? viewCursor;
+      let needle = sEnd > sStart ? text.slice(sStart, sEnd) : '';
+      if (!needle && multiRanges.length > 0) {
+        needle = text.slice(multiRanges[0].start, multiRanges[0].end);
+      }
+      if (!needle) {
+        const word = getWordBoundsAt(text, sStart);
+        needle = text.slice(word.start, word.end);
+      }
+      const allRanges = findAllOccurrences(text, needle);
+      if (allRanges.length > 0) {
+        setMultiRanges(allRanges);
+        setMouseSelection(null);
+        const last = allRanges[allRanges.length - 1];
+        suppressNextSelectOffsetRef.current = last.end;
+        taEl.setSelectionRange(last.start, last.end);
+        onStatusToast(`Selected all ${allRanges.length} occurrences`);
+      }
+      return;
+    }
+
     if (e.key === 'Escape') {
+      if (multiRanges.length > 0) {
+        e.preventDefault();
+        const primary = multiRanges[multiRanges.length - 1];
+        setMultiRanges([]);
+        const taEl = e.currentTarget;
+        suppressNextSelectOffsetRef.current = primary.end;
+        taEl.setSelectionRange(primary.end, primary.end);
+        return;
+      }
       if (popover) setPopover(null);
       if (mouseSelection) {
         setMouseSelection(null);
-        textareaRef.current?.setSelectionRange(cursor, cursor);
+        textareaRef.current?.setSelectionRange(viewCursor, viewCursor);
       }
     }
 
     const isInsertLike = settings.editorInputMode === 'hybrid' || vim.subMode === 'insert';
     const ta = e.currentTarget;
     const liveVal = ta.value;
-    const selStart = ta.selectionStart ?? cursor;
-    const selEnd = ta.selectionEnd ?? cursor;
+    const selStart = ta.selectionStart ?? viewCursor;
+    const selEnd = ta.selectionEnd ?? viewCursor;
     lastKeyEventRef.current = { key: e.key, repeat: e.repeat };
+
+    // Multi-Cursor Simultaneous Editing Engine (typing, backspace, delete, enter, tab, left/right)
+    if (multiRanges.length > 1 && isInsertLike && !mod && !e.altKey) {
+      let op: MultiEditOp | null = null;
+      let soundKind: KeySoundKind = 'type';
+
+      if (e.key === 'Backspace') {
+        op = { kind: 'backspace' };
+        soundKind = 'delete';
+      } else if (e.key === 'Delete') {
+        op = { kind: 'delete' };
+        soundKind = 'delete';
+      } else if (e.key === 'Enter') {
+        op = { kind: 'insert', text: '\n' };
+        soundKind = 'enter';
+      } else if (e.key === 'Tab') {
+        op = { kind: 'insert', text: ' '.repeat(settings.tabSize) };
+        soundKind = 'type';
+      } else if (e.key === 'ArrowLeft') {
+        op = { kind: 'moveLeft' };
+        soundKind = 'move';
+      } else if (e.key === 'ArrowRight') {
+        op = { kind: 'moveRight' };
+        soundKind = 'move';
+      } else if (e.key.length === 1) {
+        op = { kind: 'insert', text: e.key };
+        soundKind = 'type';
+      }
+
+      if (op) {
+        e.preventDefault();
+        const res = applyMultiCursorOp(liveVal, multiRanges, op);
+        const lastRange = res.nextRanges[res.nextRanges.length - 1] ?? { start: 0, end: 0 };
+        setMultiRanges(res.nextRanges);
+        setMouseSelection(null);
+        if (op.kind === 'moveLeft' || op.kind === 'moveRight') {
+          suppressNextSelectOffsetRef.current = lastRange.end;
+          ta.setSelectionRange(lastRange.end, lastRange.end);
+          snapCaretImmediately(liveVal, lastRange.end, ta);
+          const realPos = viewOffsetToRealOffset(lastRange.end, lines, foldProjection);
+          onCursorChange(realPos, Math.round((realPos / Math.max(1, file.content.length)) * 100));
+        } else {
+          const reconciled = reconcileFoldedEdit(res.nextText, lines, foldProjection);
+          if (reconciled.shiftedFoldStarts) setFoldedStarts(reconciled.shiftedFoldStarts);
+          const nextFullLines = reconciled.nextFullText.split('\n');
+          const nextFoldStarts = reconciled.shiftedFoldStarts ?? foldedStarts;
+          const nextProj = buildFoldProjection(
+            reconciled.nextFullText,
+            nextFullLines,
+            computeFoldRanges(nextFullLines, file.language),
+            nextFoldStarts
+          );
+          const realCursor = viewOffsetToRealOffset(lastRange.end, nextFullLines, nextProj);
+          pendingProgrammaticCursorRef.current = realCursor;
+          snapCaretImmediately(res.nextText, lastRange.end, ta);
+          onChangeContent(reconciled.nextFullText, realCursor);
+          if (!e.repeat && soundKind === 'type') onRecordKeystroke();
+        }
+        playTypingSound(e.repeat, soundKind);
+        return;
+      }
+    }
 
     // nvim-autopairs plugin (live DOM value + synchronous programmatic caret sync)
     if (isInsertLike && activePlugins.has('windwp.nvim-autopairs') && !mod && !e.altKey) {
@@ -1570,10 +1932,28 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   };
 
   const handleCodeClick = (e: React.MouseEvent<HTMLTextAreaElement>) => {
+    onFocusPane?.();
     if ((e.ctrlKey || e.metaKey) && hoveredCommentLink) {
       e.preventDefault();
       onOpenWikilink(hoveredCommentLink.target);
       setPopover(null);
+      return;
+    }
+    if (e.altKey && !e.ctrlKey && !e.metaKey) {
+      const ta = e.currentTarget;
+      const clickedOffset = ta.selectionStart ?? viewCursor;
+      setMultiRanges((prev) => {
+        const base = prev.length > 0 ? prev : [{ start: viewCursor, end: viewCursor }];
+        const existingIdx = base.findIndex((r) => r.start === clickedOffset && r.end === clickedOffset);
+        if (existingIdx !== -1 && base.length > 1) {
+          return base.filter((_, idx) => idx !== existingIdx);
+        }
+        return normalizeMultiRanges([...base, { start: clickedOffset, end: clickedOffset }]);
+      });
+      return;
+    }
+    if (multiRanges.length > 0) {
+      setMultiRanges([]);
     }
   };
 
@@ -1706,12 +2086,24 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   ]);
 
   const showCustomCaret =
-    focused && (settings.caretAnimations || isBlockCursor || settings.caretKind !== 'beam');
+    focused &&
+    multiRanges.length < 2 &&
+    (settings.caretAnimations || isBlockCursor || settings.caretKind !== 'beam');
   const errorCount = diagnostics.filter((d) => d.severity === 'error').length;
   const warnCount = diagnostics.filter((d) => d.severity === 'warning').length;
   const infoCount = diagnostics.filter((d) => d.severity === 'info').length;
   const hasFloatingActions =
-    isLuaConfig || isSettingsJson || isSqlFile || isPythonFile || isRunnableJs || errorCount > 0 || warnCount > 0 || infoCount > 0;
+    isLuaConfig ||
+    isSettingsJson ||
+    isSqlFile ||
+    isPythonFile ||
+    isRunnableJs ||
+    errorCount > 0 ||
+    warnCount > 0 ||
+    infoCount > 0 ||
+    multiRanges.length > 1 ||
+    foldedStarts.size > 0 ||
+    Boolean(onRestoreSnapshot);
 
   return (
     <div
@@ -1849,6 +2241,67 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
             >
               <RefreshCw className="h-3 w-3" />
               Apply
+            </button>
+          )}
+
+          {multiRanges.length > 1 && (
+            <button
+              type="button"
+              onClick={() => setMultiRanges([])}
+              data-tooltip="Collapse multi-cursors (Esc)"
+              className="cursor-pointer rounded px-1.5 py-0.5 font-mono text-[10.5px] font-medium tabular-nums whitespace-nowrap transition-colors"
+              style={{
+                backgroundColor: hexWithAlpha(palette.accent, 0.16),
+                color: palette.accent,
+              }}
+            >
+              {multiRanges.length} cursors
+            </button>
+          )}
+
+          {foldedStarts.size > 0 && (
+            <button
+              type="button"
+              onClick={() => setFoldedStarts(new Set())}
+              data-tooltip="Unfold all blocks"
+              className="cursor-pointer rounded px-1.5 py-0.5 text-[10.5px] font-medium whitespace-nowrap transition-colors hover:opacity-100"
+              style={{ color: palette.muted }}
+            >
+              Unfold ({foldedStarts.size})
+            </button>
+          )}
+
+          {onRestoreSnapshot && (
+            <button
+              type="button"
+              onClick={() => setHistoryOpen((v) => !v)}
+              data-tooltip="File History & Inline Diff"
+              data-shortcut="Alt+H"
+              className="flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-medium whitespace-nowrap transition-colors hover:opacity-100"
+              style={{
+                backgroundColor: historyOpen ? hexWithAlpha(palette.accent, 0.18) : 'transparent',
+                color: historyOpen ? palette.accent : palette.muted,
+              }}
+            >
+              <History className="h-3 w-3" />
+              History
+            </button>
+          )}
+
+          {isPythonFile && onDebugCodeFile && (
+            <button
+              type="button"
+              onClick={onDebugCodeFile}
+              data-tooltip="Step-by-step Python Debugger"
+              data-shortcut="F5"
+              className="flex cursor-pointer items-center gap-1 rounded px-2 py-0.5 text-[10.5px] font-medium whitespace-nowrap transition-colors hover:bg-amber-500/20"
+              style={{
+                backgroundColor: debugActiveLine ? 'rgba(245, 158, 11, 0.2)' : 'transparent',
+                color: '#fbbf24',
+              }}
+            >
+              <Bug className="h-3 w-3" />
+              Debug
             </button>
           )}
 
@@ -2094,37 +2547,44 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
                 paddingBottom: '120px',
               }}
             >
-              {lines.map((_, i) => {
-                const isActive = i === activeLineIdx;
-                const lineLinks = wikilinksByLine.get(i);
-                const diag = diagnosticsByLine.get(i);
-                const diffKind = diffLines.get(i);
+              {foldProjection.visibleLines.map((_, viewIdx) => {
+                const realLine = foldProjection.viewToRealLine[viewIdx] ?? viewIdx;
+                const isActive = realLine === activeLineIdx;
+                const isDebugLine = debugActiveLine === realLine + 1;
+                const hasBreakpoint = isPythonFile && breakpointSet.has(realLine + 1);
+                const canFold = foldRanges.has(realLine);
+                const isFoldedHere = foldedStarts.has(realLine);
+                const lineLinks = wikilinksByLine.get(realLine);
+                const diag = diagnosticsByLine.get(realLine);
+                const diffKind = diffLines.get(realLine);
                 const displayNum =
-                  settings.relativeLineNumbers && !isActive ? Math.abs(i - activeLineIdx) : i + 1;
+                  settings.relativeLineNumbers && !isActive ? Math.abs(realLine - activeLineIdx) : realLine + 1;
 
                 return (
                   <div
-                    key={i}
-                    onClick={() => jumpToLine(i)}
+                    key={realLine}
+                    onClick={() => jumpToLine(realLine)}
                     data-tooltip={diag ? `${diag.source.toUpperCase()}: ${diag.message}` : undefined}
                     data-tooltip-pos="right"
-                    className="relative flex cursor-pointer items-center justify-end gap-1 pr-3 tabular-nums transition-colors"
+                    className="group relative flex cursor-pointer items-center justify-end gap-1 pr-2 tabular-nums transition-colors"
                     style={{
                       height: `${lineHeight}px`,
-                      backgroundColor:
-                        isActive && settings.highlightActiveLine
+                      backgroundColor: isDebugLine
+                        ? 'rgba(245, 158, 11, 0.18)'
+                        : isActive && settings.highlightActiveLine
                           ? hexWithAlpha(palette.surface, 0.52)
                           : 'transparent',
-                      color:
-                        diag?.severity === 'error'
+                      color: isDebugLine
+                        ? '#fbbf24'
+                        : diag?.severity === 'error'
                           ? '#FB7185'
                           : diag?.severity === 'warning'
-                          ? '#F59E0B'
-                          : diag?.severity === 'info'
-                          ? '#38BDF8'
-                          : isActive
-                          ? palette.accent
-                          : hexWithAlpha(palette.muted, 0.5),
+                            ? '#F59E0B'
+                            : diag?.severity === 'info'
+                              ? '#38BDF8'
+                              : isActive
+                                ? palette.accent
+                                : hexWithAlpha(palette.muted, 0.5),
                     }}
                   >
                     {diffKind && (
@@ -2135,6 +2595,27 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
                           backgroundColor: diffKind === 'added' ? '#10B981' : '#38BDF8',
                         }}
                       />
+                    )}
+
+                    {/* Python Breakpoint Lane */}
+                    {isPythonFile && onToggleBreakpoint && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onToggleBreakpoint(realLine + 1);
+                        }}
+                        title={hasBreakpoint ? `Remove breakpoint on line ${realLine + 1}` : `Add breakpoint on line ${realLine + 1}`}
+                        className="mr-auto ml-1 flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full transition-opacity"
+                      >
+                        {isDebugLine ? (
+                          <span className="text-[9px] leading-none text-amber-400">▶</span>
+                        ) : hasBreakpoint ? (
+                          <span className="h-2 w-2 rounded-full bg-rose-500 shadow-[0_0_6px_rgba(244,63,94,0.6)]" />
+                        ) : (
+                          <span className="h-1.5 w-1.5 rounded-full bg-rose-500/45 opacity-0 transition-opacity group-hover:opacity-100" />
+                        )}
+                      </button>
                     )}
 
                     {diag && (
@@ -2165,6 +2646,32 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
                     )}
 
                     <span>{displayNum}</span>
+
+                    {/* Collapsible Code Folding Chevron */}
+                    {foldRanges.size > 0 && (
+                      <span className="flex w-3.5 shrink-0 items-center justify-center">
+                        {canFold ? (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              toggleFoldAtRealLine(realLine);
+                            }}
+                            title={isFoldedHere ? 'Unfold block' : 'Fold block'}
+                            className={`flex h-3.5 w-3.5 items-center justify-center rounded hover:bg-white/10 transition-opacity ${
+                              isFoldedHere ? 'opacity-95' : 'opacity-0 group-hover:opacity-75 hover:!opacity-100'
+                            }`}
+                            style={{ color: isFoldedHere ? palette.accent : palette.muted }}
+                          >
+                            {isFoldedHere ? (
+                              <ChevronRight className="h-3 w-3" />
+                            ) : (
+                              <ChevronDown className="h-3 w-3" />
+                            )}
+                          </button>
+                        ) : null}
+                      </span>
+                    )}
                   </div>
                 );
               })}
@@ -2205,37 +2712,41 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
                 width: settings.wordWrap ? '100%' : 'max-content',
               }}
             >
-              {tokenizedLines.map((lineTokens, lineIdx) => {
-                const rawLine = lines[lineIdx] ?? '';
+              {foldProjection.visibleLines.map((rawLine, viewIdx) => {
+                const realLineIdx = foldProjection.viewToRealLine[viewIdx] ?? viewIdx;
+                const lineTokens = tokenizedLines[realLineIdx] ?? [];
                 let selStartCol = -1;
                 let selEndCol = -1;
                 let selFullLine = false;
-                if (activeSelection && lineIdx >= activeSelection.startLine && lineIdx <= activeSelection.endLine) {
+                if (activeSelection && viewIdx >= activeSelection.startLine && viewIdx <= activeSelection.endLine) {
                   if (activeSelection.linewise) {
                     selFullLine = true;
                   } else {
-                    selStartCol = lineIdx === activeSelection.startLine ? activeSelection.startCol : 0;
+                    selStartCol = viewIdx === activeSelection.startLine ? activeSelection.startCol : 0;
                     selEndCol =
-                      lineIdx === activeSelection.endLine
+                      viewIdx === activeSelection.endLine
                         ? activeSelection.endCol
                         : Math.max(1, rawLine.length + 1);
                   }
                 }
                 return (
                   <MemoizedCodeLine
-                    key={lineIdx}
+                    key={realLineIdx}
                     tokens={lineTokens}
                     rawLine={rawLine}
                     lineHeight={lineHeight}
                     charWidth={charWidth}
                     tabSize={settings.tabSize}
                     wordWrap={settings.wordWrap}
-                    isActive={lineIdx === activeLineIdx}
+                    isActive={realLineIdx === activeLineIdx}
+                    isDebugLine={debugActiveLine === realLineIdx + 1}
+                    foldedHiddenCount={foldProjection.hiddenCountByRealStart.get(realLineIdx) ?? 0}
+                    multiSlices={multiSlicesByViewLine.get(viewIdx) ?? EMPTY_MULTI_SLICES}
                     highlightActiveLine={settings.highlightActiveLine}
-                    dimInactive={zenDimActive && Math.abs(lineIdx - activeLineIdx) > 6}
+                    dimInactive={zenDimActive && Math.abs(realLineIdx - activeLineIdx) > 6}
                     showIndentGuides={showIndentGuides}
                     highlightTodos={highlightTodos}
-                    bracketCols={bracketByLine.get(lineIdx) ?? EMPTY_NUM_ARR}
+                    bracketCols={bracketByLine.get(realLineIdx) ?? EMPTY_NUM_ARR}
                     selStartCol={selStartCol}
                     selEndCol={selEndCol}
                     selFullLine={selFullLine}
@@ -2263,20 +2774,27 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
 
           <textarea
             ref={textareaRef}
-            value={file.content}
+            value={foldProjection.viewText}
             wrap={settings.wordWrap ? 'soft' : 'off'}
             spellCheck={false}
             autoCapitalize="off"
             autoCorrect="off"
-            onFocus={() => setFocused(true)}
+            onFocus={() => {
+              setFocused(true);
+              onFocusPane?.();
+            }}
             onBlur={() => {
               setFocused(false);
               setAutocomplete(null);
             }}
             onScroll={syncCodeScroll}
-            onMouseDown={() => {
+            onMouseDown={(e) => {
+              onFocusPane?.();
               isMouseDraggingRef.current = true;
               setMouseSelection(null);
+              if (!e.altKey && multiRanges.length > 0) {
+                setMultiRanges([]);
+              }
             }}
             onMouseUp={(e) => {
               isMouseDraggingRef.current = false;
@@ -2298,14 +2816,15 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
             onKeyDown={handleKeyDownShared}
             onChange={(e) => {
               if (settings.editorInputMode === 'vim' && vim.subMode !== 'insert') return;
-              const nextBody = e.target.value;
-              const nextCursor = e.target.selectionStart ?? nextBody.length;
-              suppressNextSelectOffsetRef.current = nextCursor;
+              const nextViewBody = e.target.value;
+              const nextViewCursor = e.target.selectionStart ?? nextViewBody.length;
+              suppressNextSelectOffsetRef.current = nextViewCursor;
               setMouseSelection((prev) => (prev ? null : prev));
+              if (multiRanges.length > 0) setMultiRanges([]);
               if (!settings.wordWrap) {
                 const fast = computeFastMonospaceCaret(
-                  nextBody,
-                  nextCursor,
+                  nextViewBody,
+                  nextViewCursor,
                   lineHeight,
                   charWidth,
                   settings.tabSize,
@@ -2315,7 +2834,23 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
                 caretCoordsRef.current = { x: fast.x, y: fast.y };
                 caretRef.current?.setPosition(fast.x, fast.y, true);
               }
-              onChangeContent(nextBody, nextCursor);
+              let nextFullText = nextViewBody;
+              let realCursor = nextViewCursor;
+              if (foldProjection.isFolded) {
+                const reconciled = reconcileFoldedEdit(nextViewBody, lines, foldProjection);
+                nextFullText = reconciled.nextFullText;
+                if (reconciled.shiftedFoldStarts) setFoldedStarts(reconciled.shiftedFoldStarts);
+                const nextFullLines = nextFullText.split('\n');
+                const nextFoldStarts = reconciled.shiftedFoldStarts ?? foldedStarts;
+                const nextProj = buildFoldProjection(
+                  nextFullText,
+                  nextFullLines,
+                  computeFoldRanges(nextFullLines, file.language),
+                  nextFoldStarts
+                );
+                realCursor = viewOffsetToRealOffset(nextViewCursor, nextFullLines, nextProj);
+              }
+              onChangeContent(nextFullText, realCursor);
               // During held Backspace/Delete repeat, skip expensive completion scans for 60Hz smoothness
               if (
                 lastKeyEventRef.current.repeat &&
@@ -2323,7 +2858,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
               ) {
                 setAutocomplete((prev) => (prev ? null : prev));
               } else {
-                updateAutocompleteTrigger(nextBody, nextCursor);
+                updateAutocompleteTrigger(nextFullText, realCursor);
               }
             }}
             onSelect={(e) => {
@@ -2338,7 +2873,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
                 return;
               }
               suppressNextSelectOffsetRef.current = null;
-              if (end > start) {
+              if (end > start && multiRanges.length < 2) {
                 setMouseSelection((prev) =>
                   prev && prev.start === start && prev.end === end ? prev : { start, end }
                 );
@@ -2359,7 +2894,8 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
                 caretRef.current?.setPosition(fast.x, fast.y, false);
               }
               const max = Math.max(1, el.scrollHeight - el.clientHeight);
-              onCursorChange(pos, Math.round((el.scrollTop / max) * 100));
+              const realPos = viewOffsetToRealOffset(pos, lines, foldProjection);
+              onCursorChange(realPos, Math.round((el.scrollTop / max) * 100));
             }}
             className="mf-ligatures mf-editor-textarea absolute inset-0 h-full w-full resize-none overflow-auto border-0 bg-transparent outline-none"
             style={{
@@ -2526,6 +3062,22 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
         onSplitTarget={onSplitFile}
         onClose={() => setPopover(null)}
       />
+
+      {/* Inline File History & Diff Overlay */}
+      {historyOpen && onRestoreSnapshot && (
+        <DiffHistoryPanel
+          fileName={file.name}
+          currentContent={file.content}
+          snapshots={snapshots ?? []}
+          palette={palette}
+          fontFamily={settings.fontFamily}
+          onSaveSnapshot={(label) => onSaveSnapshot?.(label)}
+          onRestoreSnapshot={(content, label) => {
+            onRestoreSnapshot(content, label);
+          }}
+          onClose={() => setHistoryOpen(false)}
+        />
+      )}
 
       {/* Floating Neovim ShowCmd Keystroke HUD */}
       {settings.showCmdHud && settings.editorInputMode === 'vim' && (vim.pending || vim.lastHudKey) && (

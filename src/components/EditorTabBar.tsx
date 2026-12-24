@@ -41,6 +41,8 @@ interface EditorTabBarProps {
   onReopenClosedTab: () => void;
   onReorderTabs: (fromIndex: number, toIndex: number) => void;
   onSplitTab: (fileId: string) => void;
+  splitOpen?: boolean;
+  onToggleSplit?: () => void;
   onCloseAppMode: () => void;
   onNewFile: () => void;
   onCopyPath: (path: string) => void;
@@ -94,6 +96,8 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = ({
   onReopenClosedTab,
   onReorderTabs,
   onSplitTab,
+  splitOpen,
+  onToggleSplit,
   onCloseAppMode,
   onNewFile,
   onCopyPath,
@@ -525,8 +529,25 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = ({
         </button>
       )}
 
-      {/* Always-Reachable Pinned Tail Controls: New File + Open Tabs Switcher */}
+      {/* Always-Reachable Pinned Tail Controls: Split Editor + New File + Open Tabs Switcher */}
       <div className="flex shrink-0 items-center gap-0.5 pl-0.5">
+        {onToggleSplit && activeFileId && appMode === 'normal' && (
+          <button
+            type="button"
+            onClick={onToggleSplit}
+            data-tooltip={splitOpen ? 'Close split editor' : 'Split editor right'}
+            data-shortcut="Ctrl+\"
+            className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md transition-colors"
+            style={{
+              backgroundColor: splitOpen ? hexWithAlpha(palette.accent, 0.16) : 'transparent',
+              color: splitOpen ? palette.accent : palette.muted,
+              opacity: splitOpen ? 1 : 0.65,
+            }}
+          >
+            <Columns2 className="h-3.5 w-3.5" />
+          </button>
+        )}
+
         <button
           type="button"
           onClick={onNewFile}

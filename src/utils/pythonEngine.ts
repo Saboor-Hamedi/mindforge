@@ -978,17 +978,178 @@ function findTopLevelAssignIndex(stmt: string): number {
   return -1;
 }
 
+export interface DebugVarEntry {
+  name: string;
+  value: string;
+  type: string;
+  changed?: boolean;
+}
+
+export interface DebugCallFrame {
+  name: string;
+  line: number;
+}
+
+export interface DebugTraceStep {
+  stepIndex: number;
+  line: number;
+  funcName: string;
+  depth: number;
+  callStack: DebugCallFrame[];
+  locals: DebugVarEntry[];
+  rawLocals: Record<string, unknown>;
+  stdout: string;
+}
+
+export interface PythonDebugTrace {
+  ok: boolean;
+  steps: DebugTraceStep[];
+  output: string;
+  elapsedMs: number;
+  error?: {
+    line: number;
+    kind: string;
+    message: string;
+  };
+  truncated?: boolean;
+}
+
+function getPyTypeName(val: unknown): string {
+  if (val === null || val === undefined) return 'NoneType';
+  if (typeof val === 'boolean') return 'bool';
+  if (typeof val === 'number') return Number.isInteger(val) ? 'int' : 'float';
+  if (typeof val === 'string') return 'str';
+  if (Array.isArray(val)) return 'list';
+  if (val instanceof Set) return 'set';
+  if (typeof val === 'function') return 'function';
+  if (typeof val === 'object') {
+    const ctor = (val as { constructor?: { name?: string } }).constructor?.name;
+    if (ctor && ctor.startsWith('__Cls_')) return ctor.slice(6);
+    if (ctor && ctor !== 'Object') return ctor;
+    return 'dict';
+  }
+  return typeof val;
+}
+
+function safeCloneForWatch(val: unknown, depth = 0): unknown {
+  if (depth > 3) return pyRepr(val, false);
+  if (val === null || val === undefined || typeof val === 'boolean' || typeof val === 'number' || typeof val === 'string') {
+    return val;
+  }
+  if (typeof val === 'function') return undefined;
+  if (Array.isArray(val)) {
+    return val.slice(0, 64).map((item) => safeCloneForWatch(item, depth + 1));
+  }
+  if (val instanceof Set) {
+    return Array.from(val).slice(0, 64).map((item) => safeCloneForWatch(item, depth + 1));
+  }
+  if (typeof val === 'object') {
+    const out: Record<string, unknown> = {};
+    let count = 0;
+    for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+      if (k.startsWith('__') || typeof v === 'function') continue;
+      if (count++ >= 32) break;
+      out[k] = safeCloneForWatch(v, depth + 1);
+    }
+    return out;
+  }
+  return String(val);
+}
+
 /**
- * Rich in-browser Python 3 execution engine supporting multi-line statements, single/double/triple quotes,
- * dataclasses, classes, methods, lambdas, slices, negative indices, comprehensions, tuple unpacking,
- * with/open() wired to workspace files, try/except, f-strings with format specs, stdlib modules
- * (math, json, re, random, datetime, collections, statistics, pathlib.Path), and authentic CPython output.
+ * Evaluates a Python watch expression (e.g., `len(items)`, `total * 2`, `user.name`)
+ * safely against a debugger step's captured local variables.
  */
-export function runPythonSnippet(
+export function evaluateDebugWatch(
+  expr: string,
+  rawLocals: Record<string, unknown>
+): { value: string; type: string; error?: string } {
+  const trimmed = expr.trim();
+  if (!trimmed) return { value: '', type: 'NoneType' };
+  try {
+    const jsExpr = transformPyExpr(trimmed, false);
+    const scopeNames: string[] = [];
+    const scopeVals: unknown[] = [];
+    for (const [k, v] of Object.entries(rawLocals)) {
+      if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(k)) {
+        scopeNames.push(k);
+        scopeVals.push(v);
+      }
+    }
+    const helpers: Record<string, unknown> = {
+      __pyRepr: pyRepr,
+      __pyStr: (v: unknown) => pyRepr(v, true),
+      __pyFmt: pyFormatSpec,
+      __pyMul: (a: unknown, b: unknown) =>
+        typeof a === 'string' && typeof b === 'number'
+          ? a.repeat(Math.max(0, Math.trunc(b)))
+          : typeof b === 'string' && typeof a === 'number'
+            ? b.repeat(Math.max(0, Math.trunc(a)))
+            : Number(a) * Number(b),
+      __pyAt: (seq: unknown, idx: number) => {
+        if (typeof seq === 'string' || Array.isArray(seq)) {
+          return seq[idx < 0 ? seq.length + idx : idx];
+        }
+        return undefined;
+      },
+      __pyIn: (needle: unknown, haystack: unknown) => {
+        if (typeof haystack === 'string') return haystack.includes(String(needle));
+        if (Array.isArray(haystack)) return haystack.includes(needle);
+        if (haystack && typeof haystack === 'object') return String(needle) in (haystack as Record<string, unknown>);
+        return false;
+      },
+      len: (x: unknown) => {
+        if (typeof x === 'string' || Array.isArray(x)) return x.length;
+        if (x instanceof Set) return x.size;
+        if (x && typeof x === 'object') return Object.keys(x).filter((k) => !k.startsWith('__')).length;
+        return 0;
+      },
+      sum: (arr: number[], startVal = 0) => Array.from(arr).reduce((a, b) => a + b, startVal),
+      min: (...args: unknown[]) => {
+        const flat = args.length === 1 && Array.isArray(args[0]) ? (args[0] as number[]) : (args as number[]);
+        return Math.min(...flat);
+      },
+      max: (...args: unknown[]) => {
+        const flat = args.length === 1 && Array.isArray(args[0]) ? (args[0] as number[]) : (args as number[]);
+        return Math.max(...flat);
+      },
+      abs: Math.abs,
+      round: (n: number, digits = 0) => {
+        const factor = 10 ** digits;
+        return Math.round(n * factor) / factor;
+      },
+      str: (v: unknown) => pyRepr(v, true),
+      int: (v: unknown, base = 10) => parseInt(String(v), base),
+      float: (v: unknown) => parseFloat(String(v)),
+      bool: (v: unknown) => Boolean(v),
+      list: (v?: Iterable<unknown>) => (v ? Array.from(v) : []),
+      sorted: (v: Iterable<unknown>) => Array.from(v).sort(),
+      type: (v: unknown) => `<class '${getPyTypeName(v)}'>`,
+    };
+    const helperKeys = Object.keys(helpers).filter((k) => !scopeNames.includes(k));
+    const helperVals = helperKeys.map((k) => helpers[k]);
+    const fn = new Function(...helperKeys, ...scopeNames, `return (${jsExpr});`);
+    const result = fn(...helperVals, ...scopeVals);
+    const rendered = pyRepr(result, false);
+    return {
+      value: rendered.length > 160 ? rendered.slice(0, 157) + '…' : rendered,
+      type: getPyTypeName(result),
+    };
+  } catch (err) {
+    return {
+      value: '',
+      type: 'error',
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
+function executePythonInternal(
   source: string,
   filePath: string,
-  workspaceFiles: FileWithPath[] = []
-): { output: string; ok: boolean; elapsedMs: number } {
+  workspaceFiles: FileWithPath[],
+  traceMode: boolean
+): PythonDebugTrace {
   const start = performance.now();
   const sourceLines = source.split('\n');
   const syntaxErrors = analyzePythonCode(source, false).filter((d) => d.severity === 'error');
@@ -999,6 +1160,8 @@ export function runPythonSnippet(
     return {
       ok: false,
       elapsedMs,
+      steps: [],
+      error: { line: first.line, kind: 'SyntaxError', message: first.message },
       output: [
         `✖ python3 ${filePath}  ·  ${elapsedMs}ms  ·  exit 1`,
         `  File "${filePath}", line ${first.line}`,
@@ -1010,11 +1173,19 @@ export function runPythonSnippet(
 
   let stdoutBuf = '';
   const lineState = { current: 1 };
+  const traceSteps: DebugTraceStep[] = [];
+  const callStack: DebugCallFrame[] = [{ name: '<module>', line: 1 }];
+  let traceTruncated = false;
+  const MAX_TRACE_STEPS = 1200;
 
   try {
     const logicalLines = buildLogicalLines(source);
     const jsLines: string[] = [];
-    const indentStack: Array<{ indent: number; kind: 'block' | 'class' | 'method' }> = [{ indent: 0, kind: 'block' }];
+    const indentStack: Array<{
+      indent: number;
+      kind: 'block' | 'class' | 'method' | 'func';
+      vars: Set<string>;
+    }> = [{ indent: 0, kind: 'block', vars: new Set() }];
     let nextIsDataclass = false;
     let activeDataclass: {
       name: string;
@@ -1022,6 +1193,47 @@ export function runPythonSnippet(
       fields: Array<{ name: string; defaultExpr: string | null }>;
       emittedCtor: boolean;
     } | null = null;
+    let lastExecLine = 1;
+
+    const addVarsToCurrentScope = (names: string[]) => {
+      const top = indentStack[indentStack.length - 1];
+      if (!top) return;
+      for (const n of names) {
+        if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(n) && n !== 'self' && n !== 'cls') {
+          top.vars.add(n);
+        }
+      }
+    };
+
+    const buildScopeCaptureExpr = (): string => {
+      if (!traceMode) return '';
+      const collected = new Set<string>();
+      // Collect variables from the nearest function/method/module boundary up to current block
+      let startIdx = 0;
+      for (let k = indentStack.length - 1; k >= 0; k--) {
+        if (indentStack[k].kind === 'func' || indentStack[k].kind === 'method') {
+          startIdx = k;
+          break;
+        }
+      }
+      for (let k = startIdx; k < indentStack.length; k++) {
+        for (const v of indentStack[k].vars) collected.add(v);
+      }
+      const entries: string[] = [];
+      if (indentStack.some((s) => s.kind === 'method')) {
+        entries.push(`self: this`);
+      }
+      for (const v of collected) {
+        entries.push(`${JSON.stringify(v)}: (typeof ${v} !== 'undefined' ? ${v} : __UNDEF)`);
+      }
+      return `() => ({ ${entries.join(', ')} })`;
+    };
+
+    const emitTraceStmt = (ind: number, lineNum: number) => {
+      lastExecLine = lineNum;
+      if (!traceMode) return `__line(${lineNum});`;
+      return `__line(${lineNum}); __trace(${lineNum}, ${buildScopeCaptureExpr()});`;
+    };
 
     const emitDataclassCtorIfNeeded = () => {
       if (!activeDataclass || activeDataclass.emittedCtor) return;
@@ -1047,17 +1259,21 @@ export function runPythonSnippet(
     const closeIndents = (targetIndent: number) => {
       while (indentStack.length > 1 && indentStack[indentStack.length - 1].indent > targetIndent) {
         const popped = indentStack.pop()!;
+        const pad = ' '.repeat(indentStack[indentStack.length - 1].indent);
         if (popped.kind === 'class') {
           emitDataclassCtorIfNeeded();
           const clsName = activeDataclass?.name;
-          jsLines.push(' '.repeat(indentStack[indentStack.length - 1].indent) + '}');
+          jsLines.push(pad + '}');
           if (clsName) {
             jsLines.push(`const ${clsName} = (...args) => new __Cls_${clsName}(...args);`);
             jsLines.push(`${clsName}.__cls = __Cls_${clsName};`);
             activeDataclass = null;
           }
+        } else if (traceMode && (popped.kind === 'func' || popped.kind === 'method')) {
+          jsLines.push(`${pad}  } finally { __popFrame(); }`);
+          jsLines.push(`${pad}}`);
         } else {
-          jsLines.push(' '.repeat(indentStack[indentStack.length - 1].indent) + '}');
+          jsLines.push(pad + '}');
         }
       }
     };
@@ -1087,7 +1303,7 @@ export function runPythonSnippet(
       if (noComment === 'pass') continue;
       if (noComment === 'break' || noComment === 'continue') {
         closeIndents(ind);
-        jsLines.push(`${' '.repeat(ind)}__line(${lineNum}); ${noComment};`);
+        jsLines.push(`${' '.repeat(ind)}${emitTraceStmt(ind, lineNum)} ${noComment};`);
         continue;
       }
       if (noComment.startsWith('global ') || noComment.startsWith('nonlocal ')) continue;
@@ -1096,8 +1312,8 @@ export function runPythonSnippet(
 
       // if __name__ == "__main__":
       if (/^if\s+__name__\s*==\s*["']__main__["']\s*:$/.test(noComment)) {
-        jsLines.push(`${' '.repeat(ind)}__line(${lineNum}); if (true) {`);
-        indentStack.push({ indent: ind + 1, kind: 'block' });
+        jsLines.push(`${' '.repeat(ind)}${emitTraceStmt(ind, lineNum)} if (true) {`);
+        indentStack.push({ indent: ind + 1, kind: 'block', vars: new Set() });
         continue;
       }
 
@@ -1106,13 +1322,15 @@ export function runPythonSnippet(
       if (withMatch) {
         const ctxExpr = transformPyExpr(withMatch[1], inClassMethod());
         const varName = withMatch[2];
-        jsLines.push(`${' '.repeat(ind)}__line(${lineNum}); {`);
+        jsLines.push(`${' '.repeat(ind)}${emitTraceStmt(ind, lineNum)} {`);
         if (varName) {
           jsLines.push(`${' '.repeat(ind + 2)}const ${varName} = ${ctxExpr};`);
         } else {
           jsLines.push(`${' '.repeat(ind + 2)}${ctxExpr};`);
         }
-        indentStack.push({ indent: ind + 1, kind: 'block' });
+        const blockVars = new Set<string>();
+        if (varName) blockVars.add(varName);
+        indentStack.push({ indent: ind + 1, kind: 'block', vars: blockVars });
         continue;
       }
 
@@ -1131,7 +1349,7 @@ export function runPythonSnippet(
           jsLines.push(`${' '.repeat(ind + 2)}__repr__() { return \`<${clsName} object>\`; }`);
         }
         nextIsDataclass = false;
-        indentStack.push({ indent: ind + 1, kind: 'class' });
+        indentStack.push({ indent: ind + 1, kind: 'class', vars: new Set() });
         continue;
       }
 
@@ -1140,7 +1358,9 @@ export function runPythonSnippet(
         const methodMatch = noComment.match(/^(?:async\s+)?def\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(([\s\S]*?)\)\s*(?:->[^:]+)?\s*:$/);
         if (methodMatch) {
           emitDataclassCtorIfNeeded();
-          const methodName = methodMatch[1] === '__init__' ? 'constructor' : methodMatch[1];
+          const rawMethodName = methodMatch[1];
+          const methodName = rawMethodName === '__init__' ? 'constructor' : rawMethodName;
+          const paramNames: string[] = [];
           const cleanParams = splitTopLevelCommas(methodMatch[2])
             .map((p) => p.trim())
             .filter((p) => p && p !== 'self' && p !== 'cls' && p !== '*' && p !== '/')
@@ -1148,14 +1368,21 @@ export function runPythonSnippet(
               const eqIdx = findTopLevelAssignIndex(p);
               if (eqIdx !== -1) {
                 const lhs = p.slice(0, eqIdx).replace(/:.*$/, '').trim().replace(/^\*+/, '...');
+                paramNames.push(lhs.replace(/^\.+/, ''));
                 const rhs = transformPyExpr(p.slice(eqIdx + 1).trim(), true);
                 return `${lhs} = ${rhs}`;
               }
-              return p.replace(/:.*$/, '').trim().replace(/^\*+/, '...');
+              const lhs = p.replace(/:.*$/, '').trim().replace(/^\*+/, '...');
+              paramNames.push(lhs.replace(/^\.+/, ''));
+              return lhs;
             })
             .join(', ');
           jsLines.push(`${' '.repeat(ind)}${methodName}(${cleanParams}) {`);
-          indentStack.push({ indent: ind + 1, kind: 'method' });
+          if (traceMode) {
+            const label = `${activeDataclass.name}.${rawMethodName}`;
+            jsLines.push(`${' '.repeat(ind + 2)}__pushFrame(${JSON.stringify(label)}, ${lineNum}); try {`);
+          }
+          indentStack.push({ indent: ind + 1, kind: 'method', vars: new Set(paramNames.filter(Boolean)) });
           continue;
         }
 
@@ -1172,6 +1399,7 @@ export function runPythonSnippet(
       // Top-level or nested def foo(a: int, b: str = 'x') -> Return:
       const defMatch = noComment.match(/^(?:async\s+)?def\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(([\s\S]*?)\)\s*(?:->[^:]+)?\s*:$/);
       if (defMatch) {
+        const paramNames: string[] = [];
         const cleanParams = splitTopLevelCommas(defMatch[2])
           .map((p) => p.trim())
           .filter((p) => p && p !== 'self' && p !== '*' && p !== '/')
@@ -1179,57 +1407,70 @@ export function runPythonSnippet(
             const eqIdx = findTopLevelAssignIndex(p);
             if (eqIdx !== -1) {
               const lhs = p.slice(0, eqIdx).replace(/:.*$/, '').trim().replace(/^\*+/, '...');
+              paramNames.push(lhs.replace(/^\.+/, ''));
               const rhs = transformPyExpr(p.slice(eqIdx + 1).trim(), inClassMethod());
               return `${lhs} = ${rhs}`;
             }
-            return p.replace(/:.*$/, '').trim().replace(/^\*+/, '...');
+            const lhs = p.replace(/:.*$/, '').trim().replace(/^\*+/, '...');
+            paramNames.push(lhs.replace(/^\.+/, ''));
+            return lhs;
           })
           .join(', ');
         jsLines.push(`${' '.repeat(ind)}function ${defMatch[1]}(${cleanParams}) {`);
-        indentStack.push({ indent: ind + 1, kind: 'block' });
+        if (traceMode) {
+          jsLines.push(`${' '.repeat(ind + 2)}__pushFrame(${JSON.stringify(defMatch[1])}, ${lineNum}); try {`);
+        }
+        indentStack.push({ indent: ind + 1, kind: 'func', vars: new Set(paramNames.filter(Boolean)) });
         continue;
       }
 
       // for a, b in iter:
       const forMatch = noComment.match(/^for\s+([A-Za-z_][A-Za-z0-9_]*(?:\s*,\s*[A-Za-z_][A-Za-z0-9_]*)*)\s+in\s+([\s\S]+):$/);
       if (forMatch) {
+        const forVarNames = forMatch[1].split(',').map((s) => s.trim()).filter(Boolean);
         const target = forMatch[1].includes(',') ? `[${forMatch[1]}]` : forMatch[1];
-        jsLines.push(`${' '.repeat(ind)}__line(${lineNum}); for (const ${target} of ${transformPyExpr(forMatch[2], inClassMethod())}) {`);
-        indentStack.push({ indent: ind + 1, kind: 'block' });
+        jsLines.push(`${' '.repeat(ind)}${emitTraceStmt(ind, lineNum)} for (const ${target} of ${transformPyExpr(forMatch[2], inClassMethod())}) {`);
+        indentStack.push({ indent: ind + 1, kind: 'block', vars: new Set(forVarNames) });
+        if (traceMode) {
+          jsLines.push(`${' '.repeat(ind + 2)}__trace(${lineNum}, ${buildScopeCaptureExpr()});`);
+        }
         continue;
       }
 
       // if / elif / else / while / try / except / finally
       const ifMatch = noComment.match(/^if\s+([\s\S]+):$/);
       if (ifMatch) {
-        jsLines.push(`${' '.repeat(ind)}__line(${lineNum}); if (${transformPyExpr(ifMatch[1], inClassMethod())}) {`);
-        indentStack.push({ indent: ind + 1, kind: 'block' });
+        jsLines.push(`${' '.repeat(ind)}${emitTraceStmt(ind, lineNum)} if (${transformPyExpr(ifMatch[1], inClassMethod())}) {`);
+        indentStack.push({ indent: ind + 1, kind: 'block', vars: new Set() });
         continue;
       }
 
       const elifMatch = noComment.match(/^elif\s+([\s\S]+):$/);
       if (elifMatch) {
         jsLines.push(`${' '.repeat(ind)}else if (${transformPyExpr(elifMatch[1], inClassMethod())}) {`);
-        indentStack.push({ indent: ind + 1, kind: 'block' });
+        indentStack.push({ indent: ind + 1, kind: 'block', vars: new Set() });
         continue;
       }
 
       if (noComment === 'else:') {
         jsLines.push(`${' '.repeat(ind)}else {`);
-        indentStack.push({ indent: ind + 1, kind: 'block' });
+        indentStack.push({ indent: ind + 1, kind: 'block', vars: new Set() });
         continue;
       }
 
       const whileMatch = noComment.match(/^while\s+([\s\S]+):$/);
       if (whileMatch) {
-        jsLines.push(`${' '.repeat(ind)}__line(${lineNum}); while (${transformPyExpr(whileMatch[1], inClassMethod())}) {`);
-        indentStack.push({ indent: ind + 1, kind: 'block' });
+        jsLines.push(`${' '.repeat(ind)}${emitTraceStmt(ind, lineNum)} while (${transformPyExpr(whileMatch[1], inClassMethod())}) {`);
+        indentStack.push({ indent: ind + 1, kind: 'block', vars: new Set() });
+        if (traceMode) {
+          jsLines.push(`${' '.repeat(ind + 2)}__trace(${lineNum}, ${buildScopeCaptureExpr()});`);
+        }
         continue;
       }
 
       if (noComment === 'try:') {
         jsLines.push(`${' '.repeat(ind)}try {`);
-        indentStack.push({ indent: ind + 1, kind: 'block' });
+        indentStack.push({ indent: ind + 1, kind: 'block', vars: new Set() });
         continue;
       }
 
@@ -1237,38 +1478,40 @@ export function runPythonSnippet(
       if (exceptMatch) {
         const errVar = exceptMatch[1] ?? '__pyErr';
         jsLines.push(`${' '.repeat(ind)}catch (${errVar}) {`);
-        indentStack.push({ indent: ind + 1, kind: 'block' });
+        const catchVars = new Set<string>();
+        if (exceptMatch[1]) catchVars.add(exceptMatch[1]);
+        indentStack.push({ indent: ind + 1, kind: 'block', vars: catchVars });
         continue;
       }
 
       if (noComment === 'finally:') {
         jsLines.push(`${' '.repeat(ind)}finally {`);
-        indentStack.push({ indent: ind + 1, kind: 'block' });
+        indentStack.push({ indent: ind + 1, kind: 'block', vars: new Set() });
         continue;
       }
 
       // raise / assert / del / return
       const raiseMatch = noComment.match(/^raise(?:\s+([\s\S]+))?$/);
       if (raiseMatch) {
-        jsLines.push(`${' '.repeat(ind)}__line(${lineNum}); throw new Error(${raiseMatch[1] ? `String(${transformPyExpr(raiseMatch[1], inClassMethod())})` : '"RuntimeError"'});`);
+        jsLines.push(`${' '.repeat(ind)}${emitTraceStmt(ind, lineNum)} throw new Error(${raiseMatch[1] ? `String(${transformPyExpr(raiseMatch[1], inClassMethod())})` : '"RuntimeError"'});`);
         continue;
       }
 
       const assertMatch = noComment.match(/^assert\s+([\s\S]+)$/);
       if (assertMatch) {
-        jsLines.push(`${' '.repeat(ind)}__line(${lineNum}); if (!(${transformPyExpr(assertMatch[1], inClassMethod())})) throw new Error("AssertionError");`);
+        jsLines.push(`${' '.repeat(ind)}${emitTraceStmt(ind, lineNum)} if (!(${transformPyExpr(assertMatch[1], inClassMethod())})) throw new Error("AssertionError");`);
         continue;
       }
 
       const delMatch = noComment.match(/^del\s+([\s\S]+)$/);
       if (delMatch) {
-        jsLines.push(`${' '.repeat(ind)}__line(${lineNum}); delete ${transformPyExpr(delMatch[1], inClassMethod())};`);
+        jsLines.push(`${' '.repeat(ind)}${emitTraceStmt(ind, lineNum)} delete ${transformPyExpr(delMatch[1], inClassMethod())};`);
         continue;
       }
 
       const retMatch = noComment.match(/^return(?:\s+([\s\S]*))?$/);
       if (retMatch) {
-        jsLines.push(`${' '.repeat(ind)}__line(${lineNum}); return ${retMatch[1] ? transformPyExpr(retMatch[1], inClassMethod()) : ''};`);
+        jsLines.push(`${' '.repeat(ind)}${emitTraceStmt(ind, lineNum)} return ${retMatch[1] ? transformPyExpr(retMatch[1], inClassMethod()) : ''};`);
         continue;
       }
 
@@ -1276,7 +1519,7 @@ export function runPythonSnippet(
       const augMatch = noComment.match(/^([A-Za-z_][A-Za-z0-9_.\[\]'"]*)\s*(\+=|-=|\*=|\/=|%=)\s*([\s\S]+)$/);
       if (augMatch) {
         const lhs = inClassMethod() ? augMatch[1].replace(/\bself\b/g, 'this') : augMatch[1];
-        jsLines.push(`${' '.repeat(ind)}__line(${lineNum}); ${lhs} ${augMatch[2]} ${transformPyExpr(augMatch[3], inClassMethod())};`);
+        jsLines.push(`${' '.repeat(ind)}${emitTraceStmt(ind, lineNum)} ${lhs} ${augMatch[2]} ${transformPyExpr(augMatch[3], inClassMethod())};`);
         continue;
       }
 
@@ -1288,26 +1531,32 @@ export function runPythonSnippet(
 
         // Tuple unpacking: a, b = expr
         if (/^[A-Za-z_][A-Za-z0-9_]*(?:\s*,\s*[A-Za-z_][A-Za-z0-9_]*)+$/.test(rawLhs)) {
-          jsLines.push(`${' '.repeat(ind)}__line(${lineNum}); var [${rawLhs}] = ${transformPyExpr(rawRhs, inClassMethod())};`);
+          jsLines.push(`${' '.repeat(ind)}${emitTraceStmt(ind, lineNum)} var [${rawLhs}] = ${transformPyExpr(rawRhs, inClassMethod())};`);
+          addVarsToCurrentScope(rawLhs.split(',').map((s) => s.trim()));
           continue;
         }
         // Attribute or subscript assignment: self.x = val, obj.x = val, d['k'] = val
         if (/^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+|\[[\s\S]+\])+$/.test(rawLhs)) {
           const lhs = inClassMethod() ? rawLhs.replace(/\bself\b/g, 'this') : rawLhs;
-          jsLines.push(`${' '.repeat(ind)}__line(${lineNum}); ${lhs} = ${transformPyExpr(rawRhs, inClassMethod())};`);
+          jsLines.push(`${' '.repeat(ind)}${emitTraceStmt(ind, lineNum)} ${lhs} = ${transformPyExpr(rawRhs, inClassMethod())};`);
           continue;
         }
         // Simple or type-annotated variable: name: list[str] = [...]
         const simpleVar = rawLhs.match(/^([A-Za-z_][A-Za-z0-9_]*)(?:\s*:[\s\S]+)?$/);
         if (simpleVar) {
-          jsLines.push(`${' '.repeat(ind)}__line(${lineNum}); var ${simpleVar[1]} = ${transformPyExpr(rawRhs, inClassMethod())};`);
+          jsLines.push(`${' '.repeat(ind)}${emitTraceStmt(ind, lineNum)} var ${simpleVar[1]} = ${transformPyExpr(rawRhs, inClassMethod())};`);
+          addVarsToCurrentScope([simpleVar[1]]);
           continue;
         }
       }
 
-      jsLines.push(`${' '.repeat(ind)}__line(${lineNum}); ${transformPyExpr(noComment, inClassMethod())};`);
+      jsLines.push(`${' '.repeat(ind)}${emitTraceStmt(ind, lineNum)} ${transformPyExpr(noComment, inClassMethod())};`);
     }
     closeIndents(0);
+
+    if (traceMode) {
+      jsLines.push(`__trace(${lastExecLine}, ${buildScopeCaptureExpr()});`);
+    }
 
     // Keyword argument container helper
     const KW_TAG = Symbol('py_kw');
@@ -1601,10 +1850,74 @@ export function runPythonSnippet(
       },
     };
 
+    const __UNDEF = Symbol('py_undef');
+    const prevValueByFrame = new Map<string, Map<string, string>>();
+
+    const __pushFrame = (name: string, line: number) => {
+      callStack.push({ name, line });
+    };
+    const __popFrame = () => {
+      if (callStack.length > 1) callStack.pop();
+    };
+    const __trace = (line: number, scopeFn: () => Record<string, unknown>) => {
+      if (!traceMode) return;
+      if (traceSteps.length >= MAX_TRACE_STEPS) {
+        traceTruncated = true;
+        return;
+      }
+      const topFrame = callStack[callStack.length - 1];
+      if (topFrame) topFrame.line = line;
+
+      let rawScope: Record<string, unknown> = {};
+      try {
+        rawScope = scopeFn();
+      } catch {
+        rawScope = {};
+      }
+
+      const frameKey = `${callStack.length}:${topFrame?.name ?? '<module>'}`;
+      const prevMap = prevValueByFrame.get(frameKey) ?? new Map<string, string>();
+      const nextMap = new Map<string, string>();
+      const locals: DebugVarEntry[] = [];
+      const rawLocals: Record<string, unknown> = {};
+
+      for (const [k, v] of Object.entries(rawScope)) {
+        if (v === __UNDEF) continue;
+        const rendered = pyRepr(v, false);
+        const clipped = rendered.length > 140 ? rendered.slice(0, 137) + '…' : rendered;
+        const prevVal = prevMap.get(k);
+        const changed = prevVal !== undefined ? prevVal !== clipped : traceSteps.length > 0;
+        nextMap.set(k, clipped);
+        locals.push({
+          name: k,
+          value: clipped,
+          type: getPyTypeName(v),
+          changed,
+        });
+        rawLocals[k] = safeCloneForWatch(v);
+      }
+      prevValueByFrame.set(frameKey, nextMap);
+
+      traceSteps.push({
+        stepIndex: traceSteps.length,
+        line,
+        funcName: topFrame?.name ?? '<module>',
+        depth: callStack.length - 1,
+        callStack: callStack.map((f) => ({ ...f })).reverse(),
+        locals,
+        rawLocals,
+        stdout: stdoutBuf,
+      });
+    };
+
     const runtimeHelpers: Record<string, unknown> = {
       __line: (n: number) => {
         lineState.current = n;
       },
+      __UNDEF,
+      __pushFrame,
+      __popFrame,
+      __trace,
       __kw,
       __unpackArgs,
       __resolveDefault,
@@ -1795,6 +2108,8 @@ export function runPythonSnippet(
     return {
       ok: true,
       elapsedMs,
+      steps: traceSteps,
+      truncated: traceTruncated,
       output: cleanOut.length > 0 ? `${header}\n${cleanOut}` : `${header}\n(completed cleanly · no stdout)`,
     };
   } catch (err) {
@@ -1812,6 +2127,13 @@ export function runPythonSnippet(
     return {
       ok: false,
       elapsedMs,
+      steps: traceSteps,
+      truncated: traceTruncated,
+      error: {
+        line: lineState.current,
+        kind: errKind,
+        message: errMsg,
+      },
       output: [
         `✖ python3 ${filePath}  ·  ${elapsedMs}ms  ·  exit 1`,
         'Traceback (most recent call last):',
@@ -1824,6 +2146,34 @@ export function runPythonSnippet(
     };
   }
 }
+
+/**
+ * Rich in-browser Python 3 execution engine supporting multi-line statements, single/double/triple quotes,
+ * dataclasses, classes, methods, lambdas, slices, negative indices, comprehensions, tuple unpacking,
+ * with/open() wired to workspace files, try/except, f-strings with format specs, stdlib modules
+ * (math, json, re, random, datetime, collections, statistics, pathlib.Path), and authentic CPython output.
+ */
+export function runPythonSnippet(
+  source: string,
+  filePath: string,
+  workspaceFiles: FileWithPath[] = []
+): { output: string; ok: boolean; elapsedMs: number } {
+  const res = executePythonInternal(source, filePath, workspaceFiles, false);
+  return { output: res.output, ok: res.ok, elapsedMs: res.elapsedMs };
+}
+
+/**
+ * Executes Python 3 source with full line-by-line instrumentation, capturing live locals,
+ * call stack frames, and accumulated stdout at every executed statement for the IDE Debugger.
+ */
+export function tracePythonSnippet(
+  source: string,
+  filePath: string,
+  workspaceFiles: FileWithPath[] = []
+): PythonDebugTrace {
+  return executePythonInternal(source, filePath, workspaceFiles, true);
+}
+
 
 /**
  * PEP 8 / Black-style Python code formatter powered by the Black Formatter extension.

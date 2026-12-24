@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeftRight,
   BarChart3,
   BookOpen,
   Braces,
@@ -16,6 +17,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Terminal as TerminalIcon,
+  X,
 } from 'lucide-react';
 import {
   AiMessage,
@@ -55,7 +57,18 @@ import {
 } from './utils/workspace';
 import { countExcludedNodes, filterVisibleFiles } from './utils/excludeFilter';
 import { evaluateLuaConfig, serializeSettingsToLua } from './utils/luaEngine';
-import { formatPythonCode, runPythonSnippet } from './utils/pythonEngine';
+import {
+  formatPythonCode,
+  PythonDebugTrace,
+  runPythonSnippet,
+  tracePythonSnippet,
+} from './utils/pythonEngine';
+import {
+  appendFileSnapshot,
+  FileSnapshot,
+  loadFileHistory,
+  saveFileHistory,
+} from './utils/fileHistory';
 import { formatSqlCode, runSqlScript } from './utils/sqlEngine';
 import {
   eventToKeyCombo,
@@ -99,6 +112,7 @@ import { EditorTabBar } from './components/EditorTabBar';
 import { CommandDock } from './components/CommandDock';
 import { GlobalTooltipLayer } from './components/IdeTooltip';
 import { UpdateWizardModal } from './components/UpdateWizardModal';
+import { PythonDebugPane } from './components/PythonDebugPane';
 import {
   CreateNodeModal,
   DeleteConfirmModal,
@@ -124,6 +138,21 @@ export default function App() {
   const [rightPaneTab, setRightPaneTab] = useState<RightPaneTab>('ai');
   const [studioMenuOpen, setStudioMenuOpen] = useState(false);
   const [splitFileId, setSplitFileId] = useState<string | null>(null);
+  const [splitRatio, setSplitRatio] = useState(0.5);
+  const [activePane, setActivePane] = useState<'primary' | 'split'>('primary');
+  const [splitCursor, setSplitCursor] = useState(0);
+  const [splitVim, setSplitVim] = useState<VimState>(() => createInitialVimState());
+  const [splitFocusSignal, setSplitFocusSignal] = useState(0);
+  const splitContainerRef = useRef<HTMLDivElement | null>(null);
+
+  const [fileHistory, setFileHistory] = useState<Record<string, FileSnapshot[]>>(() => loadFileHistory());
+  const [breakpointsByFile, setBreakpointsByFile] = useState<Record<string, number[]>>({});
+  const [debugSession, setDebugSession] = useState<{
+    fileId: string;
+    trace: PythonDebugTrace;
+    stepIndex: number;
+  } | null>(null);
+
   const [terminalOpen, setTerminalOpen] = useState(false);
   const [terminalOutput, setTerminalOutput] = useState<string | null>(null);
   const [commandDockOpen, setCommandDockOpen] = useState(false);
@@ -198,6 +227,7 @@ export default function App() {
   useEffect(() => saveScans(scans), [scans]);
   useEffect(() => saveCmdHistory(cmdHistory), [cmdHistory]);
   useEffect(() => saveAiMessages(aiMessages), [aiMessages]);
+  useEffect(() => saveFileHistory(fileHistory), [fileHistory]);
 
   // Flush batched keystrokes every 3s without re-rendering on individual keypresses
   useEffect(() => {
@@ -807,9 +837,177 @@ export default function App() {
 
   const openInSplitPane = useCallback((fileId: string) => {
     setSplitFileId(fileId);
-    setRightPaneOpen(true);
+    setSplitCursor(0);
+    setActivePane('split');
     setAppMode('normal');
+    setSplitFocusSignal((s) => s + 1);
   }, []);
+
+  const toggleSplitEditor = useCallback(() => {
+    if (splitFileId) {
+      setSplitFileId(null);
+      setActivePane('primary');
+      setEditorFocusSignal((s) => s + 1);
+      return;
+    }
+    if (!activeFileId) return;
+    const otherTab = tabs.find((t) => t.fileId !== activeFileId);
+    const targetId = otherTab?.fileId ?? activeFileId;
+    setSplitFileId(targetId);
+    setSplitCursor(0);
+    setActivePane('split');
+    setAppMode('normal');
+    setSplitFocusSignal((s) => s + 1);
+  }, [splitFileId, activeFileId, tabs]);
+
+  const swapSplitPanes = useCallback(() => {
+    if (!activeFileId || !splitFileId) return;
+    const prevPrimary = activeFileId;
+    const prevSplit = splitFileId;
+    setActiveFileId(prevSplit);
+    setSplitFileId(prevPrimary);
+    setEditorFocusSignal((s) => s + 1);
+  }, [activeFileId, splitFileId]);
+
+  const startSplitResize = useCallback((e: React.MouseEvent) => {
+    e.preventDefault();
+    const container = splitContainerRef.current;
+    if (!container) return;
+    const rect = container.getBoundingClientRect();
+    const onMove = (ev: MouseEvent) => {
+      const next = Math.max(0.24, Math.min(0.76, (ev.clientX - rect.left) / Math.max(1, rect.width)));
+      setSplitRatio(next);
+    };
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  }, []);
+
+  const recordFileSnapshot = useCallback((fileId: string, content: string, label: string) => {
+    setFileHistory((prev) => appendFileSnapshot(prev, fileId, content, label));
+  }, []);
+
+  const toggleBreakpoint = useCallback((fileId: string, line1Based: number) => {
+    setBreakpointsByFile((prev) => {
+      const cur = prev[fileId] ?? [];
+      const exists = cur.includes(line1Based);
+      const next = exists ? cur.filter((l) => l !== line1Based) : [...cur, line1Based].sort((a, b) => a - b);
+      return { ...prev, [fileId]: next };
+    });
+  }, []);
+
+  const clearBreakpointsForFile = useCallback((fileId: string) => {
+    setBreakpointsByFile((prev) => ({ ...prev, [fileId]: [] }));
+  }, []);
+
+  const startPythonDebug = useCallback(
+    (targetFile?: FileWithPath | null) => {
+      const fileToDebug = targetFile ?? activeFile;
+      if (!fileToDebug || fileToDebug.language !== 'python') {
+        showToast('Open a Python (.py) file to start debugging');
+        return;
+      }
+      const trace = tracePythonSnippet(fileToDebug.content, fileToDebug.path, files);
+      const bps = new Set(breakpointsByFile[fileToDebug.id] ?? []);
+      let initialStep = 0;
+      if (bps.size > 0 && trace.steps.length > 0) {
+        const hitIdx = trace.steps.findIndex((s) => bps.has(s.line));
+        if (hitIdx !== -1) initialStep = hitIdx;
+      }
+      setRightPaneOpen(false);
+      setDebugSession({ fileId: fileToDebug.id, trace, stepIndex: initialStep });
+      if (!trace.ok && trace.error) {
+        showToast(`Debugger hit ${trace.error.kind} on line ${trace.error.line}`);
+      } else if (trace.steps.length === 0) {
+        showToast('No executable statements traced');
+      } else {
+        const pausedLine = trace.steps[initialStep]?.line ?? 1;
+        showToast(`Debugger paused at line ${pausedLine} (${trace.steps.length} steps)`);
+      }
+    },
+    [activeFile, files, breakpointsByFile, showToast]
+  );
+
+  const debugContinue = useCallback(() => {
+    setDebugSession((prev) => {
+      if (!prev || prev.trace.steps.length === 0) return prev;
+      const bps = new Set(breakpointsByFile[prev.fileId] ?? []);
+      for (let i = prev.stepIndex + 1; i < prev.trace.steps.length; i++) {
+        if (bps.has(prev.trace.steps[i].line)) {
+          return { ...prev, stepIndex: i };
+        }
+      }
+      return { ...prev, stepIndex: prev.trace.steps.length - 1 };
+    });
+  }, [breakpointsByFile]);
+
+  const debugStepInto = useCallback(() => {
+    setDebugSession((prev) => {
+      if (!prev || prev.trace.steps.length === 0) return prev;
+      return { ...prev, stepIndex: Math.min(prev.stepIndex + 1, prev.trace.steps.length - 1) };
+    });
+  }, []);
+
+  const debugStepOver = useCallback(() => {
+    setDebugSession((prev) => {
+      if (!prev || prev.trace.steps.length === 0) return prev;
+      const curDepth = prev.trace.steps[prev.stepIndex]?.depth ?? 0;
+      for (let i = prev.stepIndex + 1; i < prev.trace.steps.length; i++) {
+        if (prev.trace.steps[i].depth <= curDepth) {
+          return { ...prev, stepIndex: i };
+        }
+      }
+      return { ...prev, stepIndex: prev.trace.steps.length - 1 };
+    });
+  }, []);
+
+  const debugStepOut = useCallback(() => {
+    setDebugSession((prev) => {
+      if (!prev || prev.trace.steps.length === 0) return prev;
+      const curDepth = prev.trace.steps[prev.stepIndex]?.depth ?? 0;
+      if (curDepth <= 0) return { ...prev, stepIndex: prev.trace.steps.length - 1 };
+      for (let i = prev.stepIndex + 1; i < prev.trace.steps.length; i++) {
+        if (prev.trace.steps[i].depth < curDepth) {
+          return { ...prev, stepIndex: i };
+        }
+      }
+      return { ...prev, stepIndex: prev.trace.steps.length - 1 };
+    });
+  }, []);
+
+  const debugStepBack = useCallback(() => {
+    setDebugSession((prev) => {
+      if (!prev) return prev;
+      return { ...prev, stepIndex: Math.max(0, prev.stepIndex - 1) };
+    });
+  }, []);
+
+  const debugJumpToLine = useCallback(
+    (line1Based: number) => {
+      const targetId = debugSession?.fileId ?? activeFileId;
+      const targetFile = files.find((f) => f.id === targetId);
+      if (!targetFile) return;
+      const fileLines = targetFile.content.split('\n');
+      const clamped = Math.max(1, Math.min(line1Based, fileLines.length));
+      let offset = 0;
+      for (let i = 0; i < clamped - 1; i++) offset += fileLines[i].length + 1;
+      setAppMode('normal');
+      if (targetFile.id === activeFileId) {
+        setCursor(offset);
+        setEditorFocusSignal((s) => s + 1);
+      } else if (targetFile.id === splitFileId) {
+        setSplitCursor(offset);
+        setSplitFocusSignal((s) => s + 1);
+      } else {
+        openFileById(targetFile.id);
+        setCursor(offset);
+      }
+    },
+    [debugSession?.fileId, activeFileId, splitFileId, files, openFileById]
+  );
 
   const copyPathToClipboard = useCallback(
     (path: string) => {
@@ -916,6 +1114,16 @@ export default function App() {
       const byId = new Map(updates.map((u) => [u.fileId, u.nextContent]));
       const totalHits = updates.reduce((sum, u) => sum + u.count, 0);
       const nowIso = new Date().toISOString();
+      // Record pre-replace history snapshots so every bulk replace is undoable
+      setFileHistory((prevHist) => {
+        let nextHist = prevHist;
+        for (const n of latestNodesRef.current) {
+          if (byId.has(n.id) && n.kind === 'file') {
+            nextHist = appendFileSnapshot(nextHist, n.id, n.content ?? '', 'Before replace');
+          }
+        }
+        return nextHist;
+      });
       setNodes((prev) =>
         prev.map((n) => (byId.has(n.id) ? { ...n, content: byId.get(n.id)!, updatedAt: nowIso } : n))
       );
@@ -964,16 +1172,26 @@ export default function App() {
     setAppMode('settings');
   }, []);
 
+  const handleChangeFileContent = useCallback(
+    (targetFileId: string, nextContent: string, nextCursor?: number, pane: 'primary' | 'split' = 'primary') => {
+      const nowIso = new Date().toISOString();
+      setNodes((prev) =>
+        prev.map((n) => (n.id === targetFileId ? { ...n, content: nextContent, updatedAt: nowIso } : n))
+      );
+      if (nextCursor !== undefined) {
+        if (pane === 'split') setSplitCursor(nextCursor);
+        else setCursor(nextCursor);
+      }
+    },
+    []
+  );
+
   const handleChangeContent = useCallback(
     (nextContent: string, nextCursor?: number) => {
       if (!activeFileId) return;
-      const nowIso = new Date().toISOString();
-      setNodes((prev) =>
-        prev.map((n) => (n.id === activeFileId ? { ...n, content: nextContent, updatedAt: nowIso } : n))
-      );
-      if (nextCursor !== undefined) setCursor(nextCursor);
+      handleChangeFileContent(activeFileId, nextContent, nextCursor, 'primary');
     },
-    [activeFileId]
+    [activeFileId, handleChangeFileContent]
   );
 
   const toggleCheckboxAtLine = useCallback(
@@ -1562,6 +1780,11 @@ export default function App() {
             saveWorkspace(nodes);
             if (activeFile) {
               setSavedBaselines((prev) => ({ ...prev, [activeFile.id]: activeFile.content }));
+              recordFileSnapshot(activeFile.id, activeFile.content, 'Saved');
+            }
+            if (splitFile && splitFile.id !== activeFile?.id) {
+              setSavedBaselines((prev) => ({ ...prev, [splitFile.id]: splitFile.content }));
+              recordFileSnapshot(splitFile.id, splitFile.content, 'Saved');
             }
             if (activeFile?.path.toLowerCase().endsWith('init.lua')) applyLuaConfig(activeFile.content);
             else if (activeFile?.path.toLowerCase().endsWith('settings.json')) applySettingsJsonConfig(activeFile.content);
@@ -1672,6 +1895,32 @@ export default function App() {
         if (t) { e.preventDefault(); openFileById(t.fileId); }
         return;
       }
+      // Ctrl/Cmd + \ -> Toggle side-by-side split editor
+      if (mod && !e.shiftKey && e.key === '\\') {
+        e.preventDefault();
+        toggleSplitEditor();
+        return;
+      }
+
+      // Python Debugger Transport Shortcuts (F5 / F10 / F11 / Shift+F11)
+      if (e.key === 'F5') {
+        e.preventDefault();
+        if (debugSession) debugContinue();
+        else if (activeFile?.language === 'python') startPythonDebug(activeFile);
+        return;
+      }
+      if (debugSession && e.key === 'F10') {
+        e.preventDefault();
+        debugStepOver();
+        return;
+      }
+      if (debugSession && e.key === 'F11') {
+        e.preventDefault();
+        if (e.shiftKey) debugStepOut();
+        else debugStepInto();
+        return;
+      }
+
       if (e.key === 'F1') { e.preventDefault(); setAppMode((m) => (m === 'help' ? 'normal' : 'help')); return; }
       if (e.key === 'F2' && activeFile) {
         const target = e.target as HTMLElement | null;
@@ -1697,6 +1946,7 @@ export default function App() {
     appMode,
     activeFile,
     activeFileId,
+    splitFile,
     tabs,
     applyLuaConfig,
     updateSettings,
@@ -1707,6 +1957,14 @@ export default function App() {
     executeCommand,
     runActiveCodeFile,
     showToast,
+    toggleSplitEditor,
+    recordFileSnapshot,
+    debugSession,
+    startPythonDebug,
+    debugContinue,
+    debugStepOver,
+    debugStepInto,
+    debugStepOut,
   ]);
 
   useEffect(() => {
@@ -1817,6 +2075,8 @@ export default function App() {
             onReopenClosedTab={reopenClosedTab}
             onReorderTabs={reorderTabs}
             onSplitTab={openInSplitPane}
+            splitOpen={Boolean(splitFile)}
+            onToggleSplit={toggleSplitEditor}
             onCloseAppMode={() => setAppMode('normal')}
             onNewFile={() => setCreateRequest({ kind: 'file', parentId: null, parentPath: '' })}
             onCopyPath={copyPathToClipboard}
@@ -1854,7 +2114,7 @@ export default function App() {
                 if (rightPaneOpen && rightPaneTab === 'ai') {
                   setRightPaneOpen(false);
                 } else {
-                  setSplitFileId(null);
+                  setDebugSession(null);
                   setRightPaneTab('ai');
                   setRightPaneOpen(true);
                 }
@@ -2158,42 +2418,228 @@ export default function App() {
               onClose={() => setAppMode('normal')}
             />
           ) : activeFile ? (
-            <CodeEditor
-              file={activeFile}
-              files={files}
-              settings={settings}
-              activePlugins={activePlugins}
-              palette={palette}
-              cursor={cursor}
-              vim={vim}
-              customKeymaps={customKeymaps}
-              luaDiagnostics={luaDiagnostics}
-              savedContentBaseline={savedBaselines[activeFile.id] ?? activeFile.content}
-              onChangeContent={handleChangeContent}
-              onCursorChange={(c, pct) => {
-                setCursor(c);
-                setScrollPct(pct);
-              }}
-              onVimChange={setVim}
-              onOpenWikilink={openWikilink}
-              onSplitFile={(f) => {
-                setSplitFileId(f.id);
-                setRightPaneOpen(true);
-              }}
-              onOpenCommandDock={() => setCommandDockOpen(true)}
-              onDispatchCommand={executeCommand}
-              onApplyLuaConfig={() => applyLuaConfig(activeFile.content)}
-              onApplySettingsJson={() => applySettingsJsonConfig(activeFile.content)}
-              onRunCodeFile={runActiveCodeFile}
-              onChangeSqlDialect={(dialect) => {
-                updateSettings({ sqlDialect: dialect });
-                showToast(`SQL Dialect: ${dialect.toUpperCase()}`);
-              }}
-              onAdjustZoom={handleAdjustZoom}
-              onStatusToast={showToast}
-              onRecordKeystroke={recordKeystroke}
-              editorFocusSignal={editorFocusSignal}
-            />
+            <div ref={splitContainerRef} className="flex min-h-0 flex-1 overflow-hidden">
+              {/* Primary Editor Pane */}
+              <div
+                className="flex min-h-0 min-w-0 flex-col overflow-hidden"
+                style={{
+                  width: splitFile ? `${splitRatio * 100}%` : '100%',
+                  borderTop:
+                    splitFile && activePane === 'primary'
+                      ? `1.5px solid ${palette.accent}`
+                      : splitFile
+                        ? '1.5px solid transparent'
+                        : undefined,
+                }}
+              >
+                <CodeEditor
+                  file={activeFile}
+                  files={files}
+                  settings={settings}
+                  activePlugins={activePlugins}
+                  palette={palette}
+                  cursor={cursor}
+                  vim={vim}
+                  customKeymaps={customKeymaps}
+                  luaDiagnostics={luaDiagnostics}
+                  savedContentBaseline={savedBaselines[activeFile.id] ?? activeFile.content}
+                  onChangeContent={handleChangeContent}
+                  onCursorChange={(c, pct) => {
+                    setCursor(c);
+                    setScrollPct(pct);
+                  }}
+                  onVimChange={setVim}
+                  onOpenWikilink={openWikilink}
+                  onSplitFile={(f) => openInSplitPane(f.id)}
+                  onOpenCommandDock={() => setCommandDockOpen(true)}
+                  onDispatchCommand={executeCommand}
+                  onApplyLuaConfig={() => applyLuaConfig(activeFile.content)}
+                  onApplySettingsJson={() => applySettingsJsonConfig(activeFile.content)}
+                  onRunCodeFile={runActiveCodeFile}
+                  onDebugCodeFile={() => startPythonDebug(activeFile)}
+                  onChangeSqlDialect={(dialect) => {
+                    updateSettings({ sqlDialect: dialect });
+                    showToast(`SQL Dialect: ${dialect.toUpperCase()}`);
+                  }}
+                  onAdjustZoom={handleAdjustZoom}
+                  onStatusToast={showToast}
+                  onRecordKeystroke={recordKeystroke}
+                  editorFocusSignal={editorFocusSignal}
+                  breakpoints={breakpointsByFile[activeFile.id] ?? []}
+                  debugActiveLine={
+                    debugSession && debugSession.fileId === activeFile.id
+                      ? (debugSession.trace.steps[debugSession.stepIndex]?.line ?? null)
+                      : null
+                  }
+                  onToggleBreakpoint={(ln) => toggleBreakpoint(activeFile.id, ln)}
+                  snapshots={fileHistory[activeFile.id] ?? []}
+                  onSaveSnapshot={(label) => {
+                    recordFileSnapshot(activeFile.id, activeFile.content, label || 'Manual snapshot');
+                    showToast(`Snapshot saved for ${activeFile.name}`);
+                  }}
+                  onRestoreSnapshot={(restoredContent, label) => {
+                    recordFileSnapshot(activeFile.id, activeFile.content, 'Before restore');
+                    handleChangeContent(restoredContent, 0);
+                    showToast(`Restored "${label}"`);
+                  }}
+                  onFocusPane={() => setActivePane('primary')}
+                />
+              </div>
+
+              {/* True Side-by-Side Editable Split Pane */}
+              {splitFile && (
+                <>
+                  <div
+                    role="separator"
+                    aria-orientation="vertical"
+                    onMouseDown={startSplitResize}
+                    title="Drag to resize split panes"
+                    className="group relative z-20 flex w-[7px] -mx-[3px] shrink-0 cursor-col-resize items-center justify-center"
+                  >
+                    <span
+                      className="h-full w-px transition-colors group-hover:w-[2px]"
+                      style={{ backgroundColor: hexWithAlpha(palette.border, 0.55) }}
+                    />
+                  </div>
+
+                  <div
+                    className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+                    style={{
+                      borderTop:
+                        activePane === 'split'
+                          ? `1.5px solid ${palette.accent}`
+                          : '1.5px solid transparent',
+                    }}
+                  >
+                    {/* Crisp 32px Split Pane Header Bar */}
+                    <div
+                      className="flex h-8 shrink-0 items-center justify-between gap-2 px-2.5 text-[11px] select-none"
+                      style={{
+                        backgroundColor: hexWithAlpha(palette.surface, 0.55),
+                        borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
+                        fontFamily: "'Plus Jakarta Sans', system-ui, sans-serif",
+                      }}
+                    >
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        <span
+                          className="h-1.5 w-1.5 shrink-0 rounded-full"
+                          style={{
+                            backgroundColor:
+                              activePane === 'split' ? palette.accent : hexWithAlpha(palette.muted, 0.45),
+                          }}
+                        />
+                        <select
+                          aria-label="Split pane file"
+                          value={splitFile.id}
+                          onChange={(e) => {
+                            setSplitFileId(e.target.value);
+                            setSplitCursor(0);
+                            setActivePane('split');
+                          }}
+                          className="max-w-[220px] cursor-pointer truncate rounded bg-transparent py-0.5 text-[11.5px] font-medium outline-none"
+                          style={{ color: palette.text }}
+                        >
+                          {visibleFiles.map((f) => (
+                            <option
+                              key={f.id}
+                              value={f.id}
+                              style={{ backgroundColor: palette.surface, color: palette.text }}
+                            >
+                              {f.path}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className="flex shrink-0 items-center gap-0.5">
+                        <button
+                          type="button"
+                          onClick={swapSplitPanes}
+                          data-tooltip="Swap left & right panes"
+                          className="flex h-6 w-6 cursor-pointer items-center justify-center rounded opacity-65 transition-opacity hover:opacity-100"
+                          style={{ color: palette.muted }}
+                        >
+                          <ArrowLeftRight className="h-3 w-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSplitFileId(null);
+                            setActivePane('primary');
+                          }}
+                          data-tooltip="Close split pane"
+                          data-shortcut="Ctrl+\"
+                          className="flex h-6 w-6 cursor-pointer items-center justify-center rounded opacity-65 transition-opacity hover:opacity-100"
+                          style={{ color: palette.muted }}
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <CodeEditor
+                      file={splitFile}
+                      files={files}
+                      settings={settings}
+                      activePlugins={activePlugins}
+                      palette={palette}
+                      cursor={splitCursor}
+                      vim={splitVim}
+                      customKeymaps={customKeymaps}
+                      luaDiagnostics={luaDiagnostics}
+                      savedContentBaseline={savedBaselines[splitFile.id] ?? splitFile.content}
+                      onChangeContent={(nextContent, nextCur) =>
+                        handleChangeFileContent(splitFile.id, nextContent, nextCur, 'split')
+                      }
+                      onCursorChange={(c) => setSplitCursor(c)}
+                      onVimChange={setSplitVim}
+                      onOpenWikilink={openWikilink}
+                      onSplitFile={(f) => setSplitFileId(f.id)}
+                      onOpenCommandDock={() => setCommandDockOpen(true)}
+                      onDispatchCommand={executeCommand}
+                      onApplyLuaConfig={() => applyLuaConfig(splitFile.content)}
+                      onApplySettingsJson={() => applySettingsJsonConfig(splitFile.content)}
+                      onRunCodeFile={() => {
+                        if (splitFile.language === 'python') {
+                          const res = runPythonSnippet(splitFile.content, splitFile.path, files);
+                          setTerminalOpen(true);
+                          setTerminalOutput(res.output);
+                        } else {
+                          runActiveCodeFile();
+                        }
+                      }}
+                      onDebugCodeFile={() => startPythonDebug(splitFile)}
+                      onChangeSqlDialect={(dialect) => {
+                        updateSettings({ sqlDialect: dialect });
+                        showToast(`SQL Dialect: ${dialect.toUpperCase()}`);
+                      }}
+                      onAdjustZoom={handleAdjustZoom}
+                      onStatusToast={showToast}
+                      onRecordKeystroke={recordKeystroke}
+                      editorFocusSignal={splitFocusSignal}
+                      breakpoints={breakpointsByFile[splitFile.id] ?? []}
+                      debugActiveLine={
+                        debugSession && debugSession.fileId === splitFile.id
+                          ? (debugSession.trace.steps[debugSession.stepIndex]?.line ?? null)
+                          : null
+                      }
+                      onToggleBreakpoint={(ln) => toggleBreakpoint(splitFile.id, ln)}
+                      snapshots={fileHistory[splitFile.id] ?? []}
+                      onSaveSnapshot={(label) => {
+                        recordFileSnapshot(splitFile.id, splitFile.content, label || 'Manual snapshot');
+                        showToast(`Snapshot saved for ${splitFile.name}`);
+                      }}
+                      onRestoreSnapshot={(restoredContent, label) => {
+                        recordFileSnapshot(splitFile.id, splitFile.content, 'Before restore');
+                        handleChangeFileContent(splitFile.id, restoredContent, 0, 'split');
+                        showToast(`Restored "${label}"`);
+                      }}
+                      onFocusPane={() => setActivePane('split')}
+                    />
+                  </div>
+                </>
+              )}
+            </div>
           ) : (
             <WelcomeDashboard
               files={files}
@@ -2227,7 +2673,36 @@ export default function App() {
           )}
         </main>
 
-        {!settings.zenMode && rightPaneOpen && (
+        {!settings.zenMode && debugSession && (() => {
+          const debugFile = files.find((f) => f.id === debugSession.fileId);
+          return (
+            <div
+              className="flex h-full shrink-0 overflow-hidden rounded-xl"
+              style={{ border: `1px solid ${hexWithAlpha(palette.border, 0.42)}` }}
+            >
+              <PythonDebugPane
+                fileName={debugFile?.name ?? 'script.py'}
+                trace={debugSession.trace}
+                stepIndex={debugSession.stepIndex}
+                breakpoints={breakpointsByFile[debugSession.fileId] ?? []}
+                palette={palette}
+                fontFamily={settings.fontFamily}
+                onContinue={debugContinue}
+                onStepOver={debugStepOver}
+                onStepInto={debugStepInto}
+                onStepOut={debugStepOut}
+                onStepBack={debugStepBack}
+                onRestart={() => startPythonDebug(debugFile ?? activeFile)}
+                onStop={() => setDebugSession(null)}
+                onJumpToLine={debugJumpToLine}
+                onToggleBreakpoint={(ln) => toggleBreakpoint(debugSession.fileId, ln)}
+                onClearBreakpoints={() => clearBreakpointsForFile(debugSession.fileId)}
+              />
+            </div>
+          );
+        })()}
+
+        {!settings.zenMode && rightPaneOpen && !debugSession && (
           <div
             className="flex h-full shrink-0 overflow-hidden rounded-xl"
             style={{ border: `1px solid ${hexWithAlpha(palette.border, 0.42)}` }}
@@ -2235,11 +2710,10 @@ export default function App() {
             <RightInspector
               open={true}
               activeTab={rightPaneTab}
-              splitFile={splitFile}
+              splitFile={null}
               onClearSplit={() => setSplitFileId(null)}
               onSelectTab={setRightPaneTab}
               onClose={() => {
-                setSplitFileId(null);
                 setRightPaneOpen(false);
               }}
               activeFile={activeFile}
