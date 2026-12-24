@@ -13,6 +13,27 @@ import { deduplicateWorkspaceNodes, getAllFilesWithPaths } from './workspace';
 import { DEFAULT_KEYBINDINGS } from './vscodeImport';
 import { DEFAULT_EXCLUDE_PATTERNS } from './excludeFilter';
 
+export function getCurrentWindowId(): string | null {
+  if (typeof window === 'undefined') return null;
+  const params = new URLSearchParams(window.location.search);
+  const win = params.get('window')?.trim();
+  return win ? win.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32) : null;
+}
+
+export function createNewWindowUrl(winId?: string): string {
+  const id = winId || `win_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+  if (typeof window === 'undefined') return `?window=${id}`;
+  const url = new URL(window.location.href);
+  url.searchParams.set('window', id);
+  url.searchParams.set('fresh', '1');
+  return url.toString();
+}
+
+function scopedKey(base: string): string {
+  const winId = getCurrentWindowId();
+  return winId ? `${base}__${winId}` : base;
+}
+
 const KEYS = {
   workspace: 'mindforge_ide_workspace_v2',
   settings: 'mindforge_ide_settings_v2',
@@ -167,14 +188,46 @@ function safeWrite(key: string, value: unknown): void {
   }
 }
 
+function createFreshWindowWorkspace(): WorkspaceNode[] {
+  const now = new Date().toISOString();
+  // Keep hidden .mindforge config nodes so Settings Studio still works, plus one clean starter folder/file
+  const internalConfigs = SEED_WORKSPACE.filter(
+    (n) => n.id === 'dir_mindforge' || n.id === 'file_init_lua' || n.id === 'file_settings_json'
+  );
+  return [
+    ...internalConfigs,
+    {
+      id: `dir_workspace_${Date.now().toString(36)}`,
+      name: 'src',
+      kind: 'folder',
+      parentId: null,
+      createdAt: now,
+      updatedAt: now,
+    },
+    {
+      id: `file_main_${Date.now().toString(36)}`,
+      name: 'main.py',
+      kind: 'file',
+      parentId: null,
+      language: 'python',
+      createdAt: now,
+      updatedAt: now,
+      content: `# New Workspace Window\n\ndef main() -> None:\n    print("Ready in new MF workspace window.")\n\n\nif __name__ == "__main__":\n    main()\n`,
+    },
+  ];
+}
+
 export function loadWorkspace(): WorkspaceNode[] {
-  const stored = safeRead<WorkspaceNode[] | null>(KEYS.workspace, null);
+  const stored = safeRead<WorkspaceNode[] | null>(scopedKey(KEYS.workspace), null);
   if (Array.isArray(stored) && stored.length > 0) return deduplicateWorkspaceNodes(stored);
+  if (getCurrentWindowId()) {
+    return deduplicateWorkspaceNodes(createFreshWindowWorkspace());
+  }
   return deduplicateWorkspaceNodes(SEED_WORKSPACE);
 }
 
 export function saveWorkspace(nodes: WorkspaceNode[]): void {
-  safeWrite(KEYS.workspace, deduplicateWorkspaceNodes(nodes));
+  safeWrite(scopedKey(KEYS.workspace), deduplicateWorkspaceNodes(nodes));
 }
 
 export function loadSettings(): AppSettings {
@@ -243,7 +296,7 @@ export function saveSettings(settings: AppSettings): void {
 export function loadTabs(nodes: WorkspaceNode[]): OpenTab[] {
   const files = getAllFilesWithPaths(nodes);
   const byId = new Map(files.map((f) => [f.id, f]));
-  const stored = safeRead<OpenTab[] | null>(KEYS.tabs, null);
+  const stored = safeRead<OpenTab[] | null>(scopedKey(KEYS.tabs), null);
   if (Array.isArray(stored)) {
     const seen = new Set<string>();
     const deduped: OpenTab[] = [];
@@ -255,7 +308,12 @@ export function loadTabs(nodes: WorkspaceNode[]): OpenTab[] {
     }
     return deduped;
   }
-  const defaults = ['file_workspace_tsx', 'file_init_lua', 'file_python_indexer', 'file_doc_arch']
+  if (getCurrentWindowId()) {
+    const starter = files.find((f) => f.name === 'main.py');
+    return starter ? [{ fileId: starter.id, title: starter.name, path: starter.path, isDirty: false }] : [];
+  }
+  // Open only real project source files on first load (never internal init.lua or IDE docs)
+  const defaults = ['file_workspace_tsx', 'file_python_indexer', 'file_sql_analytics']
     .map((id) => byId.get(id))
     .filter((f): f is NonNullable<typeof f> => Boolean(f));
   const initial = defaults.length > 0 ? defaults : files.slice(0, 2);
@@ -269,18 +327,18 @@ export function saveTabs(tabs: OpenTab[]): void {
     seen.add(t.fileId);
     return true;
   });
-  safeWrite(KEYS.tabs, unique);
+  safeWrite(scopedKey(KEYS.tabs), unique);
 }
 
 export function loadActiveFileId(tabs: OpenTab[]): string | null {
-  const stored = safeRead<string | null>(KEYS.activeFileId, undefined as unknown as null);
+  const stored = safeRead<string | null>(scopedKey(KEYS.activeFileId), undefined as unknown as null);
   if (stored === null) return null;
   if (typeof stored === 'string' && tabs.some((t) => t.fileId === stored)) return stored;
   return tabs[0]?.fileId ?? null;
 }
 
 export function saveActiveFileId(id: string | null): void {
-  safeWrite(KEYS.activeFileId, id);
+  safeWrite(scopedKey(KEYS.activeFileId), id);
 }
 
 export function todayKey(): string {
@@ -331,9 +389,9 @@ export function saveCmdHistory(history: string[]): void {
 }
 
 export function loadAiMessages(): AiMessage[] {
-  return safeRead<AiMessage[]>(KEYS.aiMessages, []);
+  return safeRead<AiMessage[]>(scopedKey(KEYS.aiMessages), []);
 }
 
 export function saveAiMessages(messages: AiMessage[]): void {
-  safeWrite(KEYS.aiMessages, messages.slice(-60));
+  safeWrite(scopedKey(KEYS.aiMessages), messages.slice(-60));
 }

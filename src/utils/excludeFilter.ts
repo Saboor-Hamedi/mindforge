@@ -87,6 +87,64 @@ export function filterVisibleNodes(nodes: WorkspaceNode[], excludePatterns: stri
   });
 }
 
+const LEGACY_INTERNAL_DOC_IDS = new Set([
+  'file_doc_arch',
+  'file_doc_syntax',
+  'file_doc_neovim',
+]);
+
+const INTERNAL_IDE_CONFIG_IDS = new Set([
+  'dir_mindforge',
+  'file_init_lua',
+  'file_settings_json',
+]);
+
+/**
+ * Returns true for internal IDE configuration files (.mindforge/init.lua, settings.json)
+ * and bundled legacy MindForge documentation files that belong in Settings / Docs Hub,
+ * not inside the user's project workspace sidebar.
+ */
+export function isInternalIdePath(rawPath: string): boolean {
+  const norm = rawPath.replace(/\\/g, '/').replace(/^\/+/, '').replace(/\/+$/, '').toLowerCase();
+  if (!norm) return false;
+  if (norm === '.mindforge' || norm.startsWith('.mindforge/')) return true;
+  if (
+    norm === 'docs/architecture.md' ||
+    norm === 'docs/syntax engine.md' ||
+    norm === 'docs/neovim guide.md'
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export function isInternalIdeNode(node: WorkspaceNode, allNodes: WorkspaceNode[]): boolean {
+  if (INTERNAL_IDE_CONFIG_IDS.has(node.id) || LEGACY_INTERNAL_DOC_IDS.has(node.id)) return true;
+  const fullPath = buildNodePath(node.id, allNodes);
+  if (isInternalIdePath(fullPath)) return true;
+  // Hide legacy seeded `dir_docs` folder if it contains no user-created files
+  if (node.id === 'dir_docs' && node.kind === 'folder') {
+    const children = allNodes.filter((n) => n.parentId === 'dir_docs');
+    if (children.every((c) => LEGACY_INTERNAL_DOC_IDS.has(c.id))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function filterWorkspaceUserNodes(nodes: WorkspaceNode[]): WorkspaceNode[] {
+  return nodes.filter((n) => !isInternalIdeNode(n, nodes));
+}
+
+export function filterWorkspaceUserFiles(files: FileWithPath[]): FileWithPath[] {
+  return files.filter(
+    (f) =>
+      !INTERNAL_IDE_CONFIG_IDS.has(f.id) &&
+      !LEGACY_INTERNAL_DOC_IDS.has(f.id) &&
+      !isInternalIdePath(f.path)
+  );
+}
+
 export function countExcludedNodes(nodes: WorkspaceNode[], excludePatterns: string[]): {
   hiddenFolders: number;
   hiddenFiles: number;
@@ -95,10 +153,11 @@ export function countExcludedNodes(nodes: WorkspaceNode[], excludePatterns: stri
   if (!excludePatterns || excludePatterns.length === 0) {
     return { hiddenFolders: 0, hiddenFiles: 0, hiddenPaths: [] };
   }
+  const userNodes = filterWorkspaceUserNodes(nodes);
   let hiddenFolders = 0;
   let hiddenFiles = 0;
   const hiddenPaths: string[] = [];
-  for (const n of nodes) {
+  for (const n of userNodes) {
     const p = buildNodePath(n.id, nodes);
     if (isPathExcluded(p, excludePatterns)) {
       if (n.kind === 'folder') hiddenFolders++;

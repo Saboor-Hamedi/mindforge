@@ -11,7 +11,6 @@ export const SEED_WORKSPACE: WorkspaceNode[] = [
   { id: 'dir_python', name: 'python', kind: 'folder', parentId: null, createdAt: now, updatedAt: now },
   { id: 'dir_sql', name: 'sql', kind: 'folder', parentId: null, createdAt: now, updatedAt: now },
   { id: 'dir_styles', name: 'styles', kind: 'folder', parentId: null, createdAt: now, updatedAt: now },
-  { id: 'dir_docs', name: 'docs', kind: 'folder', parentId: null, createdAt: now, updatedAt: now },
 
   // Live Neovim-style Lua configuration
   {
@@ -388,120 +387,6 @@ ORDER BY total_stars DESC;
   border: 1px solid var(--mf-border);
   background-color: var(--mf-surface);
 }
-`,
-  },
-
-  // Markdown Architecture doc
-  {
-    id: 'file_doc_arch',
-    name: 'Architecture.md',
-    kind: 'file',
-    parentId: 'dir_docs',
-    language: 'markdown',
-    createdAt: now,
-    updatedAt: now,
-    content: `# MINDFORGE IDE Architecture
-
-MINDFORGE bridges **code engineering** and **second-brain knowledge graphs** inside one keyboard-first IDE.
-
-> Hover or click any link below — or open [[src/components/WorkspaceCanvas.tsx]] and hover over \`[[docs/Architecture]]\` inside its TypeScript comments!
-
-## Core Pillars
-
-1. **Multi-Language Syntax Engine** — Full token highlighting for **TypeScript**, **JavaScript**, **Python**, **CSS & Tailwind**, **Lua**, **Markdown**, **SQL**, **Rust**, and **JSON**.
-2. **Comment Wikilinks & Live Previews** — Write \`[[target]]\` inside \`//\`, \`/* */\`, \`#\`, or \`--\` comments. Hover to preview rendered Markdown or syntax-highlighted code inline; press \`gd\` (or Ctrl+Click) to jump immediately.
-3. **Live Neovim \`init.lua\` Configuration** — Edit [[.mindforge/init.lua]] and save (\`Ctrl+S\` or \`:source\`) to dynamically update themes, fonts, carets, Vim options, and custom \`<leader>\` keymaps.
-4. **Full Directory Tree Explorer** — Create nested folders and source files across any directory.
-
-## Connected Code Modules
-
-- Frontend UI: [[src/components/WorkspaceCanvas.tsx]]
-- JavaScript Lexer: [[src/utils/lexer.js]]
-- Python Indexer: [[python/graph_indexer.py]]
-- Tailwind & CSS Tokens: [[styles/ide.css]]
-- Live Lua Config: [[.mindforge/init.lua]]
-- Syntax Spec: [[docs/Syntax Engine]]
-
-## Verification Checklist
-
-- [x] Hover over \`[[wikilinks]]\` inside TypeScript, Python, CSS, and Lua comments
-- [x] Type \`[[\` inside any code comment to summon fuzzy file autocomplete
-- [x] Edit [[.mindforge/init.lua]] to change \`vim.g.theme\` or add a \`vim.keymap.set\`
-- [ ] Press \`:\` and run \`:graph\` to inspect the live Code ↔ Docs Knowledge Graph
-`,
-  },
-
-  // Markdown Syntax Engine doc
-  {
-    id: 'file_doc_syntax',
-    name: 'Syntax Engine.md',
-    kind: 'file',
-    parentId: 'dir_docs',
-    language: 'markdown',
-    createdAt: now,
-    updatedAt: now,
-    content: `# Syntax Engine & Comment Wikilinks
-
-Every source file in MINDFORGE passes through a single-pass deterministic tokenizer that preserves exact monospace column alignment.
-
-## Comment Wikilink Syntax
-
-You can embed links directly inside comments in every supported language:
-
-\`\`\`typescript
-// See [[docs/Architecture]] for the full state flow
-/* Styling tokens live in [[styles/ide.css|IDE Theme]] */
-\`\`\`
-
-\`\`\`python
-# Indexer implementation mirrored in [[src/utils/lexer.js]]
-\`\`\`
-
-\`\`\`lua
--- Custom Neovim setup lives in [[.mindforge/init.lua]]
-\`\`\`
-
-## Interactive Controls
-
-| Action | Trigger |
-|---|---|
-| Hover Preview | Hover mouse over any \`[[wikilink]]\` in a comment, or press \`K\` in Normal mode |
-| Jump to File | \`Ctrl+Click\` / \`Cmd+Click\` the link, click the end-of-line lens, or press \`gd\` |
-| Autocomplete | Type \`[[\` inside any comment to fuzzy-match every file in the workspace |
-`,
-  },
-
-  // Markdown Neovim Guide doc
-  {
-    id: 'file_doc_neovim',
-    name: 'Neovim Guide.md',
-    kind: 'file',
-    parentId: 'dir_docs',
-    language: 'markdown',
-    createdAt: now,
-    updatedAt: now,
-    content: `# Neovim Mode & Live \`init.lua\`
-
-MINDFORGE runs a native modal Vim engine paired with a live Lua configuration interpreter in [[.mindforge/init.lua]].
-
-## Supported Lua Directives
-
-- \`vim.g.theme = "tokyonight"\` — Switch between all 19 themes live
-- \`vim.g.accent = "#38BDF8"\` — Override the IDE accent color
-- \`vim.g.caret = "fire"\` — Select any of 15 animated physics carets
-- \`vim.g.mapleader = " "\` — Configure your Neovim leader key
-- \`vim.opt.number = true\` / \`vim.opt.relativenumber = true\` — Toggle absolute or relative line numbers
-- \`vim.opt.tabstop = 2\` / \`vim.opt.fontsize = 15\` — Adjust indentation and typography
-- \`vim.keymap.set("n", "<leader>g", ":graph")\` — Register live custom keybindings
-
-## Essential Motions
-
-- \`h j k l\`, \`w b e\`, \`0 ^ $\`, \`gg G\` — Precision cursor movement
-- \`i a I A o O\` — Enter Insert mode; \`Esc\` returns to Normal mode
-- \`v\` / \`V\` — Character & linewise Visual selection
-- \`ci"\`, \`di(\`, \`vi{\`, \`daw\`, \`dd\`, \`yy\`, \`p\`, \`u\` — Text objects & operators
-- \`gd\` / \`gf\` — Jump to the \`[[wikilink]]\` under cursor (works inside code comments!)
-- \`K\` — Open floating hover preview for the \`[[wikilink]]\` under cursor
 `,
   },
 

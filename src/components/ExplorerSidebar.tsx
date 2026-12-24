@@ -31,7 +31,13 @@ import {
   getLanguageBadge,
   inferLanguageFromName,
 } from '../utils/workspace';
-import { countExcludedNodes, filterVisibleFiles, filterVisibleNodes } from '../utils/excludeFilter';
+import {
+  countExcludedNodes,
+  filterVisibleFiles,
+  filterVisibleNodes,
+  filterWorkspaceUserFiles,
+  filterWorkspaceUserNodes,
+} from '../utils/excludeFilter';
 
 export const MINDFORGE_DRAG_MIME = 'application/x-mindforge-nodes';
 
@@ -54,6 +60,10 @@ interface ExplorerSidebarProps {
   onMoveNodes: (dragIds: string[], targetParentId: string | null) => void;
   onDuplicateNodes: (nodeIds: string[]) => void;
   onReplaceInFiles?: (updates: Array<{ fileId: string; nextContent: string; count: number }>) => void;
+  gitPanelNode?: React.ReactNode;
+  gitChangedCount?: number;
+  testsPanelNode?: React.ReactNode;
+  testsFailedCount?: number;
   onOpenInitLua: () => void;
   onOpenExcludeSettings?: () => void;
   onStatusToast: (msg: string) => void;
@@ -89,6 +99,10 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
   onMoveNodes,
   onDuplicateNodes,
   onReplaceInFiles,
+  gitPanelNode,
+  gitChangedCount = 0,
+  testsPanelNode,
+  testsFailedCount = 0,
   onOpenInitLua,
   onOpenExcludeSettings,
   onStatusToast,
@@ -198,13 +212,16 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
     };
   }, [contextMenu]);
 
+  const userNodes = useMemo(() => filterWorkspaceUserNodes(nodes), [nodes]);
+  const userFiles = useMemo(() => filterWorkspaceUserFiles(files), [files]);
+
   const visibleNodes = useMemo(
-    () => filterVisibleNodes(nodes, excludePatterns),
-    [nodes, excludePatterns]
+    () => filterVisibleNodes(userNodes, excludePatterns),
+    [userNodes, excludePatterns]
   );
   const visibleFiles = useMemo(
-    () => filterVisibleFiles(files, excludePatterns),
-    [files, excludePatterns]
+    () => filterVisibleFiles(userFiles, excludePatterns),
+    [userFiles, excludePatterns]
   );
   const excludedSummary = useMemo(
     () => countExcludedNodes(nodes, excludePatterns),
@@ -1007,11 +1024,11 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
     >
       {/* Minimal Unified Drawer Header */}
       <div className="flex h-8 shrink-0 items-center justify-between px-2.5">
-        <div className="flex min-w-0 items-center gap-3">
+        <div className="flex min-w-0 items-center gap-2.5">
           <button
             type="button"
             onClick={() => onChangeView?.('explorer')}
-            className="relative cursor-pointer py-1 text-[11.5px] font-medium transition-colors"
+            className="relative cursor-pointer py-1 text-[11px] font-medium transition-colors"
             style={{
               color: view === 'explorer' ? palette.text : hexWithAlpha(palette.muted, 0.7),
             }}
@@ -1028,13 +1045,57 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
           <button
             type="button"
             onClick={() => onChangeView?.('search')}
-            className="relative cursor-pointer py-1 text-[11.5px] font-medium transition-colors"
+            className="relative cursor-pointer py-1 text-[11px] font-medium transition-colors"
             style={{
               color: view === 'search' ? palette.text : hexWithAlpha(palette.muted, 0.7),
             }}
           >
             Search
             {view === 'search' && (
+              <span
+                aria-hidden="true"
+                className="absolute right-0 bottom-0 left-0 h-[1.5px] rounded-full"
+                style={{ backgroundColor: palette.accent }}
+              />
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => onChangeView?.('git')}
+            className="relative flex cursor-pointer items-center gap-1 py-1 text-[11px] font-medium transition-colors"
+            style={{
+              color: view === 'git' ? palette.text : hexWithAlpha(palette.muted, 0.7),
+            }}
+          >
+            <span>Git</span>
+            {gitChangedCount > 0 && (
+              <span className="font-mono text-[9.5px] tabular-nums" style={{ color: palette.accent }}>
+                {gitChangedCount}
+              </span>
+            )}
+            {view === 'git' && (
+              <span
+                aria-hidden="true"
+                className="absolute right-0 bottom-0 left-0 h-[1.5px] rounded-full"
+                style={{ backgroundColor: palette.accent }}
+              />
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => onChangeView?.('tests')}
+            className="relative flex cursor-pointer items-center gap-1 py-1 text-[11px] font-medium transition-colors"
+            style={{
+              color: view === 'tests' ? palette.text : hexWithAlpha(palette.muted, 0.7),
+            }}
+          >
+            <span>Tests</span>
+            {testsFailedCount > 0 && (
+              <span className="font-mono text-[9.5px] tabular-nums text-rose-400">
+                {testsFailedCount}
+              </span>
+            )}
+            {view === 'tests' && (
               <span
                 aria-hidden="true"
                 className="absolute right-0 bottom-0 left-0 h-[1.5px] rounded-full"
@@ -1401,6 +1462,14 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
             </div>
           )}
         </>
+      ) : view === 'git' ? (
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          {gitPanelNode}
+        </div>
+      ) : view === 'tests' ? (
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          {testsPanelNode}
+        </div>
       ) : (
         /* WORKSPACE SEARCH & REPLACE VIEW */
         <div className="flex min-h-0 flex-1 flex-col">

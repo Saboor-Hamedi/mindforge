@@ -1,6 +1,6 @@
 export type AppMode = 'normal' | 'graph' | 'marketplace' | 'settings' | 'stats' | 'doc' | 'help' | 'scan_report' | 'scan_history';
 
-export type SidebarView = 'explorer' | 'search';
+export type SidebarView = 'explorer' | 'search' | 'git' | 'tests';
 
 export type RightPaneTab = 'preview' | 'links' | 'outline' | 'ai';
 
@@ -111,7 +111,11 @@ export type KeybindingActionId =
   | 'zoomIn'
   | 'zoomOut'
   | 'zoomReset'
-  | 'openAi';
+  | 'openAi'
+  | 'goToDefinition'
+  | 'findReferences'
+  | 'navigateBack'
+  | 'newWindow';
 
 export interface IdeKeybinding {
   id: KeybindingActionId;

@@ -12,6 +12,7 @@ import {
   RefreshCw,
   Replace,
   Search,
+  Sparkles,
   X,
 } from 'lucide-react';
 import {
@@ -58,6 +59,7 @@ import {
   viewOffsetToRealOffset,
 } from '../utils/codeFolding';
 import { FileSnapshot } from '../utils/fileHistory';
+import { getIdentifierAtOffset, SymbolLocation } from '../utils/symbolNav';
 
 interface CodeEditorProps {
   file: FileWithPath;
@@ -93,6 +95,14 @@ interface CodeEditorProps {
   onSaveSnapshot?: (label?: string) => void;
   onRestoreSnapshot?: (content: string, label: string) => void;
   onFocusPane?: () => void;
+  onGoToDefinition?: (symbolName: string) => void;
+  onFindReferences?: (symbolName: string) => void;
+  onAskMentorSelection?: (selectedCode: string, startLine: number, endLine: number) => void;
+  referencesPeek?: { symbol: string; title: string; items: SymbolLocation[] } | null;
+  onCloseReferencesPeek?: () => void;
+  onJumpToSymbolLocation?: (loc: SymbolLocation) => void;
+  gutterTests?: Array<{ id: string; name: string; line: number; status: 'idle' | 'running' | 'pass' | 'fail' }>;
+  onRunSingleTest?: (testId: string) => void;
 }
 
 interface AutocompleteState {
@@ -744,6 +754,14 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   onSaveSnapshot,
   onRestoreSnapshot,
   onFocusPane,
+  onGoToDefinition,
+  onFindReferences: _onFindReferences,
+  onAskMentorSelection,
+  referencesPeek,
+  onCloseReferencesPeek,
+  onJumpToSymbolLocation,
+  gutterTests,
+  onRunSingleTest,
 }) => {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const preRef = useRef<HTMLPreElement | null>(null);
@@ -885,8 +903,18 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     [cursor, lines, foldProjection]
   );
   const breakpointSet = useMemo(() => new Set(breakpoints ?? []), [breakpoints]);
+  const testByLine = useMemo(() => {
+    const map = new Map<number, { id: string; name: string; line: number; status: 'idle' | 'running' | 'pass' | 'fail' }>();
+    for (const t of gutterTests ?? []) {
+      map.set(t.line - 1, t);
+    }
+    return map;
+  }, [gutterTests]);
 
-  const gutterExtra = (isPythonFile && onToggleBreakpoint ? 14 : 0) + (foldRanges.size > 0 ? 14 : 0);
+  const gutterExtra =
+    (isPythonFile && onToggleBreakpoint ? 14 : 0) +
+    (testByLine.size > 0 ? 16 : 0) +
+    (foldRanges.size > 0 ? 14 : 0);
   const gutterWidth = settings.showLineNumbers
     ? Math.max(58, Math.ceil(lineDigits * charWidth + 28 + gutterExtra))
     : 0;
@@ -1319,6 +1347,14 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     }
 
     const liveText = ta.value;
+    if (
+      mouseSelection !== null &&
+      !isMouseDraggingRef.current &&
+      document.activeElement === ta &&
+      ta.selectionStart === ta.selectionEnd
+    ) {
+      setMouseSelection(null);
+    }
     const canSyncSelection =
       !isMouseDraggingRef.current &&
       (mouseSelection === null || focusSignalChanged || fileChanged) &&
@@ -1856,6 +1892,11 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     }
 
     if (e.key === 'Escape') {
+      if (referencesPeek && onCloseReferencesPeek) {
+        e.preventDefault();
+        onCloseReferencesPeek();
+        return;
+      }
       if (multiRanges.length > 0) {
         e.preventDefault();
         const primary = multiRanges[multiRanges.length - 1];
@@ -2068,6 +2109,30 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
 
     if (isNavKey || isVimMotionKey) {
       playTypingSound(e.repeat, 'move');
+      if (isNavKey) {
+        // Never allow stale programmatic cursor locks or stale mouse selections to desync activeLineIdx
+        pendingProgrammaticCursorRef.current = null;
+        suppressNextSelectOffsetRef.current = null;
+        if (!e.shiftKey && mouseSelection !== null) {
+          setMouseSelection(null);
+        }
+        if (isInsertLike) {
+          const targetTa = ta;
+          window.requestAnimationFrame(() => {
+            if (document.activeElement !== targetTa) return;
+            const s = targetTa.selectionStart ?? 0;
+            const en = targetTa.selectionEnd ?? 0;
+            const p = targetTa.selectionDirection === 'backward' ? s : en;
+            if (en === s) {
+              setMouseSelection((prev) => (prev ? null : prev));
+            }
+            const realPos = viewOffsetToRealOffset(p, lines, foldProjection);
+            const max = Math.max(1, targetTa.scrollHeight - targetTa.clientHeight);
+            onCursorChange(realPos, Math.round((targetTa.scrollTop / max) * 100));
+            snapCaretImmediately(targetTa.value, p, targetTa);
+          });
+        }
+      }
     } else if (e.key === 'Backspace' || e.key === 'Delete') {
       playTypingSound(e.repeat, 'delete');
     } else if (e.key === 'Enter') {
@@ -2200,6 +2265,17 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       setPopover(null);
       return;
     }
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && onGoToDefinition) {
+      const ta = e.currentTarget;
+      const clickedViewOffset = ta.selectionStart ?? viewCursor;
+      const clickedRealOffset = viewOffsetToRealOffset(clickedViewOffset, lines, foldProjection);
+      const ident = getIdentifierAtOffset(file.content, clickedRealOffset);
+      if (ident) {
+        e.preventDefault();
+        onGoToDefinition(ident.name);
+        return;
+      }
+    }
     if (e.altKey && !e.ctrlKey && !e.metaKey) {
       const ta = e.currentTarget;
       const clickedOffset = ta.selectionStart ?? viewCursor;
@@ -2225,10 +2301,10 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     applyScrollTransform(top, left);
     const liveOffset =
       pendingProgrammaticCursorRef.current !== null
-        ? pendingProgrammaticCursorRef.current
+        ? realOffsetToViewOffset(pendingProgrammaticCursorRef.current, lines, foldProjection)
         : !isBlockCursor && document.activeElement === el && el.selectionStart === el.selectionEnd
           ? el.selectionStart
-          : cursor;
+          : viewCursor;
     if (!settings.wordWrap) {
       const fast = computeFastMonospaceCaret(
         el.value,
@@ -2257,7 +2333,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       const max = Math.max(1, el.scrollHeight - el.clientHeight);
       const currentPos =
         !isBlockCursor && document.activeElement === el && el.selectionStart === el.selectionEnd
-          ? el.selectionStart
+          ? viewOffsetToRealOffset(el.selectionStart, lines, foldProjection)
           : cursor;
       onCursorChange(currentPos, Math.round((el.scrollTop / max) * 100));
     });
@@ -2364,6 +2440,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     infoCount > 0 ||
     multiRanges.length > 1 ||
     foldedStarts.size > 0 ||
+    Boolean(activeSelection && onAskMentorSelection) ||
     Boolean(onRestoreSnapshot);
 
   return (
@@ -2665,6 +2742,28 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
               style={{ color: palette.muted }}
             >
               Unfold ({foldedStarts.size})
+            </button>
+          )}
+
+          {activeSelection && onAskMentorSelection && (
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => {
+                const startReal = foldProjection.viewToRealLine[activeSelection.startLine] ?? activeSelection.startLine;
+                const endReal = foldProjection.viewToRealLine[activeSelection.endLine] ?? activeSelection.endLine;
+                const snippet = lines.slice(startReal, endReal + 1).join('\n');
+                onAskMentorSelection(snippet, startReal + 1, endReal + 1);
+              }}
+              data-tooltip="Ask AI Mentor to explain or review selected lines"
+              className="flex cursor-pointer items-center gap-1 rounded px-2 py-0.5 text-[10.5px] font-medium whitespace-nowrap transition-colors hover:opacity-100"
+              style={{
+                backgroundColor: hexWithAlpha(palette.accent, 0.16),
+                color: palette.accent,
+              }}
+            >
+              <Sparkles className="h-3 w-3" />
+              Ask Mentor
             </button>
           )}
 
@@ -3047,6 +3146,45 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
                       </button>
                     )}
 
+                    {/* Inline Test Runner Gutter Play / Pass / Fail Badge */}
+                    {(() => {
+                      const rowTest = testByLine.get(realLine);
+                      if (!rowTest || !onRunSingleTest) return null;
+                      const glyph =
+                        rowTest.status === 'pass'
+                          ? '✓'
+                          : rowTest.status === 'fail'
+                            ? '✕'
+                            : rowTest.status === 'running'
+                              ? '◌'
+                              : '▶';
+                      const color =
+                        rowTest.status === 'pass'
+                          ? '#10B981'
+                          : rowTest.status === 'fail'
+                            ? '#FB7185'
+                            : rowTest.status === 'running'
+                              ? '#F59E0B'
+                              : palette.accent;
+                      return (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onRunSingleTest(rowTest.id);
+                          }}
+                          title={`Run test ${rowTest.name} (${rowTest.status})`}
+                          className="flex h-3.5 w-3.5 shrink-0 cursor-pointer items-center justify-center rounded text-[9.5px] font-bold transition-transform hover:scale-110"
+                          style={{
+                            color,
+                            backgroundColor: hexWithAlpha(color, 0.14),
+                          }}
+                        >
+                          {glyph}
+                        </button>
+                      );
+                    })()}
+
                     {diag && (
                       <span className="shrink-0 text-[9px] font-bold">
                         {diag.severity === 'error' ? '!' : diag.severity === 'warning' ? '▲' : 'i'}
@@ -3225,21 +3363,48 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
             onMouseDown={(e) => {
               onFocusPane?.();
               isMouseDraggingRef.current = true;
+              pendingProgrammaticCursorRef.current = null;
+              suppressNextSelectOffsetRef.current = null;
               setMouseSelection(null);
+              if (
+                settings.editorInputMode === 'vim' &&
+                (vim.subMode === 'visual' || vim.subMode === 'visual_line')
+              ) {
+                onVimChange({ ...vim, subMode: 'normal', anchor: null });
+              }
               if (!e.altKey && multiRanges.length > 0) {
                 setMultiRanges([]);
               }
             }}
             onMouseUp={(e) => {
               isMouseDraggingRef.current = false;
+              pendingProgrammaticCursorRef.current = null;
+              suppressNextSelectOffsetRef.current = null;
               const el = e.currentTarget;
               const start = el.selectionStart ?? 0;
               const end = el.selectionEnd ?? 0;
+              const pos = el.selectionDirection === 'backward' ? start : end;
               if (end > start) {
                 setMouseSelection({ start, end });
               } else {
                 setMouseSelection(null);
               }
+              if (!settings.wordWrap) {
+                const fast = computeFastMonospaceCaret(
+                  el.value,
+                  pos,
+                  lineHeight,
+                  charWidth,
+                  settings.tabSize,
+                  el.scrollLeft,
+                  el.scrollTop
+                );
+                caretCoordsRef.current = { x: fast.x, y: fast.y };
+                caretRef.current?.setPosition(fast.x, fast.y, false);
+              }
+              const max = Math.max(1, el.scrollHeight - el.clientHeight);
+              const realPos = viewOffsetToRealOffset(pos, lines, foldProjection);
+              onCursorChange(realPos, Math.round((el.scrollTop / max) * 100));
             }}
             onMouseMove={handleCodeMouseMove}
             onMouseLeave={() => {
@@ -3296,14 +3461,26 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
               }
             }}
             onSelect={(e) => {
-              // Ignore transient browser selection reset while a programmatic cursor edit is pending
-              if (pendingProgrammaticCursorRef.current !== null) return;
               const el = e.currentTarget;
               const start = el.selectionStart ?? 0;
               const end = el.selectionEnd ?? 0;
               const pos = el.selectionDirection === 'backward' ? start : end;
+              const realPos = viewOffsetToRealOffset(pos, lines, foldProjection);
+              // Clear programmatic lock cleanly — never let it freeze cursor / activeLineIdx on an old line
+              if (pendingProgrammaticCursorRef.current !== null) {
+                const pending = pendingProgrammaticCursorRef.current;
+                pendingProgrammaticCursorRef.current = null;
+                if (end === start && realPos === pending) {
+                  return;
+                }
+              }
               if (end === start && suppressNextSelectOffsetRef.current === pos) {
                 suppressNextSelectOffsetRef.current = null;
+                if (mouseSelection !== null) setMouseSelection(null);
+                if (realPos !== cursor) {
+                  const max = Math.max(1, el.scrollHeight - el.clientHeight);
+                  onCursorChange(realPos, Math.round((el.scrollTop / max) * 100));
+                }
                 return;
               }
               suppressNextSelectOffsetRef.current = null;
@@ -3328,7 +3505,6 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
                 caretRef.current?.setPosition(fast.x, fast.y, false);
               }
               const max = Math.max(1, el.scrollHeight - el.clientHeight);
-              const realPos = viewOffsetToRealOffset(pos, lines, foldProjection);
               onCursorChange(realPos, Math.round((el.scrollTop / max) * 100));
             }}
             className="mf-ligatures mf-editor-textarea absolute inset-0 h-full w-full resize-none overflow-auto border-0 bg-transparent outline-none"
@@ -3513,6 +3689,95 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
           }}
           onClose={() => setHistoryOpen(false)}
         />
+      )}
+
+      {/* Inline Symbol Definitions & References Peek Panel (F12 / Shift+F12) */}
+      {referencesPeek && (
+        <div
+          className="mf-tooltip-pop absolute right-5 bottom-5 left-5 z-35 flex max-h-64 flex-col overflow-hidden rounded-xl backdrop-blur-md"
+          style={{
+            backgroundColor: hexWithAlpha(palette.sidebarBg, 0.96),
+            border: `1px solid ${hexWithAlpha(palette.border, 0.72)}`,
+            boxShadow: palette.isLight
+              ? '0 18px 42px rgba(15, 23, 42, 0.18)'
+              : '0 22px 52px rgba(0, 0, 0, 0.62)',
+            fontFamily: "'Plus Jakarta Sans', system-ui, sans-serif",
+          }}
+        >
+          <div
+            className="flex shrink-0 items-center justify-between gap-2 px-3.5 py-2 text-[11px]"
+            style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.45)}` }}
+          >
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="font-semibold" style={{ color: palette.text }}>
+                {referencesPeek.title}
+              </span>
+              <span
+                className="rounded px-1.5 py-0.5 font-mono text-[10px] tabular-nums"
+                style={{
+                  backgroundColor: hexWithAlpha(palette.accent, 0.14),
+                  color: palette.accent,
+                }}
+              >
+                {referencesPeek.items.length}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                onCloseReferencesPeek?.();
+                textareaRef.current?.focus({ preventScroll: true });
+              }}
+              className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md opacity-70 transition-opacity hover:opacity-100"
+              style={{ color: palette.muted }}
+              data-tooltip="Close peek (Esc)"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+          <div className="overflow-y-auto py-1">
+            {referencesPeek.items.map((item, idx) => (
+              <button
+                key={`${item.fileId}_${item.line}_${item.col}_${idx}`}
+                type="button"
+                onClick={() => {
+                  onJumpToSymbolLocation?.(item);
+                  onCloseReferencesPeek?.();
+                }}
+                className="flex w-full cursor-pointer items-center justify-between gap-3 px-3.5 py-1.5 text-left transition-colors hover:bg-white/5"
+              >
+                <div className="flex min-w-0 items-center gap-2">
+                  {item.isDefinition && (
+                    <span
+                      className="shrink-0 rounded px-1 py-0.5 font-mono text-[9px] font-bold tracking-wide"
+                      style={{
+                        backgroundColor: hexWithAlpha(palette.accent, 0.18),
+                        color: palette.accent,
+                      }}
+                    >
+                      DEF
+                    </span>
+                  )}
+                  <span
+                    className="shrink-0 font-mono text-[11px] font-medium"
+                    style={{ color: palette.text }}
+                  >
+                    {item.filePath}
+                  </span>
+                  <span className="shrink-0 font-mono text-[10.5px] tabular-nums" style={{ color: palette.accent }}>
+                    :{item.line}
+                  </span>
+                </div>
+                <span
+                  className="truncate font-mono text-[11px]"
+                  style={{ color: palette.muted }}
+                >
+                  {item.preview}
+                </span>
+              </button>
+            ))}
+          </div>
+        </div>
       )}
 
       {/* Floating Neovim ShowCmd Keystroke HUD */}

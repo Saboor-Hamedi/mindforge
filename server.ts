@@ -1,6 +1,6 @@
 import express from 'express';
 import { createServer as createViteServer } from 'vite';
-import { generateText } from 'ai';
+import { generateText, streamText } from 'ai';
 import { createGoogleGenerativeAI } from '@ai-sdk/google';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -512,94 +512,180 @@ async function startServer() {
     }
   });
 
-  app.post('/api/ai', async (req, res) => {
-    try {
-      const {
-        prompt,
-        messages,
-        projectFiles,
-        activeFilePath,
-        activeCursorLine,
-        mentionedPaths,
-        excludePatterns,
-        sqlDialect,
-        scope,
-        ideKnowledgeContext,
-      } = req.body ?? {};
+  function prepareAiRequest(body: Record<string, unknown>) {
+    const {
+      prompt,
+      messages,
+      projectFiles,
+      activeFilePath,
+      activeCursorLine,
+      mentionedPaths,
+      excludePatterns,
+      sqlDialect,
+      scope,
+      ideKnowledgeContext,
+    } = body ?? {};
 
-      const userPrompt = typeof prompt === 'string' ? prompt.trim() : '';
-      if (!userPrompt) {
-        res.status(400).json({ error: 'Prompt is required.' });
-        return;
-      }
+    const userPrompt = typeof prompt === 'string' ? prompt.trim() : '';
+    if (!userPrompt) {
+      return { error: 'Prompt is required.', status: 400 as const };
+    }
 
-      const google = getVercelGoogleProvider();
-      if (!google) {
-        res.status(503).json({
-          error:
-            'GEMINI_API_KEY is not configured on the server. Add it in Settings > Secrets to enable the AI Mentor.',
-        });
-        return;
-      }
+    const google = getVercelGoogleProvider();
+    if (!google) {
+      return {
+        error:
+          'GEMINI_API_KEY is not configured on the server. Add it in Settings > Secrets to enable the AI Mentor.',
+        status: 503 as const,
+      };
+    }
 
-      const safeExcludes: string[] = Array.isArray(excludePatterns)
-        ? excludePatterns.filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
-        : [];
+    const safeExcludes: string[] = Array.isArray(excludePatterns)
+      ? excludePatterns.filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
+      : [];
 
-      // Enforce exclusion rules server-side so excluded files can NEVER reach the model
-      const rawFiles: ProjectFilePayload[] = Array.isArray(projectFiles)
-        ? projectFiles
-            .filter(
-              (f): f is ProjectFilePayload =>
-                Boolean(f) &&
-                typeof f.path === 'string' &&
-                typeof f.content === 'string' &&
-                !isServerPathExcluded(f.path, safeExcludes)
-            )
-        : [];
+    const rawFiles: ProjectFilePayload[] = Array.isArray(projectFiles)
+      ? projectFiles.filter(
+          (f): f is ProjectFilePayload =>
+            Boolean(f) &&
+            typeof f.path === 'string' &&
+            typeof f.content === 'string' &&
+            !isServerPathExcluded(f.path, safeExcludes)
+        )
+      : [];
 
-      const safeActivePath =
-        typeof activeFilePath === 'string' && !isServerPathExcluded(activeFilePath, safeExcludes)
-          ? activeFilePath
-          : null;
+    const safeActivePath =
+      typeof activeFilePath === 'string' && !isServerPathExcluded(activeFilePath, safeExcludes)
+        ? activeFilePath
+        : null;
 
-      const safeMentions: string[] = Array.isArray(mentionedPaths)
-        ? mentionedPaths.filter(
-            (p): p is string => typeof p === 'string' && !isServerPathExcluded(p, safeExcludes)
+    const safeMentions: string[] = Array.isArray(mentionedPaths)
+      ? mentionedPaths.filter(
+          (p): p is string => typeof p === 'string' && !isServerPathExcluded(p, safeExcludes)
+        )
+      : [];
+
+    const safeIdeKnowledge =
+      typeof ideKnowledgeContext === 'string' ? ideKnowledgeContext.slice(0, 24000) : null;
+
+    const systemInstruction = buildProjectSystemInstruction({
+      files: rawFiles,
+      activeFilePath: safeActivePath,
+      activeCursorLine: typeof activeCursorLine === 'number' ? activeCursorLine : null,
+      mentionedPaths: safeMentions,
+      excludePatterns: safeExcludes,
+      sqlDialect: typeof sqlDialect === 'string' ? sqlDialect : 'postgresql',
+      scope: scope === 'active' ? 'active' : 'project',
+      ideKnowledgeContext: safeIdeKnowledge,
+    });
+
+    const historyMessages = Array.isArray(messages)
+      ? messages
+          .slice(-12, -1)
+          .filter(
+            (m): m is { role: 'user' | 'assistant'; content: string } =>
+              Boolean(m) &&
+              (m.role === 'user' || m.role === 'assistant') &&
+              typeof m.content === 'string' &&
+              m.content.trim().length > 0
           )
-        : [];
+          .map((m) => ({ role: m.role, content: m.content }))
+      : [];
 
-      const safeIdeKnowledge =
-        typeof ideKnowledgeContext === 'string' ? ideKnowledgeContext.slice(0, 24000) : null;
+    return {
+      google,
+      systemInstruction,
+      modelMessages: [...historyMessages, { role: 'user' as const, content: userPrompt }],
+      indexedFiles: rawFiles.length,
+      excludedPatterns: safeExcludes.length,
+    };
+  }
 
-      const systemInstruction = buildProjectSystemInstruction({
-        files: rawFiles,
-        activeFilePath: safeActivePath,
-        activeCursorLine: typeof activeCursorLine === 'number' ? activeCursorLine : null,
-        mentionedPaths: safeMentions,
-        excludePatterns: safeExcludes,
-        sqlDialect: typeof sqlDialect === 'string' ? sqlDialect : 'postgresql',
-        scope: scope === 'active' ? 'active' : 'project',
-        ideKnowledgeContext: safeIdeKnowledge,
+  // Robust Token-by-Token Streaming Endpoint powered by Vercel AI SDK streamText
+  app.post('/api/ai/stream', async (req, res) => {
+    const prepared = prepareAiRequest((req.body ?? {}) as Record<string, unknown>);
+    if ('error' in prepared) {
+      res.status(prepared.status ?? 400).json({ error: prepared.error });
+      return;
+    }
+
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+
+    const abortController = new AbortController();
+    req.on('close', () => {
+      if (!res.writableEnded) {
+        abortController.abort();
+      }
+    });
+
+    const sendEvent = (payload: Record<string, unknown>) => {
+      if (!res.writableEnded) {
+        res.write(`data: ${JSON.stringify(payload)}\n\n`);
+      }
+    };
+
+    try {
+      sendEvent({
+        type: 'meta',
+        provider: 'vercel-ai-sdk/gemini-helium',
+        mode: 'mentor-no-vibecode',
+        indexedFiles: prepared.indexedFiles,
+        excludedPatterns: prepared.excludedPatterns,
       });
 
-      const historyMessages = Array.isArray(messages)
-        ? messages
-            .slice(-12, -1)
-            .filter(
-              (m): m is { role: 'user' | 'assistant'; content: string } =>
-                Boolean(m) &&
-                (m.role === 'user' || m.role === 'assistant') &&
-                typeof m.content === 'string' &&
-                m.content.trim().length > 0
-            )
-            .map((m) => ({ role: m.role, content: m.content }))
-        : [];
+      const streamResult = streamText({
+        model: prepared.google('gemini-helium'),
+        system: prepared.systemInstruction,
+        messages: prepared.modelMessages,
+        maxRetries: 2,
+        abortSignal: abortController.signal,
+      });
+
+      let emittedChars = 0;
+      for await (const delta of streamResult.textStream) {
+        if (abortController.signal.aborted) break;
+        if (delta) {
+          emittedChars += delta.length;
+          sendEvent({ type: 'delta', text: delta });
+        }
+      }
+
+      if (!abortController.signal.aborted && emittedChars === 0) {
+        sendEvent({
+          type: 'error',
+          error: 'The AI Mentor returned an empty stream. Please retry.',
+        });
+      } else {
+        sendEvent({ type: 'done' });
+      }
+      res.end();
+    } catch (err) {
+      if (!abortController.signal.aborted) {
+        const message = err instanceof Error ? err.message : 'AI Mentor stream failed';
+        sendEvent({ type: 'error', error: message });
+      }
+      if (!res.writableEnded) res.end();
+    }
+  });
+
+  // Non-streaming fallback endpoint (also powered by Vercel AI SDK with retries)
+  app.post('/api/ai', async (req, res) => {
+    try {
+      const prepared = prepareAiRequest((req.body ?? {}) as Record<string, unknown>);
+      if ('error' in prepared) {
+        res.status(prepared.status ?? 400).json({ error: prepared.error });
+        return;
+      }
 
       const result = await generateText({
-        model: google('gemini-helium'),
-        system: systemInstruction,
-        messages: [...historyMessages, { role: 'user' as const, content: userPrompt }],
+        model: prepared.google('gemini-helium'),
+        system: prepared.systemInstruction,
+        messages: prepared.modelMessages,
+        maxRetries: 2,
       });
 
       const reply = result.text?.trim();
@@ -612,8 +698,8 @@ async function startServer() {
         reply,
         provider: 'vercel-ai-sdk/gemini-helium',
         mode: 'mentor-no-vibecode',
-        indexedFiles: rawFiles.length,
-        excludedPatterns: safeExcludes.length,
+        indexedFiles: prepared.indexedFiles,
+        excludedPatterns: prepared.excludedPatterns,
       });
     } catch (err) {
       const message = err instanceof Error ? err.message : 'AI request failed';

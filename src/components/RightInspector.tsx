@@ -17,6 +17,7 @@ import {
   RotateCcw,
   ShieldCheck,
   Sparkles,
+  Square,
   Trash2,
   X,
 } from 'lucide-react';
@@ -40,7 +41,7 @@ import {
   getLanguageBadge,
   resolveFileWikilink,
 } from '../utils/workspace';
-import { filterVisibleFiles, isPathExcluded } from '../utils/excludeFilter';
+import { filterVisibleFiles, filterWorkspaceUserFiles, isPathExcluded } from '../utils/excludeFilter';
 import { getTokenColor, tokenizeDocument } from '../utils/syntaxHighlighter';
 
 interface RightInspectorProps {
@@ -70,6 +71,8 @@ interface RightInspectorProps {
   onToggleCheckbox: (lineIndex: number) => void;
   onApplyLuaConfig: () => void;
   onOpenExcludeSettings?: () => void;
+  externalPromptRequest?: { id: number; prompt: string } | null;
+  onConsumeExternalPrompt?: () => void;
 }
 
 export const RightInspector: React.FC<RightInspectorProps> = ({
@@ -99,9 +102,12 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
   onToggleCheckbox,
   onApplyLuaConfig,
   onOpenExcludeSettings,
+  externalPromptRequest = null,
+  onConsumeExternalPrompt,
 }) => {
   const [prompt, setPrompt] = useState('');
   const [loading, setLoading] = useState(false);
+  const [streamingContent, setStreamingContent] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [contextScope, setContextScope] = useState<'project' | 'active'>('project');
   const [pinnedPaths, setPinnedPaths] = useState<string[]>([]);
@@ -111,10 +117,12 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
 
   const chatEndRef = useRef<HTMLDivElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const lastExternalPromptIdRef = useRef<number | null>(null);
 
-  // Strictly enforce exclusion patterns so the Agent NEVER sees node_modules, .git, .gitignore, etc.
+  // Strictly enforce exclusion patterns & internal IDE config isolation
   const accessibleFiles = useMemo(
-    () => filterVisibleFiles(files, excludePatterns),
+    () => filterVisibleFiles(filterWorkspaceUserFiles(files), excludePatterns),
     [files, excludePatterns]
   );
 
@@ -159,7 +167,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
 
   useEffect(() => {
     if (activeTab === 'ai') chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [aiMessages, activeTab, loading]);
+  }, [aiMessages, activeTab, loading, streamingContent]);
 
   // Auto-resize composer textarea cleanly up to 148px
   useEffect(() => {
@@ -169,9 +177,12 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
     el.style.height = `${Math.min(148, Math.max(44, el.scrollHeight))}px`;
   }, [prompt]);
 
-  if (!open) return null;
-
-  const totalLinks = backlinks.length + outgoing.length;
+  const stopStreaming = () => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
+  };
 
   const sendAiPrompt = async (overridePrompt?: string) => {
     const trimmed = (overridePrompt ?? prompt).trim();
@@ -188,47 +199,145 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
     onAiMessagesChange(nextHistory);
     if (!overridePrompt) setPrompt('');
     setLoading(true);
-    try {
-      const ideKnowledgeContext = appDataIndex
+    setStreamingContent('');
+
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
+    const payload = {
+      prompt: trimmed,
+      messages: nextHistory.map((m) => ({ role: m.role, content: m.content })),
+      projectFiles: accessibleFiles.map((f) => ({
+        path: f.path,
+        language: f.language,
+        content: f.content,
+      })),
+      activeFilePath: activeFileAccessible?.path ?? null,
+      activeCursorLine,
+      mentionedPaths: pinnedPaths.filter((p) => !isPathExcluded(p, excludePatterns)),
+      excludePatterns,
+      sqlDialect,
+      scope: contextScope,
+      ideKnowledgeContext: appDataIndex
         ? buildAgentIdeKnowledgeContext(trimmed, appDataIndex)
-        : undefined;
-      const res = await fetch('/api/ai', {
+        : undefined,
+    };
+
+    let accumulated = '';
+    try {
+      const res = await fetch('/api/ai/stream', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          prompt: trimmed,
-          messages: nextHistory.map((m) => ({ role: m.role, content: m.content })),
-          projectFiles: accessibleFiles.map((f) => ({
-            path: f.path,
-            language: f.language,
-            content: f.content,
-          })),
-          activeFilePath: activeFileAccessible?.path ?? null,
-          activeCursorLine,
-          mentionedPaths: pinnedPaths.filter((p) => !isPathExcluded(p, excludePatterns)),
-          excludePatterns,
-          sqlDialect,
-          scope: contextScope,
-          ideKnowledgeContext,
-        }),
+        body: JSON.stringify(payload),
+        signal: controller.signal,
       });
-      const data = (await res.json()) as { reply?: string; error?: string };
-      if (!res.ok || !data.reply) throw new Error(data.error || 'Agent request failed');
-      onAiMessagesChange([
-        ...nextHistory,
-        {
-          id: `a_${Date.now()}`,
-          role: 'assistant',
-          content: data.reply,
-          timestamp: new Date().toISOString(),
-        },
-      ]);
+
+      const contentType = res.headers.get('content-type') || '';
+      if (!res.ok || !res.body || !contentType.includes('text/event-stream')) {
+        // Fallback cleanly to non-streaming /api/ai or surface JSON error
+        const errData = await res.json().catch(() => ({} as { error?: string }));
+        if (!res.ok) {
+          throw new Error(errData.error || 'Mentor request failed');
+        }
+        const fallbackRes = await fetch('/api/ai', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+          signal: controller.signal,
+        });
+        const fallbackData = (await fallbackRes.json()) as { reply?: string; error?: string };
+        if (!fallbackRes.ok || !fallbackData.reply) {
+          throw new Error(fallbackData.error || 'Mentor request failed');
+        }
+        accumulated = fallbackData.reply;
+      } else {
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const frames = buffer.split('\n\n');
+          buffer = frames.pop() ?? '';
+
+          for (const frame of frames) {
+            const line = frame
+              .split('\n')
+              .find((l) => l.startsWith('data:'));
+            if (!line) continue;
+            const rawJson = line.slice(5).trim();
+            if (!rawJson) continue;
+            try {
+              const evt = JSON.parse(rawJson) as {
+                type?: string;
+                text?: string;
+                error?: string;
+              };
+              if (evt.type === 'delta' && typeof evt.text === 'string') {
+                accumulated += evt.text;
+                setStreamingContent(accumulated);
+              } else if (evt.type === 'error' && evt.error) {
+                throw new Error(evt.error);
+              }
+            } catch (parseErr) {
+              if (parseErr instanceof Error && !parseErr.message.includes('JSON')) {
+                throw parseErr;
+              }
+            }
+          }
+        }
+      }
+
+      if (accumulated.trim()) {
+        onAiMessagesChange([
+          ...nextHistory,
+          {
+            id: `a_${Date.now()}`,
+            role: 'assistant',
+            content: accumulated.trim(),
+            timestamp: new Date().toISOString(),
+          },
+        ]);
+      } else if (!controller.signal.aborted) {
+        throw new Error('The AI Mentor returned an empty response. Please try again.');
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to reach AI Agent endpoint');
+      if (controller.signal.aborted) {
+        if (accumulated.trim()) {
+          onAiMessagesChange([
+            ...nextHistory,
+            {
+              id: `a_${Date.now()}`,
+              role: 'assistant',
+              content: `${accumulated.trim()}\n\n*(stopped)*`,
+              timestamp: new Date().toISOString(),
+            },
+          ]);
+        }
+      } else {
+        setError(err instanceof Error ? err.message : 'Unable to reach AI Mentor endpoint');
+      }
     } finally {
+      abortControllerRef.current = null;
+      setStreamingContent(null);
       setLoading(false);
     }
   };
+
+  // Triggered by 1-click "Ask Mentor" on terminal errors or editor selections
+  useEffect(() => {
+    if (!open || activeTab !== 'ai' || !externalPromptRequest) return;
+    if (lastExternalPromptIdRef.current === externalPromptRequest.id) return;
+    lastExternalPromptIdRef.current = externalPromptRequest.id;
+    onConsumeExternalPrompt?.();
+    void sendAiPrompt(externalPromptRequest.prompt);
+  }, [open, activeTab, externalPromptRequest]);
+
+  if (!open) return null;
+
+  const totalLinks = backlinks.length + outgoing.length;
 
   const togglePinFile = (filePath: string) => {
     setPinnedPaths((prev) =>
@@ -878,14 +987,49 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                   </div>
                 ))}
 
-                {loading && (
-                  <div className="flex items-center gap-2 py-1 text-xs" style={{ color: palette.muted }}>
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" style={{ color: palette.accent }} />
-                    <span>
-                      Reading {contextScope === 'project' ? `all ${accessibleFiles.length} project files` : activeFileAccessible?.name ?? 'context'}...
-                    </span>
+                {loading && streamingContent ? (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="flex items-center gap-1.5 font-semibold" style={{ color: palette.accent }}>
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                        <span>Mentor · streaming</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={stopStreaming}
+                        className="flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-medium text-rose-300 hover:bg-rose-500/15"
+                      >
+                        <Square className="h-2.5 w-2.5 fill-current" />
+                        <span>Stop</span>
+                      </button>
+                    </div>
+                    <div className="text-[12.5px] leading-relaxed" style={{ color: palette.text }}>
+                      <MarkdownRenderer
+                        content={streamingContent}
+                        palette={palette}
+                        files={accessibleFiles}
+                        onOpenWikilink={onOpenWikilink}
+                        fontSize={12.5}
+                      />
+                    </div>
                   </div>
-                )}
+                ) : loading ? (
+                  <div className="flex items-center justify-between gap-2 py-1 text-xs" style={{ color: palette.muted }}>
+                    <div className="flex items-center gap-2">
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" style={{ color: palette.accent }} />
+                      <span>
+                        Analyzing {contextScope === 'project' ? `${accessibleFiles.length} workspace files` : activeFileAccessible?.name ?? 'context'}...
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={stopStreaming}
+                      className="cursor-pointer rounded px-1.5 py-0.5 text-[10.5px] text-rose-300 hover:bg-rose-500/15"
+                    >
+                      Stop
+                    </button>
+                  </div>
+                ) : null}
 
                 {error && (
                   <div
@@ -1114,18 +1258,30 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                   <span className="hidden text-[10.5px] xl:inline" style={{ color: hexWithAlpha(palette.muted, 0.75) }}>
                     Enter ↵
                   </span>
-                  <button
-                    type="button"
-                    disabled={loading || !prompt.trim()}
-                    onClick={() => void sendAiPrompt()}
-                    data-tooltip="Send to Project Agent"
-                    data-shortcut="Enter"
-                    data-tooltip-pos="top"
-                    className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-lg transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-35"
-                    style={{ backgroundColor: palette.accent, color: palette.bg }}
-                  >
-                    {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ArrowUp className="h-3.5 w-3.5" />}
-                  </button>
+                  {loading ? (
+                    <button
+                      type="button"
+                      onClick={stopStreaming}
+                      data-tooltip="Stop Mentor stream"
+                      data-tooltip-pos="top"
+                      className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-lg bg-rose-500/20 text-rose-300 transition-colors hover:bg-rose-500/30"
+                    >
+                      <Square className="h-3 w-3 fill-current" />
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={!prompt.trim()}
+                      onClick={() => void sendAiPrompt()}
+                      data-tooltip="Ask Engineering Mentor"
+                      data-shortcut="Enter"
+                      data-tooltip-pos="top"
+                      className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-lg transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-35"
+                      style={{ backgroundColor: palette.accent, color: palette.bg }}
+                    >
+                      <ArrowUp className="h-3.5 w-3.5" />
+                    </button>
+                  )}
                 </div>
               </div>
             </div>

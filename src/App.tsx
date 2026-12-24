@@ -122,6 +122,34 @@ import { LunaLine } from './components/LunaLine';
 import { WelcomeDashboard } from './components/WelcomeDashboard';
 import { HelpView, StatsView, WebScanView } from './components/SecondaryViews';
 import { InteractiveTerminal, TerminalEntry } from './components/InteractiveTerminal';
+import { GitPanel } from './components/GitPanel';
+import { TestRunnerPanel } from './components/TestRunnerPanel';
+import {
+  computeGitStatus,
+  createLocalCommit,
+  GitFileStatus,
+  loadLocalGitState,
+  LocalGitState,
+  saveLocalGitState,
+} from './utils/localGit';
+import {
+  DiscoveredTest,
+  discoverWorkspaceTests,
+  executeDiscoveredTest,
+  TestRunResult,
+} from './utils/testRunner';
+import {
+  findSymbolDefinitions,
+  findSymbolReferences,
+  getIdentifierAtOffset,
+  SymbolLocation,
+} from './utils/symbolNav';
+import {
+  isTauriRuntime,
+  tauriGetSystemInfo,
+  tauriRunShellCommand,
+  tauriSetWindowTitle,
+} from './utils/tauriBridge';
 import { EditorTabBar } from './components/EditorTabBar';
 import { CommandDock } from './components/CommandDock';
 import { GlobalTooltipLayer } from './components/IdeTooltip';
@@ -172,6 +200,18 @@ export default function App() {
   const [terminalEntries, setTerminalEntries] = useState<TerminalEntry[]>([]);
   const [sqlResultSets, setSqlResultSets] = useState<SqlResultSet[]>([]);
   const [isRunningPython, setIsRunningPython] = useState(false);
+  const [externalMentorPrompt, setExternalMentorPrompt] = useState<{ id: number; prompt: string } | null>(null);
+  const [referencesPeek, setReferencesPeek] = useState<{
+    symbol: string;
+    title: string;
+    items: SymbolLocation[];
+  } | null>(null);
+  const navHistoryRef = useRef<Array<{ fileId: string; offset: number }>>([]);
+  const [gitState, setGitState] = useState<LocalGitState>(() =>
+    loadLocalGitState(getAllFilesWithPaths(loadWorkspace()))
+  );
+  const [testResultsById, setTestResultsById] = useState<Record<string, TestRunResult>>({});
+  const [isRunningTests, setIsRunningTests] = useState(false);
   const [commandDockOpen, setCommandDockOpen] = useState(false);
   const [paletteModal, setPaletteModal] = useState<{
     open: boolean;
@@ -2074,6 +2114,50 @@ export default function App() {
         return;
       }
 
+      if (verb === 'tauri' || verb === 'sysinfo') {
+        if (!isTauriRuntime()) {
+          appendTerminalEntry(
+            'Running in browser preview. Run `npm run tauri:dev` locally (with Rust/Cargo installed) to launch the native Tauri v2 desktop app.',
+            'info'
+          );
+          return;
+        }
+        const info = await tauriGetSystemInfo();
+        appendTerminalEntry(
+          info
+            ? `Tauri v2 Native Desktop · ${info.os}/${info.arch}\nAppData: ${info.appDataDir}\nCWD: ${info.cwd}`
+            : 'Tauri v2 runtime active.',
+          'info'
+        );
+        return;
+      }
+
+      if (verb === 'sh' || isTauriRuntime()) {
+        const shellCmd = verb === 'sh' ? arg : trimmed;
+        if (!shellCmd) {
+          appendTerminalEntry('Usage: sh <native OS command>', 'error');
+          return;
+        }
+        if (!isTauriRuntime()) {
+          appendTerminalEntry(
+            'Native OS shell commands require the Tauri desktop runtime (`npm run tauri:dev`).',
+            'error'
+          );
+          return;
+        }
+        try {
+          const res = await tauriRunShellCommand(shellCmd);
+          const out = [res.stdout.trimEnd(), res.stderr.trimEnd()].filter(Boolean).join('\n');
+          appendTerminalEntry(
+            out || `(exited with code ${res.exitCode})`,
+            res.ok ? 'output' : 'error'
+          );
+        } catch (err) {
+          appendTerminalEntry(err instanceof Error ? err.message : String(err), 'error');
+        }
+        return;
+      }
+
       appendTerminalEntry(`Unknown command: "${verb}". Type "help" for available commands.`, 'error');
     },
     [
@@ -2088,10 +2172,318 @@ export default function App() {
     ]
   );
 
+  // Sync native Tauri desktop window title with active file
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    void tauriSetWindowTitle(activeFile ? `${activeFile.path} — MF IDE` : 'MF IDE');
+  }, [activeFile]);
+
   const handleOpenInitLua = useCallback(() => {
     if (initLuaFile) openFileById(initLuaFile.id);
     else executeCommand(':lua');
   }, [initLuaFile, openFileById, executeCommand]);
+
+  // Persist local Git state whenever commits/staging/branch change
+  useEffect(() => {
+    saveLocalGitState(gitState);
+  }, [gitState]);
+
+  const gitStatuses = useMemo(
+    () => computeGitStatus(visibleFiles, gitState),
+    [visibleFiles, gitState]
+  );
+
+  const handleStagePath = useCallback((path: string) => {
+    setGitState((prev) => ({
+      ...prev,
+      stagedPaths: prev.stagedPaths.includes(path) ? prev.stagedPaths : [...prev.stagedPaths, path],
+    }));
+  }, []);
+
+  const handleUnstagePath = useCallback((path: string) => {
+    setGitState((prev) => ({
+      ...prev,
+      stagedPaths: prev.stagedPaths.filter((p) => p !== path),
+    }));
+  }, []);
+
+  const handleStageAll = useCallback((paths: string[]) => {
+    setGitState((prev) => ({
+      ...prev,
+      stagedPaths: Array.from(new Set([...prev.stagedPaths, ...paths])),
+    }));
+  }, []);
+
+  const handleUnstageAll = useCallback(() => {
+    setGitState((prev) => ({ ...prev, stagedPaths: [] }));
+  }, []);
+
+  const handleCommitGit = useCallback(
+    (message: string) => {
+      const next = createLocalCommit(gitState, visibleFiles, message);
+      if (!next) {
+        showToast('Nothing to commit');
+        return;
+      }
+      setGitState(next);
+      showToast(`Committed ${next.commits[0].shortHash}: ${message}`);
+    },
+    [gitState, visibleFiles, showToast]
+  );
+
+  const handleRevertGitFile = useCallback(
+    (status: GitFileStatus) => {
+      if (status.fileId && status.status === 'M') {
+        handleChangeFileContent(status.fileId, status.baseContent, 0, 'primary');
+        showToast(`Reverted ${status.name} to HEAD`);
+      } else if (status.status === 'D') {
+        createNodeByPath('file', null, status.path, status.baseContent);
+        showToast(`Restored ${status.name} from HEAD`);
+      } else if (status.fileId && status.status === 'A') {
+        const target = nodes.find((n) => n.id === status.fileId);
+        if (target) setDeleteTargets([target]);
+      }
+    },
+    [handleChangeFileContent, createNodeByPath, nodes, showToast]
+  );
+
+  const handleApplyHunkRevert = useCallback(
+    (fileId: string, nextContent: string) => {
+      handleChangeFileContent(fileId, nextContent, undefined, 'primary');
+      showToast('Reverted diff hunk');
+    },
+    [handleChangeFileContent, showToast]
+  );
+
+  const handleCreateBranch = useCallback(
+    (branchName: string) => {
+      const clean = branchName.replace(/\s+/g, '-');
+      if (!clean) return;
+      setGitState((prev) => ({
+        ...prev,
+        branch: clean,
+        branches: prev.branches.includes(clean) ? prev.branches : [...prev.branches, clean],
+      }));
+      showToast(`Switched to new branch '${clean}'`);
+    },
+    [showToast]
+  );
+
+  const handleSwitchBranch = useCallback(
+    (branchName: string) => {
+      setGitState((prev) => ({ ...prev, branch: branchName }));
+      showToast(`Branch: ${branchName}`);
+    },
+    [showToast]
+  );
+
+  // One-click Streaming Mentor helper (opens RightInspector -> Mentor AI and streams explanation)
+  const triggerMentorPrompt = useCallback((promptText: string) => {
+    setSplitFileId(null);
+    setRightPaneTab('ai');
+    setRightPaneOpen(true);
+    setExternalMentorPrompt({ id: Date.now() + Math.random(), prompt: promptText });
+  }, []);
+
+  // Go-to-Definition (F12 / Ctrl+Click), Find All References (Shift+F12), and Navigate Back (Alt+Left)
+  const pushNavLocation = useCallback(() => {
+    if (!activeFileId) return;
+    navHistoryRef.current = [...navHistoryRef.current.slice(-39), { fileId: activeFileId, offset: cursor }];
+  }, [activeFileId, cursor]);
+
+  const handleJumpToSymbolLocation = useCallback(
+    (loc: SymbolLocation) => {
+      pushNavLocation();
+      setReferencesPeek(null);
+      openFileById(loc.fileId, loc.offset);
+      showToast(`${loc.filePath}:${loc.line}`);
+    },
+    [pushNavLocation, openFileById, showToast]
+  );
+
+  const handleGoToDefinition = useCallback(
+    (explicitSymbol?: string) => {
+      const sym =
+        explicitSymbol ??
+        (activeFile ? getIdentifierAtOffset(activeFile.content, cursor)?.name : undefined);
+      if (!sym) {
+        showToast('Place cursor on a symbol to jump to definition');
+        return;
+      }
+      const defs = findSymbolDefinitions(sym, files, activeFileId, settings.excludePatterns);
+      if (defs.length === 0) {
+        showToast(`No definition found for "${sym}"`);
+        return;
+      }
+      if (defs.length === 1) {
+        handleJumpToSymbolLocation(defs[0]);
+      } else {
+        setReferencesPeek({
+          symbol: sym,
+          title: `Definitions of ${sym} (${defs.length})`,
+          items: defs,
+        });
+      }
+    },
+    [activeFile, cursor, files, activeFileId, settings.excludePatterns, handleJumpToSymbolLocation, showToast]
+  );
+
+  const handleFindReferences = useCallback(
+    (explicitSymbol?: string) => {
+      const sym =
+        explicitSymbol ??
+        (activeFile ? getIdentifierAtOffset(activeFile.content, cursor)?.name : undefined);
+      if (!sym) {
+        showToast('Place cursor on a symbol to find references');
+        return;
+      }
+      const refs = findSymbolReferences(sym, files, settings.excludePatterns);
+      if (refs.length === 0) {
+        showToast(`No references found for "${sym}"`);
+        return;
+      }
+      setReferencesPeek({
+        symbol: sym,
+        title: `References to ${sym} (${refs.length})`,
+        items: refs,
+      });
+    },
+    [activeFile, cursor, files, settings.excludePatterns, showToast]
+  );
+
+  const handleNavigateBack = useCallback(() => {
+    const stack = navHistoryRef.current;
+    if (stack.length === 0) {
+      showToast('Navigation history empty');
+      return false;
+    }
+    const prev = stack.pop()!;
+    openFileById(prev.fileId, prev.offset);
+    return true;
+  }, [openFileById, showToast]);
+
+  // Built-in Test Discovery & Runner (Python def test_* via Web Worker + JS/TS suites)
+  const discoveredTests = useMemo(
+    () => discoverWorkspaceTests(visibleFiles),
+    [visibleFiles]
+  );
+
+  const testsFailedCount = useMemo(
+    () =>
+      discoveredTests.reduce(
+        (count, t) => count + (testResultsById[t.id]?.status === 'fail' ? 1 : 0),
+        0
+      ),
+    [discoveredTests, testResultsById]
+  );
+
+  const runSingleTest = useCallback(
+    async (testId: string) => {
+      const test = discoveredTests.find((t) => t.id === testId);
+      if (!test) return;
+      const file = files.find((f) => f.id === test.fileId);
+      if (!file) return;
+      setTestResultsById((prev) => ({
+        ...prev,
+        [testId]: { testId, status: 'running', durationMs: 0 },
+      }));
+      const res = await executeDiscoveredTest(test, file, files, activeDatabase);
+      setTestResultsById((prev) => ({ ...prev, [testId]: res }));
+      showToast(
+        res.status === 'pass'
+          ? `PASS ${test.name} (${res.durationMs}ms)`
+          : `FAIL ${test.name}: ${(res.error || '').split('\n')[0].slice(0, 72)}`
+      );
+    },
+    [discoveredTests, files, activeDatabase, showToast]
+  );
+
+  const runTestSubset = useCallback(
+    async (subset: DiscoveredTest[]) => {
+      if (subset.length === 0) return;
+      setIsRunningTests(true);
+      let passed = 0;
+      let failed = 0;
+      try {
+        for (const test of subset) {
+          const file = files.find((f) => f.id === test.fileId);
+          if (!file) continue;
+          setTestResultsById((prev) => ({
+            ...prev,
+            [test.id]: { testId: test.id, status: 'running', durationMs: 0 },
+          }));
+          const res = await executeDiscoveredTest(test, file, files, activeDatabase);
+          setTestResultsById((prev) => ({ ...prev, [test.id]: res }));
+          if (res.status === 'pass') passed++;
+          else failed++;
+        }
+        showToast(`Tests finished: ${passed} passed, ${failed} failed`);
+      } finally {
+        setIsRunningTests(false);
+      }
+    },
+    [files, activeDatabase, showToast]
+  );
+
+  const handleRunAllTests = useCallback(() => {
+    void runTestSubset(discoveredTests);
+  }, [runTestSubset, discoveredTests]);
+
+  const handleRunFileTests = useCallback(
+    (fileId: string) => {
+      void runTestSubset(discoveredTests.filter((t) => t.fileId === fileId));
+    },
+    [runTestSubset, discoveredTests]
+  );
+
+  const handleCreateSampleTestFile = useCallback(() => {
+    const sample = [
+      '# Built-in pytest-compatible test suite — click any gutter play icon or Run All',
+      '',
+      'def add(a, b):',
+      '    return a + b',
+      '',
+      'def test_addition_basic():',
+      '    assert add(2, 3) == 5',
+      '    assert add(-1, 1) == 0',
+      '',
+      'def test_list_comprehension():',
+      '    squares = [x * x for x in range(5)]',
+      '    assert squares == [0, 1, 4, 9, 16]',
+      '',
+      'def test_string_formatting():',
+      '    name = "MF IDE"',
+      '    assert f"Hello, {name}!" == "Hello, MF IDE!"',
+      '',
+    ].join('\n');
+    createNodeByPath('file', null, 'tests/test_core.py', sample);
+    setSidebarView('tests');
+    showToast('Created tests/test_core.py');
+  }, [createNodeByPath, showToast]);
+
+  const activeFileGutterTests = useMemo(() => {
+    if (!activeFile) return [];
+    return discoveredTests
+      .filter((t) => t.fileId === activeFile.id)
+      .map((t) => ({
+        id: t.id,
+        name: t.name,
+        line: t.line,
+        status: testResultsById[t.id]?.status ?? ('idle' as const),
+      }));
+  }, [activeFile, discoveredTests, testResultsById]);
+
+  const splitFileGutterTests = useMemo(() => {
+    if (!splitFile) return [];
+    return discoveredTests
+      .filter((t) => t.fileId === splitFile.id)
+      .map((t) => ({
+        id: t.id,
+        name: t.name,
+        line: t.line,
+        status: testResultsById[t.id]?.status ?? ('idle' as const),
+      }));
+  }, [splitFile, discoveredTests, testResultsById]);
 
   const handleOpenSettingsJson = useCallback(() => {
     const generated = serializeSettingsToVsCodeJson(settings);
@@ -2231,6 +2623,15 @@ export default function App() {
             setRightPaneTab('ai');
             setRightPaneOpen(true);
             return;
+          case 'goToDefinition':
+            handleGoToDefinition();
+            return;
+          case 'findReferences':
+            handleFindReferences();
+            return;
+          case 'navigateBack':
+            handleNavigateBack();
+            return;
         }
       }
 
@@ -2255,6 +2656,11 @@ export default function App() {
         reopenClosedTab();
         return;
       }
+      if (e.altKey && !mod && e.key === 'ArrowLeft' && navHistoryRef.current.length > 0) {
+        e.preventDefault();
+        handleNavigateBack();
+        return;
+      }
       if (e.altKey && !mod && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && tabs.length > 1) {
         const curIdx = tabs.findIndex((t) => t.fileId === activeFileId);
         if (curIdx !== -1) {
@@ -2264,6 +2670,12 @@ export default function App() {
           openFileById(tabs[nextIdx].fileId);
           return;
         }
+      }
+      if (e.key === 'F12' && !mod && !e.altKey) {
+        e.preventDefault();
+        if (e.shiftKey) handleFindReferences();
+        else handleGoToDefinition();
+        return;
       }
       if (e.key === 'Escape' && appMode !== 'normal') {
         const target = e.target as HTMLElement | null;
@@ -2347,6 +2759,9 @@ export default function App() {
     debugStepOver,
     debugStepInto,
     debugStepOut,
+    handleGoToDefinition,
+    handleFindReferences,
+    handleNavigateBack,
   ]);
 
   useEffect(() => {
@@ -2698,6 +3113,47 @@ export default function App() {
           onMoveNodes={handleMoveNodes}
           onDuplicateNodes={handleDuplicateNodes}
           onReplaceInFiles={handleReplaceInFiles}
+          gitChangedCount={gitStatuses.length}
+          gitPanelNode={
+            <GitPanel
+              files={visibleFiles}
+              gitState={gitState}
+              palette={palette}
+              fontFamily={settings.fontFamily}
+              onStagePath={handleStagePath}
+              onUnstagePath={handleUnstagePath}
+              onStageAll={handleStageAll}
+              onUnstageAll={handleUnstageAll}
+              onCommit={handleCommitGit}
+              onRevertFile={handleRevertGitFile}
+              onApplyHunkRevert={handleApplyHunkRevert}
+              onCreateBranch={handleCreateBranch}
+              onSwitchBranch={handleSwitchBranch}
+              onOpenFileById={openFileById}
+            />
+          }
+          testsFailedCount={testsFailedCount}
+          testsPanelNode={
+            <TestRunnerPanel
+              tests={discoveredTests}
+              resultsById={testResultsById}
+              isRunningAll={isRunningTests}
+              palette={palette}
+              onRunAll={handleRunAllTests}
+              onRunFileTests={handleRunFileTests}
+              onRunSingleTest={(id) => void runSingleTest(id)}
+              onJumpToTest={(fileId, line) => {
+                const target = files.find((f) => f.id === fileId);
+                if (target) handleJumpToFileLine(target.path, line);
+              }}
+              onAskMentorAboutTestFailure={(test, errText) =>
+                triggerMentorPrompt(
+                  `My test \`${test.name}\` in \`${test.filePath}\` (line ${test.line}) failed with this error:\n\n\`\`\`\n${errText}\n\`\`\`\n\nExplain the root cause and guide me step-by-step on how to fix it myself without writing the full code for me.`
+                )
+              }
+              onCreateSampleTestFile={handleCreateSampleTestFile}
+            />
+          }
           onOpenInitLua={handleOpenInitLua}
           onOpenExcludeSettings={handleOpenExcludeSettings}
           onStatusToast={showToast}
@@ -2888,6 +3344,18 @@ export default function App() {
                     showToast(`Restored "${label}"`);
                   }}
                   onFocusPane={() => setActivePane('primary')}
+                  onGoToDefinition={handleGoToDefinition}
+                  onFindReferences={handleFindReferences}
+                  onAskMentorSelection={(selectedCode, startLine, endLine) =>
+                    triggerMentorPrompt(
+                      `Walk me through lines ${startLine}-${endLine} of \`${activeFile.path}\`, explain any edge cases or subtle bugs, and guide me on improvements without rewriting the whole block:\n\n\`\`\`${activeFile.language}\n${selectedCode}\n\`\`\``
+                    )
+                  }
+                  referencesPeek={referencesPeek}
+                  onCloseReferencesPeek={() => setReferencesPeek(null)}
+                  onJumpToSymbolLocation={handleJumpToSymbolLocation}
+                  gutterTests={activeFileGutterTests}
+                  onRunSingleTest={(id) => void runSingleTest(id)}
                 />
               </div>
 
@@ -3040,6 +3508,15 @@ export default function App() {
                         showToast(`Restored "${label}"`);
                       }}
                       onFocusPane={() => setActivePane('split')}
+                      onGoToDefinition={handleGoToDefinition}
+                      onFindReferences={handleFindReferences}
+                      onAskMentorSelection={(selectedCode, startLine, endLine) =>
+                        triggerMentorPrompt(
+                          `Walk me through lines ${startLine}-${endLine} of \`${splitFile.path}\`, explain any edge cases or subtle bugs, and guide me on improvements without rewriting the whole block:\n\n\`\`\`${splitFile.language}\n${selectedCode}\n\`\`\``
+                        )
+                      }
+                      gutterTests={splitFileGutterTests}
+                      onRunSingleTest={(id) => void runSingleTest(id)}
                     />
                   </div>
                 </>
@@ -3074,6 +3551,11 @@ export default function App() {
               onExecuteCommand={(cmd) => void handleTerminalCommand(cmd)}
               onRunQuickSql={(sql) => runQuickSql(sql, 'schema-preview.sql')}
               onJumpToFileLine={handleJumpToFileLine}
+              onAskMentorAboutError={(errorText) =>
+                triggerMentorPrompt(
+                  `I hit this error in the console${activeFile ? ` while working on \`${activeFile.path}\`` : ''}:\n\n\`\`\`\n${errorText}\n\`\`\`\n\nExplain the root cause and guide me step-by-step on how to debug and fix it myself without writing the full code for me.`
+                )
+              }
               onClear={() => setTerminalEntries([])}
               onClose={() => setTerminalOpen(false)}
               files={files}
@@ -3151,6 +3633,8 @@ export default function App() {
               onToggleCheckbox={toggleCheckboxAtLine}
               onApplyLuaConfig={() => applyLuaConfig()}
               onOpenExcludeSettings={handleOpenExcludeSettings}
+              externalPromptRequest={externalMentorPrompt}
+              onConsumeExternalPrompt={() => setExternalMentorPrompt(null)}
             />
           </div>
         )}

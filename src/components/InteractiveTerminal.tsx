@@ -3,6 +3,7 @@ import {
   ChevronRight,
   Database,
   Loader2,
+  Sparkles,
   Square,
   Table2,
   Terminal as TerminalIcon,
@@ -32,6 +33,7 @@ interface InteractiveTerminalProps {
   onExecuteCommand: (rawCmd: string) => void;
   onRunQuickSql: (sql: string) => void;
   onJumpToFileLine: (filePathOrName: string, line1Based: number) => void;
+  onAskMentorAboutError?: (errorText: string) => void;
   onClear: () => void;
   onClose: () => void;
   files: FileWithPath[];
@@ -116,6 +118,7 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
   onExecuteCommand,
   onRunQuickSql,
   onJumpToFileLine,
+  onAskMentorAboutError,
   onClear,
   onClose,
   files,
@@ -313,7 +316,7 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
               entries.map((entry) => (
                 <div
                   key={entry.id}
-                  className="mb-1.5 whitespace-pre-wrap break-words"
+                  className="group mb-1.5 flex items-start justify-between gap-2 whitespace-pre-wrap break-words"
                   style={{
                     color:
                       entry.kind === 'error'
@@ -325,11 +328,31 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
                             : palette.text,
                   }}
                 >
-                  {entry.text.split('\n').map((line, i) => (
-                    <div key={i}>
-                      {renderClickableTerminalLine(line, onJumpToFileLine, palette.accent)}
-                    </div>
-                  ))}
+                  <div className="min-w-0 flex-1">
+                    {entry.text.split('\n').map((line, i) => (
+                      <div key={i}>
+                        {renderClickableTerminalLine(line, onJumpToFileLine, palette.accent)}
+                      </div>
+                    ))}
+                  </div>
+                  {entry.kind === 'error' && onAskMentorAboutError && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onAskMentorAboutError(entry.text);
+                      }}
+                      className="mt-0.5 inline-flex shrink-0 cursor-pointer items-center gap-1 rounded px-2 py-0.5 font-sans text-[10.5px] font-medium transition-opacity hover:opacity-100"
+                      style={{
+                        backgroundColor: hexWithAlpha(palette.accent, 0.16),
+                        color: palette.accent,
+                      }}
+                      title="Ask Engineering Mentor to diagnose this error (guides you without vibe-coding)"
+                    >
+                      <Sparkles className="h-3 w-3" />
+                      <span>Ask Mentor</span>
+                    </button>
+                  )}
                 </div>
               ))
             )}
