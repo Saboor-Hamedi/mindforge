@@ -36,7 +36,7 @@ const VALID_SOUNDS: SoundProfile[] = ['off', 'thocky', 'clacky', 'creamy', 'marb
 const VALID_FONTS: EditorFont[] = ['JetBrains Mono', 'Fira Code', 'Victor Mono'];
 const VALID_LUNA_STYLES: LunaStyle[] = ['pill', 'powerline', 'floating', 'minimal'];
 const VALID_LUNA_COLORS: LunaColorMode[] = ['dynamic', 'theme_accent', 'monochrome'];
-const VALID_SQL_DIALECTS: SqlDialect[] = ['postgresql', 'mysql', 'sqlite'];
+const VALID_SQL_DIALECTS: SqlDialect[] = ['postgresql', 'mariadb', 'mysql', 'sqlite'];
 
 /**
  * Single source of truth for EVERY customizable setting in MINDFORGE IDE.
@@ -366,7 +366,7 @@ export const SETTINGS_SCHEMA_DOCS: SettingSchemaDoc[] = [
     type: 'enum',
     defaultValue: '"postgresql"',
     enumValues: VALID_SQL_DIALECTS,
-    description: 'Active SQL engine dialect for linting, completions, and in-IDE query execution (postgresql, mysql, sqlite).',
+    description: 'Active SQL engine dialect for linting, completions, and in-IDE query execution (postgresql, mariadb, mysql, sqlite).',
     vscodeCompatible: true,
   },
   {
@@ -924,7 +924,8 @@ export function importVsCodeSettingsJson(
 
   if (typeof parsed['sqltools.defaultDialect'] === 'string') {
     const low = parsed['sqltools.defaultDialect'].toLowerCase();
-    if (low.includes('mysql') || low.includes('maria')) patch.sqlDialect = 'mysql';
+    if (low.includes('maria')) patch.sqlDialect = 'mariadb';
+    else if (low.includes('mysql')) patch.sqlDialect = 'mysql';
     else if (low.includes('sqlite')) patch.sqlDialect = 'sqlite';
     else patch.sqlDialect = 'postgresql';
     mark('sqltools.defaultDialect');

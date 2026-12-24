@@ -18,7 +18,7 @@ export function inferLanguageFromName(filename: string): CodeLanguage {
   if (lower.endsWith('.md') || lower.endsWith('.markdown')) return 'markdown';
   if (lower.endsWith('.json')) return 'json';
   if (lower.endsWith('.html') || lower.endsWith('.htm')) return 'html';
-  if (lower.endsWith('.sql') || lower.endsWith('.psql') || lower.endsWith('.mysql') || lower.endsWith('.sqlite')) return 'sql';
+  if (lower.endsWith('.sql') || lower.endsWith('.psql') || lower.endsWith('.mysql') || lower.endsWith('.mariadb') || lower.endsWith('.sqlite')) return 'sql';
   if (lower.endsWith('.rs')) return 'rust';
   if (lower.endsWith('.sh') || lower.endsWith('.bash')) return 'bash';
   return 'text';

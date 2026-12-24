@@ -195,8 +195,10 @@ export const QuickPaletteModal: React.FC<{
     if (paletteMode === 'commands') {
       const extras = [
         { cmd: 'sql postgres', usage: 'SQL: Switch Dialect to PostgreSQL', description: 'Set active SQL engine & linter to PostgreSQL', category: 'SQL' },
+        { cmd: 'sql mariadb', usage: 'SQL: Switch Dialect to MariaDB', description: 'Set active SQL engine & linter to MariaDB', category: 'SQL' },
         { cmd: 'sql mysql', usage: 'SQL: Switch Dialect to MySQL', description: 'Set active SQL engine & linter to MySQL', category: 'SQL' },
         { cmd: 'sql sqlite', usage: 'SQL: Switch Dialect to SQLite', description: 'Set active SQL engine & linter to SQLite', category: 'SQL' },
+        { cmd: 'db', usage: 'Databases: Manage Connections (PG / MariaDB / MySQL / SQLite)', description: 'Configure database profiles, URIs, schemas & read-only guard', category: 'SQL' },
         { cmd: 'keys', usage: 'Preferences: Open Keyboard Shortcuts', description: 'Edit custom IDE shortcuts with duplicate detection', category: 'Settings' },
         { cmd: 'vscode', usage: 'Preferences: Import VS Code Settings / Keys', description: 'Paste or upload VS Code settings.json & keybindings.json', category: 'Settings' },
       ];

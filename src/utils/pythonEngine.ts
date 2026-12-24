@@ -1,4 +1,5 @@
-import { CodeDiagnostic, FileWithPath } from '../types';
+import { CodeDiagnostic, DatabaseConnection, FileWithPath, SqlDialect } from '../types';
+import { buildDatabaseUri, executeParameterizedSql, SQL_DIALECT_META } from './sqlEngine';
 
 interface LogicalLine {
   text: string;
@@ -1148,7 +1149,8 @@ function executePythonInternal(
   source: string,
   filePath: string,
   workspaceFiles: FileWithPath[],
-  traceMode: boolean
+  traceMode: boolean,
+  activeDatabase?: DatabaseConnection | null
 ): PythonDebugTrace {
   const start = performance.now();
   const sourceLines = source.split('\n');
@@ -1299,7 +1301,16 @@ function executePythonInternal(
         continue;
       }
       if (noComment.startsWith('@')) continue;
-      if (noComment.startsWith('import ') || noComment.startsWith('from ')) continue;
+      if (noComment.startsWith('import ') || noComment.startsWith('from ')) {
+        // Support `import module as alias` (e.g., `import sqlite3 as db`, `import mariadb as mdb`)
+        const importAsMatch = noComment.match(/^import\s+([A-Za-z_][A-Za-z0-9_.]*)\s+as\s+([A-Za-z_][A-Za-z0-9_]*)$/);
+        if (importAsMatch) {
+          const [, modPath, alias] = importAsMatch;
+          jsLines.push(`${' '.repeat(ind)}const ${alias} = (typeof ${modPath} !== 'undefined' ? ${modPath} : undefined);`);
+          addVarsToCurrentScope([alias]);
+        }
+        continue;
+      }
       if (noComment === 'pass') continue;
       if (noComment === 'break' || noComment === 'continue') {
         closeIndents(ind);
@@ -2097,6 +2108,244 @@ function executePythonInternal(
       collections: collectionsModule,
       Counter,
       datetime: datetimeModule,
+      ...(() => {
+        const makeDbApiDriver = (defaultDialect: SqlDialect) => {
+          const connect = (...rawArgs: unknown[]) => {
+            const { pos, kw } = __unpackArgs(rawArgs);
+            const targetConnId =
+              activeDatabase && activeDatabase.dialect === defaultDialect
+                ? activeDatabase.id
+                : (typeof kw.database === 'string' && kw.database) ||
+                  (typeof kw.dbname === 'string' && kw.dbname) ||
+                  (typeof pos[0] === 'string' && pos[0]) ||
+                  activeDatabase?.id ||
+                  'default';
+            const readOnly = Boolean(activeDatabase?.id === targetConnId && activeDatabase?.readOnly);
+
+            const makeCursor = () => {
+              let lastRows: unknown[][] = [];
+              let cursorIdx = 0;
+              const curObj: Record<string, unknown> = {
+                rowcount: 0,
+                lastrowid: null as number | null,
+                description: null as Array<[string, null, null, null, null, null, null]> | null,
+                execute: (sql: string, params?: unknown[] | Record<string, unknown>) => {
+                  const res = executeParameterizedSql(String(sql), params, defaultDialect, targetConnId, {
+                    readOnly,
+                  });
+                  if (!res.ok) {
+                    throw new Error(`${SQL_DIALECT_META[defaultDialect].label}Error: ${res.error}`);
+                  }
+                  lastRows = res.rowTuples;
+                  cursorIdx = 0;
+                  curObj.rowcount = res.rowCount;
+                  curObj.lastrowid = res.lastRowId;
+                  curObj.description = res.columns.length
+                    ? res.columns.map((col) => [col, null, null, null, null, null, null])
+                    : null;
+                  return curObj;
+                },
+                executemany: (sql: string, seqOfParams: unknown[]) => {
+                  let total = 0;
+                  for (const item of Array.from(seqOfParams ?? [])) {
+                    const p = Array.isArray(item) || (item && typeof item === 'object') ? (item as unknown[] | Record<string, unknown>) : [item];
+                    const res = executeParameterizedSql(String(sql), p, defaultDialect, targetConnId, {
+                      readOnly,
+                    });
+                    if (!res.ok) {
+                      throw new Error(`${SQL_DIALECT_META[defaultDialect].label}Error: ${res.error}`);
+                    }
+                    total += res.rowCount;
+                    curObj.lastrowid = res.lastRowId;
+                  }
+                  curObj.rowcount = total;
+                  lastRows = [];
+                  cursorIdx = 0;
+                  return curObj;
+                },
+                fetchall: () => {
+                  const rem = lastRows.slice(cursorIdx);
+                  cursorIdx = lastRows.length;
+                  return rem;
+                },
+                fetchone: () => {
+                  if (cursorIdx >= lastRows.length) return null;
+                  return lastRows[cursorIdx++];
+                },
+                fetchmany: (size = 1) => {
+                  const end = Math.min(lastRows.length, cursorIdx + Math.max(0, Number(size) || 1));
+                  const slice = lastRows.slice(cursorIdx, end);
+                  cursorIdx = end;
+                  return slice;
+                },
+                close: () => {
+                  lastRows = [];
+                },
+                __repr__: () => `<${SQL_DIALECT_META[defaultDialect].pythonDriver}.Cursor dialect='${defaultDialect}'>`,
+              };
+              return curObj;
+            };
+
+            return {
+              dialect: defaultDialect,
+              database: targetConnId,
+              closed: false,
+              cursor: () => makeCursor(),
+              execute: (sql: string, params?: unknown[] | Record<string, unknown>) => {
+                const c = makeCursor();
+                return (c.execute as (s: string, p?: unknown[] | Record<string, unknown>) => unknown)(sql, params);
+              },
+              commit: () => undefined,
+              rollback: () => undefined,
+              close: () => undefined,
+              __repr__: () => `<${SQL_DIALECT_META[defaultDialect].pythonDriver}.Connection '${targetConnId}'>`,
+            };
+          };
+          return { connect, Row: Object };
+        };
+
+        const dbDialect = activeDatabase?.dialect ?? 'postgresql';
+        const dbUrl = activeDatabase
+          ? buildDatabaseUri(activeDatabase)
+          : 'postgresql://postgres@localhost:5432/mindforge_dev';
+        const envMap: Record<string, string> = {
+          DATABASE_URL: dbUrl,
+          MF_DATABASE_URL: dbUrl,
+          DB_DIALECT: dbDialect,
+          MF_DB_DIALECT: dbDialect,
+          DB_HOST: activeDatabase?.host ?? 'localhost',
+          DB_PORT: String(activeDatabase?.port ?? 5432),
+          DB_NAME: activeDatabase?.database ?? 'mindforge_dev',
+          DB_USER: activeDatabase?.username ?? 'postgres',
+          PYTHONUNBUFFERED: '1',
+        };
+
+        const osModule = {
+          environ: envMap,
+          getenv: (key: string, fallback: unknown = null) => (key in envMap ? envMap[key] : fallback),
+          getcwd: () => '/workspace',
+          listdir: (dir = '.') => {
+            const prefix = dir === '.' || dir === '/' ? '' : `${dir.replace(/^\/+|\/+$/g, '')}/`;
+            const entries = new Set<string>();
+            for (const f of workspaceFiles) {
+              if (!prefix || f.path.startsWith(prefix)) {
+                const rel = prefix ? f.path.slice(prefix.length) : f.path;
+                const first = rel.split('/')[0];
+                if (first) entries.add(first);
+              }
+            }
+            return Array.from(entries).sort();
+          },
+          path: {
+            join: (...parts: string[]) => parts.filter(Boolean).join('/').replace(/\/+/g, '/'),
+            basename: (p: string) => p.split('/').pop() ?? '',
+            dirname: (p: string) => p.split('/').slice(0, -1).join('/') || '.',
+            exists: (p: string) => workspaceFiles.some((f) => f.path === p.replace(/^\.\//, '')),
+          },
+        };
+
+        const sysModule = {
+          argv: [filePath],
+          version: '3.12.4 (MINDFORGE Embedded Python)',
+          platform: 'mindforge-web',
+          path: ['/workspace'],
+          exit: (code = 0) => {
+            if (code !== 0) throw new Error(`SystemExit(${code})`);
+          },
+        };
+
+        const csvModule = {
+          reader: (lines: string[] | string) => {
+            const arr = typeof lines === 'string' ? lines.split(/\r?\n/) : Array.from(lines);
+            return arr.filter((l) => l.trim().length > 0).map((l) => l.split(',').map((cell) => cell.trim().replace(/^"|"$/g, '')));
+          },
+          DictReader: (lines: string[] | string) => {
+            const rows = csvModule.reader(lines);
+            if (rows.length === 0) return [];
+            const header = rows[0];
+            return rows.slice(1).map((r) => {
+              const obj: Record<string, string> = {};
+              header.forEach((h, i) => {
+                obj[h] = r[i] ?? '';
+              });
+              return obj;
+            });
+          },
+        };
+
+        const simpleHash = (seed: number, input: string, len: number) => {
+          let h1 = seed >>> 0;
+          let h2 = (seed ^ 0x9e3779b9) >>> 0;
+          for (let i = 0; i < input.length; i++) {
+            const ch = input.charCodeAt(i);
+            h1 = Math.imul(h1 ^ ch, 2654435761) >>> 0;
+            h2 = Math.imul(h2 ^ ch, 1597334677) >>> 0;
+          }
+          let out = '';
+          while (out.length < len) {
+            h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) >>> 0;
+            h2 = Math.imul(h2 ^ (h2 >>> 13), 3266489909) >>> 0;
+            out += (h1 >>> 0).toString(16).padStart(8, '0') + (h2 >>> 0).toString(16).padStart(8, '0');
+          }
+          return out.slice(0, len);
+        };
+
+        const hashlibModule = {
+          sha256: (data: string) => ({
+            hexdigest: () => simpleHash(0x6a09e667, String(data), 64),
+          }),
+          md5: (data: string) => ({
+            hexdigest: () => simpleHash(0x67452301, String(data), 32),
+          }),
+        };
+
+        const timeModule = {
+          time: () => Date.now() / 1000,
+          perf_counter: () => performance.now() / 1000,
+          sleep: () => undefined,
+        };
+
+        const itertoolsModule = {
+          chain: (...iters: unknown[][]) => iters.flatMap((it) => Array.from(it)),
+          islice: (iter: unknown[], startIdx: number, stopIdx?: number) => {
+            const arr = Array.from(iter);
+            return stopIdx === undefined ? arr.slice(0, startIdx) : arr.slice(startIdx, stopIdx);
+          },
+          combinations: (iter: unknown[], r: number) => {
+            const arr = Array.from(iter);
+            const res: unknown[][] = [];
+            const walk = (startAt: number, picked: unknown[]) => {
+              if (picked.length === r) {
+                res.push([...picked]);
+                return;
+              }
+              for (let i = startAt; i < arr.length; i++) {
+                picked.push(arr[i]);
+                walk(i + 1, picked);
+                picked.pop();
+              }
+            };
+            walk(0, []);
+            return res;
+          },
+        };
+
+        const mysqlDriver = makeDbApiDriver('mysql');
+        return {
+          sqlite3: makeDbApiDriver('sqlite'),
+          psycopg2: makeDbApiDriver('postgresql'),
+          psycopg: makeDbApiDriver('postgresql'),
+          mariadb: makeDbApiDriver('mariadb'),
+          pymysql: mysqlDriver,
+          mysql: { connector: mysqlDriver },
+          os: osModule,
+          sys: sysModule,
+          csv: csvModule,
+          hashlib: hashlibModule,
+          time: timeModule,
+          itertools: itertoolsModule,
+        };
+      })(),
     };
 
     const fn = new Function(...Object.keys(runtimeHelpers), jsLines.join('\n'));
@@ -2156,9 +2405,10 @@ function executePythonInternal(
 export function runPythonSnippet(
   source: string,
   filePath: string,
-  workspaceFiles: FileWithPath[] = []
+  workspaceFiles: FileWithPath[] = [],
+  activeDatabase?: DatabaseConnection | null
 ): { output: string; ok: boolean; elapsedMs: number } {
-  const res = executePythonInternal(source, filePath, workspaceFiles, false);
+  const res = executePythonInternal(source, filePath, workspaceFiles, false, activeDatabase);
   return { output: res.output, ok: res.ok, elapsedMs: res.elapsedMs };
 }
 
@@ -2169,9 +2419,10 @@ export function runPythonSnippet(
 export function tracePythonSnippet(
   source: string,
   filePath: string,
-  workspaceFiles: FileWithPath[] = []
+  workspaceFiles: FileWithPath[] = [],
+  activeDatabase?: DatabaseConnection | null
 ): PythonDebugTrace {
-  return executePythonInternal(source, filePath, workspaceFiles, true);
+  return executePythonInternal(source, filePath, workspaceFiles, true, activeDatabase);
 }
 
 

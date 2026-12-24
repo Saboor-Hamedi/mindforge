@@ -24,6 +24,7 @@ interface LunaLineProps {
 
 const DIALECT_DISPLAY: Record<SqlDialect, { label: string; color: string }> = {
   postgresql: { label: 'PostgreSQL', color: '#38BDF8' },
+  mariadb: { label: 'MariaDB', color: '#C084FC' },
   mysql: { label: 'MySQL', color: '#F59E0B' },
   sqlite: { label: 'SQLite', color: '#34D399' },
 };

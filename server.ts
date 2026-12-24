@@ -389,8 +389,18 @@ function buildProjectSystemInstruction(params: {
   excludePatterns: string[];
   sqlDialect: string;
   scope: 'project' | 'active';
+  ideKnowledgeContext?: string | null;
 }): string {
-  const { files, activeFilePath, activeCursorLine, mentionedPaths, excludePatterns, sqlDialect, scope } = params;
+  const {
+    files,
+    activeFilePath,
+    activeCursorLine,
+    mentionedPaths,
+    excludePatterns,
+    sqlDialect,
+    scope,
+    ideKnowledgeContext,
+  } = params;
 
   const mentionedSet = new Set(mentionedPaths.map((p) => p.toLowerCase()));
   const sorted = [...files].sort((a, b) => {
@@ -429,12 +439,13 @@ function buildProjectSystemInstruction(params: {
     '',
     'RULES:',
     '1. Ground every answer in the exact files, symbols, SQL tables, and line numbers present in the workspace.',
-    '2. When referencing project files, wrap paths in wikilink syntax like [[src/components/Workspace.tsx]] so the user can click straight into them.',
-    '3. Respect workspace exclusion rules strictly. The following paths/patterns are excluded by the user and intentionally unreadable by you: ' +
+    '2. You also have direct read access to the IDE’s indexed AppData documentation, installed packages/plugins, keyboard shortcuts, settings schema (.mindforge/settings.json & .mindforge/init.lua), and configured database profiles below. When the user asks how the IDE works, how to configure a setting, what plugins are installed, or how to connect PostgreSQL/MariaDB/MySQL/SQLite, answer directly and accurately from the AppData index.',
+    '3. When referencing project files, wrap paths in wikilink syntax like [[src/components/Workspace.tsx]] so the user can click straight into them.',
+    '4. Respect workspace exclusion rules strictly. The following paths/patterns are excluded by the user and intentionally unreadable by you: ' +
       (excludePatterns.length > 0 ? excludePatterns.join(', ') : '(none)') +
       '. If the user asks about an excluded path (e.g. node_modules, .git, .gitignore, .env), explicitly tell them it is excluded by their workspace privacy settings and cannot be read unless they un-exclude it.',
-    '4. Provide concrete, runnable, idiomatic code blocks (tagged with language like ```python, ```sql, ```ts, ```lua) when proposing edits or fixes.',
-    '5. Be crisp, direct, and structured. Avoid filler pleasantries.',
+    '5. Provide concrete, runnable, idiomatic code blocks (tagged with language like ```python, ```sql, ```ts, ```lua) when proposing edits or fixes.',
+    '6. Be crisp, direct, and structured. Avoid filler pleasantries.',
     '',
     `ACTIVE IDE CONTEXT:`,
     `- Context Scope: ${scope === 'active' ? 'Focused (Active & @mentioned files)' : 'Full Project Workspace'}`,
@@ -442,6 +453,9 @@ function buildProjectSystemInstruction(params: {
     `- Active SQL Dialect: ${sqlDialect.toUpperCase()}`,
     mentionedPaths.length > 0 ? `- Pinned @mentioned Files: ${mentionedPaths.join(', ')}` : '',
     '',
+    ideKnowledgeContext
+      ? `IDE APPDATA DOCUMENTATION, PACKAGES & DATABASES INDEX:\n${ideKnowledgeContext}\n`
+      : '',
     `PROJECT FILE TREE (${files.length} accessible files):`,
     directoryTree || '(workspace is empty)',
     '',
@@ -512,6 +526,7 @@ async function startServer() {
         excludePatterns,
         sqlDialect,
         scope,
+        ideKnowledgeContext,
       } = req.body ?? {};
 
       const userPrompt = typeof prompt === 'string' ? prompt.trim() : '';
@@ -556,6 +571,9 @@ async function startServer() {
           )
         : [];
 
+      const safeIdeKnowledge =
+        typeof ideKnowledgeContext === 'string' ? ideKnowledgeContext.slice(0, 24000) : null;
+
       const systemInstruction = buildProjectSystemInstruction({
         files: rawFiles,
         activeFilePath: safeActivePath,
@@ -564,6 +582,7 @@ async function startServer() {
         excludePatterns: safeExcludes,
         sqlDialect: typeof sqlDialect === 'string' ? sqlDialect : 'postgresql',
         scope: scope === 'active' ? 'active' : 'project',
+        ideKnowledgeContext: safeIdeKnowledge,
       });
 
       const historyEntries = Array.isArray(messages)

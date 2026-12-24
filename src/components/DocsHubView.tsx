@@ -7,11 +7,13 @@ import {
   Check,
   Code2,
   Copy,
+  Database,
   Download,
   FileCode2,
   FolderTree,
   GitFork,
   Keyboard,
+  Layers,
   Package,
   Play,
   Search,
@@ -23,326 +25,47 @@ import { FileWithPath, ThemePalette } from '../types';
 import { hexWithAlpha } from '../data/themes';
 import { COMMAND_CATALOG } from '../utils/commands';
 import { SETTINGS_SCHEMA_DOCS } from '../utils/vscodeImport';
+import {
+  DocCodeExample,
+  DocPageData,
+  DocPageIconId,
+  IDE_DOC_PAGES,
+  KEYBOARD_SHORTCUTS,
+} from '../data/ideDocs';
 
-interface DocCodeExample {
-  title: string;
-  language: 'python' | 'lua' | 'shell' | 'json';
-  code: string;
-  actionLabel?: string;
-  actionKind?: 'create_python' | 'open_lua' | 'open_settings_json' | 'open_updater' | 'open_marketplace' | 'open_graph' | 'run_command';
-  actionPayload?: string;
+function renderDocIcon(iconId: DocPageIconId): React.ReactNode {
+  switch (iconId) {
+    case 'code':
+      return <Code2 className="h-3.5 w-3.5" />;
+    case 'database':
+      return <Database className="h-3.5 w-3.5" />;
+    case 'folder':
+      return <FolderTree className="h-3.5 w-3.5" />;
+    case 'file-code':
+      return <FileCode2 className="h-3.5 w-3.5" />;
+    case 'git-fork':
+      return <GitFork className="h-3.5 w-3.5" />;
+    case 'settings':
+      return <Settings2 className="h-3.5 w-3.5" />;
+    case 'download':
+      return <Download className="h-3.5 w-3.5" />;
+    case 'keyboard':
+      return <Keyboard className="h-3.5 w-3.5" />;
+    case 'layers':
+      return <Layers className="h-3.5 w-3.5" />;
+    default:
+      return <BookOpen className="h-3.5 w-3.5" />;
+  }
 }
 
-interface DocSection {
-  id: string;
-  heading: string;
-  body: string;
-  bullets?: string[];
-  example?: DocCodeExample;
-}
-
-interface DocPage {
-  id: string;
-  group: 'Start' | 'Python' | 'Workspace' | 'Neovim' | 'Reference';
-  title: string;
-  subtitle: string;
-  readMinutes: number;
+interface DocPage extends DocPageData {
   icon: React.ReactNode;
-  sections: DocSection[];
 }
 
-const DOC_PAGES: DocPage[] = [
-  {
-    id: 'quickstart',
-    group: 'Start',
-    title: 'Getting Started',
-    subtitle: 'A high-speed Python and Neovim workspace with live Lua config, comment wikilinks, and Microsoft-compatible extensions.',
-    readMinutes: 2,
-    icon: <BookOpen className="h-3.5 w-3.5" />,
-    sections: [
-      {
-        id: 'architecture',
-        heading: 'How the Workspace Fits Together',
-        body: 'MINDFORGE combines a responsive virtual file system, a pixel-aligned syntax editor, real-time Python analysis, and a live Neovim-compatible Lua runtime. Every file, preference, and extension stays synchronized locally.',
-        bullets: [
-          'Use the Explorer on the left to create nested folders, rename inline (F2), multi-select for bulk deletion, or drag files directly into directories.',
-          'Write [[file]] links right inside Python, TypeScript, CSS, or Lua comments to preview linked architecture docs on hover.',
-          'Customize themes, fonts, zoom, carets, and active plugins visually in Preferences (Ctrl+,) or directly inside .mindforge/init.lua.',
-        ],
-      },
-      {
-        id: 'first-script',
-        heading: 'Run Your First Python Script',
-        body: 'Open any .py file and click Run Python in the editor header (or run :run in the command dock). Syntax is checked live via Pylance and Ruff before execution in the integrated terminal.',
-        example: {
-          title: 'hello_pipeline.py',
-          language: 'python',
-          code: `# Linked architecture spec: [[docs/Architecture]]
-from dataclasses import dataclass
-
-@dataclass
-class TaskMetric:
-    name: str
-    latency_ms: float
-
-tasks = [TaskMetric("tokenize", 1.4), TaskMetric("index", 2.8)]
-avg = round(sum(t.latency_ms for t in tasks) / len(tasks), 2)
-print(f"Processed {len(tasks)} stages · avg {avg}ms")`,
-          actionLabel: 'Create & Open in Editor',
-          actionKind: 'create_python',
-          actionPayload: 'python/hello_pipeline.py',
-        },
-      },
-    ],
-  },
-  {
-    id: 'python-ide',
-    group: 'Python',
-    title: 'Python IntelliSense, Ruff & Black',
-    subtitle: 'Everything needed for day-to-day Python authoring: completions, linting, PEP 8 formatting, and zoom-safe popups.',
-    readMinutes: 3,
-    icon: <Code2 className="h-3.5 w-3.5" />,
-    sections: [
-      {
-        id: 'autocomplete-zoom',
-        heading: 'Zoom-Invariant Autocompletion',
-        body: 'Press Ctrl+Space (or type any symbol or dot member such as Path. or self.) to trigger Python completions. Zooming in or out with Ctrl+=, Ctrl+-, Ctrl+0, or Ctrl+Scroll keeps your open completion popup, selected item, and scroll position intact.',
-        bullets: [
-          'Standard library awareness: pathlib, json, re, asyncio, dataclasses, typing, collections, os, and sys.',
-          'Live buffer extraction: functions, classes, local variables, and self attributes appear automatically.',
-          'Enable Python Snippets Pack in Marketplace for @dataclass, FastAPI route, pytest fixture, and ifmain templates.',
-        ],
-      },
-      {
-        id: 'ruff-black',
-        heading: 'Ruff Linting & Black Formatting',
-        body: 'With Astral Ruff and Microsoft Black Formatter enabled, unused imports, bare except blocks, and mutable default arguments surface directly in the line-number gutter. Click Format or run :format to normalize indentation and spacing to PEP 8.',
-        example: {
-          title: 'Try Ruff & Black diagnostics',
-          language: 'python',
-          code: `import math  # Ruff flags unused import
-from pathlib import Path
-
-def collect_names(items=[]):  # Ruff warns on mutable default
-    return [Path(x).stem for x in items]`,
-          actionLabel: 'Open Extensions Marketplace',
-          actionKind: 'open_marketplace',
-        },
-      },
-    ],
-  },
-  {
-    id: 'explorer-fs',
-    group: 'Workspace',
-    title: 'Folder Structure & Bulk File Ops',
-    subtitle: 'Fast inline file creation, nested directory paths, drag-and-drop reorganization, and safe bulk delete.',
-    readMinutes: 2,
-    icon: <FolderTree className="h-3.5 w-3.5" />,
-    sections: [
-      {
-        id: 'inline-create',
-        heading: 'Inline Creation & Nested Paths',
-        body: 'Click any folder in the Explorer to target it, then click New File or New Folder in the header (or hover any folder row). Type a single name like models.py or a nested path like services/auth/tokens.py to create intermediate directories automatically.',
-        bullets: [
-          'Press F2 (or Right-Click -> Rename) to rename any file or directory inline with automatic extension-preserving selection.',
-          'Use the Filter icon in the Explorer header to narrow deep directory trees without losing folder hierarchy.',
-          'Drag the right edge of the Explorer panel to resize its width cleanly.',
-        ],
-      },
-      {
-        id: 'drag-bulk',
-        heading: 'Drag-and-Drop & Multi-Select Bulk Actions',
-        body: 'Hold Ctrl/Cmd while clicking items—or Shift+Click to select a contiguous range—to activate the Bulk Action Bar. You can drag an entire selection into any folder (collapsed folders auto-expand on hover), duplicate items, move them to root, or bulk delete them with confirmation.',
-      },
-    ],
-  },
-  {
-    id: 'neovim-lua',
-    group: 'Neovim',
-    title: 'Neovim Motions & init.lua',
-    subtitle: 'Full modal workflow paired with a live Lua configuration file that reloads themes, options, keymaps, and plugins.',
-    readMinutes: 3,
-    icon: <FileCode2 className="h-3.5 w-3.5" />,
-    sections: [
-      {
-        id: 'lua-runtime',
-        heading: 'Live .mindforge/init.lua Configuration',
-        body: 'Edit .mindforge/init.lua directly inside the IDE and press Ctrl+S (or run :source) to hot-reload your setup without restarting. Preferences changed in the UI can also be written back into init.lua in one click.',
-        example: {
-          title: '.mindforge/init.lua',
-          language: 'lua',
-          code: `vim.g.theme = "tokyonight"
-vim.opt.number = true
-vim.opt.relativenumber = true
-vim.opt.tabstop = 4
-vim.opt.zoom = 110
-
--- Microsoft Python & Neovim plugins
-mindforge.plugin("ms-python.python")
-mindforge.plugin("charliermarsh.ruff")
-mindforge.plugin("ms-python.black-formatter")
-mindforge.plugin("lewis6991.gitsigns")
-
--- Custom Normal-mode <leader> shortcuts
-vim.keymap.set("n", "<leader>r", ":run", { desc = "Run Python / JS" })
-vim.keymap.set("n", "<leader>f", ":format", { desc = "Format with Black" })`,
-          actionLabel: 'Open .mindforge/init.lua',
-          actionKind: 'open_lua',
-        },
-      },
-      {
-        id: 'modal-motions',
-        heading: 'Essential Modal Motions',
-        body: 'In Vim mode (toggleable anytime from the bottom LunaLine or :mode hybrid), you have standard Normal, Insert, Visual, and Visual-Line modes plus IDE-aware wikilink jumps.',
-        bullets: [
-          'Navigation: h j k l, w / b / e, 0 / $, gg / G, and /pattern search with n / N.',
-          'Editing: i / a / o / O, dd, yy, p, u (undo), x, and operator motions like dw / cw.',
-          'Code-to-Docs: Press K on a comment [[wikilink]] to open a hover preview, or gd / gf to jump straight to the target file.',
-        ],
-      },
-      {
-        id: 'bring-your-own-config',
-        heading: 'Bringing Existing Neovim & VS Code Configs',
-        body: 'Paste or import your existing Neovim init.lua or VS Code settings.json directly in Preferences → Sync or edit .mindforge/settings.json in the main editor. Supported idioms apply immediately; desktop-only options are preserved as calm info notices instead of errors.',
-        bullets: [
-          'Neovim idioms supported natively: local opt = vim.opt, vim.o.*, vim.wo.*, vim.bo.*, vim.cmd.colorscheme("..."), vim.opt.guifont, vim.keymap.set({"n","v"}, ...), vim.api.nvim_set_keymap, and mindforge.ui({ ... }).',
-          'Desktop-only calls like require("lazy"), vim.opt.clipboard, vim.opt.termguicolors, or vim.api.nvim_create_autocmd never error out—they display a subtle compat notice in the gutter.',
-          'VS Code settings.json opens directly in the unified CodeEditor tab with JSONC comments, key/value IntelliSense, live diagnostics, and Ctrl+S hot-reload.',
-        ],
-        example: {
-          title: 'Compatible Neovim + MINDFORGE init.lua',
-          language: 'lua',
-          code: `local opt = vim.opt
-opt.number = true
-opt.relativenumber = true
-opt.tabstop = 2
-opt.clipboard = "unnamedplus" -- Handled gracefully in compat mode
-
-vim.cmd.colorscheme("tokyonight")
-vim.keymap.set({"n", "v"}, "<leader>w", ":w", { desc = "Save" })
-
-mindforge.ui({
-  sidebar = true,
-  statusbar = true,
-  lunaline_color = "dynamic",
-})`,
-          actionLabel: 'Open .mindforge/init.lua',
-          actionKind: 'open_lua',
-        },
-      },
-    ],
-  },
-  {
-    id: 'comment-wikilinks',
-    group: 'Workspace',
-    title: 'Comment Wikilinks & Graph',
-    subtitle: 'Connect Python modules, TypeScript components, and architecture docs using interactive [[wikilinks]] inside comments.',
-    readMinutes: 2,
-    icon: <GitFork className="h-3.5 w-3.5" />,
-    sections: [
-      {
-        id: 'how-it-works',
-        heading: 'Linking Code to Documentation',
-        body: 'Write [[docs/Architecture]] or [[src/utils/lexer.js]] inside any # Python comment, // TypeScript comment, /* CSS */ block, or -- Lua comment. Hovering displays a rich floating preview card, and Ctrl+Click opens the target file or creates it if it does not yet exist.',
-        example: {
-          title: 'Comment Wikilinks in Action',
-          language: 'python',
-          code: `# Pipeline specification: [[docs/Architecture]]
-# Styling tokens: [[styles/ide.css]]
-# Editor configuration: [[.mindforge/init.lua]]`,
-          actionLabel: 'Open Knowledge Graph',
-          actionKind: 'open_graph',
-        },
-      },
-    ],
-  },
-  {
-    id: 'settings-reference',
-    group: 'Reference',
-    title: 'Settings Reference (JSON & Lua)',
-    subtitle: 'Complete live-searchable catalog of every customizable IDE setting across Preferences UI, .mindforge/settings.json, and .mindforge/init.lua.',
-    readMinutes: 3,
-    icon: <Settings2 className="h-3.5 w-3.5" />,
-    sections: [],
-  },
-  {
-    id: 'release-updates',
-    group: 'Reference',
-    title: 'Releases, macOS Install & Auto-Update',
-    subtitle: 'One-command npm run publish releases, automated GitHub Actions CI/CD for all macOS architectures, and guided in-app updates.',
-    readMinutes: 2,
-    icon: <Download className="h-3.5 w-3.5" />,
-    sections: [
-      {
-        id: 'one-command-publish',
-        heading: 'One-Command Release (npm run publish)',
-        body: 'Releasing a new version requires only one command. The release script runs TypeScript lint and production build verification, bumps package.json, release-manifest.json, and CHANGELOG.md, commits, tags vX.Y.Z, and pushes to trigger automated CI/CD.',
-        example: {
-          title: 'Automated Release CLI',
-          language: 'shell',
-          code: `# Bump patch version (e.g. 0.1.14 -> 0.1.15), tag, and trigger CI/CD
-npm run publish
-
-# Bump minor or major, or specify an explicit version
-npm run publish -- minor
-npm run publish -- 1.0.0`,
-          actionLabel: 'Open Update Wizard',
-          actionKind: 'open_updater',
-        },
-      },
-      {
-        id: 'macos-universal',
-        heading: 'Universal macOS Global Installation (Apple Silicon + Intel)',
-        body: 'Every tagged release is automatically packaged by GitHub Actions into universal macOS artifacts (arm64 + x86_64) compatible across macOS 12 Monterey through macOS 15 Sequoia+, complete with SHA-256 checksums, Homebrew Cask auto-updates, and a zero-config shell installer.',
-        bullets: [
-          'In-App Guided Updater (:update): Check version → Pick macOS Universal / Homebrew / CLI → Verify SHA-256 → Done.',
-          'Homebrew Cask: brew install --cask mindforge (auto-updated on every v*.*.* tag).',
-          'Universal Shell Script: scripts/install-macos.sh detects Apple Silicon vs Intel and installs the global mindforge CLI.',
-        ],
-        example: {
-          title: 'macOS Universal Install',
-          language: 'shell',
-          code: `# Homebrew Cask (all macOS versions, Apple Silicon & Intel)
-brew install --cask mindforge
-
-# Direct universal shell installer
-curl -fsSL https://raw.githubusercontent.com/mindforge-ide/mindforge/main/scripts/install-macos.sh | bash`,
-          actionLabel: 'Launch Guided Updater',
-          actionKind: 'open_updater',
-        },
-      },
-    ],
-  },
-  {
-    id: 'shortcuts-commands',
-    group: 'Reference',
-    title: 'Shortcuts & Command Reference',
-    subtitle: 'Complete filterable index of keyboard shortcuts and floating colon commands.',
-    readMinutes: 1,
-    icon: <Keyboard className="h-3.5 w-3.5" />,
-    sections: [],
-  },
-];
-
-const KEYBOARD_SHORTCUTS: Array<{ keys: string[]; action: string; category: string }> = [
-  { keys: ['Ctrl', 'P'], action: 'Quick open file by fuzzy path', category: 'Navigation' },
-  { keys: ['Ctrl', 'Shift', 'P'], action: 'Open Command Palette', category: 'Navigation' },
-  { keys: ['Ctrl', 'Shift', 'F'], action: 'Search across all workspace files', category: 'Navigation' },
-  { keys: ['Ctrl', 'Space'], action: 'Trigger Python / Code IntelliSense', category: 'Editor' },
-  { keys: ['Ctrl', '='], action: 'Zoom editor in (preserves autocomplete)', category: 'Editor' },
-  { keys: ['Ctrl', '-'], action: 'Zoom editor out (preserves autocomplete)', category: 'Editor' },
-  { keys: ['Ctrl', '0'], action: 'Reset editor zoom to 100%', category: 'Editor' },
-  { keys: ['Ctrl', 'S'], action: 'Save buffer & hot-reload init.lua', category: 'Files' },
-  { keys: ['Ctrl', 'N'], action: 'Create new file', category: 'Files' },
-  { keys: ['F2'], action: 'Rename selected file or folder inline', category: 'Files' },
-  { keys: ['Ctrl', 'B'], action: 'Toggle Explorer sidebar', category: 'Layout' },
-  { keys: ['Ctrl', 'J'], action: 'Toggle integrated terminal & Python runner', category: 'Layout' },
-  { keys: ['Ctrl', ','], action: 'Open Preferences Studio', category: 'Layout' },
-  { keys: ['Ctrl', '.'], action: 'Toggle distraction-free Zen mode', category: 'Layout' },
-  { keys: [':'], action: 'Open floating Neovim command dock', category: 'Neovim' },
-  { keys: ['g', 'd'], action: 'Jump to [[wikilink]] under cursor (Normal mode)', category: 'Neovim' },
-  { keys: ['K'], action: 'Hover preview [[wikilink]] under cursor (Normal mode)', category: 'Neovim' },
-];
+const DOC_PAGES: DocPage[] = IDE_DOC_PAGES.map((p) => ({
+  ...p,
+  icon: renderDocIcon(p.iconId),
+}));
 
 interface DocsHubViewProps {
   files: FileWithPath[];
@@ -352,6 +75,7 @@ interface DocsHubViewProps {
   onCreatePythonExample: (path: string, content: string) => void;
   onOpenInitLua: () => void;
   onOpenSettingsJson?: () => void;
+  onOpenDatabaseSettings?: () => void;
   onOpenUpdateWizard?: () => void;
   onOpenMarketplace: () => void;
   onOpenGraph: () => void;
@@ -367,6 +91,7 @@ export const DocsHubView: React.FC<DocsHubViewProps> = ({
   onCreatePythonExample,
   onOpenInitLua,
   onOpenSettingsJson,
+  onOpenDatabaseSettings,
   onOpenUpdateWizard,
   onOpenMarketplace,
   onOpenGraph,
@@ -452,14 +177,14 @@ export const DocsHubView: React.FC<DocsHubViewProps> = ({
       onOpenInitLua();
     } else if (ex.actionKind === 'open_settings_json') {
       onOpenSettingsJson?.();
+    } else if (ex.actionKind === 'open_databases') {
+      onOpenDatabaseSettings?.();
     } else if (ex.actionKind === 'open_updater') {
       onOpenUpdateWizard?.();
     } else if (ex.actionKind === 'open_marketplace') {
       onOpenMarketplace();
     } else if (ex.actionKind === 'open_graph') {
       onOpenGraph();
-    } else if (ex.actionKind === 'run_command' && ex.actionPayload) {
-      onExecuteCommand(ex.actionPayload);
     }
   };
 

@@ -12,6 +12,8 @@ import {
   Minimize2,
   Network,
   Package,
+  PanelLeftClose,
+  PanelLeftOpen,
   Settings,
   Shield,
   SlidersHorizontal,
@@ -21,6 +23,7 @@ import {
 } from 'lucide-react';
 import {
   AiMessage,
+  AppDataIndexSnapshot,
   AppMode,
   AppSettings,
   CaretKind,
@@ -39,6 +42,7 @@ import {
   SqlDialect,
   WorkspaceNode,
 } from './types';
+import { syncAppDataIndex } from './utils/appDataIndex';
 import { getThemePalette, hexWithAlpha, PACK_THEME_KINDS, parseThemeKind } from './data/themes';
 import { MARKETPLACE_PLUGINS, normalizePluginId } from './data/plugins';
 import { SEED_WORKSPACE } from './data/seedWorkspace';
@@ -191,11 +195,28 @@ export default function App() {
   const [scanning, setScanning] = useState(false);
   const [scanError, setScanError] = useState<string | null>(null);
   const [editorFocusSignal, setEditorFocusSignal] = useState(0);
+  const [appDataIndex, setAppDataIndex] = useState<AppDataIndexSnapshot>(() => syncAppDataIndex(settings));
 
   const toastTimerRef = useRef<number | null>(null);
   const pendingKeystrokesRef = useRef(0);
   const latestNodesRef = useRef(nodes);
   latestNodesRef.current = nodes;
+
+  // Remember exact caret offset per file & across modals / file creation / studio views
+  const cursorByFileRef = useRef<Record<string, number>>({});
+  const preModalFocusRef = useRef<{ pane: 'primary' | 'split'; fileId: string | null; cursor: number } | null>(null);
+  const wasModalOpenRef = useRef(false);
+  const prevAppModeRef = useRef<AppMode>(appMode);
+
+  const activeDatabase = useMemo(() => {
+    const list = settings.databaseConnections ?? [];
+    return (
+      list.find((c) => c.id === settings.activeDatabaseId) ??
+      list.find((c) => c.dialect === settings.sqlDialect) ??
+      list[0] ??
+      null
+    );
+  }, [settings.databaseConnections, settings.activeDatabaseId, settings.sqlDialect]);
 
   const showToast = useCallback((msg: string) => {
     setStatusToast(msg);
@@ -217,9 +238,19 @@ export default function App() {
     window.addEventListener('beforeunload', flushOnUnload);
     return () => window.removeEventListener('beforeunload', flushOnUnload);
   }, []);
-  useEffect(() => saveSettings(settings), [settings]);
+  useEffect(() => {
+    saveSettings(settings);
+    setAppDataIndex(syncAppDataIndex(settings));
+  }, [settings]);
   useEffect(() => saveTabs(tabs), [tabs]);
   useEffect(() => saveActiveFileId(activeFileId), [activeFileId]);
+  useEffect(() => {
+    if (activeFileId) cursorByFileRef.current[activeFileId] = cursor;
+  }, [activeFileId, cursor]);
+  useEffect(() => {
+    if (splitFileId) cursorByFileRef.current[splitFileId] = splitCursor;
+  }, [splitFileId, splitCursor]);
+
   useEffect(() => {
     const id = window.setTimeout(() => saveActivity(activity), 1500);
     return () => window.clearTimeout(id);
@@ -253,6 +284,65 @@ export default function App() {
   }, []);
 
   const files = useMemo(() => getAllFilesWithPaths(nodes), [nodes]);
+
+  const anyModalOpen = Boolean(
+    createRequest ||
+      renameTarget ||
+      deleteTargets.length > 0 ||
+      paletteModal.open ||
+      commandDockOpen ||
+      updateWizardOpen
+  );
+
+  useEffect(() => {
+    if (anyModalOpen && !wasModalOpenRef.current) {
+      preModalFocusRef.current = {
+        pane: activePane,
+        fileId: activePane === 'split' ? splitFileId : activeFileId,
+        cursor: activePane === 'split' ? splitCursor : cursor,
+      };
+    } else if (!anyModalOpen && wasModalOpenRef.current) {
+      const snap = preModalFocusRef.current;
+      preModalFocusRef.current = null;
+      if (snap && appMode === 'normal') {
+        const rafId = window.requestAnimationFrame(() => {
+          if (snap.pane === 'split' && splitFileId && splitFileId === snap.fileId) {
+            const targetFile = files.find((f) => f.id === splitFileId);
+            const clamped = Math.max(0, Math.min(snap.cursor, targetFile?.content.length ?? snap.cursor));
+            setSplitCursor(clamped);
+            setSplitFocusSignal((s) => s + 1);
+          } else if (activeFileId && activeFileId === snap.fileId) {
+            const targetFile = files.find((f) => f.id === activeFileId);
+            const clamped = Math.max(0, Math.min(snap.cursor, targetFile?.content.length ?? snap.cursor));
+            setCursor(clamped);
+            setEditorFocusSignal((s) => s + 1);
+          } else if (activeFileId) {
+            setEditorFocusSignal((s) => s + 1);
+          }
+        });
+        wasModalOpenRef.current = anyModalOpen;
+        return () => window.cancelAnimationFrame(rafId);
+      }
+    }
+    wasModalOpenRef.current = anyModalOpen;
+  }, [anyModalOpen, activePane, activeFileId, splitFileId, cursor, splitCursor, appMode, files]);
+
+  // Restore focus & remembered caret whenever returning from Settings / Docs / Graph / Marketplace
+  useEffect(() => {
+    if (prevAppModeRef.current !== 'normal' && appMode === 'normal' && activeFileId) {
+      const remembered = cursorByFileRef.current[activeFileId];
+      if (typeof remembered === 'number') {
+        setCursor(remembered);
+      }
+      const rafId = window.requestAnimationFrame(() => {
+        setEditorFocusSignal((s) => s + 1);
+      });
+      prevAppModeRef.current = appMode;
+      return () => window.cancelAnimationFrame(rafId);
+    }
+    prevAppModeRef.current = appMode;
+  }, [appMode, activeFileId]);
+
   const visibleFiles = useMemo(
     () => filterVisibleFiles(files, settings.excludePatterns),
     [files, settings.excludePatterns]
@@ -585,6 +675,9 @@ export default function App() {
     (id: string, jumpOffset?: number) => {
       const found = files.find((f) => f.id === id);
       if (!found) return;
+      if (activeFileId) {
+        cursorByFileRef.current[activeFileId] = cursor;
+      }
       setTabs((prev) =>
         prev.some((t) => t.fileId === id)
           ? prev
@@ -592,12 +685,16 @@ export default function App() {
       );
       setActiveFileId(id);
       setAppMode('normal');
-      setCursor(jumpOffset ?? 0);
+      const restoredOffset =
+        jumpOffset !== undefined
+          ? Math.max(0, Math.min(jumpOffset, found.content.length))
+          : Math.max(0, Math.min(cursorByFileRef.current[id] ?? 0, found.content.length));
+      setCursor(restoredOffset);
       setScrollPct(0);
       setVim((v) => ({ ...createInitialVimState(), register: v.register, registerLinewise: v.registerLinewise }));
       setEditorFocusSignal((s) => s + 1);
     },
-    [files]
+    [files, activeFileId, cursor]
   );
 
   // Create file or directory — supports nested paths like "src/services/api.ts" with strict zero-duplicate guarantee
@@ -646,10 +743,12 @@ export default function App() {
       if (kind === 'folder') {
         if (!createdAnyFolder) {
           showToast(`Folder "${segments.join('/')}" already exists`);
+          setEditorFocusSignal((s) => s + 1);
           return;
         }
         setNodes(working);
         showToast(`Created directory "${segments.join('/')}"`);
+        setEditorFocusSignal((s) => s + 1);
         return;
       }
 
@@ -703,6 +802,9 @@ export default function App() {
       };
       const nextNodes = [...working, fileNode];
       const fullPath = buildNodePath(fileNode.id, nextNodes);
+      if (activeFileId) {
+        cursorByFileRef.current[activeFileId] = cursor;
+      }
       setNodes(nextNodes);
       setTabs((prev) =>
         prev.some((t) => t.fileId === fileNode.id)
@@ -711,13 +813,14 @@ export default function App() {
       );
       setActiveFileId(fileNode.id);
       setAppMode('normal');
+      cursorByFileRef.current[fileNode.id] = starter.length;
       setCursor(starter.length);
       setVim((v) => ({ ...createInitialVimState(), subMode: 'insert', register: v.register }));
       bumpActivity({ notesCreated: 1 });
       showToast(`Created ${fullPath}`);
       setEditorFocusSignal((s) => s + 1);
     },
-    [nodes, settings.sqlDialect, bumpActivity, showToast]
+    [nodes, settings.sqlDialect, activeFileId, cursor, bumpActivity, showToast]
   );
 
   const openWikilink = useCallback(
@@ -910,7 +1013,7 @@ export default function App() {
         showToast('Open a Python (.py) file to start debugging');
         return;
       }
-      const trace = tracePythonSnippet(fileToDebug.content, fileToDebug.path, files);
+      const trace = tracePythonSnippet(fileToDebug.content, fileToDebug.path, files, activeDatabase);
       const bps = new Set(breakpointsByFile[fileToDebug.id] ?? []);
       let initialStep = 0;
       if (bps.size > 0 && trace.steps.length > 0) {
@@ -1216,14 +1319,26 @@ export default function App() {
       return;
     }
     if (activeFile.language === 'python') {
-      const result = runPythonSnippet(activeFile.content, activeFile.path, files);
+      const result = runPythonSnippet(activeFile.content, activeFile.path, files, activeDatabase);
       setTerminalOutput(result.output);
       return;
     }
     if (activeFile.language === 'sql') {
       const dialect = settings.sqlDialect ?? 'postgresql';
-      const result = runSqlScript(activeFile.content, dialect, activeFile.path);
-      const tag = dialect === 'postgresql' ? 'psql' : dialect === 'mysql' ? 'mysql' : 'sqlite3';
+      const result = runSqlScript(activeFile.content, dialect, activeFile.path, {
+        connId: activeDatabase?.id ?? 'default',
+        connectionName: activeDatabase?.name,
+        readOnly: activeDatabase?.readOnly,
+        autoLimit: settings.sqlAutoLimit,
+      });
+      const tag =
+        dialect === 'postgresql'
+          ? 'psql'
+          : dialect === 'mariadb'
+            ? 'mariadb'
+            : dialect === 'mysql'
+              ? 'mysql'
+              : 'sqlite3';
       const header = result.ok
         ? `▶ ${tag} ${activeFile.path} (${result.elapsedMs}ms · ${result.rowCount} row${result.rowCount === 1 ? '' : 's'})`
         : `✖ ${tag} ${activeFile.path} (${result.elapsedMs}ms)`;
@@ -1273,7 +1388,7 @@ export default function App() {
         `✖ ${runnerTag} ${activeFile.path}  ·  ${elapsed}ms  ·  exit 1\n${err instanceof Error ? `${err.name}: ${err.message}` : String(err)}`
       );
     }
-  }, [activeFile, files, settings.sqlDialect, applyLuaConfig]);
+  }, [activeFile, files, settings.sqlDialect, settings.sqlAutoLimit, activeDatabase, applyLuaConfig]);
 
   const runWebScan = useCallback(
     async (url: string, opts: { full: boolean; probeForms: boolean; note: string }) => {
@@ -1481,12 +1596,18 @@ export default function App() {
             handleChangeContent(formatted, Math.min(cursor, formatted.length));
             showToast('Formatted Python with Black Formatter (PEP 8)');
           } else if (activeFile?.language === 'sql') {
-            const formatted = formatSqlCode(activeFile.content);
+            const formatted = formatSqlCode(activeFile.content, settings.sqlFormatUppercase ?? true);
             handleChangeContent(formatted, Math.min(cursor, formatted.length));
             showToast(`Formatted SQL (${(settings.sqlDialect ?? 'postgresql').toUpperCase()})`);
           } else {
             showToast('Open a .py or .sql file to format');
           }
+          break;
+        case 'db':
+        case 'database':
+        case 'databases':
+          setSettingsInitialSection('databases');
+          setAppMode('settings');
           break;
         case 'sql': {
           const low = arg.toLowerCase();
@@ -1494,8 +1615,9 @@ export default function App() {
             pg: 'postgresql',
             postgres: 'postgresql',
             postgresql: 'postgresql',
+            maria: 'mariadb',
+            mariadb: 'mariadb',
             mysql: 'mysql',
-            mariadb: 'mysql',
             sqlite: 'sqlite',
             sqlite3: 'sqlite',
           };
@@ -1504,7 +1626,7 @@ export default function App() {
             updateSettings({ sqlDialect: next });
             showToast(`SQL Dialect set to ${next.toUpperCase()}`);
           } else {
-            const order: SqlDialect[] = ['postgresql', 'mysql', 'sqlite'];
+            const order: SqlDialect[] = ['postgresql', 'mariadb', 'mysql', 'sqlite'];
             const idx = order.indexOf(settings.sqlDialect ?? 'postgresql');
             const cycled = order[(idx + 1) % order.length];
             updateSettings({ sqlDialect: cycled });
@@ -1735,7 +1857,7 @@ export default function App() {
   );
 
   const cycleSqlDialect = useCallback(() => {
-    const order: SqlDialect[] = ['postgresql', 'mysql', 'sqlite'];
+    const order: SqlDialect[] = ['postgresql', 'mariadb', 'mysql', 'sqlite'];
     const idx = order.indexOf(settings.sqlDialect ?? 'postgresql');
     const next = order[(idx + 1) % order.length];
     updateSettings({ sqlDialect: next });
@@ -2025,16 +2147,16 @@ export default function App() {
               data-tooltip={settings.sidebarOpen && appMode === 'normal' ? 'Hide sidebar' : 'Show sidebar'}
               data-shortcut={getShortcutLabel('toggleSidebar') ?? 'Ctrl+B'}
               aria-label="Toggle sidebar"
-              className="group relative flex h-7 w-7 cursor-pointer items-center justify-center overflow-hidden rounded-lg text-[10.5px] font-bold tracking-tight transition-all hover:opacity-100"
+              className="group relative flex h-7 cursor-pointer items-center gap-1.5 overflow-hidden rounded-lg px-2 text-[10.5px] font-bold tracking-tight transition-all hover:opacity-100"
               style={{
                 backgroundColor:
                   settings.sidebarOpen && appMode === 'normal'
-                    ? hexWithAlpha(palette.bg, 0.85)
-                    : hexWithAlpha(palette.bg, 0.45),
+                    ? hexWithAlpha(palette.bg, 0.88)
+                    : hexWithAlpha(palette.bg, 0.48),
                 border: `1px solid ${
                   settings.sidebarOpen && appMode === 'normal'
-                    ? hexWithAlpha(palette.border, 0.55)
-                    : hexWithAlpha(palette.border, 0.3)
+                    ? hexWithAlpha(palette.border, 0.58)
+                    : hexWithAlpha(palette.border, 0.34)
                 }`,
                 color: palette.text,
               }}
@@ -2051,6 +2173,22 @@ export default function App() {
               <span className="transition-transform group-hover:scale-105">
                 M<span style={{ color: palette.accent }}>F</span>
               </span>
+              <span
+                aria-hidden="true"
+                className="h-3 w-[1px]"
+                style={{ backgroundColor: hexWithAlpha(palette.border, 0.55) }}
+              />
+              {settings.sidebarOpen && appMode === 'normal' ? (
+                <PanelLeftClose
+                  className="h-3.5 w-3.5 transition-colors"
+                  style={{ color: palette.accent }}
+                />
+              ) : (
+                <PanelLeftOpen
+                  className="h-3.5 w-3.5 transition-colors"
+                  style={{ color: palette.muted }}
+                />
+              )}
             </button>
           </div>
 
@@ -2320,6 +2458,7 @@ export default function App() {
               palette={palette}
               initLuaSource={initLuaFile?.content ?? serializeSettingsToLua(settings, customKeymaps)}
               allNodes={nodes}
+              appDataIndex={appDataIndex}
               initialSection={settingsInitialSection}
               onUpdateSettings={updateSettings}
               onSyncSettingsToLua={syncSettingsToLua}
@@ -2331,6 +2470,8 @@ export default function App() {
                 setDocsInitialPageId('settings-reference');
                 setAppMode('doc');
               }}
+              onReindexAppData={() => setAppDataIndex(syncAppDataIndex(settings))}
+              onCreatePythonDbScript={(path, content) => createNodeByPath('file', null, path, content)}
               onOpenUpdateWizard={() => setUpdateWizardOpen(true)}
               onOpenMarketplace={() => setAppMode('marketplace')}
               onExportVault={exportVaultJson}
@@ -2388,6 +2529,10 @@ export default function App() {
               onCreatePythonExample={(path, content) => createNodeByPath('file', null, path, content)}
               onOpenInitLua={() => (initLuaFile ? openFileById(initLuaFile.id) : executeCommand(':lua'))}
               onOpenSettingsJson={handleOpenSettingsJson}
+              onOpenDatabaseSettings={() => {
+                setSettingsInitialSection('databases');
+                setAppMode('settings');
+              }}
               onOpenUpdateWizard={() => setUpdateWizardOpen(true)}
               onOpenMarketplace={() => setAppMode('marketplace')}
               onOpenGraph={() => setAppMode('graph')}
@@ -2722,6 +2867,7 @@ export default function App() {
               excludePatterns={settings.excludePatterns}
               hiddenNodeCount={excludedInfo.hiddenFiles + excludedInfo.hiddenFolders}
               sqlDialect={settings.sqlDialect}
+              appDataIndex={appDataIndex}
               palette={palette}
               fontFamily={settings.fontFamily}
               fontSize={settings.fontSize}
@@ -2843,7 +2989,7 @@ export default function App() {
               Drop Code, SQL, or Markdown Files to Import
             </div>
             <div className="mt-1 text-xs" style={{ color: palette.muted }}>
-              Supports Python, SQL (PostgreSQL / MySQL / SQLite), TypeScript, JavaScript, CSS, Lua, Markdown, and JSON
+              Supports Python, SQL (PostgreSQL / MariaDB / MySQL / SQLite), TypeScript, JavaScript, CSS, Lua, Markdown, and JSON
             </div>
           </div>
         </div>

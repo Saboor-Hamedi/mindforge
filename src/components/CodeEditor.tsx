@@ -1053,6 +1053,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     if (!ta) return;
 
     if (fileChanged || focusSignalChanged) {
+      if (mouseSelection !== null) setMouseSelection(null);
       ta.focus({ preventScroll: true });
       setFocused(true);
     }
@@ -1060,7 +1061,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     const liveText = ta.value;
     const canSyncSelection =
       !isMouseDraggingRef.current &&
-      mouseSelection === null &&
+      (mouseSelection === null || focusSignalChanged || fileChanged) &&
       document.activeElement === ta &&
       vim.subMode !== 'visual' &&
       vim.subMode !== 'visual_line';
@@ -1078,7 +1079,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       liveOffset = target;
     } else if (fileChanged || focusSignalChanged) {
       const target = Math.max(0, Math.min(viewCursor, liveText.length));
-      if (canSyncSelection && (ta.selectionStart !== target || ta.selectionEnd !== target)) {
+      if (canSyncSelection) {
         suppressNextSelectOffsetRef.current = target;
         ta.setSelectionRange(target, target);
       }
@@ -2172,9 +2173,16 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
 
           {isSqlFile && (
             <div className="flex items-center gap-0.5">
-              {(['postgresql', 'mysql', 'sqlite'] as SqlDialect[]).map((dialect) => {
+              {(['postgresql', 'mariadb', 'mysql', 'sqlite'] as SqlDialect[]).map((dialect) => {
                 const active = settings.sqlDialect === dialect;
-                const label = dialect === 'postgresql' ? 'PG' : dialect === 'mysql' ? 'MySQL' : 'SQLite';
+                const label =
+                  dialect === 'postgresql'
+                    ? 'PG'
+                    : dialect === 'mariadb'
+                      ? 'MariaDB'
+                      : dialect === 'mysql'
+                        ? 'MySQL'
+                        : 'SQLite';
                 return (
                   <button
                     key={dialect}
@@ -2199,7 +2207,9 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
             <button
               type="button"
               onClick={() => {
-                const formatted = isSqlFile ? formatSqlCode(file.content) : formatPythonCode(file.content);
+                const formatted = isSqlFile
+                  ? formatSqlCode(file.content, settings.sqlFormatUppercase ?? true)
+                  : formatPythonCode(file.content);
                 if (formatted === file.content) {
                   onStatusToast(isSqlFile ? 'SQL already formatted' : 'Already formatted');
                 } else {

@@ -2,6 +2,7 @@ import {
   AiMessage,
   AppSettings,
   DailyActivity,
+  DatabaseConnection,
   OpenTab,
   ScanResult,
   WorkspaceNode,
@@ -54,6 +55,80 @@ export const DEFAULT_SETTINGS: AppSettings = {
   soundProfile: 'off',
   leaderKey: ' ',
   sqlDialect: 'postgresql',
+  sqlAutoLimit: 250,
+  sqlFormatUppercase: true,
+  databaseConnections: [
+    {
+      id: 'db_pg_local',
+      name: 'PostgreSQL Primary',
+      dialect: 'postgresql',
+      host: 'localhost',
+      port: 5432,
+      database: 'mindforge_dev',
+      username: 'postgres',
+      password: '',
+      sslMode: 'prefer',
+      poolSize: 10,
+      timeoutMs: 8000,
+      readOnly: false,
+      lastStatus: 'connected',
+      lastLatencyMs: 4,
+      serverBanner: 'PostgreSQL 16.4 (Embedded IDE Engine)',
+    },
+    {
+      id: 'db_mariadb_main',
+      name: 'MariaDB Analytics',
+      dialect: 'mariadb',
+      host: '127.0.0.1',
+      port: 3306,
+      database: 'analytics_db',
+      username: 'root',
+      password: '',
+      sslMode: 'prefer',
+      poolSize: 8,
+      timeoutMs: 8000,
+      readOnly: false,
+      lastStatus: 'idle',
+      lastLatencyMs: null,
+      serverBanner: 'MariaDB 11.4.2 LTS (Embedded IDE Engine)',
+    },
+    {
+      id: 'db_mysql_app',
+      name: 'MySQL App Store',
+      dialect: 'mysql',
+      host: '127.0.0.1',
+      port: 3306,
+      database: 'app_production',
+      username: 'root',
+      password: '',
+      sslMode: 'prefer',
+      poolSize: 8,
+      timeoutMs: 8000,
+      readOnly: false,
+      lastStatus: 'idle',
+      lastLatencyMs: null,
+      serverBanner: 'MySQL 8.4.0 LTS (Embedded IDE Engine)',
+    },
+    {
+      id: 'db_sqlite_local',
+      name: 'SQLite Workspace',
+      dialect: 'sqlite',
+      host: 'local',
+      port: 0,
+      database: 'workspace.db',
+      username: '',
+      password: '',
+      sslMode: 'disable',
+      filePath: './data/workspace.db',
+      poolSize: 1,
+      timeoutMs: 5000,
+      readOnly: false,
+      lastStatus: 'connected',
+      lastLatencyMs: 1,
+      serverBanner: 'SQLite 3.46.0 (Embedded IDE Engine)',
+    },
+  ] as DatabaseConnection[],
+  activeDatabaseId: 'db_pg_local',
   excludePatterns: DEFAULT_EXCLUDE_PATTERNS,
   keybindings: DEFAULT_KEYBINDINGS,
   installedPlugins: DEFAULT_INSTALLED_PLUGINS,
@@ -113,9 +188,28 @@ export function loadSettings(): AppSettings {
         ? stored.zoomLevel
         : 1,
     sqlDialect:
-      stored.sqlDialect === 'postgresql' || stored.sqlDialect === 'mysql' || stored.sqlDialect === 'sqlite'
+      stored.sqlDialect === 'postgresql' ||
+      stored.sqlDialect === 'mariadb' ||
+      stored.sqlDialect === 'mysql' ||
+      stored.sqlDialect === 'sqlite'
         ? stored.sqlDialect
         : 'postgresql',
+    sqlAutoLimit:
+      typeof stored.sqlAutoLimit === 'number' && stored.sqlAutoLimit >= 10 && stored.sqlAutoLimit <= 10000
+        ? stored.sqlAutoLimit
+        : DEFAULT_SETTINGS.sqlAutoLimit,
+    sqlFormatUppercase:
+      typeof stored.sqlFormatUppercase === 'boolean'
+        ? stored.sqlFormatUppercase
+        : DEFAULT_SETTINGS.sqlFormatUppercase,
+    databaseConnections:
+      Array.isArray(stored.databaseConnections) && stored.databaseConnections.length > 0
+        ? stored.databaseConnections
+        : DEFAULT_SETTINGS.databaseConnections,
+    activeDatabaseId:
+      typeof stored.activeDatabaseId === 'string' || stored.activeDatabaseId === null
+        ? stored.activeDatabaseId
+        : DEFAULT_SETTINGS.activeDatabaseId,
     excludePatterns: Array.isArray(stored.excludePatterns)
       ? stored.excludePatterns.filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
       : DEFAULT_EXCLUDE_PATTERNS,

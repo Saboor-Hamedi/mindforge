@@ -56,25 +56,27 @@ const RUST_KEYWORDS = new Set([
 
 const SQL_KEYWORDS = new Set([
   'SELECT', 'FROM', 'WHERE', 'JOIN', 'LEFT', 'RIGHT', 'INNER', 'OUTER', 'FULL', 'CROSS', 'ON', 'AS',
-  'CREATE', 'ALTER', 'TABLE', 'VIEW', 'INDEX', 'DATABASE', 'SCHEMA', 'TRIGGER', 'PROCEDURE', 'FUNCTION',
-  'INSERT', 'INTO', 'VALUES', 'UPDATE', 'SET', 'DELETE', 'DROP', 'TRUNCATE', 'RETURNING', 'CONFLICT',
-  'PRIMARY', 'KEY', 'FOREIGN', 'REFERENCES', 'UNIQUE', 'CHECK', 'CONSTRAINT', 'NOT', 'NULL', 'DEFAULT',
-  'ORDER', 'BY', 'GROUP', 'HAVING', 'LIMIT', 'OFFSET', 'FETCH', 'NEXT', 'ROWS', 'ONLY', 'ASC', 'DESC',
+  'CREATE', 'ALTER', 'TABLE', 'VIEW', 'INDEX', 'DATABASE', 'DATABASES', 'SCHEMA', 'SEQUENCE', 'TRIGGER', 'PROCEDURE', 'FUNCTION',
+  'INSERT', 'INTO', 'VALUES', 'UPDATE', 'SET', 'DELETE', 'DROP', 'TRUNCATE', 'RETURNING', 'CONFLICT', 'REPLACE',
+  'PRIMARY', 'KEY', 'FOREIGN', 'REFERENCES', 'UNIQUE', 'CHECK', 'CONSTRAINT', 'NOT', 'NULL', 'DEFAULT', 'GENERATED', 'ALWAYS', 'IDENTITY',
+  'ORDER', 'BY', 'GROUP', 'HAVING', 'LIMIT', 'OFFSET', 'FETCH', 'NEXT', 'VALUE', 'ROWS', 'ONLY', 'ASC', 'DESC',
   'DISTINCT', 'ALL', 'UNION', 'INTERSECT', 'EXCEPT', 'WITH', 'RECURSIVE', 'CASE', 'WHEN', 'THEN', 'ELSE', 'END',
-  'AND', 'OR', 'IN', 'EXISTS', 'BETWEEN', 'LIKE', 'ILIKE', 'IS', 'TRUE', 'FALSE', 'IF', 'BEGIN', 'COMMIT', 'ROLLBACK',
-  'OVER', 'PARTITION', 'WINDOW', 'EXPLAIN', 'ANALYZE', 'SHOW', 'TABLES', 'DESCRIBE', 'PRAGMA', 'AUTOINCREMENT', 'AUTO_INCREMENT', 'USING', 'DO', 'NOTHING',
+  'AND', 'OR', 'IN', 'EXISTS', 'BETWEEN', 'LIKE', 'ILIKE', 'IS', 'TRUE', 'FALSE', 'IF', 'BEGIN', 'COMMIT', 'ROLLBACK', 'START', 'INCREMENT',
+  'OVER', 'PARTITION', 'WINDOW', 'EXPLAIN', 'ANALYZE', 'SHOW', 'TABLES', 'DESCRIBE', 'DESC', 'PRAGMA', 'AUTOINCREMENT', 'AUTO_INCREMENT',
+  'USING', 'DO', 'NOTHING', 'WITHOUT', 'ROWID', 'COLLATE', 'CHARSET', 'CONNECT', 'PRIOR', 'DUPLICATE',
 ]);
 
 const SQL_TYPES = new Set([
-  'INT', 'INTEGER', 'BIGINT', 'SMALLINT', 'TINYINT', 'SERIAL', 'BIGSERIAL', 'NUMERIC', 'DECIMAL', 'FLOAT', 'REAL', 'DOUBLE',
-  'TEXT', 'VARCHAR', 'CHAR', 'CHARACTER', 'CLOB', 'BLOB', 'BYTEA', 'BOOLEAN', 'BOOL', 'DATE', 'TIME', 'TIMESTAMP', 'TIMESTAMPTZ',
-  'INTERVAL', 'UUID', 'JSON', 'JSONB', 'ENUM', 'UNSIGNED', 'ENGINE', 'INNODB', 'UTF8MB4',
+  'INT', 'INTEGER', 'BIGINT', 'SMALLINT', 'TINYINT', 'MEDIUMINT', 'SERIAL', 'BIGSERIAL', 'NUMERIC', 'DECIMAL', 'FLOAT', 'REAL', 'DOUBLE',
+  'TEXT', 'MEDIUMTEXT', 'LONGTEXT', 'VARCHAR', 'CHAR', 'CHARACTER', 'CLOB', 'BLOB', 'BYTEA', 'BOOLEAN', 'BOOL', 'DATE', 'TIME', 'DATETIME',
+  'TIMESTAMP', 'TIMESTAMPTZ', 'INTERVAL', 'UUID', 'INET4', 'INET6', 'JSON', 'JSONB', 'ENUM', 'UNSIGNED', 'ENGINE', 'INNODB', 'ARIA', 'UTF8MB4',
 ]);
 
 const SQL_FUNCTIONS = new Set([
   'COUNT', 'SUM', 'AVG', 'MIN', 'MAX', 'COALESCE', 'NULLIF', 'CAST', 'LOWER', 'UPPER', 'TRIM', 'LENGTH', 'SUBSTRING',
-  'CONCAT', 'NOW', 'CURRENT_TIMESTAMP', 'DATE_TRUNC', 'EXTRACT', 'JSON_EXTRACT', 'JSONB_BUILD_OBJECT', 'GROUP_CONCAT', 'STRING_AGG',
-  'ROW_NUMBER', 'RANK', 'DENSE_RANK', 'LAG', 'LEAD', 'ROUND', 'ABS', 'CEIL', 'FLOOR', 'IFNULL', 'STRFTIME',
+  'CONCAT', 'CONCAT_WS', 'NOW', 'CURRENT_TIMESTAMP', 'DATE_TRUNC', 'DATE_FORMAT', 'EXTRACT', 'JSON_EXTRACT', 'JSON_TABLE',
+  'JSON_VALUE', 'JSONB_BUILD_OBJECT', 'GROUP_CONCAT', 'STRING_AGG', 'ARRAY_AGG', 'VERSION', 'SQLITE_VERSION',
+  'ROW_NUMBER', 'RANK', 'DENSE_RANK', 'LAG', 'LEAD', 'ROUND', 'ABS', 'CEIL', 'FLOOR', 'IFNULL', 'STRFTIME', 'COALESCE',
 ]);
 
 const CSS_AT_RULES = new Set([
@@ -506,7 +508,8 @@ export function tokenizeDocument(
           else if (/^[A-Z]/.test(word)) kind = 'type';
         } else if (language === 'sql') {
           const upper = word.toUpperCase();
-          if (SQL_KEYWORDS.has(upper)) kind = 'keyword';
+          if (/^\$\d+$/.test(word)) kind = 'decorator';
+          else if (SQL_KEYWORDS.has(upper)) kind = 'keyword';
           else if (SQL_TYPES.has(upper)) kind = 'type';
           else if (SQL_FUNCTIONS.has(upper) || line[j] === '(') kind = 'function';
           else if (i > 0 && line[i - 1] === '.') kind = 'property';

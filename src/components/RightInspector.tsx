@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import {
   AiMessage,
+  AppDataIndexSnapshot,
   CustomKeymap,
   FileWithPath,
   LuaDiagnostic,
@@ -29,6 +30,7 @@ import {
   SqlDialect,
   ThemePalette,
 } from '../types';
+import { buildAgentIdeKnowledgeContext } from '../utils/appDataIndex';
 import { hexWithAlpha } from '../data/themes';
 import { MarkdownRenderer } from '../utils/markdown';
 import {
@@ -54,6 +56,7 @@ interface RightInspectorProps {
   excludePatterns: string[];
   hiddenNodeCount?: number;
   sqlDialect: SqlDialect;
+  appDataIndex?: AppDataIndexSnapshot | null;
   palette: ThemePalette;
   fontFamily: string;
   fontSize: number;
@@ -82,6 +85,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
   excludePatterns,
   hiddenNodeCount = 0,
   sqlDialect,
+  appDataIndex = null,
   palette,
   fontFamily,
   fontSize,
@@ -185,6 +189,9 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
     if (!overridePrompt) setPrompt('');
     setLoading(true);
     try {
+      const ideKnowledgeContext = appDataIndex
+        ? buildAgentIdeKnowledgeContext(trimmed, appDataIndex)
+        : undefined;
       const res = await fetch('/api/ai', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -202,6 +209,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
           excludePatterns,
           sqlDialect,
           scope: contextScope,
+          ideKnowledgeContext,
         }),
       });
       const data = (await res.json()) as { reply?: string; error?: string };

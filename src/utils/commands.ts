@@ -52,8 +52,11 @@ export const COMMAND_CATALOG: CommandCatalogItem[] = [
   { cmd: 'zen', usage: ':zen', category: 'Views', description: 'Toggle distraction-free Zen mode' },
   { cmd: 'stats', usage: ':stats', category: 'Views', description: 'Open workspace coding statistics' },
 
-  { cmd: 'run', usage: ':run', category: 'Tools', description: 'Execute active Python (.py) or JavaScript (.js) file' },
-  { cmd: 'format', usage: ':format', category: 'Tools', description: 'Format active Python file with Black Formatter (PEP 8)' },
+  { cmd: 'run', usage: ':run', category: 'Tools', description: 'Execute active Python (.py), SQL (.sql), JavaScript, or Lua file' },
+  { cmd: 'debug', usage: ':debug', category: 'Tools', description: 'Launch step-by-step Python Debugger with breakpoints & locals' },
+  { cmd: 'db', usage: ':db', category: 'Tools', description: 'Open Database Connections (PostgreSQL, MariaDB, MySQL, SQLite)' },
+  { cmd: 'sql', usage: ':sql [postgresql|mariadb|mysql|sqlite]', category: 'Tools', description: 'Switch active SQL dialect & query engine' },
+  { cmd: 'format', usage: ':format', category: 'Tools', description: 'Format active Python (Black PEP 8) or SQL file' },
   { cmd: 'scan', usage: ':scan <url> [--full]', category: 'Tools', description: 'Run live WebScan security audit on a URL' },
   { cmd: 'scans', usage: ':scans', category: 'Tools', description: 'View WebScan history' },
 ];

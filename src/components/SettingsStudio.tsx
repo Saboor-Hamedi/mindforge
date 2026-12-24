@@ -4,9 +4,11 @@ import {
   BookOpen,
   Braces,
   Check,
+  Database,
   Download,
   EyeOff,
   FileCode2,
+  HardDrive,
   Keyboard,
   Minus,
   Package,
@@ -22,6 +24,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  AppDataIndexSnapshot,
   AppSettings,
   CaretKind,
   EditorFont,
@@ -33,6 +36,7 @@ import {
   ThemePalette,
   WorkspaceNode,
 } from '../types';
+import { DatabaseSettingsPanel } from './DatabaseSettingsPanel';
 import {
   CORE_THEME_KINDS,
   getThemePalette,
@@ -59,6 +63,7 @@ import {
 export type SettingsSection =
   | 'appearance'
   | 'editor'
+  | 'databases'
   | 'exclusions'
   | 'keybindings'
   | 'vscode'
@@ -68,12 +73,13 @@ export type SettingsSection =
   | 'lunaline'
   | 'workspace';
 
-type StudioTab = 'look' | 'editor' | 'keys' | 'exclusions' | 'sync';
+type StudioTab = 'look' | 'editor' | 'databases' | 'keys' | 'exclusions' | 'sync';
 
 function mapSectionToTab(s?: SettingsSection): StudioTab {
   if (!s) return 'look';
   if (s === 'appearance' || s === 'carets' || s === 'sounds' || s === 'lunaline') return 'look';
   if (s === 'editor') return 'editor';
+  if (s === 'databases') return 'databases';
   if (s === 'keybindings') return 'keys';
   if (s === 'exclusions') return 'exclusions';
   return 'sync';
@@ -101,6 +107,7 @@ interface SettingsStudioProps {
   palette: ThemePalette;
   initLuaSource: string;
   allNodes?: WorkspaceNode[];
+  appDataIndex?: AppDataIndexSnapshot | null;
   initialSection?: SettingsSection;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
   onSyncSettingsToLua: () => void;
@@ -109,6 +116,8 @@ interface SettingsStudioProps {
   onSyncSettingsToJson: () => void;
   onImportInitLuaSource: (luaSource: string) => void;
   onOpenSettingsDocs: () => void;
+  onReindexAppData?: () => void;
+  onCreatePythonDbScript?: (path: string, content: string) => void;
   onOpenUpdateWizard: () => void;
   onOpenMarketplace: () => void;
   onExportVault: () => void;
@@ -276,6 +285,7 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
   settings,
   palette,
   allNodes = [],
+  appDataIndex = null,
   initialSection,
   onUpdateSettings,
   onSyncSettingsToLua,
@@ -284,6 +294,8 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
   onSyncSettingsToJson,
   onImportInitLuaSource,
   onOpenSettingsDocs,
+  onReindexAppData,
+  onCreatePythonDbScript,
   onOpenUpdateWizard,
   onOpenMarketplace,
   onExportVault,
@@ -459,6 +471,12 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
       icon: <Sliders className="h-3.5 w-3.5" />,
     },
     {
+      id: 'databases',
+      label: 'Databases',
+      subtitle: 'PostgreSQL, MariaDB, MySQL, and SQLite connections, URIs, and schemas',
+      icon: <Database className="h-3.5 w-3.5" />,
+    },
+    {
       id: 'keys',
       label: 'Shortcuts',
       subtitle: 'Record custom keybindings with live conflict detection',
@@ -473,7 +491,7 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
     {
       id: 'sync',
       label: 'Config & Sync',
-      subtitle: 'Direct settings.json, Neovim init.lua, VS Code migration, and backups',
+      subtitle: 'AppData docs index, settings.json, Neovim init.lua, VS Code import, and backups',
       icon: <FileCode2 className="h-3.5 w-3.5" />,
     },
   ];
@@ -1543,6 +1561,7 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
                         palette={palette}
                         options={[
                           { value: 'postgresql', label: 'PostgreSQL' },
+                          { value: 'mariadb', label: 'MariaDB' },
                           { value: 'mysql', label: 'MySQL' },
                           { value: 'sqlite', label: 'SQLite' },
                         ]}
@@ -1947,9 +1966,90 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
                   </div>
                 )}
 
+                {/* ── SECTION: DATABASES ── */}
+                {tab === 'databases' && (
+                  <DatabaseSettingsPanel
+                    settings={settings}
+                    palette={palette}
+                    onUpdateSettings={onUpdateSettings}
+                    onCreatePythonDbScript={onCreatePythonDbScript}
+                    onStatusToast={onStatusToast}
+                  />
+                )}
+
                 {/* ── SECTION 5: CONFIG & SYNC ── */}
                 {tab === 'sync' && (
                   <div>
+                    <GroupHeading label="AppData & AI Documentation Index" muted={palette.muted} />
+                    <div
+                      className="mb-3 rounded-lg p-3.5"
+                      style={{
+                        backgroundColor: palette.sidebarBg,
+                        border: `1px solid ${hexWithAlpha(palette.border, 0.4)}`,
+                      }}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <HardDrive className="h-4 w-4" style={{ color: palette.accent }} />
+                          <div>
+                            <div className="text-[12.5px] font-semibold" style={{ color: palette.text }}>
+                              IDE Documentation & Packages Index
+                            </div>
+                            <div className="font-mono text-[10.5px]" style={{ color: palette.muted }}>
+                              {appDataIndex?.appDataDir ?? '~/.mindforge/appData'} · readable by AI Agent
+                            </div>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onReindexAppData?.();
+                            onStatusToast?.('Re-indexed IDE docs, packages & databases in AppData.');
+                          }}
+                          className="flex cursor-pointer items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-medium"
+                          style={subtleBtnStyle}
+                        >
+                          <RefreshCw className="h-3 w-3" />
+                          <span>Re-index</span>
+                        </button>
+                      </div>
+                      {appDataIndex && (
+                        <>
+                          <div
+                            className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4"
+                          >
+                            {[
+                              { label: 'Doc Pages', val: appDataIndex.stats.docPages },
+                              { label: 'Index Chunks', val: appDataIndex.stats.docChunks },
+                              { label: 'Packages', val: appDataIndex.stats.installedPackages },
+                              { label: 'Databases', val: appDataIndex.stats.databaseConnections },
+                            ].map((stat) => (
+                              <div
+                                key={stat.label}
+                                className="rounded-md px-2.5 py-2"
+                                style={{
+                                  backgroundColor: palette.bg,
+                                  border: `1px solid ${hexWithAlpha(palette.border, 0.3)}`,
+                                }}
+                              >
+                                <div className="font-mono text-[14px] font-semibold tabular-nums" style={{ color: palette.text }}>
+                                  {stat.val}
+                                </div>
+                                <div className="text-[10px]" style={{ color: palette.muted }}>
+                                  {stat.label}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                          <div className="mt-2.5 space-y-1 font-mono text-[10px]" style={{ color: palette.muted }}>
+                            <div>{appDataIndex.files.docsIndexPath}</div>
+                            <div>{appDataIndex.files.packagesManifestPath}</div>
+                            <div>{appDataIndex.files.databasesConfigPath}</div>
+                          </div>
+                        </>
+                      )}
+                    </div>
+
                     <GroupHeading label="Configuration Files" muted={palette.muted} />
                     <PrefRow
                       label=".mindforge/settings.json"

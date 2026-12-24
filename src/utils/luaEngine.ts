@@ -60,7 +60,8 @@ function parseFont(val: string): EditorFont | null {
 
 function parseSqlDialect(val: string): SqlDialect | null {
   const low = unquote(val).toLowerCase();
-  if (low.includes('mysql') || low.includes('maria')) return 'mysql';
+  if (low.includes('maria')) return 'mariadb';
+  if (low.includes('mysql')) return 'mysql';
   if (low.includes('sqlite')) return 'sqlite';
   if (low.includes('pg') || low.includes('postgres')) return 'postgresql';
   return null;

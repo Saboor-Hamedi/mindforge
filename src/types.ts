@@ -22,7 +22,75 @@ export type CodeLanguage =
   | 'bash'
   | 'text';
 
-export type SqlDialect = 'postgresql' | 'mysql' | 'sqlite';
+export type SqlDialect = 'postgresql' | 'mariadb' | 'mysql' | 'sqlite';
+
+export type DatabaseSslMode = 'disable' | 'prefer' | 'require' | 'verify-full';
+
+export interface DatabaseConnection {
+  id: string;
+  name: string;
+  dialect: SqlDialect;
+  host: string;
+  port: number;
+  database: string;
+  username: string;
+  password: string;
+  sslMode: DatabaseSslMode;
+  filePath?: string;
+  uri?: string;
+  poolSize: number;
+  timeoutMs: number;
+  readOnly: boolean;
+  lastTestedAt?: string | null;
+  lastStatus?: 'connected' | 'error' | 'idle';
+  lastLatencyMs?: number | null;
+  serverBanner?: string | null;
+}
+
+export interface AppDataDocChunk {
+  id: string;
+  source: 'doc' | 'setting' | 'shortcut' | 'command' | 'plugin' | 'database';
+  title: string;
+  section: string;
+  content: string;
+  keywords: string[];
+}
+
+export interface AppDataIndexSnapshot {
+  version: string;
+  appDataDir: string;
+  indexedAt: string;
+  files: {
+    docsIndexPath: string;
+    packagesManifestPath: string;
+    databasesConfigPath: string;
+  };
+  stats: {
+    docPages: number;
+    docChunks: number;
+    settingsCount: number;
+    shortcutsCount: number;
+    installedPackages: number;
+    databaseConnections: number;
+  };
+  packages: Array<{
+    id: string;
+    name: string;
+    publisher: string;
+    category: string;
+    enabled: boolean;
+    installPath: string;
+  }>;
+  databases: Array<{
+    id: string;
+    name: string;
+    dialect: SqlDialect;
+    target: string;
+    active: boolean;
+    readOnly: boolean;
+  }>;
+  chunks: AppDataDocChunk[];
+}
 
 export type KeybindingActionId =
   | 'quickOpen'
@@ -360,6 +428,10 @@ export interface AppSettings {
   soundProfile: SoundProfile;
   leaderKey: string;
   sqlDialect: SqlDialect;
+  sqlAutoLimit: number;
+  sqlFormatUppercase: boolean;
+  databaseConnections: DatabaseConnection[];
+  activeDatabaseId: string | null;
   excludePatterns: string[];
   keybindings: IdeKeybinding[];
   installedPlugins: string[];
