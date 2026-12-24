@@ -15,6 +15,25 @@ function run(cmd: string, dryRun = false): string {
   return execSync(cmd, { cwd: ROOT, stdio: 'inherit' })?.toString() ?? '';
 }
 
+function execQuiet(cmd: string): string | null {
+  try {
+    return execSync(cmd, { cwd: ROOT, stdio: ['ignore', 'pipe', 'ignore'] })
+      .toString()
+      .trim();
+  } catch {
+    return null;
+  }
+}
+
+async function fileExists(filePath: string): Promise<boolean> {
+  try {
+    await fs.access(filePath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function bumpSemver(current: string, bump: string): string {
   if (/^\d+\.\d+\.\d+$/.test(bump)) return bump;
   const parts = current.split('.').map((n) => parseInt(n, 10));
@@ -32,9 +51,13 @@ async function main() {
   const args = process.argv.slice(2);
   const dryRun = args.includes('--dry-run');
   const skipPush = args.includes('--no-push');
+  const skipGit = args.includes('--skip-git');
+  const skipChecks = args.includes('--skip-checks');
   const bumpArg = args.find((a) => !a.startsWith('--')) ?? 'patch';
 
   const pkgPath = path.join(ROOT, 'package.json');
+  const tauriConfPath = path.join(ROOT, 'src-tauri', 'tauri.conf.json');
+  const cargoTomlPath = path.join(ROOT, 'src-tauri', 'Cargo.toml');
   const manifestPath = path.join(ROOT, 'release-manifest.json');
   const caskPath = path.join(ROOT, 'Casks', 'mindforge.rb');
   const changelogPath = path.join(ROOT, 'CHANGELOG.md');
@@ -48,22 +71,58 @@ async function main() {
   const tag = `v${nextVersion}`;
   const today = new Date().toISOString();
 
+  const isGitRepo = !skipGit && execQuiet('git rev-parse --is-inside-work-tree') === 'true';
+  if (isGitRepo && !dryRun) {
+    const existingTag = execQuiet(`git tag -l "${tag}"`);
+    if (existingTag === tag) {
+      throw new Error(`Git tag "${tag}" already exists. Pass an explicit version (e.g. npm run publish -- minor).`);
+    }
+  }
+
   console.log(`\nMINDFORGE Auto-Release Pipeline`);
   console.log(`Current version : ${pkg.version}`);
   console.log(`Target release  : ${tag}${dryRun ? ' (DRY RUN)' : ''}`);
 
-  // 1. Validate TypeScript & production build before touching git
-  run('npm run lint', dryRun);
-  run('npm run build', dryRun);
+  // 1. Validate TypeScript, test suite, and production build before mutating any files
+  if (!skipChecks) {
+    run('npm run lint', false);
+    run('npm test', false);
+    run('npm run build', false);
+  }
+
+  const touchedFiles: string[] = [];
 
   // 2. Bump package.json
   pkg.version = nextVersion;
   if (!dryRun) {
     await fs.writeFile(pkgPath, JSON.stringify(pkg, null, 2) + '\n', 'utf-8');
   }
+  touchedFiles.push('package.json');
 
-  // 3. Sync release-manifest.json
-  try {
+  // 3. Sync Tauri v2 desktop config (src-tauri/tauri.conf.json & src-tauri/Cargo.toml)
+  if (await fileExists(tauriConfPath)) {
+    const tauriConf = JSON.parse(await fs.readFile(tauriConfPath, 'utf-8')) as Record<string, unknown>;
+    tauriConf.version = nextVersion;
+    if (!dryRun) {
+      await fs.writeFile(tauriConfPath, JSON.stringify(tauriConf, null, 2) + '\n', 'utf-8');
+    }
+    touchedFiles.push('src-tauri/tauri.conf.json');
+  }
+
+  if (await fileExists(cargoTomlPath)) {
+    const cargoRaw = await fs.readFile(cargoTomlPath, 'utf-8');
+    const updatedCargo = cargoRaw.replace(
+      /^(\s*version\s*=\s*")[^"]+(")/m,
+      `$1${nextVersion}$2`
+    );
+    if (!dryRun) {
+      await fs.writeFile(cargoTomlPath, updatedCargo, 'utf-8');
+    }
+    touchedFiles.push('src-tauri/Cargo.toml');
+  }
+
+  // 4. Sync release-manifest.json
+  if (await fileExists(manifestPath)) {
     const manifest = JSON.parse(await fs.readFile(manifestPath, 'utf-8')) as Record<string, any>;
     const repo = manifest.repository || 'mindforge-ide/mindforge';
     manifest.version = nextVersion;
@@ -79,28 +138,24 @@ async function main() {
     if (!dryRun) {
       await fs.writeFile(manifestPath, JSON.stringify(manifest, null, 2) + '\n', 'utf-8');
     }
-  } catch {
-    console.warn('Warning: release-manifest.json not found — skipping manifest update.');
+    touchedFiles.push('release-manifest.json');
   }
 
-  // 4. Sync Homebrew Cask version
-  try {
+  // 5. Sync Homebrew Cask version
+  if (await fileExists(caskPath)) {
     const cask = await fs.readFile(caskPath, 'utf-8');
     const updatedCask = cask.replace(/version\s+"[^"]+"/, `version "${nextVersion}"`);
     if (!dryRun) {
       await fs.writeFile(caskPath, updatedCask, 'utf-8');
     }
-  } catch {
-    // Optional if Cask removed
+    touchedFiles.push('Casks/mindforge.rb');
   }
 
-  // 5. Update CHANGELOG.md
-  const entry = `## ${tag} (${today.slice(0, 10)})\n\n- Automated release published via \`npm run publish\`.\n- Universal macOS (Apple Silicon arm64 + Intel x86_64) packages built by GitHub Actions.\n\n`;
+  // 6. Update CHANGELOG.md
+  const entry = `## ${tag} (${today.slice(0, 10)})\n\n- Automated release published via \`npm run publish\`.\n- Synced web, Tauri v2 desktop, and universal macOS release manifests.\n\n`;
   let existingChangelog = '# Changelog\n\n';
-  try {
+  if (await fileExists(changelogPath)) {
     existingChangelog = await fs.readFile(changelogPath, 'utf-8');
-  } catch {
-    // Create new changelog
   }
   const updatedChangelog = existingChangelog.startsWith('# Changelog')
     ? existingChangelog.replace(/^# Changelog\s*\n*/, `# Changelog\n\n${entry}`)
@@ -108,15 +163,31 @@ async function main() {
   if (!dryRun) {
     await fs.writeFile(changelogPath, updatedChangelog, 'utf-8');
   }
+  touchedFiles.push('CHANGELOG.md');
 
-  // 6. Commit, tag, and push to trigger .github/workflows/release.yml automatically
-  run('git add package.json release-manifest.json Casks/mindforge.rb CHANGELOG.md', dryRun);
-  run(`git commit -m "chore(release): ${tag}"`, dryRun);
-  run(`git tag -a ${tag} -m "MINDFORGE IDE ${tag}"`, dryRun);
+  if (dryRun) {
+    console.log(`\n✓ Dry-run passed! Would update: ${touchedFiles.join(', ')} and tag ${tag}.`);
+    return;
+  }
 
-  if (!skipPush) {
-    run('git push --follow-tags', dryRun);
-    console.log(`\n✓ Released ${tag}! GitHub Actions CI/CD is now building & publishing macOS Universal packages.`);
+  // 7. Commit, tag, and push to trigger .github/workflows/release.yml automatically
+  if (!isGitRepo) {
+    console.log(`\n✓ Updated ${touchedFiles.join(', ')} to ${tag} (no git repository detected — skipped commit/tag/push).`);
+    return;
+  }
+
+  run(`git add ${touchedFiles.join(' ')}`, false);
+  run(`git commit -m "chore(release): ${tag}"`, false);
+  run(`git tag -a ${tag} -m "MINDFORGE IDE ${tag}"`, false);
+
+  const hasRemote = Boolean(execQuiet('git remote'));
+  if (!skipPush && hasRemote) {
+    run('git push --follow-tags', false);
+    console.log(`\n✓ Released ${tag}! GitHub Actions CI/CD is now building & publishing release packages.`);
+  } else if (!hasRemote) {
+    console.log(
+      `\n✓ Created local release commit & tag ${tag} (no git remote configured yet; add a remote and run \`git push --follow-tags\`).`
+    );
   } else {
     console.log(`\n✓ Created local release commit & tag ${tag} (--no-push enabled).`);
   }

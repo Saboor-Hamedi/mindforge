@@ -748,9 +748,9 @@ function executeSingleStatement(
     };
   }
 
-  // INSERT INTO ... VALUES (...) [RETURNING ...]
+  // INSERT INTO ... VALUES (...), (...) [RETURNING ...]
   const insertMatch = normalized.match(
-    /^INSERT\s+INTO\s+[`"]?([A-Za-z_]\w*)[`"]?\s*(?:\(([^)]+)\))?\s*VALUES\s*\((.+?)\)(?:\s+RETURNING\s+(.+))?$/i
+    /^INSERT\s+INTO\s+[`"]?([A-Za-z_]\w*)[`"]?\s*(?:\(([^)]+)\))?\s*VALUES\s+(.+?)(?:\s+RETURNING\s+(.+))?$/i
   );
   if (insertMatch) {
     const tName = insertMatch[1].toLowerCase();
@@ -759,34 +759,74 @@ function executeSingleStatement(
     const colNames = insertMatch[2]
       ? splitCsvRespectingQuotes(insertMatch[2]).map(stripIdentQuotes)
       : tbl.columns.map((c) => c.name);
-    const vals = splitCsvRespectingQuotes(insertMatch[3]).map(parseValueLiteral);
-    const newRow: Record<string, string | number | boolean | null> = {};
-    // Auto-populate id if missing and table has id column
-    if (tbl.columns.some((c) => c.name === 'id') && !colNames.includes('id')) {
-      const maxId = tbl.rows.reduce((m, r) => Math.max(m, Number(r.id) || 0), 0);
-      newRow.id = maxId + 1;
+
+    // Extract one or more parenthesized tuples respecting string literals
+    const valuesChunk = insertMatch[3].trim();
+    const tupleStrings: string[] = [];
+    let depth = 0;
+    let inQuote: string | null = null;
+    let tupleStart = -1;
+    for (let i = 0; i < valuesChunk.length; i++) {
+      const ch = valuesChunk[i];
+      if (inQuote) {
+        if (ch === inQuote && valuesChunk[i + 1] === inQuote) {
+          i++;
+        } else if (ch === inQuote && valuesChunk[i - 1] !== '\\') {
+          inQuote = null;
+        }
+        continue;
+      }
+      if (ch === "'" || ch === '"') {
+        inQuote = ch;
+      } else if (ch === '(') {
+        if (depth === 0) tupleStart = i + 1;
+        depth++;
+      } else if (ch === ')') {
+        depth--;
+        if (depth === 0 && tupleStart !== -1) {
+          tupleStrings.push(valuesChunk.slice(tupleStart, i));
+          tupleStart = -1;
+        }
+      }
     }
-    colNames.forEach((c, idx) => {
-      newRow[c] = vals[idx] ?? null;
-    });
-    tbl.rows.push(newRow);
-    const lastRowId = typeof newRow.id === 'number' ? newRow.id : tbl.rows.length;
+    if (tupleStrings.length === 0) {
+      throw new Error('Malformed INSERT VALUES tuple.');
+    }
+
+    const insertedRows: Record<string, string | number | boolean | null>[] = [];
+    for (const tuple of tupleStrings) {
+      const vals = splitCsvRespectingQuotes(tuple).map(parseValueLiteral);
+      const newRow: Record<string, string | number | boolean | null> = {};
+      // Auto-populate id if missing and table has id column
+      if (tbl.columns.some((c) => c.name === 'id') && !colNames.includes('id')) {
+        const maxId = tbl.rows.reduce((m, r) => Math.max(m, Number(r.id) || 0), 0);
+        newRow.id = maxId + 1;
+      }
+      colNames.forEach((c, idx) => {
+        newRow[c] = vals[idx] ?? null;
+      });
+      tbl.rows.push(newRow);
+      insertedRows.push(newRow);
+    }
+
+    const lastInserted = insertedRows[insertedRows.length - 1];
+    const lastRowId = typeof lastInserted.id === 'number' ? lastInserted.id : tbl.rows.length;
     if (insertMatch[4]) {
-      const cols = Object.keys(newRow);
+      const cols = Object.keys(insertedRows[0]);
       return {
         columns: cols,
-        rows: [newRow],
-        rowCount: 1,
+        rows: insertedRows,
+        rowCount: insertedRows.length,
         lastRowId,
-        textSummary: `${renderAsciiTable(cols, [newRow])}\n(INSERT 1 row · RETURNING)`,
+        textSummary: `${renderAsciiTable(cols, insertedRows)}\n(INSERT ${insertedRows.length} row${insertedRows.length === 1 ? '' : 's'} · RETURNING)`,
       };
     }
     return {
       columns: [],
       rows: [],
-      rowCount: 1,
+      rowCount: insertedRows.length,
       lastRowId,
-      textSummary: `INSERT 0 1 into ${tName}`,
+      textSummary: `INSERT 0 ${insertedRows.length} into ${tName}`,
     };
   }
 

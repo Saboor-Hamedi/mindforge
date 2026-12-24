@@ -1987,6 +1987,8 @@ export default function App() {
             '  python <file.py>    Run a Python file in the cancelable Web Worker',
             '  py <expr/stmt>      Evaluate a Python 3 snippet immediately (REPL)',
             '  sql <query>         Run SQL on active database and populate the SQL Results Grid',
+            '  npm test            Run workspace tests (or native npm test inside Tauri desktop)',
+            '  npm run <script>    Run dev, test, publish, lint, build, tauri:dev, tauri:build',
             '  db                  Show active database connection & tables',
             '  reset-db            Reset sandbox tables for active database connection',
             '  pwd / clear         Print workspace root or clear console',
@@ -2111,6 +2113,92 @@ export default function App() {
           return;
         }
         await runPythonFileAsync(found.content, found.path);
+        return;
+      }
+
+      if (verb === 'npm' && !isTauriRuntime()) {
+        const sub = (rest[0] ?? '').toLowerCase();
+        const script = sub === 'run' ? (rest[1] ?? '').toLowerCase() : sub;
+
+        if (script === 'test' || script === 't') {
+          const suite = discoverWorkspaceTests(files);
+          if (suite.length === 0) {
+            appendTerminalEntry(
+              'No workspace tests found (`def test_*` in .py or `test(...)` in .js/.ts). Open the Test Runner sidebar to create a starter test file, or run `npm test` in your shell for the project test suite.',
+              'info'
+            );
+            return;
+          }
+          appendTerminalEntry(`Running ${suite.length} discovered workspace test(s)…`, 'info');
+          let passed = 0;
+          let failed = 0;
+          for (const testCase of suite) {
+            const file = files.find((f) => f.id === testCase.fileId);
+            if (!file) continue;
+            setTestResultsById((prev) => ({
+              ...prev,
+              [testCase.id]: { testId: testCase.id, status: 'running', durationMs: 0 },
+            }));
+            const res = await executeDiscoveredTest(testCase, file, files, activeDatabase);
+            setTestResultsById((prev) => ({ ...prev, [testCase.id]: res }));
+            if (res.status === 'pass') {
+              passed++;
+              appendTerminalEntry(`  PASS ${testCase.filePath}:${testCase.line} ${testCase.name} (${res.durationMs}ms)`, 'output');
+            } else {
+              failed++;
+              appendTerminalEntry(
+                `  FAIL ${testCase.filePath}:${res.errorLine ?? testCase.line} ${testCase.name}\n       ${res.error ?? 'Assertion failed'}`,
+                'error'
+              );
+            }
+          }
+          appendTerminalEntry(
+            `Test summary: ${passed} passed, ${failed} failed (${suite.length} total).`,
+            failed > 0 ? 'error' : 'info'
+          );
+          return;
+        }
+
+        if (script === 'dev' || script === 'start') {
+          try {
+            const res = await fetch('/api/health');
+            const data = (await res.json()) as { ok?: boolean; app?: string };
+            appendTerminalEntry(
+              data.ok
+                ? `Dev server active (${data.app ?? 'mindforge-web'}) on ${window.location.origin}.`
+                : 'Dev server responded with non-OK status.',
+              data.ok ? 'output' : 'error'
+            );
+          } catch {
+            appendTerminalEntry('Dev server health check failed. Start locally with `npm run dev`.', 'error');
+          }
+          return;
+        }
+
+        if (script === 'publish' || script === 'release') {
+          try {
+            const res = await fetch('/api/release');
+            const data = (await res.json()) as { version?: string; channel?: string; repository?: string };
+            appendTerminalEntry(
+              [
+                `Release pipeline ready (current v${data.version ?? '0.1.14'} · ${data.channel ?? 'stable'}).`,
+                'Run `npm run publish` in your local shell (or `npm run publish -- --dry-run`) to validate lint, tests, build, bump package + Tauri manifests, and tag a release.',
+              ].join('\n'),
+              'info'
+            );
+          } catch {
+            appendTerminalEntry(
+              'Run `npm run publish` in your local shell to run checks, bump versions, and tag a release.',
+              'info'
+            );
+          }
+          return;
+        }
+
+        appendTerminalEntry(
+          `Available npm scripts: dev, test, build, lint, publish, release, tauri:dev, tauri:build. Run \`npm ${rest.join(' ')}\` in your local shell or Tauri desktop app.`,
+          'info'
+        );
         return;
       }
 

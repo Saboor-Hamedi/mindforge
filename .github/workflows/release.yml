@@ -33,6 +33,9 @@ jobs:
       - name: TypeScript typecheck
         run: npm run lint
 
+      - name: Run automated test suite
+        run: npm test
+
       - name: Build production bundle
         run: npm run build
 
