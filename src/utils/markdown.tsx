@@ -1,0 +1,484 @@
+import React, { useState } from 'react';
+import { Check, Copy } from 'lucide-react';
+import { Note, ThemePalette } from '../types';
+import { hexWithAlpha } from '../data/themes';
+import { resolveWikilink } from './wikilinks';
+
+interface InlineRenderOptions {
+  palette: ThemePalette;
+  notes: Note[];
+  onOpenWikilink?: (target: string) => void;
+  onHoverWikilink?: (target: string | null, rect?: DOMRect) => void;
+}
+
+export function renderInlineTokens(text: string, opts: InlineRenderOptions): React.ReactNode[] {
+  const { palette, notes, onOpenWikilink, onHoverWikilink } = opts;
+  const nodes: React.ReactNode[] = [];
+  const tokenRegex =
+    /(\[\[[^\[\]\n]+?\]\]|`[^`\n]+`|\*\*[^*\n]+?\*\*|__[^_\n]+?__|~~[^~\n]+?~~|\*[^*\n]+?\*|\[[^\]\n]+?\]\([^)\n]+?\))/g;
+
+  let lastIndex = 0;
+  let m: RegExpExecArray | null;
+  let keyIdx = 0;
+
+  while ((m = tokenRegex.exec(text)) !== null) {
+    if (m.index > lastIndex) {
+      nodes.push(<React.Fragment key={`t_${keyIdx++}`}>{text.slice(lastIndex, m.index)}</React.Fragment>);
+    }
+    const token = m[0];
+
+    if (token.startsWith('[[') && token.endsWith(']]')) {
+      const inner = token.slice(2, -2);
+      const pipe = inner.indexOf('|');
+      const target = (pipe >= 0 ? inner.slice(0, pipe) : inner).trim();
+      const label = (pipe >= 0 ? inner.slice(pipe + 1) : inner).trim();
+      const exists = Boolean(resolveWikilink(target, notes));
+      nodes.push(
+        <button
+          key={`w_${keyIdx++}`}
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onOpenWikilink?.(target);
+          }}
+          onMouseEnter={(e) => onHoverWikilink?.(target, e.currentTarget.getBoundingClientRect())}
+          onMouseLeave={() => onHoverWikilink?.(null)}
+          className="inline cursor-pointer rounded px-0.5 transition-opacity hover:opacity-85"
+          style={{
+            color: exists ? palette.accent : palette.muted,
+            textDecoration: 'underline',
+            textDecorationColor: exists ? palette.accent : hexWithAlpha(palette.muted, 0.55),
+            textUnderlineOffset: '3px',
+            backgroundColor: exists ? hexWithAlpha(palette.accent, 0.09) : 'transparent',
+          }}
+          title={exists ? `Open [[${target}]]` : `Create [[${target}]]`}
+        >
+          [[{label}]]
+        </button>
+      );
+    } else if (token.startsWith('`') && token.endsWith('`')) {
+      nodes.push(
+        <code
+          key={`c_${keyIdx++}`}
+          className="rounded px-1.5 py-0.5 text-[0.92em]"
+          style={{
+            backgroundColor: hexWithAlpha(palette.surface, 0.95),
+            border: `1px solid ${hexWithAlpha(palette.border, 0.7)}`,
+            color: palette.highlight,
+          }}
+        >
+          {token.slice(1, -1)}
+        </code>
+      );
+    } else if ((token.startsWith('**') && token.endsWith('**')) || (token.startsWith('__') && token.endsWith('__'))) {
+      nodes.push(
+        <strong key={`b_${keyIdx++}`} className="font-semibold" style={{ color: palette.accent }}>
+          {token.slice(2, -2)}
+        </strong>
+      );
+    } else if (token.startsWith('~~') && token.endsWith('~~')) {
+      nodes.push(
+        <del key={`s_${keyIdx++}`} style={{ color: palette.muted }}>
+          {token.slice(2, -2)}
+        </del>
+      );
+    } else if (token.startsWith('*') && token.endsWith('*')) {
+      nodes.push(
+        <em key={`i_${keyIdx++}`} className="italic" style={{ color: palette.text }}>
+          {token.slice(1, -1)}
+        </em>
+      );
+    } else if (token.startsWith('[')) {
+      const lm = token.match(/^\[([^\]]+)\]\(([^)]+)\)$/);
+      if (lm) {
+        const href = /^https?:\/\//i.test(lm[2]) ? lm[2] : '#';
+        nodes.push(
+          <a
+            key={`a_${keyIdx++}`}
+            href={href}
+            target={href !== '#' ? '_blank' : undefined}
+            rel="noreferrer"
+            className="underline underline-offset-2"
+            style={{ color: palette.highlight }}
+            onClick={(e) => {
+              if (href === '#') e.preventDefault();
+            }}
+          >
+            {lm[1]}
+          </a>
+        );
+      } else {
+        nodes.push(token);
+      }
+    }
+
+    lastIndex = m.index + token.length;
+  }
+
+  if (lastIndex < text.length) {
+    nodes.push(<React.Fragment key={`t_${keyIdx++}`}>{text.slice(lastIndex)}</React.Fragment>);
+  }
+  return nodes;
+}
+
+function highlightCodeLine(line: string, palette: ThemePalette): React.ReactNode {
+  const trimmed = line.trim();
+  if (trimmed.startsWith('#') || trimmed.startsWith('//') || trimmed.startsWith('--')) {
+    return (
+      <span className="italic" style={{ color: palette.muted }}>
+        {line}
+      </span>
+    );
+  }
+  const parts = line.split(/("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\b(?:SELECT|FROM|WHERE|JOIN|LEFT|RIGHT|INNER|ORDER|BY|GROUP|LIMIT|CREATE|TABLE|INSERT|INTO|VALUES|PRIMARY|KEY|AUTOINCREMENT|NOT|NULL|TEXT|INTEGER|AS|DEFAULT|CURRENT_TIMESTAMP|fn|let|mut|pub|struct|enum|impl|match|if|else|return|const|function|async|await|import|export|true|false)\b|\b\d+\b)/g);
+  return parts.map((part, idx) => {
+    if (!part) return null;
+    if ((part.startsWith('"') && part.endsWith('"')) || (part.startsWith("'") && part.endsWith("'"))) {
+      return (
+        <span key={idx} style={{ color: palette.highlight }}>
+          {part}
+        </span>
+      );
+    }
+    if (/^\d+$/.test(part)) {
+      return (
+        <span key={idx} style={{ color: palette.accent }}>
+          {part}
+        </span>
+      );
+    }
+    if (
+      /^(SELECT|FROM|WHERE|JOIN|LEFT|RIGHT|INNER|ORDER|BY|GROUP|LIMIT|CREATE|TABLE|INSERT|INTO|VALUES|PRIMARY|KEY|AUTOINCREMENT|NOT|NULL|TEXT|INTEGER|AS|DEFAULT|CURRENT_TIMESTAMP|fn|let|mut|pub|struct|enum|impl|match|if|else|return|const|function|async|await|import|export|true|false)$/.test(
+        part
+      )
+    ) {
+      return (
+        <span key={idx} className="font-semibold" style={{ color: palette.accent }}>
+          {part}
+        </span>
+      );
+    }
+    return <span key={idx}>{part}</span>;
+  });
+}
+
+const CodeBlockCard: React.FC<{ lang: string; code: string; palette: ThemePalette }> = ({
+  lang,
+  code,
+  palette,
+}) => {
+  const [copied, setCopied] = useState(false);
+
+  const handleCopy = () => {
+    void navigator.clipboard?.writeText(code);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1400);
+  };
+
+  return (
+    <div
+      className="my-3 overflow-hidden rounded-md"
+      style={{
+        backgroundColor: palette.surface,
+        border: `1px solid ${hexWithAlpha(palette.border, 0.85)}`,
+      }}
+    >
+      <div
+        className="flex items-center justify-between px-3 py-1.5 text-[11px] uppercase tracking-wider"
+        style={{
+          backgroundColor: hexWithAlpha(palette.border, 0.35),
+          color: palette.muted,
+          borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.55)}`,
+        }}
+      >
+        <span>{lang || 'CODE'}</span>
+        <button
+          type="button"
+          onClick={handleCopy}
+          className="flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[11px] normal-case transition-colors hover:opacity-100"
+          style={{ color: copied ? palette.accent : palette.muted }}
+        >
+          {copied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+          {copied ? 'Copied' : 'Copy'}
+        </button>
+      </div>
+      <pre className="mf-ligatures m-0 overflow-x-auto px-3.5 py-3 text-[13px] leading-relaxed">
+        {code.split('\n').map((line, idx) => (
+          <div key={idx} className="min-h-[1.35em]">
+            {highlightCodeLine(line, palette)}
+          </div>
+        ))}
+      </pre>
+    </div>
+  );
+};
+
+interface MarkdownRendererProps {
+  content: string;
+  palette: ThemePalette;
+  notes: Note[];
+  onOpenWikilink?: (target: string) => void;
+  onHoverWikilink?: (target: string | null, rect?: DOMRect) => void;
+  onToggleCheckbox?: (lineIndex: number) => void;
+  fontSize?: number;
+}
+
+export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
+  content,
+  palette,
+  notes,
+  onOpenWikilink,
+  onHoverWikilink,
+  onToggleCheckbox,
+  fontSize = 14,
+}) => {
+  const lines = content.split('\n');
+  const blocks: React.ReactNode[] = [];
+  const inlineOpts: InlineRenderOptions = { palette, notes, onOpenWikilink, onHoverWikilink };
+
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    const trimmed = line.trim();
+
+    if (!trimmed) {
+      i++;
+      continue;
+    }
+
+    // Fenced code block
+    if (trimmed.startsWith('```')) {
+      const lang = trimmed.slice(3).trim();
+      const codeLines: string[] = [];
+      const startIdx = i;
+      i++;
+      while (i < lines.length && !lines[i].trim().startsWith('```')) {
+        codeLines.push(lines[i]);
+        i++;
+      }
+      if (i < lines.length) i++;
+      blocks.push(<CodeBlockCard key={`code_${startIdx}`} lang={lang} code={codeLines.join('\n')} palette={palette} />);
+      continue;
+    }
+
+    // Horizontal rule
+    if (/^(-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
+      blocks.push(
+        <hr
+          key={`hr_${i}`}
+          className="my-4 border-0"
+          style={{ height: 1, backgroundColor: hexWithAlpha(palette.border, 0.8) }}
+        />
+      );
+      i++;
+      continue;
+    }
+
+    // Heading
+    const headingMatch = trimmed.match(/^(#{1,6})\s+(.+)$/);
+    if (headingMatch) {
+      const level = headingMatch[1].length;
+      const scale = level === 1 ? 1.5 : level === 2 ? 1.25 : level === 3 ? 1.12 : 1.03;
+      blocks.push(
+        <div
+          key={`h_${i}`}
+          className="font-semibold tracking-tight"
+          style={{
+            fontSize: `${Math.round(fontSize * scale)}px`,
+            marginTop: level === 1 ? '0.2rem' : '1.15rem',
+            marginBottom: '0.5rem',
+            color: level <= 2 ? palette.text : palette.accent,
+            borderBottom: level === 1 ? `1px solid ${hexWithAlpha(palette.border, 0.45)}` : undefined,
+            paddingBottom: level === 1 ? '0.35rem' : undefined,
+          }}
+        >
+          {renderInlineTokens(headingMatch[2], inlineOpts)}
+        </div>
+      );
+      i++;
+      continue;
+    }
+
+    // Table
+    if (trimmed.includes('|') && i + 1 < lines.length && /^\s*\|?[\s:-]+\|[\s|:-]*$/.test(lines[i + 1])) {
+      const startIdx = i;
+      const parseRow = (r: string) =>
+        r
+          .trim()
+          .replace(/^\|/, '')
+          .replace(/\|$/, '')
+          .split('|')
+          .map((cell) => cell.trim());
+      const headers = parseRow(lines[i]);
+      i += 2;
+      const rows: string[][] = [];
+      while (i < lines.length && lines[i].trim().includes('|')) {
+        rows.push(parseRow(lines[i]));
+        i++;
+      }
+      blocks.push(
+        <div
+          key={`tbl_${startIdx}`}
+          className="my-3 overflow-x-auto rounded-md"
+          style={{ border: `1px solid ${hexWithAlpha(palette.border, 0.8)}` }}
+        >
+          <table className="w-full border-collapse text-left text-[0.92em]">
+            <thead>
+              <tr style={{ backgroundColor: palette.surface }}>
+                {headers.map((h, ci) => (
+                  <th
+                    key={ci}
+                    className="px-3 py-2 font-semibold"
+                    style={{
+                      color: palette.accent,
+                      borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.85)}`,
+                    }}
+                  >
+                    {renderInlineTokens(h, inlineOpts)}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row, ri) => (
+                <tr
+                  key={ri}
+                  style={{
+                    borderTop: ri > 0 ? `1px solid ${hexWithAlpha(palette.border, 0.45)}` : undefined,
+                  }}
+                >
+                  {row.map((cell, ci) => (
+                    <td key={ci} className="px-3 py-1.5" style={{ color: palette.text }}>
+                      {renderInlineTokens(cell, inlineOpts)}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      );
+      continue;
+    }
+
+    // Blockquote
+    if (trimmed.startsWith('>')) {
+      const startIdx = i;
+      const quoteLines: string[] = [];
+      while (i < lines.length && lines[i].trim().startsWith('>')) {
+        quoteLines.push(lines[i].trim().replace(/^>\s?/, ''));
+        i++;
+      }
+      blocks.push(
+        <blockquote
+          key={`q_${startIdx}`}
+          className="my-3 rounded-r-md px-3.5 py-2.5 leading-relaxed"
+          style={{
+            borderLeft: `3px solid ${palette.accent}`,
+            backgroundColor: hexWithAlpha(palette.surface, 0.72),
+            color: palette.text,
+          }}
+        >
+          {quoteLines.map((ql, qi) => (
+            <div key={qi}>{renderInlineTokens(ql, inlineOpts)}</div>
+          ))}
+        </blockquote>
+      );
+      continue;
+    }
+
+    // Task or bullet / ordered list
+    if (/^([-*+]|\d+\.)\s+/.test(trimmed)) {
+      const startIdx = i;
+      const listItems: Array<{ lineIndex: number; text: string; task: boolean | null; ordered: string | null }> = [];
+      while (i < lines.length && /^([-*+]|\d+\.)\s+/.test(lines[i].trim())) {
+        const t = lines[i].trim();
+        const taskMatch = t.match(/^[-*+]\s+\[([ xX])\]\s+(.*)$/);
+        const orderedMatch = t.match(/^(\d+\.)\s+(.*)$/);
+        if (taskMatch) {
+          listItems.push({
+            lineIndex: i,
+            text: taskMatch[2],
+            task: taskMatch[1].toLowerCase() === 'x',
+            ordered: null,
+          });
+        } else if (orderedMatch) {
+          listItems.push({
+            lineIndex: i,
+            text: orderedMatch[2],
+            task: null,
+            ordered: orderedMatch[1],
+          });
+        } else {
+          listItems.push({
+            lineIndex: i,
+            text: t.replace(/^[-*+]\s+/, ''),
+            task: null,
+            ordered: null,
+          });
+        }
+        i++;
+      }
+
+      blocks.push(
+        <ul key={`list_${startIdx}`} className="my-2 space-y-1.5 pl-1">
+          {listItems.map((item) => (
+            <li key={item.lineIndex} className="flex items-start gap-2.5 leading-relaxed">
+              {item.task !== null ? (
+                <button
+                  type="button"
+                  onClick={() => onToggleCheckbox?.(item.lineIndex)}
+                  className="mt-1 flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded border text-[10px] transition-colors"
+                  style={{
+                    borderColor: item.task ? palette.accent : hexWithAlpha(palette.muted, 0.7),
+                    backgroundColor: item.task ? palette.accent : 'transparent',
+                    color: palette.bg,
+                  }}
+                >
+                  {item.task ? <Check className="h-3 w-3 stroke-[3]" /> : null}
+                </button>
+              ) : (
+                <span className="mt-0.5 shrink-0 select-none" style={{ color: palette.accent }}>
+                  {item.ordered ?? '•'}
+                </span>
+              )}
+              <span
+                className={item.task ? 'line-through opacity-65' : ''}
+                style={{ color: palette.text }}
+              >
+                {renderInlineTokens(item.text, inlineOpts)}
+              </span>
+            </li>
+          ))}
+        </ul>
+      );
+      continue;
+    }
+
+    // Paragraph
+    const startIdx = i;
+    const paraLines: string[] = [];
+    while (
+      i < lines.length &&
+      lines[i].trim() !== '' &&
+      !lines[i].trim().startsWith('#') &&
+      !lines[i].trim().startsWith('```') &&
+      !lines[i].trim().startsWith('>') &&
+      !/^([-*+]|\d+\.)\s+/.test(lines[i].trim())
+    ) {
+      paraLines.push(lines[i]);
+      i++;
+    }
+    blocks.push(
+      <p key={`p_${startIdx}`} className="my-2 leading-relaxed" style={{ color: palette.text }}>
+        {renderInlineTokens(paraLines.join(' '), inlineOpts)}
+      </p>
+    );
+  }
+
+  return (
+    <div className="mf-ligatures" style={{ fontSize: `${fontSize}px` }}>
+      {blocks}
+    </div>
+  );
+};

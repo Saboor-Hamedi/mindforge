@@ -1,0 +1,20 @@
+import welcomeMd from '../../brain/welcome.md?raw';
+import basicsMd from '../../brain/basics.md?raw';
+import shortcutsMd from '../../brain/shortcuts.md?raw';
+import vimMd from '../../brain/vim.md?raw';
+import motionsMd from '../../brain/motions.md?raw';
+import featuresMd from '../../brain/features.md?raw';
+import scanMd from '../../brain/scan.md?raw';
+import terminalMd from '../../brain/terminal.md?raw';
+import { DocItem } from '../types';
+
+export const BRAIN_DOCS: DocItem[] = [
+  { id: 'welcome', title: 'Welcome', filename: 'welcome.md', icon: '📖', content: welcomeMd },
+  { id: 'basics', title: 'Basics', filename: 'basics.md', icon: '⚡', content: basicsMd },
+  { id: 'shortcuts', title: 'Shortcuts', filename: 'shortcuts.md', icon: '⌨', content: shortcutsMd },
+  { id: 'vim', title: 'Vim', filename: 'vim.md', icon: '⚔', content: vimMd },
+  { id: 'motions', title: 'Motions', filename: 'motions.md', icon: '✨', content: motionsMd },
+  { id: 'features', title: 'Features', filename: 'features.md', icon: '🚀', content: featuresMd },
+  { id: 'scan', title: 'WebScan', filename: 'scan.md', icon: '🌐', content: scanMd },
+  { id: 'terminal', title: 'Terminal', filename: 'terminal.md', icon: '💻', content: terminalMd },
+];

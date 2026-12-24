@@ -1,0 +1,207 @@
+export type AppMode = 'normal' | 'stats' | 'doc' | 'help' | 'scan_report' | 'scan_history';
+
+export type RightPaneTab = 'preview' | 'ai' | 'backlinks' | 'outline';
+
+export type EditorInputMode = 'vim' | 'hybrid';
+
+export type VimSubMode = 'normal' | 'insert' | 'visual' | 'visual_line';
+
+export type ThemeKind =
+  | 'cream'
+  | 'latte'
+  | 'white'
+  | 'shell'
+  | 'tokyonight'
+  | 'dracula'
+  | 'catppuccin'
+  | 'nord'
+  | 'rosepine'
+  | 'cyberpunk'
+  | 'green'
+  | 'amber'
+  | 'ice'
+  | 'gruvbox'
+  | 'everforest'
+  | 'monokai'
+  | 'onedark'
+  | 'ayu'
+  | 'kanagawa';
+
+export interface ThemePalette {
+  kind: ThemeKind;
+  name: string;
+  displayName: string;
+  isLight: boolean;
+  bg: string;
+  text: string;
+  accent: string;
+  muted: string;
+  highlight: string;
+  surface: string;
+  border: string;
+  sidebarBg: string;
+}
+
+export interface AccentOverrides {
+  accent: string | null;
+  text: string | null;
+}
+
+export type BlurEffect = 'none' | 'mica' | 'acrylic';
+
+export type CaretKind =
+  | 'block'
+  | 'beam'
+  | 'underline'
+  | 'candle'
+  | 'fire'
+  | 'water'
+  | 'snow'
+  | 'neon'
+  | 'rainbow'
+  | 'electric'
+  | 'comet'
+  | 'matrix'
+  | 'ice'
+  | 'glitch'
+  | 'heartbeat';
+
+export type SoundProfile =
+  | 'off'
+  | 'thocky'
+  | 'clacky'
+  | 'creamy'
+  | 'marbly'
+  | 'poppy'
+  | 'clicky';
+
+export type EditorFont = 'JetBrains Mono' | 'Fira Code' | 'Victor Mono';
+
+export type LunaStyle = 'pill' | 'powerline' | 'floating' | 'minimal';
+export type LunaColorMode = 'dynamic' | 'theme_accent' | 'monochrome';
+
+export interface LunaLineConfig {
+  enabled: boolean;
+  style: LunaStyle;
+  colorMode: LunaColorMode;
+  showMode: boolean;
+  showFileInfo: boolean;
+  showWordCount: boolean;
+  showCharCount: boolean;
+  showReadingTime: boolean;
+  showCursorPos: boolean;
+  showProgress: boolean;
+  showEncoding: boolean;
+  showAiButton: boolean;
+}
+
+export interface Note {
+  id: number;
+  topic: string;
+  body: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface OpenTab {
+  noteId: number;
+  title: string;
+  isDirty: boolean;
+}
+
+export interface DailyActivity {
+  date: string; // YYYY-MM-DD
+  activeSeconds: number;
+  keystrokes: number;
+  wordsWritten: number;
+  notesCreated: number;
+  notesEdited: number;
+}
+
+export type ScanCategory = 'Headers' | 'Cookies' | 'Tls' | 'Disclosure' | 'Injection' | 'Outdated';
+export type ScanSeverity = 'Low' | 'Medium' | 'High';
+
+export interface ScanFinding {
+  category: ScanCategory;
+  severity: ScanSeverity;
+  title: string;
+  description: string;
+}
+
+export interface ScanResult {
+  id: string;
+  scannedAt: string;
+  url: string;
+  statusCode: number;
+  responseTimeMs: number;
+  tls: {
+    protocol: string | null;
+    cipher: string | null;
+    issuer: string | null;
+    expiry: string | null;
+  } | null;
+  serverHeader: string | null;
+  pageSizeBytes: number;
+  note: string | null;
+  findings: ScanFinding[];
+}
+
+export interface AiMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  timestamp: string;
+}
+
+export interface DocItem {
+  id: string;
+  title: string;
+  filename: string;
+  icon: string;
+  content: string;
+}
+
+export interface WikiLinkMatch {
+  raw: string;
+  target: string;
+  alias: string | null;
+  start: number;
+  end: number;
+}
+
+export interface BacklinkItem {
+  noteId: number;
+  noteTitle: string;
+  snippet: string;
+  lineNumber: number;
+}
+
+export interface OutlineHeading {
+  level: number;
+  text: string;
+  lineIndex: number;
+  charOffset: number;
+}
+
+export interface AppSettings {
+  themeKind: ThemeKind;
+  accentOverrides: AccentOverrides;
+  opacity: number;
+  blurEffect: BlurEffect;
+  fontFamily: EditorFont;
+  fontSize: number;
+  editorInputMode: EditorInputMode;
+  inlineMode: boolean;
+  showLineNumbers: boolean;
+  showCmdHud: boolean;
+  showTitlebar: boolean;
+  showTabs: boolean;
+  sidebarOpen: boolean;
+  sidebarWidth: number;
+  zenMode: boolean;
+  caretKind: CaretKind;
+  caretAnimations: boolean;
+  caretBlink: boolean;
+  soundProfile: SoundProfile;
+  lunaline: LunaLineConfig;
+}
