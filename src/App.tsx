@@ -153,6 +153,9 @@ export default function App() {
   const [editorFocusSignal, setEditorFocusSignal] = useState(0);
 
   const toastTimerRef = useRef<number | null>(null);
+  const pendingKeystrokesRef = useRef(0);
+  const latestNodesRef = useRef(nodes);
+  latestNodesRef.current = nodes;
 
   const showToast = useCallback((msg: string) => {
     setStatusToast(msg);
@@ -160,15 +163,53 @@ export default function App() {
     toastTimerRef.current = window.setTimeout(() => setStatusToast(null), 3000);
   }, []);
 
-  // Persist IDE state
-  useEffect(() => saveWorkspace(nodes), [nodes]);
+  const recordKeystroke = useCallback(() => {
+    pendingKeystrokesRef.current += 1;
+  }, []);
+
+  // Persist IDE state (debounced for high-frequency edits so fast typing stays <1ms/frame)
+  useEffect(() => {
+    const id = window.setTimeout(() => saveWorkspace(nodes), 650);
+    return () => window.clearTimeout(id);
+  }, [nodes]);
+  useEffect(() => {
+    const flushOnUnload = () => saveWorkspace(latestNodesRef.current);
+    window.addEventListener('beforeunload', flushOnUnload);
+    return () => window.removeEventListener('beforeunload', flushOnUnload);
+  }, []);
   useEffect(() => saveSettings(settings), [settings]);
   useEffect(() => saveTabs(tabs), [tabs]);
   useEffect(() => saveActiveFileId(activeFileId), [activeFileId]);
-  useEffect(() => saveActivity(activity), [activity]);
+  useEffect(() => {
+    const id = window.setTimeout(() => saveActivity(activity), 1500);
+    return () => window.clearTimeout(id);
+  }, [activity]);
   useEffect(() => saveScans(scans), [scans]);
   useEffect(() => saveCmdHistory(cmdHistory), [cmdHistory]);
   useEffect(() => saveAiMessages(aiMessages), [aiMessages]);
+
+  // Flush batched keystrokes every 3s without re-rendering on individual keypresses
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      const count = pendingKeystrokesRef.current;
+      if (count <= 0) return;
+      pendingKeystrokesRef.current = 0;
+      const key = todayKey();
+      const approxWords = Math.floor(count / 5);
+      setActivity((prev) => {
+        const exists = prev.some((d) => d.date === key);
+        if (!exists) {
+          return [...prev, { date: key, activeSeconds: 0, keystrokes: count, wordsWritten: approxWords, notesCreated: 0, notesEdited: 0 }];
+        }
+        return prev.map((d) =>
+          d.date === key
+            ? { ...d, keystrokes: d.keystrokes + count, wordsWritten: d.wordsWritten + approxWords }
+            : d
+        );
+      });
+    }, 3000);
+    return () => window.clearInterval(id);
+  }, []);
 
   const files = useMemo(() => getAllFilesWithPaths(nodes), [nodes]);
   const visibleFiles = useMemo(
@@ -640,17 +681,13 @@ export default function App() {
   const handleChangeContent = useCallback(
     (nextContent: string, nextCursor?: number) => {
       if (!activeFileId) return;
-      const prevWords = activeFile ? countWords(activeFile.content) : 0;
-      const nextWords = countWords(nextContent);
+      const nowIso = new Date().toISOString();
       setNodes((prev) =>
-        prev.map((n) =>
-          n.id === activeFileId ? { ...n, content: nextContent, updatedAt: new Date().toISOString() } : n
-        )
+        prev.map((n) => (n.id === activeFileId ? { ...n, content: nextContent, updatedAt: nowIso } : n))
       );
       if (nextCursor !== undefined) setCursor(nextCursor);
-      if (nextWords > prevWords) bumpActivity({ wordsWritten: nextWords - prevWords });
     },
-    [activeFileId, activeFile, bumpActivity]
+    [activeFileId]
   );
 
   const toggleCheckboxAtLine = useCallback(
@@ -675,11 +712,8 @@ export default function App() {
       return;
     }
     if (activeFile.language === 'python') {
-      const result = runPythonSnippet(activeFile.content, activeFile.path);
-      const header = result.ok
-        ? `▶ python3 ${activeFile.path} (${result.elapsedMs}ms)`
-        : `✖ python3 ${activeFile.path} (${result.elapsedMs}ms)`;
-      setTerminalOutput(`${header}\n${result.output}`);
+      const result = runPythonSnippet(activeFile.content, activeFile.path, files);
+      setTerminalOutput(result.output);
       return;
     }
     if (activeFile.language === 'sql') {
@@ -715,7 +749,7 @@ export default function App() {
     } catch (err) {
       setTerminalOutput(`✖ Runtime error in ${activeFile.path}: ${err instanceof Error ? err.message : String(err)}`);
     }
-  }, [activeFile, settings.sqlDialect, applyLuaConfig]);
+  }, [activeFile, files, settings.sqlDialect, applyLuaConfig]);
 
   const runWebScan = useCallback(
     async (url: string, opts: { full: boolean; probeForms: boolean; note: string }) => {
@@ -1811,7 +1845,7 @@ export default function App() {
               }}
               onAdjustZoom={handleAdjustZoom}
               onStatusToast={showToast}
-              onRecordKeystroke={() => bumpActivity({ keystrokes: 1 })}
+              onRecordKeystroke={recordKeystroke}
               editorFocusSignal={editorFocusSignal}
             />
           ) : (

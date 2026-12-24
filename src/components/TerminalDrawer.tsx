@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Play, Terminal as TerminalIcon, X } from 'lucide-react';
+import { Play, Terminal as TerminalIcon, Trash2, X } from 'lucide-react';
 import { FileWithPath, ThemePalette, WorkspaceNode } from '../types';
 import { hexWithAlpha } from '../data/themes';
 import { countWords } from '../utils/wikilinks';
@@ -38,11 +38,13 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({
   onRunActiveCode,
 }) => {
   const [input, setInput] = useState('');
+  const [cmdHistory, setCmdHistory] = useState<string[]>([]);
+  const [historyCursor, setHistoryCursor] = useState<number>(-1);
   const [lines, setLines] = useState<TerminalLine[]>([
     {
       id: 1,
       kind: 'out',
-      text: 'MINDFORGE IDE Shell — type "help", "python", "run", "tree", "source" (init.lua), or ":plugins".',
+      text: 'MINDFORGE Shell — type "run", "python", "tree", "ls", "grep <q>", "source", or "help".',
     },
   ]);
   const endRef = useRef<HTMLDivElement | null>(null);
@@ -50,14 +52,14 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({
 
   useEffect(() => {
     if (externalOutput) {
-      setLines((prev) => [...prev, { id: Date.now(), kind: 'out', text: externalOutput }]);
+      const isErr = externalOutput.startsWith('✖ ') || externalOutput.includes('Traceback (most recent call last):');
+      setLines((prev) => [...prev, { id: Date.now() + Math.random(), kind: isErr ? 'err' : 'out', text: externalOutput }]);
       onConsumeExternalOutput();
     }
   }, [externalOutput, onConsumeExternalOutput]);
 
   useEffect(() => {
     if (open) {
-      inputRef.current?.focus();
       endRef.current?.scrollIntoView({ behavior: 'smooth' });
     }
   }, [open, lines]);
@@ -67,7 +69,7 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({
   const push = (entries: Array<{ kind: TerminalLine['kind']; text: string }>) => {
     setLines((prev) => [
       ...prev,
-      ...entries.map((e, i) => ({ id: Date.now() + i, kind: e.kind, text: e.text })),
+      ...entries.map((e, i) => ({ id: Date.now() + i + Math.random(), kind: e.kind, text: e.text })),
     ]);
   };
 
@@ -90,6 +92,8 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({
   const runLine = (raw: string) => {
     const trimmed = raw.trim();
     if (!trimmed) return;
+    setCmdHistory((prev) => [trimmed, ...prev.filter((c) => c !== trimmed)].slice(0, 40));
+    setHistoryCursor(-1);
     push([{ kind: 'cmd', text: `mindforge$ ${trimmed}` }]);
 
     if (trimmed.startsWith(':')) {
@@ -108,13 +112,13 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({
             kind: 'out',
             text: [
               'IDE Terminal Commands:',
-              '  tree               Print nested directory & file tree',
+              '  run / python       Execute active .py, .sql, .js, or .lua file',
+              '  tree               Print nested workspace directory tree',
               '  ls                 List all workspace files with line counts',
               '  cat <path>         Print file contents',
-              '  touch <path>       Create a new file (e.g. touch src/math.ts)',
+              '  touch <path>       Create a new file (e.g. touch python/demo.py)',
               '  mkdir <folder>     Create a new directory',
               '  grep <pattern>     Search across all workspace files',
-              '  run / python       Execute active Python (.py) or JavaScript (.js) file',
               '  plugins            Open Plugin Marketplace',
               '  source             Reload .mindforge/init.lua live',
               '  scan <url>         Run WebScan security audit',
@@ -126,6 +130,7 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({
         ]);
         break;
       case 'clear':
+      case 'cls':
         setLines([]);
         break;
       case 'tree':
@@ -146,7 +151,7 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({
           ? files.find((f) => f.path.toLowerCase().includes(arg.toLowerCase()))
           : activeFile;
         if (!target) push([{ kind: 'err', text: `cat: "${arg}" not found` }]);
-        else push([{ kind: 'out', text: target.content.slice(0, 1400) }]);
+        else push([{ kind: 'out', text: target.content.slice(0, 1600) }]);
         break;
       }
       case 'touch':
@@ -216,51 +221,126 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({
     }
   };
 
+  const canRunActive =
+    activeFile?.language === 'python' ||
+    activeFile?.language === 'sql' ||
+    activeFile?.language === 'javascript' ||
+    activeFile?.language === 'lua';
+
+  const renderStructuredBlock = (entry: TerminalLine) => {
+    if (entry.kind === 'cmd') {
+      return (
+        <div key={entry.id} className="mt-1.5 font-semibold" style={{ color: palette.accent }}>
+          {entry.text}
+        </div>
+      );
+    }
+
+    const rawLines = entry.text.split('\n');
+    return (
+      <div key={entry.id} className="my-1.5 space-y-0.5">
+        {rawLines.map((ln, idx) => {
+          const isSuccessHeader = ln.startsWith('▶ ');
+          const isErrorHeader = ln.startsWith('✖ ');
+          const isTracebackFrame = /^\s+File\s+"/.test(ln);
+          const isErrorLine =
+            entry.kind === 'err' &&
+            (isErrorHeader || /^(SyntaxError|RuntimeError|TypeError|NameError|ValueError|AssertionError|Traceback)/.test(ln));
+
+          if (isSuccessHeader || isErrorHeader) {
+            return (
+              <div
+                key={idx}
+                className="flex items-center gap-2 rounded-md px-2 py-1 text-[11px] font-semibold tabular-nums"
+                style={{
+                  backgroundColor: isErrorHeader
+                    ? hexWithAlpha('#F87171', 0.12)
+                    : hexWithAlpha(palette.accent, 0.11),
+                  color: isErrorHeader ? '#F87171' : palette.accent,
+                }}
+              >
+                <span>{ln}</span>
+              </div>
+            );
+          }
+
+          return (
+            <pre
+              key={idx}
+              className="m-0 whitespace-pre-wrap break-words pl-1.5"
+              style={{
+                color: isErrorLine
+                  ? '#F87171'
+                  : isTracebackFrame
+                    ? palette.muted
+                    : entry.kind === 'err'
+                      ? '#FCA5A5'
+                      : palette.text,
+              }}
+            >
+              {ln}
+            </pre>
+          );
+        })}
+      </div>
+    );
+  };
+
   return (
     <div
-      className="flex h-52 shrink-0 flex-col"
+      className="flex h-56 shrink-0 flex-col"
       style={{
         backgroundColor: palette.sidebarBg,
-        borderTop: `1px solid ${palette.border}`,
+        borderTop: `1px solid ${hexWithAlpha(palette.border, 0.55)}`,
         fontFamily: `"${fontFamily}", monospace`,
       }}
     >
       <div
-        className="flex items-center justify-between px-3.5 py-1.5 text-[11px]"
-        style={{ backgroundColor: palette.surface, borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.7)}` }}
+        className="flex h-8 shrink-0 items-center justify-between px-3.5 text-[11px]"
+        style={{
+          backgroundColor: hexWithAlpha(palette.surface, 0.65),
+          borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
+        }}
       >
-        <div className="flex items-center gap-2 font-semibold" style={{ color: palette.accent }}>
-          <TerminalIcon className="h-3.5 w-3.5" />
-          <span>IDE Terminal</span>
+        <div className="flex items-center gap-2 font-medium" style={{ color: palette.text }}>
+          <TerminalIcon className="h-3.5 w-3.5" style={{ color: palette.accent }} />
+          <span>Output & Shell</span>
         </div>
-        <div className="flex items-center gap-2">
-          {(activeFile?.language === 'python' || activeFile?.language === 'javascript') && (
+        <div className="flex items-center gap-1.5">
+          {canRunActive && activeFile && (
             <button
               type="button"
               onClick={onRunActiveCode}
-              className="flex cursor-pointer items-center gap-1 rounded px-2 py-0.5 text-[11px]"
-              style={{ backgroundColor: hexWithAlpha(palette.accent, 0.18), color: palette.accent }}
+              className="flex cursor-pointer items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium transition-colors"
+              style={{ backgroundColor: hexWithAlpha(palette.accent, 0.16), color: palette.accent }}
             >
               <Play className="h-3 w-3" />
               Run {activeFile.name}
             </button>
           )}
-          <button type="button" onClick={onClose} className="cursor-pointer rounded p-0.5 opacity-75 hover:opacity-100" style={{ color: palette.muted }}>
+          <button
+            type="button"
+            onClick={() => setLines([])}
+            title="Clear output"
+            className="cursor-pointer rounded-md p-1 opacity-70 transition-opacity hover:opacity-100"
+            style={{ color: palette.muted }}
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            title="Close terminal"
+            className="cursor-pointer rounded-md p-1 opacity-70 transition-opacity hover:opacity-100"
+            style={{ color: palette.muted }}
+          >
             <X className="h-3.5 w-3.5" />
           </button>
         </div>
       </div>
 
-      <div className="flex-1 overflow-y-auto px-3.5 py-2 text-xs leading-relaxed">
-        {lines.map((l) => (
-          <pre
-            key={l.id}
-            className="m-0 whitespace-pre-wrap break-words"
-            style={{ color: l.kind === 'cmd' ? palette.accent : l.kind === 'err' ? '#F87171' : palette.text }}
-          >
-            {l.text}
-          </pre>
-        ))}
+      <div className="invisible-scroll flex-1 overflow-y-auto px-3.5 py-2 text-xs leading-relaxed">
+        {lines.map(renderStructuredBlock)}
         <div ref={endRef} />
       </div>
 
@@ -271,7 +351,7 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({
           setInput('');
         }}
         className="flex items-center gap-2 px-3.5 py-1.5 text-xs"
-        style={{ borderTop: `1px solid ${hexWithAlpha(palette.border, 0.55)}` }}
+        style={{ borderTop: `1px solid ${hexWithAlpha(palette.border, 0.35)}` }}
       >
         <span className="font-semibold" style={{ color: palette.accent }}>
           mindforge$
@@ -281,9 +361,26 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Escape') onClose();
+            if (e.key === 'Escape') {
+              onClose();
+            } else if (e.key === 'ArrowUp' && cmdHistory.length > 0) {
+              e.preventDefault();
+              const nextIdx = Math.min(historyCursor + 1, cmdHistory.length - 1);
+              setHistoryCursor(nextIdx);
+              setInput(cmdHistory[nextIdx]);
+            } else if (e.key === 'ArrowDown') {
+              e.preventDefault();
+              if (historyCursor <= 0) {
+                setHistoryCursor(-1);
+                setInput('');
+              } else {
+                const nextIdx = historyCursor - 1;
+                setHistoryCursor(nextIdx);
+                setInput(cmdHistory[nextIdx]);
+              }
+            }
           }}
-          placeholder='Try "tree", "run", "source", "touch src/demo.py", or "grep wikilink"...'
+          placeholder='Try "run", "tree", "grep wikilink", "source", or ":theme dracula"...'
           className="flex-1 bg-transparent outline-none"
           style={{ color: palette.text }}
         />

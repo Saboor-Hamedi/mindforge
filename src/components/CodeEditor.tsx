@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
@@ -335,23 +335,48 @@ const MemoizedCodeLine = React.memo<CodeLineRowProps>(
           height: wordWrap ? undefined : `${lineHeight}px`,
           minHeight: `${lineHeight}px`,
           lineHeight: `${lineHeight}px`,
-          backgroundColor: selFullLine
-            ? hexWithAlpha(palette.accent, palette.isLight ? 0.2 : 0.26)
-            : isActive && highlightActiveLine
-            ? hexWithAlpha(palette.surface, 0.52)
-            : 'transparent',
           opacity: dimInactive ? 0.44 : 1,
           transition: 'opacity 140ms ease',
         }}
       >
-        {/* Unified Crisp Selection Layer (Mouse Drag + Vim Visual — ZERO double-layer overlap!) */}
+        {/* Seamless Full-Width Active Line Highlight (flows cleanly across gutter boundary) */}
+        {!selFullLine && isActive && highlightActiveLine && (
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute top-0 bottom-0"
+            style={{
+              left: `${-CODE_PAD_LEFT}px`,
+              right: '-48px',
+              backgroundColor: hexWithAlpha(palette.surface, 0.52),
+            }}
+          />
+        )}
+
+        {/* Seamless Full-Line Visual Selection (zero vertical gap between consecutive lines) */}
+        {selFullLine && (
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute"
+            style={{
+              left: `${-CODE_PAD_LEFT}px`,
+              right: '-48px',
+              top: '-0.5px',
+              bottom: '-0.5px',
+              backgroundColor: hexWithAlpha(palette.accent, palette.isLight ? 0.22 : 0.28),
+            }}
+          />
+        )}
+
+        {/* Unified Crisp Character Selection Layer (Mouse Drag + Vim Visual — zero gap between stacked lines) */}
         {hasSel && !selFullLine && visualEnd > visualStart && (
           <span
             aria-hidden="true"
-            className="pointer-events-none absolute top-0 bottom-0 rounded-[2px]"
+            className="pointer-events-none absolute"
             style={{
               left: `${visualStart * charWidth}px`,
               width: `${Math.max(1, visualEnd - visualStart) * charWidth}px`,
+              top: '-0.5px',
+              bottom: '-0.5px',
               backgroundColor: hexWithAlpha(palette.accent, palette.isLight ? 0.24 : 0.32),
             }}
           />
@@ -495,7 +520,9 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
 }) => {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const preRef = useRef<HTMLPreElement | null>(null);
+  const preContentRef = useRef<HTMLDivElement | null>(null);
   const gutterRef = useRef<HTMLDivElement | null>(null);
+  const gutterContentRef = useRef<HTMLDivElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const charMeasureRef = useRef<HTMLSpanElement | null>(null);
   const caretRef = useRef<CaretHandle | null>(null);
@@ -509,15 +536,28 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   const prevCursorForScrollRef = useRef<number>(cursor);
   const prevFileIdForScrollRef = useRef<string>(file.id);
 
-  const [burstTick, setBurstTick] = useState(0);
   const [focused, setFocused] = useState(true);
   const [autocomplete, setAutocomplete] = useState<AutocompleteState | null>(null);
+  const [autocompleteScrollRev, setAutocompleteScrollRev] = useState(0);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchInput, setSearchInput] = useState('');
   const [popover, setPopover] = useState<ActivePopoverState | null>(null);
   const [containerSize, setContainerSize] = useState({ width: 900, height: 600 });
   const [hoveredCommentLink, setHoveredCommentLink] = useState<WikiLinkMatch | null>(null);
   const [mouseSelection, setMouseSelection] = useState<{ start: number; end: number } | null>(null);
+  const autocompleteBoxRef = useRef<HTMLDivElement | null>(null);
+
+  const applyScrollTransform = useCallback((top: number, left: number) => {
+    if (preContentRef.current) {
+      preContentRef.current.style.transform = `translate3d(${-left}px, ${-top}px, 0)`;
+    }
+    if (gutterContentRef.current) {
+      gutterContentRef.current.style.transform = `translate3d(0px, ${-top}px, 0)`;
+    }
+  }, []);
+
+  // Defer heavy static analysis & wikilink scans so typing stays < 1ms per keystroke!
+  const deferredContent = useDeferredValue(file.content);
 
   const effectiveFontSize = Math.round(settings.fontSize * settings.zoomLevel * 10) / 10;
   const lineHeight = Math.round(effectiveFontSize * 1.62);
@@ -593,10 +633,10 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
         activePlugins.has('ms-python.vscode-pylance') ||
         activePlugins.has('charliermarsh.ruff'))
     ) {
-      return analyzePythonCode(file.content, activePlugins.has('charliermarsh.ruff'));
+      return analyzePythonCode(deferredContent, activePlugins.has('charliermarsh.ruff'));
     }
     if (isSqlFile && sqlToolsActive) {
-      return analyzeSqlCode(file.content, settings.sqlDialect);
+      return analyzeSqlCode(deferredContent, settings.sqlDialect);
     }
     if (isLuaConfig) {
       return luaDiagnostics.map((d) => ({
@@ -607,7 +647,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       }));
     }
     return [];
-  }, [isPythonFile, isSqlFile, sqlToolsActive, isLuaConfig, file.content, activePlugins, luaDiagnostics, settings.sqlDialect]);
+  }, [isPythonFile, isSqlFile, sqlToolsActive, isLuaConfig, deferredContent, activePlugins, luaDiagnostics, settings.sqlDialect]);
 
   const diagnosticsByLine = useMemo(() => {
     const map = new Map<number, CodeDiagnostic>();
@@ -620,17 +660,18 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   const diffLines = useMemo(() => {
     if (!showGitGutter) return new Map<number, 'added' | 'modified'>();
     const baseLines = savedContentBaseline.split('\n');
+    const deferredLines = deferredContent.split('\n');
     const map = new Map<number, 'added' | 'modified'>();
-    for (let i = 0; i < lines.length; i++) {
+    for (let i = 0; i < deferredLines.length; i++) {
       if (i >= baseLines.length) map.set(i, 'added');
-      else if (lines[i] !== baseLines[i]) map.set(i, 'modified');
+      else if (deferredLines[i] !== baseLines[i]) map.set(i, 'modified');
     }
     return map;
-  }, [showGitGutter, lines, savedContentBaseline]);
+  }, [showGitGutter, deferredContent, savedContentBaseline]);
 
   const allWikilinks = useMemo(
-    () => extractFileWikilinks(file.content, file.language, commentWikilinksEnabled),
-    [file.content, file.language, commentWikilinksEnabled]
+    () => extractFileWikilinks(deferredContent, file.language, commentWikilinksEnabled),
+    [deferredContent, file.language, commentWikilinksEnabled]
   );
 
   const resolvedWikiSet = useMemo(() => {
@@ -797,7 +838,24 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     }
   }, [cursor, vim.subMode, mouseSelection]);
 
-  // Single-pass O(line) auto-scroll + instant 0-frame GPU caret snap
+  // Close autocomplete immediately if user clicks outside editor/menu or presses Escape anywhere
+  useEffect(() => {
+    if (!autocomplete) return;
+    const onGlobalPointerDown = (e: MouseEvent) => {
+      const target = e.target as Node | null;
+      if (
+        target &&
+        (autocompleteBoxRef.current?.contains(target) || textareaRef.current?.contains(target))
+      ) {
+        return;
+      }
+      setAutocomplete(null);
+    };
+    window.addEventListener('mousedown', onGlobalPointerDown, true);
+    return () => window.removeEventListener('mousedown', onGlobalPointerDown, true);
+  }, [autocomplete]);
+
+  // Single-pass O(line) auto-scroll + instant 0-frame GPU caret snap (reads live textarea offset during fast typing!)
   useLayoutEffect(() => {
     const cursorChanged =
       prevCursorForScrollRef.current !== cursor || prevFileIdForScrollRef.current !== file.id;
@@ -807,12 +865,18 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     const ta = textareaRef.current;
     if (!ta) return;
 
+    const liveText = ta.value;
+    const liveOffset =
+      !isBlockCursor && document.activeElement === ta && ta.selectionStart === ta.selectionEnd
+        ? ta.selectionStart
+        : cursor;
+
     let contentX: number;
     let contentY: number;
     if (!settings.wordWrap) {
       const fast = computeFastMonospaceCaret(
-        file.content,
-        cursor,
+        liveText,
+        liveOffset,
         lineHeight,
         charWidth,
         settings.tabSize,
@@ -822,7 +886,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       contentX = fast.contentX;
       contentY = fast.contentY;
     } else {
-      const measured = measureWrappedTextareaCaret(ta, cursor);
+      const measured = measureWrappedTextareaCaret(ta, liveOffset);
       contentX = measured.x + ta.scrollLeft;
       contentY = measured.y + ta.scrollTop;
     }
@@ -849,15 +913,11 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       if (Math.abs(nextTop - ta.scrollTop) > 0.5 || Math.abs(nextLeft - ta.scrollLeft) > 0.5) {
         ta.scrollTop = nextTop;
         ta.scrollLeft = nextLeft;
-        if (preRef.current) {
-          preRef.current.scrollTop = nextTop;
-          preRef.current.scrollLeft = nextLeft;
-        }
-        if (gutterRef.current) {
-          gutterRef.current.scrollTop = nextTop;
-        }
       }
     }
+
+    // Always lock <pre> & gutter transforms 1:1 to textarea's actual scrollTop/scrollLeft (zero bottom clamp drift!)
+    applyScrollTransform(ta.scrollTop, ta.scrollLeft);
 
     const viewX = contentX - ta.scrollLeft;
     const viewY = contentY - ta.scrollTop;
@@ -1077,7 +1137,6 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
         setMouseSelection(null);
         onChangeContent(nextContent, selStart + 1 + selectedText.length);
         soundEngine.play(settings.soundProfile);
-        setBurstTick((t) => t + 1);
         return;
       }
     }
@@ -1101,7 +1160,6 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       setMouseSelection(null);
       onChangeContent(nextContent, selStart + insert.length);
       soundEngine.play(settings.soundProfile);
-      setBurstTick((t) => t + 1);
       return;
     }
 
@@ -1117,11 +1175,9 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
 
     if (!mod && !e.altKey && e.key.length === 1) {
       soundEngine.play(settings.soundProfile);
-      setBurstTick((t) => t + 1);
       onRecordKeystroke();
     } else if (e.key === 'Backspace' || e.key === 'Enter') {
       soundEngine.play(settings.soundProfile);
-      setBurstTick((t) => t + 1);
     }
 
     if (mod && e.shiftKey && e.key.toLowerCase() === 'x' && file.language === 'markdown') {
@@ -1261,13 +1317,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     const el = e.currentTarget;
     const top = el.scrollTop;
     const left = el.scrollLeft;
-    if (preRef.current) {
-      preRef.current.scrollTop = top;
-      preRef.current.scrollLeft = left;
-    }
-    if (gutterRef.current) {
-      gutterRef.current.scrollTop = top;
-    }
+    applyScrollTransform(top, left);
     if (!settings.wordWrap) {
       const fast = computeFastMonospaceCaret(
         file.content,
@@ -1286,6 +1336,10 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       caretRef.current?.setPosition(measured.x, measured.y, false);
     }
 
+    if (autocomplete) {
+      setAutocompleteScrollRev((r) => r + 1);
+    }
+
     if (scrollRafRef.current) window.cancelAnimationFrame(scrollRafRef.current);
     scrollRafRef.current = window.requestAnimationFrame(() => {
       scrollRafRef.current = null;
@@ -1302,17 +1356,32 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     if (textareaRef.current) {
       const targetScrollTop = Math.max(0, clampedIdx * lineHeight - textareaRef.current.clientHeight * 0.35);
       textareaRef.current.scrollTo({ top: targetScrollTop, behavior: 'auto' });
+      applyScrollTransform(textareaRef.current.scrollTop, textareaRef.current.scrollLeft);
       textareaRef.current.setSelectionRange(offset, offset);
       textareaRef.current.focus();
     }
   };
 
+  // Auto-keep active completion item scrolled into view on ArrowUp/ArrowDown
+  useEffect(() => {
+    if (!autocomplete || !autocompleteListRef.current) return;
+    const activeBtn = autocompleteListRef.current.children[autocomplete.selectedIdx] as HTMLElement | undefined;
+    activeBtn?.scrollIntoView({ block: 'nearest' });
+  }, [autocomplete?.selectedIdx, autocomplete]);
+
   const autocompleteCoords = useMemo(() => {
-    if (!autocomplete) return { left: 24, top: 64 };
-    const menuWidth = 320;
-    const menuMaxH = 248;
-    let rawX: number;
-    let rawY: number;
+    if (!autocomplete) {
+      return { left: 24, top: 64 as number | undefined, bottom: undefined as number | undefined, maxListH: 210 };
+    }
+    const menuWidth = 348;
+    const itemCount = Math.min(autocompleteItems.length, 7);
+    const activeItem =
+      autocompleteItems[Math.min(autocomplete.selectedIdx, Math.max(0, autocompleteItems.length - 1))];
+    const docH = activeItem?.documentation ? 40 : 0;
+    const estimatedMenuH = itemCount * 28 + docH + 14;
+
+    let anchorX: number;
+    let anchorY: number;
     if (textareaRef.current) {
       const ta = textareaRef.current;
       const anchor = !settings.wordWrap
@@ -1326,21 +1395,31 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
             ta.scrollTop
           )
         : measureWrappedTextareaCaret(ta, autocomplete.triggerOffset);
-      rawX = gutterWidth + anchor.x;
-      rawY = anchor.y + lineHeight + 4;
+      anchorX = gutterWidth + anchor.x;
+      anchorY = anchor.y;
     } else {
-      rawX = gutterWidth + CODE_PAD_LEFT + autocomplete.anchorCol * charWidth;
-      rawY = CODE_PAD_TOP + (autocomplete.anchorLine + 1) * lineHeight + 4;
+      anchorX = gutterWidth + CODE_PAD_LEFT + autocomplete.anchorCol * charWidth;
+      anchorY = CODE_PAD_TOP + autocomplete.anchorLine * lineHeight;
     }
 
-    const left = Math.max(16, Math.min(rawX, Math.max(16, containerSize.width - menuWidth - 20)));
-    const top =
-      rawY + menuMaxH > containerSize.height - 24
-        ? Math.max(16, rawY - lineHeight - menuMaxH - 8)
-        : Math.max(16, rawY);
-    return { left, top };
+    const left = Math.max(12, Math.min(anchorX, Math.max(12, containerSize.width - menuWidth - 16)));
+    const spaceBelow = Math.max(0, containerSize.height - (anchorY + lineHeight + 6) - 12);
+    const spaceAbove = Math.max(0, anchorY - 12);
+
+    // Always glue directly below the cursor line when space permits, or anchor bottom directly 4px above cursor
+    if (spaceBelow >= estimatedMenuH || (spaceBelow >= 120 && spaceBelow >= spaceAbove)) {
+      const top = Math.max(8, Math.min(anchorY + lineHeight + 4, containerSize.height - 96));
+      const maxListH = Math.max(84, Math.min(210, spaceBelow - docH - 14));
+      return { left, top, bottom: undefined, maxListH };
+    }
+
+    const bottom = Math.max(12, containerSize.height - anchorY + 4);
+    const maxListH = Math.max(84, Math.min(210, spaceAbove - docH - 14));
+    return { left, top: undefined, bottom, maxListH };
   }, [
     autocomplete,
+    autocompleteItems,
+    autocompleteScrollRev,
     file.content,
     gutterWidth,
     charWidth,
@@ -1543,101 +1622,104 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
             className="shrink-0 overflow-hidden select-none"
             style={{
               width: `${gutterWidth}px`,
-              paddingTop: `${CODE_PAD_TOP}px`,
-              paddingBottom: '120px',
               backgroundColor: 'transparent',
               borderRight: `1px solid ${hexWithAlpha(palette.border, 0.22)}`,
               fontSize: `${Math.max(10, effectiveFontSize - 1.5)}px`,
               lineHeight: `${lineHeight}px`,
             }}
           >
-            {lines.map((_, i) => {
-              const isActive = i === activeLineIdx;
-              const lineLinks = wikilinksByLine.get(i);
-              const diag = diagnosticsByLine.get(i);
-              const diffKind = diffLines.get(i);
-              const displayNum =
-                settings.relativeLineNumbers && !isActive ? Math.abs(i - activeLineIdx) : i + 1;
+            <div
+              ref={gutterContentRef}
+              className="will-change-transform"
+              style={{
+                paddingTop: `${CODE_PAD_TOP}px`,
+                paddingBottom: '120px',
+              }}
+            >
+              {lines.map((_, i) => {
+                const isActive = i === activeLineIdx;
+                const lineLinks = wikilinksByLine.get(i);
+                const diag = diagnosticsByLine.get(i);
+                const diffKind = diffLines.get(i);
+                const displayNum =
+                  settings.relativeLineNumbers && !isActive ? Math.abs(i - activeLineIdx) : i + 1;
 
-              return (
-                <div
-                  key={i}
-                  onClick={() => jumpToLine(i)}
-                  data-tooltip={diag ? `${diag.source.toUpperCase()}: ${diag.message}` : undefined}
-                  data-tooltip-pos="right"
-                  className="relative flex cursor-pointer items-center justify-end gap-1 pr-3 tabular-nums transition-colors"
-                  style={{
-                    height: `${lineHeight}px`,
-                    backgroundColor:
-                      isActive && settings.highlightActiveLine
-                        ? hexWithAlpha(palette.surface, 0.52)
-                        : 'transparent',
-                    color:
-                      diag?.severity === 'error'
-                        ? '#FB7185'
-                        : diag?.severity === 'warning'
-                        ? '#F59E0B'
-                        : isActive
-                        ? palette.accent
-                        : hexWithAlpha(palette.muted, 0.5),
-                  }}
-                >
-                  {diffKind && (
-                    <span
-                      aria-hidden="true"
-                      className="absolute top-0.5 bottom-0.5 left-0 w-[2px] rounded-r"
-                      style={{
-                        backgroundColor: diffKind === 'added' ? '#10B981' : '#38BDF8',
-                      }}
-                    />
-                  )}
+                return (
+                  <div
+                    key={i}
+                    onClick={() => jumpToLine(i)}
+                    data-tooltip={diag ? `${diag.source.toUpperCase()}: ${diag.message}` : undefined}
+                    data-tooltip-pos="right"
+                    className="relative flex cursor-pointer items-center justify-end gap-1 pr-3 tabular-nums transition-colors"
+                    style={{
+                      height: `${lineHeight}px`,
+                      backgroundColor:
+                        isActive && settings.highlightActiveLine
+                          ? hexWithAlpha(palette.surface, 0.52)
+                          : 'transparent',
+                      color:
+                        diag?.severity === 'error'
+                          ? '#FB7185'
+                          : diag?.severity === 'warning'
+                          ? '#F59E0B'
+                          : isActive
+                          ? palette.accent
+                          : hexWithAlpha(palette.muted, 0.5),
+                    }}
+                  >
+                    {diffKind && (
+                      <span
+                        aria-hidden="true"
+                        className="absolute top-0.5 bottom-0.5 left-0 w-[2px] rounded-r"
+                        style={{
+                          backgroundColor: diffKind === 'added' ? '#10B981' : '#38BDF8',
+                        }}
+                      />
+                    )}
 
-                  {diag && (
-                    <span className="shrink-0 text-[9px] font-bold">
-                      {diag.severity === 'error' ? '!' : '▲'}
-                    </span>
-                  )}
+                    {diag && (
+                      <span className="shrink-0 text-[9px] font-bold">
+                        {diag.severity === 'error' ? '!' : '▲'}
+                      </span>
+                    )}
 
-                  {!diag && lineLinks && lineLinks.length > 0 && (
-                    <button
-                      type="button"
-                      data-tooltip={`Preview [[${lineLinks[0].target}]]`}
-                      data-tooltip-pos="right"
-                      onMouseEnter={(e) => {
-                        const rect = e.currentTarget.getBoundingClientRect();
-                        showPopoverAt(lineLinks[0].target, rect.right + 12, rect.top, lineLinks[0].inComment, false);
-                      }}
-                      onMouseLeave={scheduleHidePopover}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onOpenWikilink(lineLinks[0].target);
-                      }}
-                      className="cursor-pointer opacity-75 transition-opacity hover:opacity-100"
-                      style={{ color: palette.accent }}
-                    >
-                      <Link2 className="h-2.5 w-2.5" />
-                    </button>
-                  )}
+                    {!diag && lineLinks && lineLinks.length > 0 && (
+                      <button
+                        type="button"
+                        data-tooltip={`Preview [[${lineLinks[0].target}]]`}
+                        data-tooltip-pos="right"
+                        onMouseEnter={(e) => {
+                          const rect = e.currentTarget.getBoundingClientRect();
+                          showPopoverAt(lineLinks[0].target, rect.right + 12, rect.top, lineLinks[0].inComment, false);
+                        }}
+                        onMouseLeave={scheduleHidePopover}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onOpenWikilink(lineLinks[0].target);
+                        }}
+                        className="cursor-pointer opacity-75 transition-opacity hover:opacity-100"
+                        style={{ color: palette.accent }}
+                      >
+                        <Link2 className="h-2.5 w-2.5" />
+                      </button>
+                    )}
 
-                  <span>{displayNum}</span>
-                </div>
-              );
-            })}
+                    <span>{displayNum}</span>
+                  </div>
+                );
+              })}
+            </div>
           </div>
         )}
 
-        {/* Pixel-Locked Syntax Layer + Instant GPU Caret + Transparent Native Input */}
+        {/* Pixel-Locked Syntax Layer (GPU translate3d synced 1:1 with textarea) + Instant Caret + Transparent Native Input */}
         <div className="relative min-w-0 flex-1 overflow-hidden">
           <pre
             ref={preRef}
             aria-hidden="true"
-            className="mf-ligatures pointer-events-none absolute inset-0 m-0 overflow-hidden border-0"
+            className="mf-ligatures pointer-events-none absolute inset-0 m-0 overflow-hidden border-0 p-0"
             style={{
               boxSizing: 'border-box',
-              paddingTop: `${CODE_PAD_TOP}px`,
-              paddingLeft: `${CODE_PAD_LEFT}px`,
-              paddingRight: '48px',
-              paddingBottom: '120px',
               fontSize: `${effectiveFontSize}px`,
               fontWeight: 400,
               fontStyle: 'normal',
@@ -1650,45 +1732,59 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
               fontFamily: `"${settings.fontFamily}", monospace`,
             }}
           >
-            {tokenizedLines.map((lineTokens, lineIdx) => {
-              const rawLine = lines[lineIdx] ?? '';
-              let selStartCol = -1;
-              let selEndCol = -1;
-              let selFullLine = false;
-              if (activeSelection && lineIdx >= activeSelection.startLine && lineIdx <= activeSelection.endLine) {
-                if (activeSelection.linewise) {
-                  selFullLine = true;
-                } else {
-                  selStartCol = lineIdx === activeSelection.startLine ? activeSelection.startCol : 0;
-                  selEndCol =
-                    lineIdx === activeSelection.endLine
-                      ? activeSelection.endCol
-                      : Math.max(1, rawLine.length + 1);
+            <div
+              ref={preContentRef}
+              className="will-change-transform"
+              style={{
+                boxSizing: 'border-box',
+                paddingTop: `${CODE_PAD_TOP}px`,
+                paddingLeft: `${CODE_PAD_LEFT}px`,
+                paddingRight: '48px',
+                paddingBottom: '120px',
+                minWidth: '100%',
+                width: settings.wordWrap ? '100%' : 'max-content',
+              }}
+            >
+              {tokenizedLines.map((lineTokens, lineIdx) => {
+                const rawLine = lines[lineIdx] ?? '';
+                let selStartCol = -1;
+                let selEndCol = -1;
+                let selFullLine = false;
+                if (activeSelection && lineIdx >= activeSelection.startLine && lineIdx <= activeSelection.endLine) {
+                  if (activeSelection.linewise) {
+                    selFullLine = true;
+                  } else {
+                    selStartCol = lineIdx === activeSelection.startLine ? activeSelection.startCol : 0;
+                    selEndCol =
+                      lineIdx === activeSelection.endLine
+                        ? activeSelection.endCol
+                        : Math.max(1, rawLine.length + 1);
+                  }
                 }
-              }
-              return (
-                <MemoizedCodeLine
-                  key={lineIdx}
-                  tokens={lineTokens}
-                  rawLine={rawLine}
-                  lineHeight={lineHeight}
-                  charWidth={charWidth}
-                  tabSize={settings.tabSize}
-                  wordWrap={settings.wordWrap}
-                  isActive={lineIdx === activeLineIdx}
-                  highlightActiveLine={settings.highlightActiveLine}
-                  dimInactive={zenDimActive && Math.abs(lineIdx - activeLineIdx) > 6}
-                  showIndentGuides={showIndentGuides}
-                  highlightTodos={highlightTodos}
-                  bracketCols={bracketByLine.get(lineIdx) ?? EMPTY_NUM_ARR}
-                  selStartCol={selStartCol}
-                  selEndCol={selEndCol}
-                  selFullLine={selFullLine}
-                  palette={palette}
-                  resolvedWikiSet={resolvedWikiSet}
-                />
-              );
-            })}
+                return (
+                  <MemoizedCodeLine
+                    key={lineIdx}
+                    tokens={lineTokens}
+                    rawLine={rawLine}
+                    lineHeight={lineHeight}
+                    charWidth={charWidth}
+                    tabSize={settings.tabSize}
+                    wordWrap={settings.wordWrap}
+                    isActive={lineIdx === activeLineIdx}
+                    highlightActiveLine={settings.highlightActiveLine}
+                    dimInactive={zenDimActive && Math.abs(lineIdx - activeLineIdx) > 6}
+                    showIndentGuides={showIndentGuides}
+                    highlightTodos={highlightTodos}
+                    bracketCols={bracketByLine.get(lineIdx) ?? EMPTY_NUM_ARR}
+                    selStartCol={selStartCol}
+                    selEndCol={selEndCol}
+                    selFullLine={selFullLine}
+                    palette={palette}
+                    resolvedWikiSet={resolvedWikiSet}
+                  />
+                );
+              })}
+            </div>
           </pre>
 
           <CaretCanvas
@@ -1703,7 +1799,6 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
             blink={settings.caretBlink}
             isBlockMode={isBlockCursor}
             palette={palette}
-            burstTick={burstTick}
           />
 
           <textarea
@@ -1714,7 +1809,10 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
             autoCapitalize="off"
             autoCorrect="off"
             onFocus={() => setFocused(true)}
-            onBlur={() => setFocused(false)}
+            onBlur={() => {
+              setFocused(false);
+              setAutocomplete(null);
+            }}
             onScroll={syncCodeScroll}
             onMouseDown={() => {
               isMouseDraggingRef.current = true;
@@ -1858,68 +1956,87 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
         )}
       </div>
 
-      {/* BORDERLESS FLOATING AUTOCOMPLETE & WIKILINK MENU */}
-      {autocomplete && autocompleteItems.length > 0 && (
-        <div
-          onMouseDown={(e) => e.preventDefault()}
-          className="mf-tooltip-pop absolute z-40 w-[320px] overflow-hidden rounded-xl border-0 p-1.5"
-          style={{
-            left: `${autocompleteCoords.left}px`,
-            top: `${autocompleteCoords.top}px`,
-            backgroundColor: palette.surface,
-            boxShadow: palette.isLight
-              ? '0 16px 40px rgba(15, 23, 42, 0.16), 0 4px 12px rgba(15, 23, 42, 0.08)'
-              : '0 20px 48px rgba(0, 0, 0, 0.56), 0 4px 14px rgba(0, 0, 0, 0.3)',
-          }}
-        >
+      {/* BORDERLESS FLOATING LSP AUTOCOMPLETE & WIKILINK MENU */}
+      {autocomplete && autocompleteItems.length > 0 && (() => {
+        const clampedIdx = Math.min(autocomplete.selectedIdx, autocompleteItems.length - 1);
+        const activeItem = autocompleteItems[clampedIdx];
+        return (
           <div
-            ref={autocompleteListRef}
-            onScroll={(e) => {
-              savedAutocompleteScrollTop.current = e.currentTarget.scrollTop;
+            ref={autocompleteBoxRef}
+            onMouseDown={(e) => e.preventDefault()}
+            className="mf-tooltip-pop absolute z-40 w-[348px] overflow-hidden rounded-xl border-0 p-1.5"
+            style={{
+              left: `${autocompleteCoords.left}px`,
+              top: autocompleteCoords.top !== undefined ? `${autocompleteCoords.top}px` : undefined,
+              bottom: autocompleteCoords.bottom !== undefined ? `${autocompleteCoords.bottom}px` : undefined,
+              backgroundColor: palette.surface,
+              boxShadow: palette.isLight
+                ? '0 16px 40px rgba(15, 23, 42, 0.16), 0 4px 12px rgba(15, 23, 42, 0.08)'
+                : '0 20px 48px rgba(0, 0, 0, 0.56), 0 4px 14px rgba(0, 0, 0, 0.3)',
             }}
-            className="mf-no-scrollbar max-h-56 overflow-y-auto"
           >
-            {autocompleteItems.map((item, idx) => {
-              const active = idx === Math.min(autocomplete.selectedIdx, autocompleteItems.length - 1);
-              const badge = KIND_BADGE[item.kind];
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onMouseEnter={() =>
-                    setAutocomplete((p) => (p ? { ...p, selectedIdx: idx } : null))
-                  }
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    acceptCompletion(item);
-                  }}
-                  className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors"
-                  style={{
-                    backgroundColor: active ? hexWithAlpha(palette.accent, 0.18) : 'transparent',
-                    color: active ? palette.accent : palette.text,
-                  }}
-                >
-                  <div className="flex min-w-0 items-center gap-2">
-                    <span
-                      className="flex h-4 w-4 shrink-0 items-center justify-center rounded text-[9.5px] font-bold"
-                      style={{
-                        backgroundColor: hexWithAlpha(badge.color, 0.14),
-                        color: badge.color,
-                      }}
-                    >
-                      {badge.letter}
+            <div
+              ref={autocompleteListRef}
+              onScroll={(e) => {
+                savedAutocompleteScrollTop.current = e.currentTarget.scrollTop;
+              }}
+              className="mf-no-scrollbar overflow-y-auto"
+              style={{ maxHeight: `${autocompleteCoords.maxListH}px` }}
+            >
+              {autocompleteItems.map((item, idx) => {
+                const active = idx === clampedIdx;
+                const badge = KIND_BADGE[item.kind];
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onMouseEnter={() =>
+                      setAutocomplete((p) => (p ? { ...p, selectedIdx: idx } : null))
+                    }
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      acceptCompletion(item);
+                    }}
+                    className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors"
+                    style={{
+                      backgroundColor: active ? hexWithAlpha(palette.accent, 0.18) : 'transparent',
+                      color: active ? palette.accent : palette.text,
+                    }}
+                  >
+                    <div className="flex min-w-0 items-center gap-2">
+                      <span
+                        className="flex h-4 w-4 shrink-0 items-center justify-center rounded text-[9.5px] font-bold"
+                        style={{
+                          backgroundColor: hexWithAlpha(badge.color, 0.14),
+                          color: badge.color,
+                        }}
+                      >
+                        {badge.letter}
+                      </span>
+                      <span className="truncate font-medium">{item.label}</span>
+                    </div>
+                    <span className="max-w-[150px] shrink-0 truncate text-[10px]" style={{ color: palette.muted }}>
+                      {item.detail}
                     </span>
-                    <span className="truncate font-medium">{item.label}</span>
-                  </div>
-                  <span className="max-w-[120px] shrink-0 truncate text-[10px]" style={{ color: palette.muted }}>
-                    {item.detail}
-                  </span>
-                </button>
-              );
-            })}
+                  </button>
+                );
+              })}
+            </div>
+            {activeItem?.documentation && (
+              <div
+                className="mt-1 px-2.5 pt-1.5 pb-1 text-[10.5px] leading-relaxed"
+                style={{
+                  borderTop: `1px solid ${hexWithAlpha(palette.border, 0.32)}`,
+                  color: palette.muted,
+                  fontFamily: "'Plus Jakarta Sans', system-ui, sans-serif",
+                }}
+              >
+                {activeItem.documentation}
+              </div>
+            )}
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Rich Floating Comment & Markdown Wikilink Preview Popover */}
       <WikilinkPopover
