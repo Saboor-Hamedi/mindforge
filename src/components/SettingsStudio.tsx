@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
-  ArrowLeft,
   BookOpen,
   Braces,
   Check,
@@ -131,17 +130,146 @@ const Switch: React.FC<{
     role="switch"
     aria-checked={checked}
     onClick={() => onChange(!checked)}
-    className="relative inline-flex h-[18px] w-8 shrink-0 cursor-pointer items-center rounded-full transition-colors duration-150"
+    className="relative inline-flex h-[18px] w-[32px] shrink-0 cursor-pointer items-center rounded-full transition-colors duration-150"
     style={{
-      backgroundColor: checked ? accent : surface,
-      border: `1px solid ${checked ? accent : hexWithAlpha(border, 0.8)}`,
+      backgroundColor: checked ? accent : hexWithAlpha(surface, 0.9),
+      border: `1px solid ${checked ? accent : hexWithAlpha(border, 0.65)}`,
     }}
   >
     <span
-      className="inline-block h-3 w-3 rounded-full bg-white shadow-xs transition-transform duration-150"
+      className="inline-block h-3 w-3 rounded-full bg-white transition-transform duration-150"
       style={{ transform: checked ? 'translateX(15px)' : 'translateX(2px)' }}
     />
   </button>
+);
+
+const PrefRow: React.FC<{
+  label: string;
+  hint?: string;
+  border: string;
+  text: string;
+  muted: string;
+  children: React.ReactNode;
+}> = ({ label, hint, border, text, muted, children }) => (
+  <div
+    className="flex items-center justify-between gap-6 py-3"
+    style={{ borderBottom: `1px solid ${hexWithAlpha(border, 0.22)}` }}
+  >
+    <div className="min-w-0">
+      <div className="text-[12.5px] font-medium leading-snug" style={{ color: text }}>
+        {label}
+      </div>
+      {hint && (
+        <div className="mt-0.5 text-[11px] leading-snug" style={{ color: hexWithAlpha(muted, 0.8) }}>
+          {hint}
+        </div>
+      )}
+    </div>
+    <div className="flex shrink-0 items-center gap-2">{children}</div>
+  </div>
+);
+
+const GroupHeading: React.FC<{ label: string; muted: string }> = ({ label, muted }) => (
+  <div
+    className="pt-6 pb-1.5 text-[10px] font-semibold tracking-[0.09em] uppercase"
+    style={{ color: hexWithAlpha(muted, 0.72) }}
+  >
+    {label}
+  </div>
+);
+
+function Segmented<T extends string | number>({
+  value,
+  options,
+  palette,
+  mono,
+  onChange,
+}: {
+  value: T;
+  options: Array<{ value: T; label: string; fontFamily?: string }>;
+  palette: ThemePalette;
+  mono?: boolean;
+  onChange: (next: T) => void;
+}) {
+  return (
+    <div
+      className="inline-flex items-center rounded-md p-0.5"
+      style={{
+        backgroundColor: hexWithAlpha(palette.surface, 0.72),
+        border: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
+      }}
+    >
+      {options.map((opt) => {
+        const active = value === opt.value;
+        return (
+          <button
+            key={String(opt.value)}
+            type="button"
+            onClick={() => onChange(opt.value)}
+            className={`cursor-pointer rounded-[4px] px-2.5 py-1 text-[11px] font-medium transition-colors ${
+              mono ? 'font-mono tabular-nums' : ''
+            }`}
+            style={{
+              fontFamily: opt.fontFamily,
+              backgroundColor: active ? palette.bg : 'transparent',
+              color: active ? palette.text : palette.muted,
+              boxShadow: active ? `0 0 0 1px ${hexWithAlpha(palette.border, 0.45)}` : 'none',
+            }}
+          >
+            {opt.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+const Stepper: React.FC<{
+  display: string;
+  onDec: () => void;
+  onInc: () => void;
+  onReset?: () => void;
+  palette: ThemePalette;
+}> = ({ display, onDec, onInc, onReset, palette }) => (
+  <div
+    className="inline-flex items-center rounded-md"
+    style={{
+      backgroundColor: hexWithAlpha(palette.surface, 0.72),
+      border: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
+    }}
+  >
+    <button
+      type="button"
+      onClick={onDec}
+      className="flex h-6 w-6 cursor-pointer items-center justify-center opacity-70 transition-opacity hover:opacity-100"
+      style={{ color: palette.text }}
+    >
+      <Minus className="h-3 w-3" />
+    </button>
+    <button
+      type="button"
+      onClick={onReset}
+      disabled={!onReset}
+      className={`min-w-[46px] px-1 text-center font-mono text-[11px] font-medium tabular-nums ${
+        onReset ? 'cursor-pointer hover:underline' : 'cursor-default'
+      }`}
+      style={{
+        color: palette.text,
+        borderLeft: `1px solid ${hexWithAlpha(palette.border, 0.25)}`,
+        borderRight: `1px solid ${hexWithAlpha(palette.border, 0.25)}`,
+      }}
+    >
+      {display}
+    </button>
+    <button
+      type="button"
+      onClick={onInc}
+      className="flex h-6 w-6 cursor-pointer items-center justify-center opacity-70 transition-opacity hover:opacity-100"
+      style={{ color: palette.text }}
+    >
+      <Plus className="h-3 w-3" />
+    </button>
+  </div>
 );
 
 export const SettingsStudio: React.FC<SettingsStudioProps> = ({
@@ -179,6 +307,7 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
   const vscodeSettingsFileRef = useRef<HTMLInputElement | null>(null);
   const vscodeKeysFileRef = useRef<HTMLInputElement | null>(null);
   const nvimLuaFileRef = useRef<HTMLInputElement | null>(null);
+  const searchRef = useRef<HTMLInputElement | null>(null);
 
   const excludedStats = useMemo(
     () => countExcludedNodes(allNodes, settings.excludePatterns ?? []),
@@ -190,6 +319,21 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
       setTab(mapSectionToTab(initialSection));
     }
   }, [initialSection]);
+
+  useEffect(() => {
+    const onGlobalEsc = (e: KeyboardEvent) => {
+      if (recordingId) return;
+      if (e.key === 'Escape') {
+        if (quickSearch) {
+          setQuickSearch('');
+        } else {
+          onClose();
+        }
+      }
+    };
+    window.addEventListener('keydown', onGlobalEsc);
+    return () => window.removeEventListener('keydown', onGlobalEsc);
+  }, [recordingId, quickSearch, onClose]);
 
   useEffect(() => {
     if (!recordingId) return;
@@ -301,13 +445,40 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
     [packActive]
   );
 
-  const tabs: Array<{ id: StudioTab; label: string; icon: React.ReactNode }> = [
-    { id: 'look', label: 'Look', icon: <Palette className="h-3.5 w-3.5" /> },
-    { id: 'editor', label: 'Editor', icon: <Sliders className="h-3.5 w-3.5" /> },
-    { id: 'keys', label: 'Keys', icon: <Keyboard className="h-3.5 w-3.5" /> },
-    { id: 'exclusions', label: 'Hide', icon: <EyeOff className="h-3.5 w-3.5" /> },
-    { id: 'sync', label: 'Sync', icon: <FileCode2 className="h-3.5 w-3.5" /> },
+  const navItems: Array<{ id: StudioTab; label: string; subtitle: string; icon: React.ReactNode }> = [
+    {
+      id: 'look',
+      label: 'Appearance',
+      subtitle: 'Color themes, accent, caret physics, audio, and status bar',
+      icon: <Palette className="h-3.5 w-3.5" />,
+    },
+    {
+      id: 'editor',
+      label: 'Editor',
+      subtitle: 'Typography, modal editing, indentation, and viewport chrome',
+      icon: <Sliders className="h-3.5 w-3.5" />,
+    },
+    {
+      id: 'keys',
+      label: 'Shortcuts',
+      subtitle: 'Record custom keybindings with live conflict detection',
+      icon: <Keyboard className="h-3.5 w-3.5" />,
+    },
+    {
+      id: 'exclusions',
+      label: 'Exclusions',
+      subtitle: 'Glob patterns hidden across Explorer, Search, and Graph',
+      icon: <EyeOff className="h-3.5 w-3.5" />,
+    },
+    {
+      id: 'sync',
+      label: 'Config & Sync',
+      subtitle: 'Direct settings.json, Neovim init.lua, VS Code migration, and backups',
+      icon: <FileCode2 className="h-3.5 w-3.5" />,
+    },
   ];
+
+  const activeNav = navItems.find((n) => n.id === tab) ?? navItems[0];
 
   const filteredKeybindings = useMemo(() => {
     const q = kbFilter.trim().toLowerCase();
@@ -326,7 +497,6 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
     type QuickItem = {
       id: string;
       label: string;
-      section: StudioTab;
       sectionLabel: string;
       keywords: string;
       toggleValue?: boolean;
@@ -336,37 +506,62 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
     const items: QuickItem[] = [
       {
         id: 'theme',
-        label: `Color Theme (${settings.themeKind})`,
-        section: 'look',
-        sectionLabel: 'Look',
+        label: `Color Theme (${getThemePalette(settings.themeKind).displayName})`,
+        sectionLabel: 'Appearance',
         keywords: 'theme color palette dark light accent tokyonight dracula ayu nord gruvbox',
-        onAction: () => { setTab('look'); setQuickSearch(''); },
-        actionText: 'Open Look',
+        onAction: () => {
+          setTab('look');
+          setQuickSearch('');
+        },
+        actionText: 'Jump',
       },
       {
         id: 'caret',
         label: `Caret Style (${settings.caretKind})`,
-        section: 'look',
-        sectionLabel: 'Look',
-        keywords: 'caret cursor block beam neon blink rainbow trail animation',
-        onAction: () => { setTab('look'); setQuickSearch(''); },
-        actionText: 'Customize',
+        sectionLabel: 'Appearance',
+        keywords: 'caret cursor block beam neon blink rainbow trail animation effects',
+        onAction: () => {
+          setTab('look');
+          setQuickSearch('');
+        },
+        actionText: 'Jump',
+      },
+      {
+        id: 'sounds',
+        label: `Keystroke Audio (${settings.soundProfile})`,
+        sectionLabel: 'Appearance',
+        keywords: 'sound audio mechanical typewriter keyboard click thocky',
+        toggleValue: settings.soundProfile !== 'off',
+        onAction: () =>
+          onUpdateSettings({
+            soundProfile: settings.soundProfile === 'off' ? 'thocky' : 'off',
+          }),
+      },
+      {
+        id: 'lunaline',
+        label: 'Status Bar',
+        sectionLabel: 'Appearance',
+        keywords: 'status bar lunaline bottom powerline pill',
+        toggleValue: settings.lunaline.enabled,
+        onAction: () =>
+          onUpdateSettings({ lunaline: { ...settings.lunaline, enabled: !settings.lunaline.enabled } }),
       },
       {
         id: 'font',
         label: `Editor Font (${settings.fontFamily} · ${settings.fontSize}px)`,
-        section: 'editor',
         sectionLabel: 'Editor',
         keywords: 'font family size ligatures jetbrains fira victor typography zoom',
-        onAction: () => { setTab('editor'); setQuickSearch(''); },
-        actionText: 'Configure',
+        onAction: () => {
+          setTab('editor');
+          setQuickSearch('');
+        },
+        actionText: 'Jump',
       },
       {
         id: 'vim',
         label: 'Neovim Modal Editing',
-        section: 'editor',
         sectionLabel: 'Editor',
-        keywords: 'vim neovim modal normal insert visual keymaps',
+        keywords: 'vim neovim modal normal insert visual leader keymaps',
         toggleValue: settings.editorInputMode === 'vim',
         onAction: () =>
           onUpdateSettings({
@@ -376,25 +571,22 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
       {
         id: 'tabs',
         label: 'Show Open File Tabs',
-        section: 'editor',
         sectionLabel: 'Editor',
-        keywords: 'tabs strip bar top header',
+        keywords: 'tabs strip bar header',
         toggleValue: settings.showTabs,
         onAction: () => onUpdateSettings({ showTabs: !settings.showTabs }),
       },
       {
         id: 'wrap',
         label: 'Word Wrap',
-        section: 'editor',
         sectionLabel: 'Editor',
-        keywords: 'word wrap line wrap soft wrap',
+        keywords: 'word wrap soft wrap line',
         toggleValue: settings.wordWrap,
         onAction: () => onUpdateSettings({ wordWrap: !settings.wordWrap }),
       },
       {
         id: 'lineNumbers',
         label: 'Show Line Numbers',
-        section: 'editor',
         sectionLabel: 'Editor',
         keywords: 'line numbers gutter',
         toggleValue: settings.showLineNumbers,
@@ -403,68 +595,82 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
       {
         id: 'relativeNumbers',
         label: 'Relative Line Numbers',
-        section: 'editor',
         sectionLabel: 'Editor',
         keywords: 'relative line numbers vim jump gutter',
         toggleValue: settings.relativeLineNumbers,
         onAction: () => onUpdateSettings({ relativeLineNumbers: !settings.relativeLineNumbers }),
       },
       {
-        id: 'sounds',
-        label: `Mechanical Keystroke Audio (${settings.soundProfile})`,
-        section: 'look',
-        sectionLabel: 'Look',
-        keywords: 'sound audio mechanical typewriter keyboard click volume',
-        toggleValue: settings.soundProfile !== 'off',
-        onAction: () =>
-          onUpdateSettings({
-            soundProfile: settings.soundProfile === 'off' ? 'thocky' : 'off',
-          }),
+        id: 'activeLine',
+        label: 'Highlight Active Line',
+        sectionLabel: 'Editor',
+        keywords: 'active line highlight cursor line',
+        toggleValue: settings.highlightActiveLine,
+        onAction: () => onUpdateSettings({ highlightActiveLine: !settings.highlightActiveLine }),
       },
       {
-        id: 'exclusions',
-        label: `Hidden Files & Exclude Patterns (${(settings.excludePatterns ?? []).length})`,
-        section: 'exclusions',
-        sectionLabel: 'Hide',
-        keywords: 'hide exclude ignore node_modules git gitignore dist build agent search',
-        onAction: () => { setTab('exclusions'); setQuickSearch(''); },
-        actionText: 'Manage',
+        id: 'caretEffects',
+        label: 'Caret Motion Effects',
+        sectionLabel: 'Appearance',
+        keywords: 'caret animations trail particles glow',
+        toggleValue: settings.caretAnimations,
+        onAction: () => onUpdateSettings({ caretAnimations: !settings.caretAnimations }),
       },
       {
         id: 'keybindings',
-        label: 'Keyboard Shortcuts & Keybindings',
-        section: 'keys',
-        sectionLabel: 'Keys',
+        label: 'Keyboard Shortcuts',
+        sectionLabel: 'Shortcuts',
         keywords: 'keys keybindings shortcuts hotkey remap ctrl cmd',
-        onAction: () => { setTab('keys'); setKbFilter(quickSearch); setQuickSearch(''); },
-        actionText: 'Edit Keys',
+        onAction: () => {
+          setTab('keys');
+          setKbFilter(quickSearch);
+          setQuickSearch('');
+        },
+        actionText: 'Edit',
+      },
+      {
+        id: 'exclusions',
+        label: `Excluded Patterns (${(settings.excludePatterns ?? []).length})`,
+        sectionLabel: 'Exclusions',
+        keywords: 'hide exclude ignore node_modules git dist build',
+        onAction: () => {
+          setTab('exclusions');
+          setQuickSearch('');
+        },
+        actionText: 'Manage',
       },
       {
         id: 'settings-json',
-        label: 'Edit .mindforge/settings.json',
-        section: 'sync',
-        sectionLabel: 'Sync',
-        keywords: 'settings.json vscode json config raw',
-        onAction: () => { setQuickSearch(''); onOpenSettingsJson(); },
-        actionText: 'Open Tab',
+        label: 'Open .mindforge/settings.json',
+        sectionLabel: 'Config',
+        keywords: 'settings.json vscode json raw config',
+        onAction: () => {
+          setQuickSearch('');
+          onOpenSettingsJson();
+        },
+        actionText: 'Open',
       },
       {
         id: 'init-lua',
-        label: 'Edit .mindforge/init.lua (Neovim Config)',
-        section: 'sync',
-        sectionLabel: 'Sync',
-        keywords: 'init.lua lua neovim config vim.opt keymap',
-        onAction: () => { setQuickSearch(''); onOpenInitLua(); },
-        actionText: 'Open Tab',
+        label: 'Open .mindforge/init.lua',
+        sectionLabel: 'Config',
+        keywords: 'init.lua lua neovim config vim.opt',
+        onAction: () => {
+          setQuickSearch('');
+          onOpenInitLua();
+        },
+        actionText: 'Open',
       },
       {
         id: 'updates',
-        label: 'App Updates & Releases',
-        section: 'sync',
-        sectionLabel: 'Sync',
+        label: 'Updates & macOS Installer',
+        sectionLabel: 'Config',
         keywords: 'update release version install upgrade mac',
-        onAction: () => { setQuickSearch(''); onOpenUpdateWizard(); },
-        actionText: 'Check',
+        onAction: () => {
+          setQuickSearch('');
+          onOpenUpdateWizard();
+        },
+        actionText: 'Open',
       },
     ];
     return items.filter(
@@ -477,9 +683,15 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
 
   const effectivePreviewSize = Math.max(11, Math.min(18, Math.round(settings.fontSize * settings.zoomLevel)));
 
+  const subtleBtnStyle: React.CSSProperties = {
+    backgroundColor: hexWithAlpha(palette.surface, 0.7),
+    border: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
+    color: palette.text,
+  };
+
   return (
     <div
-      className="flex min-h-0 flex-1 flex-col overflow-hidden"
+      className="flex min-h-0 flex-1 overflow-hidden"
       style={{
         backgroundColor: palette.bg,
         color: palette.text,
@@ -534,1111 +746,1252 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
         }}
       />
 
-      {/* Sculpted Minimal Top Control Deck */}
-      <header
-        className="flex h-12 shrink-0 items-center justify-between gap-4 px-5"
-        style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.42)}` }}
+      {/* ── LEFT RECESSED NAVIGATION RAIL ── */}
+      <aside
+        className="flex w-52 shrink-0 flex-col justify-between select-none sm:w-56"
+        style={{
+          backgroundColor: palette.sidebarBg,
+          borderRight: `1px solid ${hexWithAlpha(palette.border, 0.32)}`,
+        }}
       >
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={onClose}
-            className="flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium whitespace-nowrap transition-colors"
-            style={{
-              backgroundColor: hexWithAlpha(palette.surface, 0.75),
-              color: palette.text,
-            }}
-          >
-            <ArrowLeft className="h-3.5 w-3.5" />
-            Editor
-          </button>
+        <div className="flex flex-col">
+          {/* Embedded Quiet Search */}
+          <div className="px-3 pt-3.5 pb-2">
+            <div
+              className="flex items-center gap-2 rounded-md px-2.5 py-1.5"
+              style={{
+                backgroundColor: hexWithAlpha(palette.bg, 0.72),
+                border: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
+              }}
+            >
+              <Search className="h-3.5 w-3.5 shrink-0 opacity-50" style={{ color: palette.muted }} />
+              <input
+                ref={searchRef}
+                value={quickSearch}
+                onChange={(e) => setQuickSearch(e.target.value)}
+                placeholder="Search preferences..."
+                className="w-full bg-transparent text-[11.5px] outline-none"
+                style={{ color: palette.text }}
+              />
+              {quickSearch && (
+                <button
+                  type="button"
+                  onClick={() => setQuickSearch('')}
+                  className="cursor-pointer opacity-60 hover:opacity-100"
+                  style={{ color: palette.muted }}
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Minimal Vertical Section Rail */}
+          <nav className="mt-1 space-y-0.5 px-2">
+            {navItems.map((item) => {
+              const active = !quickSearch.trim() && tab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    setQuickSearch('');
+                    setTab(item.id);
+                  }}
+                  className="relative flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-[12px] font-medium transition-colors"
+                  style={{
+                    backgroundColor: active ? hexWithAlpha(palette.surface, 0.72) : 'transparent',
+                    color: active ? palette.text : palette.muted,
+                  }}
+                >
+                  {active && (
+                    <span
+                      className="absolute top-1.5 bottom-1.5 left-0 w-[2px] rounded-r-full"
+                      style={{ backgroundColor: palette.accent }}
+                    />
+                  )}
+                  <span style={{ color: active ? palette.accent : palette.muted, opacity: active ? 1 : 0.7 }}>
+                    {item.icon}
+                  </span>
+                  <span className="truncate">{item.label}</span>
+                  {item.id === 'exclusions' && (settings.excludePatterns ?? []).length > 0 && (
+                    <span
+                      className="ml-auto font-mono text-[10px] tabular-nums opacity-60"
+                      style={{ color: palette.muted }}
+                    >
+                      {(settings.excludePatterns ?? []).length}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </nav>
         </div>
 
-        {/* Minimal Centered Studio Mode Switcher */}
-        <nav className="flex items-center gap-1">
-          {tabs.map((t) => {
-            const active = tab === t.id;
-            return (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => setTab(t.id)}
-                className="flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors"
-                style={{
-                  backgroundColor: active ? hexWithAlpha(palette.accent, 0.15) : 'transparent',
-                  color: active ? palette.accent : palette.muted,
-                }}
-              >
-                {t.icon}
-                <span>{t.label}</span>
-              </button>
-            );
-          })}
-        </nav>
-
-        <div className="flex items-center gap-1.5">
-          <div
-            className="hidden items-center gap-1.5 rounded-lg px-2.5 py-1 md:flex"
-            style={{
-              backgroundColor: hexWithAlpha(palette.surface, 0.72),
-              border: `1px solid ${hexWithAlpha(palette.border, 0.4)}`,
-            }}
-          >
-            <Search className="h-3.5 w-3.5 opacity-55" style={{ color: palette.muted }} />
-            <input
-              value={quickSearch}
-              onChange={(e) => setQuickSearch(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Escape') {
-                  if (quickSearch) setQuickSearch('');
-                  else onClose();
-                }
-              }}
-              placeholder="Find setting..."
-              className="w-32 bg-transparent text-xs outline-none transition-all focus:w-44"
-              style={{ color: palette.text }}
-            />
-            {quickSearch && (
-              <button
-                type="button"
-                onClick={() => setQuickSearch('')}
-                className="cursor-pointer opacity-60 hover:opacity-100"
-                style={{ color: palette.muted }}
-              >
-                <X className="h-3 w-3" />
-              </button>
-            )}
-          </div>
-          <button
-            type="button"
-            onClick={onOpenSettingsDocs}
-            data-tooltip="Full settings & Neovim reference"
-            className="flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium whitespace-nowrap transition-colors"
-            style={{
-              backgroundColor: hexWithAlpha(palette.surface, 0.65),
-              color: palette.muted,
-            }}
-          >
-            <BookOpen className="h-3.5 w-3.5" />
-            <span className="hidden lg:inline">Docs</span>
-          </button>
+        {/* Bottom Direct Config Links */}
+        <div
+          className="space-y-0.5 px-2 py-2.5"
+          style={{ borderTop: `1px solid ${hexWithAlpha(palette.border, 0.25)}` }}
+        >
           <button
             type="button"
             onClick={onOpenSettingsJson}
-            data-tooltip="Open .mindforge/settings.json in Editor tab"
-            className="flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium whitespace-nowrap transition-colors"
-            style={{
-              backgroundColor: hexWithAlpha(palette.surface, 0.65),
-              color: palette.text,
-            }}
+            className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-[11.5px] opacity-80 transition-opacity hover:opacity-100"
+            style={{ color: palette.text }}
           >
-            <Braces className="h-3.5 w-3.5" style={{ color: palette.accent }} />
-            <span className="hidden sm:inline">settings.json</span>
+            <Braces className="h-3.5 w-3.5 shrink-0" style={{ color: palette.accent }} />
+            <span className="font-mono">settings.json</span>
           </button>
           <button
             type="button"
             onClick={onOpenInitLua}
-            data-tooltip="Open .mindforge/init.lua in Editor tab"
-            className="flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap transition-opacity hover:opacity-90"
-            style={{ backgroundColor: palette.accent, color: palette.bg }}
+            className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-[11.5px] opacity-80 transition-opacity hover:opacity-100"
+            style={{ color: palette.text }}
           >
-            <FileCode2 className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">init.lua</span>
+            <FileCode2 className="h-3.5 w-3.5 shrink-0" style={{ color: palette.highlight }} />
+            <span className="font-mono">init.lua</span>
           </button>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close Settings"
-            data-tooltip="Close Settings"
-            data-shortcut="Esc"
-            className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg transition-colors hover:opacity-100"
-            style={{
-              backgroundColor: hexWithAlpha(palette.surface, 0.72),
-              color: palette.muted,
-              border: `1px solid ${hexWithAlpha(palette.border, 0.4)}`,
-            }}
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      </header>
-
-      <div className="invisible-scroll flex-1 overflow-y-auto px-6 py-6">
-        <div className="mx-auto max-w-3xl space-y-6 pb-12">
-          {/* Instant Cross-Tab Settings Quick Results */}
-          {quickSearch.trim() && (
-            <div
-              className="overflow-hidden rounded-xl"
-              style={{
-                backgroundColor: palette.sidebarBg,
-                border: `1px solid ${hexWithAlpha(palette.accent, 0.38)}`,
-              }}
+          <div className="flex items-center gap-1 pt-1">
+            <button
+              type="button"
+              onClick={onOpenSettingsDocs}
+              className="flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-md py-1.5 text-[11px] opacity-70 transition-opacity hover:opacity-100"
+              style={{ color: palette.muted }}
             >
-              <div
-                className="flex items-center justify-between px-4 py-2 text-[11px] font-medium"
-                style={{
-                  borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
-                  color: palette.muted,
-                }}
-              >
-                <span>
-                  {quickSearchMatches.length} matching setting{quickSearchMatches.length === 1 ? '' : 's'}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setQuickSearch('')}
-                  className="cursor-pointer opacity-70 hover:opacity-100"
-                  style={{ color: palette.text }}
-                >
-                  Clear
-                </button>
-              </div>
-              {quickSearchMatches.length === 0 ? (
-                <div className="px-4 py-5 text-center text-xs" style={{ color: palette.muted }}>
-                  No settings match &ldquo;{quickSearch}&rdquo;
-                </div>
-              ) : (
-                <div className="divide-y" style={{ borderColor: hexWithAlpha(palette.border, 0.25) }}>
-                  {quickSearchMatches.map((item) => (
-                    <div
-                      key={item.id}
-                      className="flex items-center justify-between gap-3 px-4 py-2.5 text-xs"
-                    >
-                      <div className="flex min-w-0 items-center gap-2.5">
-                        <span
-                          className="rounded px-1.5 py-0.5 text-[10px] font-medium"
-                          style={{
-                            backgroundColor: hexWithAlpha(palette.surface, 0.85),
-                            color: palette.muted,
-                          }}
-                        >
-                          {item.sectionLabel}
-                        </span>
-                        <span className="truncate font-medium" style={{ color: palette.text }}>
-                          {item.label}
-                        </span>
-                      </div>
-                      {item.toggleValue !== undefined ? (
-                        <Switch
-                          checked={item.toggleValue}
-                          accent={palette.accent}
-                          surface={palette.surface}
-                          border={palette.border}
-                          onChange={() => item.onAction()}
-                        />
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={item.onAction}
-                          className="cursor-pointer rounded-md px-2.5 py-1 text-[11px] font-medium transition-opacity hover:opacity-90"
-                          style={{
-                            backgroundColor: hexWithAlpha(palette.accent, 0.14),
-                            color: palette.accent,
-                          }}
-                        >
-                          {item.actionText ?? 'Open'}
-                        </button>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-          {/* TAB 1: LOOK (Visual Theme Gallery + Accent + Carets + Audio + Bar) */}
-          {tab === 'look' && (
-            <>
-              {/* Live 2-Line Tactile Preview */}
-              <div
-                className="overflow-hidden rounded-xl"
-                style={{
-                  backgroundColor: palette.sidebarBg,
-                  border: `1px solid ${hexWithAlpha(palette.border, 0.45)}`,
-                }}
-              >
+              <BookOpen className="h-3 w-3" />
+              <span>Docs</span>
+            </button>
+            <button
+              type="button"
+              onClick={onOpenUpdateWizard}
+              className="flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-md py-1.5 text-[11px] opacity-70 transition-opacity hover:opacity-100"
+              style={{ color: palette.muted }}
+            >
+              <Sparkles className="h-3 w-3" />
+              <span>Updates</span>
+            </button>
+          </div>
+        </div>
+      </aside>
+
+      {/* ── RIGHT AIRY PREFERENCES STAGE ── */}
+      <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
+        {/* Subtle Floating Close Control */}
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close Settings"
+          data-tooltip="Close Preferences"
+          data-shortcut="Esc"
+          className="absolute top-4 right-5 z-10 flex h-7 w-7 cursor-pointer items-center justify-center rounded-md opacity-60 transition-opacity hover:opacity-100"
+          style={{
+            backgroundColor: hexWithAlpha(palette.surface, 0.5),
+            color: palette.text,
+          }}
+        >
+          <X className="h-3.5 w-3.5" />
+        </button>
+
+        <div className="mf-no-scrollbar flex-1 overflow-y-auto px-8 py-8 sm:px-11">
+          <div className="mx-auto max-w-2xl pb-16">
+            {/* LIVE SEARCH RESULTS STAGE */}
+            {quickSearch.trim() ? (
+              <div>
                 <div
-                  className="px-4 py-3 font-mono leading-relaxed"
-                  style={{
-                    backgroundColor: palette.bg,
-                    fontFamily: `"${settings.fontFamily}", monospace`,
-                    fontSize: `${effectivePreviewSize}px`,
-                  }}
+                  className="pb-4"
+                  style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.3)}` }}
                 >
-                  {[
-                    {
-                      num: 1,
-                      content: (
-                        <>
-                          <span style={{ color: palette.muted }}># </span>
-                          <span style={{ color: palette.accent, textDecoration: 'underline' }}>
-                            [[.mindforge/settings.json]]
-                          </span>
-                        </>
-                      ),
-                    },
-                    {
-                      num: 2,
-                      active: true,
-                      content: (
-                        <>
-                          <span style={{ color: '#C084FC' }}>def</span>{' '}
-                          <span style={{ color: '#60A5FA' }}>forge</span>(items:{' '}
-                          <span style={{ color: '#2DD4BF' }}>list</span>):{' '}
-                          <span style={{ color: '#C084FC' }}>return</span>{' '}
-                          <span style={{ color: '#38BDF8' }}>len</span>(items)
-                          <span
-                            className="ml-0.5 inline-block align-middle"
-                            style={{
-                              width: settings.caretKind === 'block' ? '0.6em' : '2px',
-                              height: '1.15em',
-                              backgroundColor: palette.accent,
-                              opacity: settings.caretKind === 'block' ? 0.5 : 1,
-                            }}
+                  <h2 className="text-[15px] font-semibold tracking-tight" style={{ color: palette.text }}>
+                    Search results
+                  </h2>
+                  <p className="mt-0.5 text-[11.5px]" style={{ color: palette.muted }}>
+                    {quickSearchMatches.length} matching preference
+                    {quickSearchMatches.length === 1 ? '' : 's'} for &ldquo;{quickSearch}&rdquo;
+                  </p>
+                </div>
+
+                {quickSearchMatches.length === 0 ? (
+                  <div className="py-12 text-center text-xs" style={{ color: palette.muted }}>
+                    No preferences match &ldquo;{quickSearch}&rdquo;.
+                  </div>
+                ) : (
+                  <div>
+                    {quickSearchMatches.map((item) => (
+                      <PrefRow
+                        key={item.id}
+                        label={item.label}
+                        hint={item.sectionLabel}
+                        border={palette.border}
+                        text={palette.text}
+                        muted={palette.muted}
+                      >
+                        {item.toggleValue !== undefined ? (
+                          <Switch
+                            checked={item.toggleValue}
+                            accent={palette.accent}
+                            surface={palette.surface}
+                            border={palette.border}
+                            onChange={() => item.onAction()}
                           />
-                        </>
-                      ),
-                    },
-                  ].map((ln) => (
-                    <div
-                      key={ln.num}
-                      className="flex items-center rounded-sm px-1.5"
-                      style={{
-                        backgroundColor:
-                          ln.active && settings.highlightActiveLine
-                            ? hexWithAlpha(palette.surface, 0.55)
-                            : 'transparent',
-                      }}
-                    >
-                      {settings.showLineNumbers && (
-                        <span
-                          className="mr-3.5 w-4 shrink-0 text-right text-[11px] tabular-nums select-none"
-                          style={{ color: ln.active ? palette.accent : hexWithAlpha(palette.muted, 0.45) }}
-                        >
-                          {ln.num}
-                        </span>
-                      )}
-                      <span className="whitespace-pre">{ln.content}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              {/* Theme Visual Grid */}
-              <div>
-                <div className="mb-3 flex items-center justify-between">
-                  <span className="text-xs font-semibold" style={{ color: palette.text }}>
-                    Theme
-                  </span>
-                  {!packActive && (
-                    <button
-                      type="button"
-                      onClick={onOpenMarketplace}
-                      className="flex cursor-pointer items-center gap-1 text-[11px] font-medium hover:underline"
-                      style={{ color: palette.accent }}
-                    >
-                      <Package className="h-3 w-3" />
-                      +4 Packs
-                    </button>
-                  )}
-                </div>
-                <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-4">
-                  {availableThemes.map((kind) => {
-                    const p = getThemePalette(kind);
-                    const active = settings.themeKind === kind;
-                    return (
-                      <button
-                        key={kind}
-                        type="button"
-                        onClick={() =>
-                          onUpdateSettings({
-                            themeKind: kind,
-                            accentOverrides: { accent: null, text: null },
-                          })
-                        }
-                        className="group flex cursor-pointer flex-col overflow-hidden rounded-xl text-left transition-transform duration-150 hover:-translate-y-0.5"
-                        style={{
-                          backgroundColor: p.bg,
-                          border: `1.5px solid ${active ? p.accent : hexWithAlpha(p.border, 0.65)}`,
-                        }}
-                      >
-                        <div className="flex h-10 w-full" style={{ borderBottom: `1px solid ${hexWithAlpha(p.border, 0.45)}` }}>
-                          <div className="w-5 shrink-0 space-y-1 p-1.5" style={{ backgroundColor: p.sidebarBg }}>
-                            <div className="h-1 w-2.5 rounded-xs" style={{ backgroundColor: p.accent }} />
-                            <div className="h-1 w-2 rounded-xs opacity-40" style={{ backgroundColor: p.muted }} />
-                          </div>
-                          <div className="flex-1 space-y-1.5 p-2">
-                            <div className="flex gap-1">
-                              <span className="h-1.5 w-4 rounded-xs" style={{ backgroundColor: p.accent }} />
-                              <span className="h-1.5 w-7 rounded-xs opacity-65" style={{ backgroundColor: p.text }} />
-                            </div>
-                            <div className="flex gap-1 pl-1.5">
-                              <span className="h-1.5 w-6 rounded-xs" style={{ backgroundColor: p.highlight }} />
-                              <span className="h-1.5 w-4 rounded-xs opacity-40" style={{ backgroundColor: p.muted }} />
-                            </div>
-                          </div>
-                        </div>
-                        <div className="flex items-center justify-between px-2.5 py-1.5">
-                          <span className="truncate text-[11px] font-medium" style={{ color: p.text }}>
-                            {p.displayName}
-                          </span>
-                          {active && <Check className="h-3 w-3 shrink-0" style={{ color: p.accent }} />}
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Accent Swatches */}
-              <div className="flex items-center justify-between gap-4">
-                <span className="text-xs font-semibold" style={{ color: palette.text }}>
-                  Accent
-                </span>
-                <div className="flex flex-wrap items-center gap-2">
-                  {PALETTE_SWATCHES.map((s) => {
-                    const selected = settings.accentOverrides.accent === s.hex;
-                    return (
-                      <button
-                        key={s.hex}
-                        type="button"
-                        data-tooltip={s.name}
-                        onClick={() =>
-                          onUpdateSettings({
-                            accentOverrides: { ...settings.accentOverrides, accent: s.hex },
-                          })
-                        }
-                        className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-full transition-transform hover:scale-110"
-                        style={{
-                          backgroundColor: s.hex,
-                          boxShadow: selected ? `0 0 0 2px ${palette.bg}, 0 0 0 3.5px ${s.hex}` : 'none',
-                        }}
-                      >
-                        {selected && <Check className="h-3 w-3 text-white" />}
-                      </button>
-                    );
-                  })}
-                  {settings.accentOverrides.accent && (
-                    <button
-                      type="button"
-                      onClick={() => onUpdateSettings({ accentOverrides: { accent: null, text: null } })}
-                      data-tooltip="Reset accent"
-                      className="cursor-pointer rounded-full p-1 opacity-70 hover:opacity-100"
-                      style={{ color: palette.muted }}
-                    >
-                      <RotateCcw className="h-3.5 w-3.5" />
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {/* Caret Visual Grid */}
-              <div>
-                <span className="mb-2.5 block text-xs font-semibold" style={{ color: palette.text }}>
-                  Caret
-                </span>
-                <div className="grid grid-cols-4 gap-2 sm:grid-cols-7">
-                  {CARET_PRESETS.map((c) => {
-                    const active = settings.caretKind === c.id;
-                    const swatch = c.color ?? palette.accent;
-                    return (
-                      <button
-                        key={c.id}
-                        type="button"
-                        onClick={() => onUpdateSettings({ caretKind: c.id })}
-                        className="flex cursor-pointer flex-col items-center gap-1.5 rounded-xl py-2.5 text-[11px] font-medium transition-colors"
-                        style={{
-                          backgroundColor: active
-                            ? hexWithAlpha(palette.accent, 0.14)
-                            : hexWithAlpha(palette.surface, 0.55),
-                          border: `1px solid ${active ? palette.accent : 'transparent'}`,
-                          color: active ? palette.accent : palette.text,
-                        }}
-                      >
-                        <div className="flex h-4 items-center justify-center">
-                          {c.id === 'block' ? (
-                            <span
-                              className="h-3.5 w-2 rounded-[1px]"
-                              style={{ backgroundColor: hexWithAlpha(swatch, 0.4), border: `1.5px solid ${swatch}` }}
-                            />
-                          ) : c.id === 'underline' ? (
-                            <span className="mt-3 h-[2.5px] w-3 rounded-full" style={{ backgroundColor: swatch }} />
-                          ) : (
-                            <span
-                              className="h-3.5 w-[2px] rounded-full"
-                              style={{ backgroundColor: swatch, boxShadow: `0 0 6px ${swatch}` }}
-                            />
-                          )}
-                        </div>
-                        <span>{c.label}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Audio + Status Bar Customization Strip */}
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <div
-                  className="rounded-xl p-3.5"
-                  style={{ backgroundColor: hexWithAlpha(palette.surface, 0.45) }}
-                >
-                  <div className="mb-2.5 flex items-center gap-1.5 text-xs font-semibold" style={{ color: palette.text }}>
-                    <Volume2 className="h-3.5 w-3.5" style={{ color: palette.accent }} />
-                    <span>Key Sound</span>
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {SOUND_PROFILES.map((sp) => {
-                      const active = settings.soundProfile === sp.id;
-                      return (
-                        <button
-                          key={sp.id}
-                          type="button"
-                          onClick={() => {
-                            onUpdateSettings({ soundProfile: sp.id });
-                            if (sp.id !== 'off') soundEngine.play(sp.id);
-                          }}
-                          className="cursor-pointer rounded-lg px-2.5 py-1 text-[11px] font-medium capitalize transition-colors"
-                          style={{
-                            backgroundColor: active ? palette.accent : hexWithAlpha(palette.bg, 0.7),
-                            color: active ? palette.bg : palette.muted,
-                          }}
-                        >
-                          {sp.id}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <div
-                  className="space-y-3 rounded-xl p-3.5"
-                  style={{ backgroundColor: hexWithAlpha(palette.surface, 0.45) }}
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold" style={{ color: palette.text }}>
-                      Status Bar
-                    </span>
-                    <Switch
-                      checked={settings.lunaline.enabled}
-                      accent={palette.accent}
-                      surface={palette.bg}
-                      border={palette.border}
-                      onChange={(next) =>
-                        onUpdateSettings({ lunaline: { ...settings.lunaline, enabled: next } })
-                      }
-                    />
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {(['pill', 'powerline', 'floating', 'minimal'] as LunaStyle[]).map((st) => {
-                      const active = settings.lunaline.style === st;
-                      return (
-                        <button
-                          key={st}
-                          type="button"
-                          onClick={() =>
-                            onUpdateSettings({ lunaline: { ...settings.lunaline, style: st } })
-                          }
-                          className="cursor-pointer rounded-lg px-2.5 py-1 text-[11px] font-medium capitalize transition-colors"
-                          style={{
-                            backgroundColor: active ? palette.accent : hexWithAlpha(palette.bg, 0.7),
-                            color: active ? palette.bg : palette.muted,
-                          }}
-                        >
-                          {st}
-                        </button>
-                      );
-                    })}
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    {([
-                      { id: 'dynamic', label: 'Dynamic' },
-                      { id: 'theme_accent', label: 'Accent' },
-                      { id: 'monochrome', label: 'Mono' },
-                    ] as Array<{ id: LunaColorMode; label: string }>).map((cm) => {
-                      const active = settings.lunaline.colorMode === cm.id;
-                      return (
-                        <button
-                          key={cm.id}
-                          type="button"
-                          onClick={() =>
-                            onUpdateSettings({ lunaline: { ...settings.lunaline, colorMode: cm.id } })
-                          }
-                          className="cursor-pointer rounded-lg px-2 py-0.5 text-[10.5px] font-medium transition-colors"
-                          style={{
-                            backgroundColor: active ? hexWithAlpha(palette.accent, 0.18) : hexWithAlpha(palette.bg, 0.55),
-                            color: active ? palette.accent : palette.muted,
-                          }}
-                        >
-                          {cm.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              </div>
-
-              {/* Status Bar Segments */}
-              <div className="grid grid-cols-3 gap-2">
-                {(
-                  [
-                    { key: 'showCursorPos', label: 'Ln : Col' },
-                    { key: 'showProgress', label: 'Scroll %' },
-                    { key: 'showWordCount', label: 'Word Count' },
-                  ] as const
-                ).map((seg) => (
-                  <div
-                    key={seg.key}
-                    className="flex items-center justify-between rounded-xl px-3.5 py-2.5"
-                    style={{ backgroundColor: hexWithAlpha(palette.surface, 0.35) }}
-                  >
-                    <span className="text-xs font-medium">{seg.label}</span>
-                    <Switch
-                      checked={settings.lunaline[seg.key]}
-                      accent={palette.accent}
-                      surface={palette.bg}
-                      border={palette.border}
-                      onChange={(next) =>
-                        onUpdateSettings({
-                          lunaline: { ...settings.lunaline, [seg.key]: next },
-                        })
-                      }
-                    />
-                  </div>
-                ))}
-              </div>
-            </>
-          )}
-
-          {/* TAB 2: EDITOR (Zero-prose instrument deck — every part customizable) */}
-          {tab === 'editor' && (
-            <>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                {/* Input Mode */}
-                <div
-                  className="flex items-center justify-between rounded-xl px-4 py-3"
-                  style={{ backgroundColor: hexWithAlpha(palette.surface, 0.45) }}
-                >
-                  <span className="text-xs font-medium">Mode</span>
-                  <div className="flex gap-1">
-                    {(['vim', 'hybrid'] as const).map((m) => (
-                      <button
-                        key={m}
-                        type="button"
-                        onClick={() => onUpdateSettings({ editorInputMode: m })}
-                        className="cursor-pointer rounded-lg px-2.5 py-1 text-[11px] font-medium capitalize"
-                        style={{
-                          backgroundColor: settings.editorInputMode === m ? palette.accent : hexWithAlpha(palette.bg, 0.65),
-                          color: settings.editorInputMode === m ? palette.bg : palette.muted,
-                        }}
-                      >
-                        {m}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Neovim Leader Key */}
-                <div
-                  className="flex items-center justify-between rounded-xl px-4 py-3"
-                  style={{ backgroundColor: hexWithAlpha(palette.surface, 0.45) }}
-                >
-                  <span className="text-xs font-medium">Leader Key</span>
-                  <div className="flex gap-1">
-                    {[
-                      { val: ' ', label: 'Space' },
-                      { val: ',', label: ',' },
-                      { val: '\\', label: '\\' },
-                    ].map((lk) => (
-                      <button
-                        key={lk.val}
-                        type="button"
-                        onClick={() => onUpdateSettings({ leaderKey: lk.val })}
-                        className="cursor-pointer rounded-lg px-2.5 py-1 font-mono text-[11px] font-medium"
-                        style={{
-                          backgroundColor: settings.leaderKey === lk.val ? palette.accent : hexWithAlpha(palette.bg, 0.65),
-                          color: settings.leaderKey === lk.val ? palette.bg : palette.muted,
-                        }}
-                      >
-                        {lk.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {/* SQL Dialect */}
-                <div
-                  className="flex items-center justify-between rounded-xl px-4 py-3"
-                  style={{ backgroundColor: hexWithAlpha(palette.surface, 0.45) }}
-                >
-                  <span className="text-xs font-medium">SQL</span>
-                  <div className="flex gap-1">
-                    {(['postgresql', 'mysql', 'sqlite'] as SqlDialect[]).map((d) => (
-                      <button
-                        key={d}
-                        type="button"
-                        onClick={() => onUpdateSettings({ sqlDialect: d })}
-                        className="cursor-pointer rounded-lg px-2 py-1 text-[11px] font-medium"
-                        style={{
-                          backgroundColor: settings.sqlDialect === d ? palette.accent : hexWithAlpha(palette.bg, 0.65),
-                          color: settings.sqlDialect === d ? palette.bg : palette.muted,
-                        }}
-                      >
-                        {d === 'postgresql' ? 'PG' : d === 'mysql' ? 'MySQL' : 'SQLite'}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Font Family */}
-                <div
-                  className="flex items-center justify-between rounded-xl px-4 py-3"
-                  style={{ backgroundColor: hexWithAlpha(palette.surface, 0.45) }}
-                >
-                  <span className="text-xs font-medium">Font</span>
-                  <div className="flex gap-1">
-                    {(['JetBrains Mono', 'Fira Code', 'Victor Mono'] as EditorFont[]).map((font) => (
-                      <button
-                        key={font}
-                        type="button"
-                        onClick={() => onUpdateSettings({ fontFamily: font })}
-                        className="cursor-pointer rounded-lg px-2 py-1 text-[11px] font-medium"
-                        style={{
-                          fontFamily: `"${font}", monospace`,
-                          backgroundColor: settings.fontFamily === font ? palette.accent : hexWithAlpha(palette.bg, 0.65),
-                          color: settings.fontFamily === font ? palette.bg : palette.muted,
-                        }}
-                      >
-                        {font.split(' ')[0]}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Tab Size */}
-                <div
-                  className="flex items-center justify-between rounded-xl px-4 py-3"
-                  style={{ backgroundColor: hexWithAlpha(palette.surface, 0.45) }}
-                >
-                  <span className="text-xs font-medium">Spaces</span>
-                  <div className="flex gap-1">
-                    {[2, 4, 8].map((sp) => (
-                      <button
-                        key={sp}
-                        type="button"
-                        onClick={() => onUpdateSettings({ tabSize: sp })}
-                        className="cursor-pointer rounded-lg px-2.5 py-1 font-mono text-[11px] font-medium tabular-nums"
-                        style={{
-                          backgroundColor: settings.tabSize === sp ? palette.accent : hexWithAlpha(palette.bg, 0.65),
-                          color: settings.tabSize === sp ? palette.bg : palette.muted,
-                        }}
-                      >
-                        {sp}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Sidebar Width */}
-                <div
-                  className="flex items-center justify-between rounded-xl px-4 py-3"
-                  style={{ backgroundColor: hexWithAlpha(palette.surface, 0.45) }}
-                >
-                  <span className="text-xs font-medium">Sidebar Width</span>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => onUpdateSettings({ sidebarWidth: Math.max(180, settings.sidebarWidth - 20) })}
-                      className="cursor-pointer rounded-lg p-1"
-                      style={{ backgroundColor: hexWithAlpha(palette.bg, 0.7), color: palette.text }}
-                    >
-                      <Minus className="h-3 w-3" />
-                    </button>
-                    <span className="w-11 text-center font-mono text-xs font-semibold tabular-nums" style={{ color: palette.accent }}>
-                      {settings.sidebarWidth}px
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => onUpdateSettings({ sidebarWidth: Math.min(420, settings.sidebarWidth + 20) })}
-                      className="cursor-pointer rounded-lg p-1"
-                      style={{ backgroundColor: hexWithAlpha(palette.bg, 0.7), color: palette.text }}
-                    >
-                      <Plus className="h-3 w-3" />
-                    </button>
-                  </div>
-                </div>
-
-                {/* Font Size */}
-                <div
-                  className="flex items-center justify-between rounded-xl px-4 py-3"
-                  style={{ backgroundColor: hexWithAlpha(palette.surface, 0.45) }}
-                >
-                  <span className="text-xs font-medium">Size</span>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => onUpdateSettings({ fontSize: Math.max(11, settings.fontSize - 1) })}
-                      className="cursor-pointer rounded-lg p-1"
-                      style={{ backgroundColor: hexWithAlpha(palette.bg, 0.7), color: palette.text }}
-                    >
-                      <Minus className="h-3 w-3" />
-                    </button>
-                    <span className="w-10 text-center font-mono text-xs font-semibold tabular-nums" style={{ color: palette.accent }}>
-                      {settings.fontSize}px
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => onUpdateSettings({ fontSize: Math.min(22, settings.fontSize + 1) })}
-                      className="cursor-pointer rounded-lg p-1"
-                      style={{ backgroundColor: hexWithAlpha(palette.bg, 0.7), color: palette.text }}
-                    >
-                      <Plus className="h-3 w-3" />
-                    </button>
-                  </div>
-                </div>
-
-                {/* Zoom */}
-                <div
-                  className="flex items-center justify-between rounded-xl px-4 py-3"
-                  style={{ backgroundColor: hexWithAlpha(palette.surface, 0.45) }}
-                >
-                  <span className="text-xs font-medium">Zoom</span>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onUpdateSettings({
-                          zoomLevel: Math.max(0.7, Math.round((settings.zoomLevel - 0.1) * 10) / 10),
-                        })
-                      }
-                      className="cursor-pointer rounded-lg p-1"
-                      style={{ backgroundColor: hexWithAlpha(palette.bg, 0.7), color: palette.text }}
-                    >
-                      <Minus className="h-3 w-3" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onUpdateSettings({ zoomLevel: 1 })}
-                      className="w-11 cursor-pointer text-center font-mono text-xs font-semibold tabular-nums"
-                      style={{ color: palette.accent }}
-                    >
-                      {Math.round(settings.zoomLevel * 100)}%
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onUpdateSettings({
-                          zoomLevel: Math.min(2.0, Math.round((settings.zoomLevel + 0.1) * 10) / 10),
-                        })
-                      }
-                      className="cursor-pointer rounded-lg p-1"
-                      style={{ backgroundColor: hexWithAlpha(palette.bg, 0.7), color: palette.text }}
-                    >
-                      <Plus className="h-3 w-3" />
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              {/* Clean 2-Column Toggle Matrix */}
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                {(
-                  [
-                    { key: 'showLineNumbers', label: 'Line Numbers' },
-                    { key: 'relativeLineNumbers', label: 'Relative Numbers' },
-                    { key: 'highlightActiveLine', label: 'Active Line' },
-                    { key: 'wordWrap', label: 'Word Wrap' },
-                    { key: 'wikilinksInComments', label: 'Comment Wikilinks' },
-                    { key: 'inlineMode', label: 'Inline Markdown' },
-                    { key: 'caretBlink', label: 'Caret Blink' },
-                    { key: 'caretAnimations', label: 'Caret Effects' },
-                    { key: 'showCmdHud', label: 'Vim Key HUD' },
-                    { key: 'sidebarOpen', label: 'Explorer Sidebar' },
-                  ] as Array<{ key: keyof AppSettings; label: string }>
-                ).map((item) => (
-                  <div
-                    key={item.key}
-                    className="flex items-center justify-between rounded-xl px-4 py-2.5"
-                    style={{ backgroundColor: hexWithAlpha(palette.surface, 0.35) }}
-                  >
-                    <span className="text-xs font-medium" style={{ color: palette.text }}>
-                      {item.label}
-                    </span>
-                    <Switch
-                      checked={Boolean(settings[item.key])}
-                      accent={palette.accent}
-                      surface={palette.bg}
-                      border={palette.border}
-                      onChange={(next) => onUpdateSettings({ [item.key]: next } as Partial<AppSettings>)}
-                    />
-                  </div>
-                ))}
-              </div>
-            </>
-          )}
-
-          {/* TAB 3: KEYS (Clean Compact Shortcut Recorder) */}
-          {tab === 'keys' && (
-            <div className="space-y-3">
-              <div className="flex items-center justify-between gap-3">
-                <div
-                  className="flex flex-1 items-center gap-2 rounded-xl px-3 py-2"
-                  style={{ backgroundColor: hexWithAlpha(palette.surface, 0.55) }}
-                >
-                  <Search className="h-3.5 w-3.5" style={{ color: palette.muted }} />
-                  <input
-                    value={kbFilter}
-                    onChange={(e) => setKbFilter(e.target.value)}
-                    placeholder="Filter shortcuts..."
-                    className="w-full bg-transparent text-xs outline-none"
-                    style={{ color: palette.text }}
-                  />
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onUpdateSettings({ keybindings: DEFAULT_KEYBINDINGS });
-                    onStatusToast?.('Shortcuts reset');
-                  }}
-                  className="flex cursor-pointer items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium"
-                  style={{ backgroundColor: hexWithAlpha(palette.surface, 0.55), color: palette.muted }}
-                >
-                  <RotateCcw className="h-3.5 w-3.5" />
-                  Reset
-                </button>
-              </div>
-
-              <div className="space-y-1">
-                {filteredKeybindings.map((kb) => {
-                  const isRecording = recordingId === kb.id;
-                  return (
-                    <div
-                      key={kb.id}
-                      className="flex items-center justify-between gap-3 rounded-xl px-3.5 py-2.5"
-                      style={{
-                        backgroundColor: isRecording
-                          ? hexWithAlpha(palette.accent, 0.1)
-                          : hexWithAlpha(palette.surface, 0.35),
-                      }}
-                    >
-                      <span className="text-xs font-medium" style={{ color: palette.text }}>
-                        {kb.label}
-                      </span>
-
-                      {isRecording ? (
-                        <div className="flex items-center gap-2">
-                          <span
-                            className="font-mono text-[11px] font-semibold"
-                            style={{ color: conflictBinding ? '#F59E0B' : palette.accent }}
-                          >
-                            {pendingCombo ? formatKeyComboDisplay(pendingCombo) : 'Press keys...'}
-                          </span>
-                          {conflictBinding && (
-                            <span className="flex items-center gap-1 text-[11px] text-amber-400">
-                              <AlertTriangle className="h-3 w-3" />
-                              Used by {conflictBinding.label}
-                            </span>
-                          )}
-                          {pendingCombo && (
-                            <button
-                              type="button"
-                              onClick={() => commitRecordedKeybinding(Boolean(conflictBinding))}
-                              className="cursor-pointer rounded-md px-2 py-0.5 text-[11px] font-semibold"
-                              style={{ backgroundColor: palette.accent, color: palette.bg }}
-                            >
-                              {conflictBinding ? 'Swap' : 'Save'}
-                            </button>
-                          )}
+                        ) : (
                           <button
                             type="button"
-                            onClick={() => {
-                              setRecordingId(null);
-                              setPendingCombo('');
-                              setConflictBinding(null);
-                            }}
-                            className="cursor-pointer p-0.5"
-                            style={{ color: palette.muted }}
+                            onClick={item.onAction}
+                            className="cursor-pointer rounded-md px-2.5 py-1 text-[11px] font-medium transition-opacity hover:opacity-90"
+                            style={subtleBtnStyle}
                           >
-                            <X className="h-3.5 w-3.5" />
+                            {item.actionText ?? 'Open'}
                           </button>
-                        </div>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setRecordingId(kb.id);
-                            setPendingCombo('');
-                            setConflictBinding(null);
-                          }}
-                          className="cursor-pointer rounded-lg px-2.5 py-1 font-mono text-[11px] font-medium transition-colors"
-                          style={{
-                            backgroundColor: hexWithAlpha(palette.bg, 0.75),
-                            color: kb.keys ? palette.accent : palette.muted,
-                          }}
-                        >
-                          {kb.keys ? formatKeyComboDisplay(kb.keys) : 'Unbound'}
-                        </button>
-                      )}
-                    </div>
-                  );
-                })}
+                        )}
+                      </PrefRow>
+                    ))}
+                  </div>
+                )}
               </div>
-            </div>
-          )}
+            ) : (
+              <>
+                {/* Crisp Section Header */}
+                <header
+                  className="pb-4"
+                  style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.28)}` }}
+                >
+                  <h2 className="text-[15px] font-semibold tracking-tight" style={{ color: palette.text }}>
+                    {activeNav.label}
+                  </h2>
+                  <p className="mt-0.5 text-[11.5px]" style={{ color: palette.muted }}>
+                    {activeNav.subtitle}
+                  </p>
+                </header>
 
-          {/* TAB 4: HIDE / EXCLUSIONS (Hide from Explorer, Search, Graph & Agent) */}
-          {tab === 'exclusions' && (
-            <div className="space-y-4">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold">
-                  Hidden from Explorer, Search, Graph & Agent
-                </span>
-                <span className="font-mono text-xs tabular-nums" style={{ color: palette.accent }}>
-                  {excludedStats.hiddenFiles + excludedStats.hiddenFolders} hidden
-                </span>
-              </div>
-
-              <div className="flex flex-wrap gap-2">
-                {PRESET_EXCLUDE_PATTERNS.map((preset) => {
-                  const active = (settings.excludePatterns ?? []).some(
-                    (p) => p.toLowerCase() === preset.pattern.toLowerCase()
-                  );
-                  return (
-                    <button
-                      key={preset.pattern}
-                      type="button"
-                      onClick={() => toggleExcludePattern(preset.pattern)}
-                      className="flex cursor-pointer items-center gap-1.5 rounded-xl px-3 py-1.5 font-mono text-xs transition-colors"
+                {/* ── SECTION 1: APPEARANCE ── */}
+                {tab === 'look' && (
+                  <div>
+                    {/* Sleek Integrated 2-Line Live Editor Preview */}
+                    <div
+                      className="mt-5 overflow-hidden rounded-lg"
                       style={{
-                        backgroundColor: active
-                          ? hexWithAlpha(palette.accent, 0.16)
-                          : hexWithAlpha(palette.surface, 0.45),
-                        color: active ? palette.accent : palette.muted,
-                        border: `1px solid ${active ? palette.accent : 'transparent'}`,
+                        backgroundColor: palette.sidebarBg,
+                        border: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
                       }}
                     >
-                      {active && <Check className="h-3 w-3" />}
-                      <span>{preset.pattern}</span>
-                    </button>
-                  );
-                })}
-              </div>
-
-              {/* Custom Patterns */}
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  addCustomExcludePattern();
-                }}
-                className="flex items-center gap-2"
-              >
-                <input
-                  value={customExcludeDraft}
-                  onChange={(e) => setCustomExcludeDraft(e.target.value)}
-                  placeholder="Add pattern (e.g. *.log, .cache, coverage)"
-                  className="flex-1 rounded-xl px-3.5 py-2 font-mono text-xs outline-none"
-                  style={{
-                    backgroundColor: hexWithAlpha(palette.surface, 0.55),
-                    color: palette.text,
-                  }}
-                />
-                <button
-                  type="submit"
-                  className="cursor-pointer rounded-xl px-3.5 py-2 text-xs font-semibold"
-                  style={{ backgroundColor: palette.accent, color: palette.bg }}
-                >
-                  Add
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onUpdateSettings({ excludePatterns: DEFAULT_EXCLUDE_PATTERNS })}
-                  className="cursor-pointer rounded-xl px-3 py-2 text-xs"
-                  style={{ backgroundColor: hexWithAlpha(palette.surface, 0.55), color: palette.muted }}
-                >
-                  Defaults
-                </button>
-              </form>
-
-              {(settings.excludePatterns ?? []).some(
-                (p) => !PRESET_EXCLUDE_PATTERNS.some((pr) => pr.pattern.toLowerCase() === p.toLowerCase())
-              ) && (
-                <div className="flex flex-wrap gap-1.5">
-                  {(settings.excludePatterns ?? [])
-                    .filter((p) => !PRESET_EXCLUDE_PATTERNS.some((pr) => pr.pattern.toLowerCase() === p.toLowerCase()))
-                    .map((custom) => (
-                      <button
-                        key={custom}
-                        type="button"
-                        onClick={() => toggleExcludePattern(custom)}
-                        className="flex cursor-pointer items-center gap-1 rounded-lg px-2.5 py-1 font-mono text-xs"
+                      <div
+                        className="px-4 py-3 font-mono leading-relaxed"
                         style={{
-                          backgroundColor: hexWithAlpha(palette.accent, 0.14),
-                          color: palette.accent,
+                          backgroundColor: palette.bg,
+                          fontFamily: `"${settings.fontFamily}", monospace`,
+                          fontSize: `${effectivePreviewSize}px`,
                         }}
                       >
-                        <span>{custom}</span>
-                        <X className="h-3 w-3" />
-                      </button>
-                    ))}
-                </div>
-              )}
-            </div>
-          )}
+                        {[
+                          {
+                            num: 1,
+                            content: (
+                              <>
+                                <span style={{ color: palette.muted }}># </span>
+                                <span style={{ color: palette.accent, textDecoration: 'underline' }}>
+                                  [[.mindforge/settings.json]]
+                                </span>
+                              </>
+                            ),
+                          },
+                          {
+                            num: 2,
+                            active: true,
+                            content: (
+                              <>
+                                <span style={{ color: '#C084FC' }}>def</span>{' '}
+                                <span style={{ color: '#60A5FA' }}>forge</span>(items:{' '}
+                                <span style={{ color: '#2DD4BF' }}>list</span>):{' '}
+                                <span style={{ color: '#C084FC' }}>return</span>{' '}
+                                <span style={{ color: '#38BDF8' }}>len</span>(items)
+                                <span
+                                  className="ml-0.5 inline-block align-middle"
+                                  style={{
+                                    width: settings.caretKind === 'block' ? '0.6em' : '2px',
+                                    height: '1.15em',
+                                    backgroundColor: palette.accent,
+                                    opacity: settings.caretKind === 'block' ? 0.5 : 1,
+                                  }}
+                                />
+                              </>
+                            ),
+                          },
+                        ].map((ln) => (
+                          <div
+                            key={ln.num}
+                            className="flex items-center rounded-xs px-1.5"
+                            style={{
+                              backgroundColor:
+                                ln.active && settings.highlightActiveLine
+                                  ? hexWithAlpha(palette.surface, 0.5)
+                                  : 'transparent',
+                            }}
+                          >
+                            {settings.showLineNumbers && (
+                              <span
+                                className="mr-3.5 w-4 shrink-0 text-right text-[11px] tabular-nums select-none"
+                                style={{
+                                  color: ln.active ? palette.accent : hexWithAlpha(palette.muted, 0.45),
+                                }}
+                              >
+                                {ln.num}
+                              </span>
+                            )}
+                            <span className="whitespace-pre">{ln.content}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
 
-          {/* TAB 5: SYNC (settings.json · init.lua · VS Code Import · Releases) */}
-          {tab === 'sync' && (
-            <div className="space-y-4">
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                {/* settings.json in Editor */}
-                <div
-                  className="flex flex-col justify-between gap-3 rounded-xl p-4"
-                  style={{ backgroundColor: hexWithAlpha(palette.surface, 0.45) }}
-                >
-                  <span className="font-mono text-xs font-semibold">settings.json</span>
-                  <div className="flex flex-col gap-1.5">
-                    <button
-                      type="button"
-                      onClick={onOpenSettingsJson}
-                      className="cursor-pointer rounded-lg px-3 py-1.5 text-left text-xs font-semibold"
-                      style={{ backgroundColor: palette.accent, color: palette.bg }}
+                    {/* Theme Swatch Gallery */}
+                    <div
+                      className="py-5"
+                      style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.22)}` }}
                     >
-                      Open in Editor
-                    </button>
-                    <button
-                      type="button"
-                      onClick={onSyncSettingsToJson}
-                      className="flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 text-left text-xs font-medium"
-                      style={{ backgroundColor: hexWithAlpha(palette.bg, 0.7), color: palette.text }}
+                      <div className="mb-3 flex items-center justify-between">
+                        <span className="text-[12.5px] font-medium" style={{ color: palette.text }}>
+                          Color theme
+                        </span>
+                        {!packActive && (
+                          <button
+                            type="button"
+                            onClick={onOpenMarketplace}
+                            className="flex cursor-pointer items-center gap-1 text-[11px] font-medium opacity-80 hover:opacity-100"
+                            style={{ color: palette.accent }}
+                          >
+                            <Package className="h-3 w-3" />
+                            <span>More packs</span>
+                          </button>
+                        )}
+                      </div>
+                      <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
+                        {availableThemes.map((kind) => {
+                          const p = getThemePalette(kind);
+                          const active = settings.themeKind === kind;
+                          return (
+                            <button
+                              key={kind}
+                              type="button"
+                              onClick={() =>
+                                onUpdateSettings({
+                                  themeKind: kind,
+                                  accentOverrides: { accent: null, text: null },
+                                })
+                              }
+                              className="flex cursor-pointer flex-col overflow-hidden rounded-lg text-left transition-colors"
+                              style={{
+                                backgroundColor: p.bg,
+                                border: `1px solid ${active ? p.accent : hexWithAlpha(p.border, 0.5)}`,
+                                boxShadow: active ? `0 0 0 1px ${hexWithAlpha(p.accent, 0.45)}` : 'none',
+                              }}
+                            >
+                              <div
+                                className="flex h-8 w-full"
+                                style={{ borderBottom: `1px solid ${hexWithAlpha(p.border, 0.35)}` }}
+                              >
+                                <div
+                                  className="w-4 shrink-0 space-y-1 p-1"
+                                  style={{ backgroundColor: p.sidebarBg }}
+                                >
+                                  <div className="h-1 w-2 rounded-xs" style={{ backgroundColor: p.accent }} />
+                                  <div className="h-1 w-1.5 rounded-xs opacity-40" style={{ backgroundColor: p.muted }} />
+                                </div>
+                                <div className="flex-1 space-y-1 p-1.5">
+                                  <div className="flex gap-1">
+                                    <span className="h-1 w-3.5 rounded-xs" style={{ backgroundColor: p.accent }} />
+                                    <span className="h-1 w-6 rounded-xs opacity-60" style={{ backgroundColor: p.text }} />
+                                  </div>
+                                  <div className="flex gap-1 pl-1">
+                                    <span className="h-1 w-5 rounded-xs" style={{ backgroundColor: p.highlight }} />
+                                    <span className="h-1 w-3 rounded-xs opacity-40" style={{ backgroundColor: p.muted }} />
+                                  </div>
+                                </div>
+                              </div>
+                              <div className="flex items-center justify-between px-2 py-1.5">
+                                <span className="truncate text-[10.5px] font-medium" style={{ color: p.text }}>
+                                  {p.displayName}
+                                </span>
+                                {active && <Check className="h-3 w-3 shrink-0" style={{ color: p.accent }} />}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* Accent Swatches Row */}
+                    <PrefRow
+                      label="Accent color"
+                      hint="Overrides highlight and active indicators"
+                      border={palette.border}
+                      text={palette.text}
+                      muted={palette.muted}
                     >
-                      <RefreshCw className="h-3 w-3" />
-                      Sync from UI
-                    </button>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {PALETTE_SWATCHES.map((s) => {
+                          const selected = settings.accentOverrides.accent === s.hex;
+                          return (
+                            <button
+                              key={s.hex}
+                              type="button"
+                              data-tooltip={s.name}
+                              onClick={() =>
+                                onUpdateSettings({
+                                  accentOverrides: { ...settings.accentOverrides, accent: s.hex },
+                                })
+                              }
+                              className="flex h-5 w-5 cursor-pointer items-center justify-center rounded-full transition-transform hover:scale-110"
+                              style={{
+                                backgroundColor: s.hex,
+                                boxShadow: selected
+                                  ? `0 0 0 2px ${palette.bg}, 0 0 0 3.5px ${s.hex}`
+                                  : 'none',
+                              }}
+                            >
+                              {selected && <Check className="h-2.5 w-2.5 text-white" />}
+                            </button>
+                          );
+                        })}
+                        {settings.accentOverrides.accent && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onUpdateSettings({ accentOverrides: { accent: null, text: null } })
+                            }
+                            data-tooltip="Reset accent"
+                            className="ml-1 cursor-pointer p-1 opacity-65 hover:opacity-100"
+                            style={{ color: palette.muted }}
+                          >
+                            <RotateCcw className="h-3 w-3" />
+                          </button>
+                        )}
+                      </div>
+                    </PrefRow>
+
+                    {/* Caret Presets */}
+                    <div
+                      className="py-4"
+                      style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.22)}` }}
+                    >
+                      <div className="mb-2.5 flex items-center justify-between">
+                        <span className="text-[12.5px] font-medium" style={{ color: palette.text }}>
+                          Caret style
+                        </span>
+                        <span className="font-mono text-[11px] capitalize" style={{ color: palette.muted }}>
+                          {settings.caretKind}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-7">
+                        {CARET_PRESETS.map((c) => {
+                          const active = settings.caretKind === c.id;
+                          const swatch = c.color ?? palette.accent;
+                          return (
+                            <button
+                              key={c.id}
+                              type="button"
+                              onClick={() => onUpdateSettings({ caretKind: c.id })}
+                              className="flex cursor-pointer flex-col items-center gap-1 rounded-md py-2 text-[10.5px] font-medium transition-colors"
+                              style={{
+                                backgroundColor: active
+                                  ? hexWithAlpha(palette.accent, 0.12)
+                                  : hexWithAlpha(palette.surface, 0.35),
+                                border: `1px solid ${
+                                  active ? hexWithAlpha(palette.accent, 0.7) : hexWithAlpha(palette.border, 0.22)
+                                }`,
+                                color: active ? palette.text : palette.muted,
+                              }}
+                            >
+                              <div className="flex h-3.5 items-center justify-center">
+                                {c.id === 'block' ? (
+                                  <span
+                                    className="h-3 w-1.5 rounded-[1px]"
+                                    style={{
+                                      backgroundColor: hexWithAlpha(swatch, 0.4),
+                                      border: `1.5px solid ${swatch}`,
+                                    }}
+                                  />
+                                ) : c.id === 'underline' ? (
+                                  <span
+                                    className="mt-2.5 h-[2px] w-2.5 rounded-full"
+                                    style={{ backgroundColor: swatch }}
+                                  />
+                                ) : (
+                                  <span
+                                    className="h-3 w-[2px] rounded-full"
+                                    style={{ backgroundColor: swatch, boxShadow: `0 0 5px ${swatch}` }}
+                                  />
+                                )}
+                              </div>
+                              <span>{c.label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <PrefRow
+                      label="Caret blink"
+                      hint="Subtle breathing cadence when idle"
+                      border={palette.border}
+                      text={palette.text}
+                      muted={palette.muted}
+                    >
+                      <Switch
+                        checked={settings.caretBlink}
+                        accent={palette.accent}
+                        surface={palette.surface}
+                        border={palette.border}
+                        onChange={(next) => onUpdateSettings({ caretBlink: next })}
+                      />
+                    </PrefRow>
+
+                    <PrefRow
+                      label="Caret motion trail"
+                      hint="GPU comet glide and tactile micro-sparks"
+                      border={palette.border}
+                      text={palette.text}
+                      muted={palette.muted}
+                    >
+                      <Switch
+                        checked={settings.caretAnimations}
+                        accent={palette.accent}
+                        surface={palette.surface}
+                        border={palette.border}
+                        onChange={(next) => onUpdateSettings({ caretAnimations: next })}
+                      />
+                    </PrefRow>
+
+                    {/* Keystroke Audio */}
+                    <GroupHeading label="Feedback" muted={palette.muted} />
+                    <PrefRow
+                      label="Keystroke sound"
+                      hint="Zero-latency acoustic switch profile"
+                      border={palette.border}
+                      text={palette.text}
+                      muted={palette.muted}
+                    >
+                      <div className="flex flex-wrap items-center justify-end gap-1">
+                        <Volume2 className="mr-1 h-3.5 w-3.5 opacity-55" style={{ color: palette.muted }} />
+                        {SOUND_PROFILES.map((sp) => {
+                          const active = settings.soundProfile === sp.id;
+                          return (
+                            <button
+                              key={sp.id}
+                              type="button"
+                              onClick={() => {
+                                onUpdateSettings({ soundProfile: sp.id });
+                                if (sp.id !== 'off') soundEngine.play(sp.id, { kind: 'type' });
+                              }}
+                              className="cursor-pointer rounded-md px-2 py-1 text-[11px] font-medium capitalize transition-colors"
+                              style={{
+                                backgroundColor: active
+                                  ? hexWithAlpha(palette.accent, 0.16)
+                                  : 'transparent',
+                                color: active ? palette.accent : palette.muted,
+                                border: `1px solid ${
+                                  active ? hexWithAlpha(palette.accent, 0.5) : hexWithAlpha(palette.border, 0.25)
+                                }`,
+                              }}
+                            >
+                              {sp.id}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </PrefRow>
+
+                    {/* Status Bar */}
+                    <GroupHeading label="Status Bar" muted={palette.muted} />
+                    <PrefRow
+                      label="Show status bar"
+                      hint="Bottom bar displaying mode, position, and language"
+                      border={palette.border}
+                      text={palette.text}
+                      muted={palette.muted}
+                    >
+                      <Switch
+                        checked={settings.lunaline.enabled}
+                        accent={palette.accent}
+                        surface={palette.surface}
+                        border={palette.border}
+                        onChange={(next) =>
+                          onUpdateSettings({ lunaline: { ...settings.lunaline, enabled: next } })
+                        }
+                      />
+                    </PrefRow>
+
+                    {settings.lunaline.enabled && (
+                      <>
+                        <PrefRow
+                          label="Bar geometry"
+                          border={palette.border}
+                          text={palette.text}
+                          muted={palette.muted}
+                        >
+                          <Segmented<LunaStyle>
+                            value={settings.lunaline.style}
+                            palette={palette}
+                            options={[
+                              { value: 'minimal', label: 'Minimal' },
+                              { value: 'floating', label: 'Floating' },
+                              { value: 'pill', label: 'Pill' },
+                              { value: 'powerline', label: 'Powerline' },
+                            ]}
+                            onChange={(st) =>
+                              onUpdateSettings({ lunaline: { ...settings.lunaline, style: st } })
+                            }
+                          />
+                        </PrefRow>
+
+                        <PrefRow
+                          label="Color tint"
+                          border={palette.border}
+                          text={palette.text}
+                          muted={palette.muted}
+                        >
+                          <Segmented<LunaColorMode>
+                            value={settings.lunaline.colorMode}
+                            palette={palette}
+                            options={[
+                              { value: 'dynamic', label: 'Dynamic' },
+                              { value: 'theme_accent', label: 'Accent' },
+                              { value: 'monochrome', label: 'Mono' },
+                            ]}
+                            onChange={(cm) =>
+                              onUpdateSettings({ lunaline: { ...settings.lunaline, colorMode: cm } })
+                            }
+                          />
+                        </PrefRow>
+
+                        <PrefRow
+                          label="Visible segments"
+                          border={palette.border}
+                          text={palette.text}
+                          muted={palette.muted}
+                        >
+                          <div className="flex items-center gap-1.5">
+                            {(
+                              [
+                                { key: 'showCursorPos', label: 'Ln : Col' },
+                                { key: 'showProgress', label: 'Scroll %' },
+                                { key: 'showWordCount', label: 'Words' },
+                              ] as const
+                            ).map((seg) => {
+                              const on = settings.lunaline[seg.key];
+                              return (
+                                <button
+                                  key={seg.key}
+                                  type="button"
+                                  onClick={() =>
+                                    onUpdateSettings({
+                                      lunaline: { ...settings.lunaline, [seg.key]: !on },
+                                    })
+                                  }
+                                  className="flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors"
+                                  style={{
+                                    backgroundColor: on
+                                      ? hexWithAlpha(palette.accent, 0.14)
+                                      : 'transparent',
+                                    color: on ? palette.accent : palette.muted,
+                                    border: `1px solid ${
+                                      on
+                                        ? hexWithAlpha(palette.accent, 0.45)
+                                        : hexWithAlpha(palette.border, 0.28)
+                                    }`,
+                                  }}
+                                >
+                                  {on && <Check className="h-2.5 w-2.5" />}
+                                  <span>{seg.label}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </PrefRow>
+                      </>
+                    )}
                   </div>
-                </div>
+                )}
 
-                {/* Neovim init.lua */}
-                <div
-                  className="flex flex-col justify-between gap-3 rounded-xl p-4"
-                  style={{ backgroundColor: hexWithAlpha(palette.surface, 0.45) }}
-                >
-                  <span className="font-mono text-xs font-semibold">init.lua</span>
-                  <div className="flex flex-col gap-1.5">
-                    <button
-                      type="button"
-                      onClick={onOpenInitLua}
-                      className="cursor-pointer rounded-lg px-3 py-1.5 text-left text-xs font-medium"
-                      style={{ backgroundColor: hexWithAlpha(palette.bg, 0.7), color: palette.text }}
+                {/* ── SECTION 2: EDITOR ── */}
+                {tab === 'editor' && (
+                  <div>
+                    <GroupHeading label="Typography" muted={palette.muted} />
+                    <PrefRow
+                      label="Font family"
+                      border={palette.border}
+                      text={palette.text}
+                      muted={palette.muted}
                     >
-                      Open in Editor
-                    </button>
-                    <div className="flex gap-1.5">
+                      <Segmented<EditorFont>
+                        value={settings.fontFamily}
+                        palette={palette}
+                        options={[
+                          { value: 'JetBrains Mono', label: 'JetBrains', fontFamily: '"JetBrains Mono", monospace' },
+                          { value: 'Fira Code', label: 'Fira Code', fontFamily: '"Fira Code", monospace' },
+                          { value: 'Victor Mono', label: 'Victor', fontFamily: '"Victor Mono", monospace' },
+                        ]}
+                        onChange={(font) => onUpdateSettings({ fontFamily: font })}
+                      />
+                    </PrefRow>
+
+                    <PrefRow
+                      label="Font size"
+                      border={palette.border}
+                      text={palette.text}
+                      muted={palette.muted}
+                    >
+                      <Stepper
+                        display={`${settings.fontSize}px`}
+                        palette={palette}
+                        onDec={() => onUpdateSettings({ fontSize: Math.max(11, settings.fontSize - 1) })}
+                        onInc={() => onUpdateSettings({ fontSize: Math.min(22, settings.fontSize + 1) })}
+                      />
+                    </PrefRow>
+
+                    <PrefRow
+                      label="Interface zoom"
+                      hint="Click percentage to reset to 100%"
+                      border={palette.border}
+                      text={palette.text}
+                      muted={palette.muted}
+                    >
+                      <Stepper
+                        display={`${Math.round(settings.zoomLevel * 100)}%`}
+                        palette={palette}
+                        onDec={() =>
+                          onUpdateSettings({
+                            zoomLevel: Math.max(0.7, Math.round((settings.zoomLevel - 0.1) * 10) / 10),
+                          })
+                        }
+                        onInc={() =>
+                          onUpdateSettings({
+                            zoomLevel: Math.min(2.0, Math.round((settings.zoomLevel + 0.1) * 10) / 10),
+                          })
+                        }
+                        onReset={() => onUpdateSettings({ zoomLevel: 1 })}
+                      />
+                    </PrefRow>
+
+                    <PrefRow
+                      label="Tab indentation"
+                      hint="Spaces inserted per indent level"
+                      border={palette.border}
+                      text={palette.text}
+                      muted={palette.muted}
+                    >
+                      <Segmented<number>
+                        value={settings.tabSize}
+                        palette={palette}
+                        mono
+                        options={[
+                          { value: 2, label: '2' },
+                          { value: 4, label: '4' },
+                          { value: 8, label: '8' },
+                        ]}
+                        onChange={(sp) => onUpdateSettings({ tabSize: sp })}
+                      />
+                    </PrefRow>
+
+                    <GroupHeading label="Behavior" muted={palette.muted} />
+                    <PrefRow
+                      label="Editing mode"
+                      hint="Neovim modal grammar or hybrid click-to-type"
+                      border={palette.border}
+                      text={palette.text}
+                      muted={palette.muted}
+                    >
+                      <Segmented<'vim' | 'hybrid'>
+                        value={settings.editorInputMode}
+                        palette={palette}
+                        options={[
+                          { value: 'vim', label: 'Vim' },
+                          { value: 'hybrid', label: 'Hybrid' },
+                        ]}
+                        onChange={(m) => onUpdateSettings({ editorInputMode: m })}
+                      />
+                    </PrefRow>
+
+                    <PrefRow
+                      label="Leader key"
+                      hint="Prefix trigger for Neovim custom mappings"
+                      border={palette.border}
+                      text={palette.text}
+                      muted={palette.muted}
+                    >
+                      <Segmented<string>
+                        value={settings.leaderKey}
+                        palette={palette}
+                        mono
+                        options={[
+                          { value: ' ', label: 'Space' },
+                          { value: ',', label: ',' },
+                          { value: '\\', label: '\\' },
+                        ]}
+                        onChange={(lk) => onUpdateSettings({ leaderKey: lk })}
+                      />
+                    </PrefRow>
+
+                    <PrefRow
+                      label="SQL dialect"
+                      hint="Syntax completions and diagnostics engine"
+                      border={palette.border}
+                      text={palette.text}
+                      muted={palette.muted}
+                    >
+                      <Segmented<SqlDialect>
+                        value={settings.sqlDialect}
+                        palette={palette}
+                        options={[
+                          { value: 'postgresql', label: 'PostgreSQL' },
+                          { value: 'mysql', label: 'MySQL' },
+                          { value: 'sqlite', label: 'SQLite' },
+                        ]}
+                        onChange={(d) => onUpdateSettings({ sqlDialect: d })}
+                      />
+                    </PrefRow>
+
+                    <PrefRow
+                      label="Word wrap"
+                      border={palette.border}
+                      text={palette.text}
+                      muted={palette.muted}
+                    >
+                      <Switch
+                        checked={settings.wordWrap}
+                        accent={palette.accent}
+                        surface={palette.surface}
+                        border={palette.border}
+                        onChange={(next) => onUpdateSettings({ wordWrap: next })}
+                      />
+                    </PrefRow>
+
+                    <PrefRow
+                      label="Comment wikilinks"
+                      hint="Resolve [[links]] inside code comments"
+                      border={palette.border}
+                      text={palette.text}
+                      muted={palette.muted}
+                    >
+                      <Switch
+                        checked={settings.wikilinksInComments}
+                        accent={palette.accent}
+                        surface={palette.surface}
+                        border={palette.border}
+                        onChange={(next) => onUpdateSettings({ wikilinksInComments: next })}
+                      />
+                    </PrefRow>
+
+                    <PrefRow
+                      label="Inline markdown"
+                      hint="Render live formatted previews in markdown notes"
+                      border={palette.border}
+                      text={palette.text}
+                      muted={palette.muted}
+                    >
+                      <Switch
+                        checked={settings.inlineMode}
+                        accent={palette.accent}
+                        surface={palette.surface}
+                        border={palette.border}
+                        onChange={(next) => onUpdateSettings({ inlineMode: next })}
+                      />
+                    </PrefRow>
+
+                    <GroupHeading label="Interface" muted={palette.muted} />
+                    <PrefRow
+                      label="Line numbers"
+                      border={palette.border}
+                      text={palette.text}
+                      muted={palette.muted}
+                    >
+                      <Switch
+                        checked={settings.showLineNumbers}
+                        accent={palette.accent}
+                        surface={palette.surface}
+                        border={palette.border}
+                        onChange={(next) => onUpdateSettings({ showLineNumbers: next })}
+                      />
+                    </PrefRow>
+
+                    <PrefRow
+                      label="Relative line numbers"
+                      hint="Distance from active line for rapid Vim jumps"
+                      border={palette.border}
+                      text={palette.text}
+                      muted={palette.muted}
+                    >
+                      <Switch
+                        checked={settings.relativeLineNumbers}
+                        accent={palette.accent}
+                        surface={palette.surface}
+                        border={palette.border}
+                        onChange={(next) => onUpdateSettings({ relativeLineNumbers: next })}
+                      />
+                    </PrefRow>
+
+                    <PrefRow
+                      label="Highlight active line"
+                      border={palette.border}
+                      text={palette.text}
+                      muted={palette.muted}
+                    >
+                      <Switch
+                        checked={settings.highlightActiveLine}
+                        accent={palette.accent}
+                        surface={palette.surface}
+                        border={palette.border}
+                        onChange={(next) => onUpdateSettings({ highlightActiveLine: next })}
+                      />
+                    </PrefRow>
+
+                    <PrefRow
+                      label="Open file tabs"
+                      border={palette.border}
+                      text={palette.text}
+                      muted={palette.muted}
+                    >
+                      <Switch
+                        checked={settings.showTabs}
+                        accent={palette.accent}
+                        surface={palette.surface}
+                        border={palette.border}
+                        onChange={(next) => onUpdateSettings({ showTabs: next })}
+                      />
+                    </PrefRow>
+
+                    <PrefRow
+                      label="Vim keystroke HUD"
+                      hint="Display pending motion operators while typing"
+                      border={palette.border}
+                      text={palette.text}
+                      muted={palette.muted}
+                    >
+                      <Switch
+                        checked={settings.showCmdHud}
+                        accent={palette.accent}
+                        surface={palette.surface}
+                        border={palette.border}
+                        onChange={(next) => onUpdateSettings({ showCmdHud: next })}
+                      />
+                    </PrefRow>
+
+                    <PrefRow
+                      label="Explorer sidebar"
+                      border={palette.border}
+                      text={palette.text}
+                      muted={palette.muted}
+                    >
+                      <Switch
+                        checked={settings.sidebarOpen}
+                        accent={palette.accent}
+                        surface={palette.surface}
+                        border={palette.border}
+                        onChange={(next) => onUpdateSettings({ sidebarOpen: next })}
+                      />
+                    </PrefRow>
+
+                    <PrefRow
+                      label="Sidebar width"
+                      border={palette.border}
+                      text={palette.text}
+                      muted={palette.muted}
+                    >
+                      <Stepper
+                        display={`${settings.sidebarWidth}px`}
+                        palette={palette}
+                        onDec={() =>
+                          onUpdateSettings({ sidebarWidth: Math.max(180, settings.sidebarWidth - 20) })
+                        }
+                        onInc={() =>
+                          onUpdateSettings({ sidebarWidth: Math.min(420, settings.sidebarWidth + 20) })
+                        }
+                      />
+                    </PrefRow>
+                  </div>
+                )}
+
+                {/* ── SECTION 3: SHORTCUTS ── */}
+                {tab === 'keys' && (
+                  <div className="mt-4">
+                    <div className="mb-3 flex items-center justify-between gap-3">
+                      <div
+                        className="flex flex-1 items-center gap-2 rounded-md px-2.5 py-1.5"
+                        style={{
+                          backgroundColor: hexWithAlpha(palette.surface, 0.55),
+                          border: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
+                        }}
+                      >
+                        <Search className="h-3.5 w-3.5 opacity-55" style={{ color: palette.muted }} />
+                        <input
+                          value={kbFilter}
+                          onChange={(e) => setKbFilter(e.target.value)}
+                          placeholder="Filter commands or keys..."
+                          className="w-full bg-transparent text-[12px] outline-none"
+                          style={{ color: palette.text }}
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onUpdateSettings({ keybindings: DEFAULT_KEYBINDINGS });
+                          onStatusToast?.('Shortcuts reset to defaults');
+                        }}
+                        className="flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[11.5px] font-medium opacity-75 transition-opacity hover:opacity-100"
+                        style={subtleBtnStyle}
+                      >
+                        <RotateCcw className="h-3 w-3" />
+                        <span>Reset</span>
+                      </button>
+                    </div>
+
+                    <div>
+                      {filteredKeybindings.map((kb) => {
+                        const isRecording = recordingId === kb.id;
+                        return (
+                          <div
+                            key={kb.id}
+                            className="flex items-center justify-between gap-3 py-2.5"
+                            style={{
+                              borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.2)}`,
+                              backgroundColor: isRecording
+                                ? hexWithAlpha(palette.accent, 0.06)
+                                : 'transparent',
+                            }}
+                          >
+                            <div className="flex min-w-0 items-center gap-2">
+                              <span className="truncate text-[12.5px] font-medium" style={{ color: palette.text }}>
+                                {kb.label}
+                              </span>
+                              <span
+                                className="text-[10.5px] opacity-55"
+                                style={{ color: palette.muted }}
+                              >
+                                {kb.category}
+                              </span>
+                            </div>
+
+                            {isRecording ? (
+                              <div className="flex shrink-0 items-center gap-2">
+                                <span
+                                  className="font-mono text-[11px] font-semibold"
+                                  style={{ color: conflictBinding ? '#F59E0B' : palette.accent }}
+                                >
+                                  {pendingCombo ? formatKeyComboDisplay(pendingCombo) : 'Press keys…'}
+                                </span>
+                                {conflictBinding && (
+                                  <span className="flex items-center gap-1 text-[10.5px] text-amber-400">
+                                    <AlertTriangle className="h-3 w-3" />
+                                    {conflictBinding.label}
+                                  </span>
+                                )}
+                                {pendingCombo && (
+                                  <button
+                                    type="button"
+                                    onClick={() => commitRecordedKeybinding(Boolean(conflictBinding))}
+                                    className="cursor-pointer rounded-sm px-2 py-0.5 text-[11px] font-semibold"
+                                    style={{ backgroundColor: palette.accent, color: palette.bg }}
+                                  >
+                                    {conflictBinding ? 'Swap' : 'Save'}
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setRecordingId(null);
+                                    setPendingCombo('');
+                                    setConflictBinding(null);
+                                  }}
+                                  className="cursor-pointer p-0.5 opacity-70 hover:opacity-100"
+                                  style={{ color: palette.muted }}
+                                >
+                                  <X className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setRecordingId(kb.id);
+                                  setPendingCombo('');
+                                  setConflictBinding(null);
+                                }}
+                                className="cursor-pointer rounded-md px-2 py-0.5 font-mono text-[11px] font-medium transition-colors"
+                                style={{
+                                  backgroundColor: hexWithAlpha(palette.surface, 0.7),
+                                  border: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
+                                  color: kb.keys ? palette.text : palette.muted,
+                                }}
+                              >
+                                {kb.keys ? formatKeyComboDisplay(kb.keys) : 'Unbound'}
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {/* ── SECTION 4: EXCLUSIONS ── */}
+                {tab === 'exclusions' && (
+                  <div className="mt-4">
+                    <div
+                      className="flex items-center justify-between pb-3 text-[11.5px]"
+                      style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.22)}` }}
+                    >
+                      <span style={{ color: palette.muted }}>
+                        Active patterns hide matching items from Explorer, Search, and Graph.
+                      </span>
+                      <span className="font-mono font-medium tabular-nums" style={{ color: palette.accent }}>
+                        {excludedStats.hiddenFiles + excludedStats.hiddenFolders} hidden
+                      </span>
+                    </div>
+
+                    <GroupHeading label="Common Presets" muted={palette.muted} />
+                    <div
+                      className="flex flex-wrap gap-1.5 pb-5"
+                      style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.22)}` }}
+                    >
+                      {PRESET_EXCLUDE_PATTERNS.map((preset) => {
+                        const active = (settings.excludePatterns ?? []).some(
+                          (p) => p.toLowerCase() === preset.pattern.toLowerCase()
+                        );
+                        return (
+                          <button
+                            key={preset.pattern}
+                            type="button"
+                            onClick={() => toggleExcludePattern(preset.pattern)}
+                            className="flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 font-mono text-[11.5px] transition-colors"
+                            style={{
+                              backgroundColor: active
+                                ? hexWithAlpha(palette.accent, 0.14)
+                                : hexWithAlpha(palette.surface, 0.45),
+                              color: active ? palette.accent : palette.muted,
+                              border: `1px solid ${
+                                active ? hexWithAlpha(palette.accent, 0.55) : hexWithAlpha(palette.border, 0.28)
+                              }`,
+                            }}
+                          >
+                            {active && <Check className="h-3 w-3" />}
+                            <span>{preset.pattern}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <GroupHeading label="Custom Pattern" muted={palette.muted} />
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        addCustomExcludePattern();
+                      }}
+                      className="flex items-center gap-2 pt-1"
+                    >
+                      <input
+                        value={customExcludeDraft}
+                        onChange={(e) => setCustomExcludeDraft(e.target.value)}
+                        placeholder="e.g. *.log, .cache, coverage"
+                        className="flex-1 rounded-md px-3 py-1.5 font-mono text-[12px] outline-none"
+                        style={{
+                          backgroundColor: hexWithAlpha(palette.surface, 0.55),
+                          border: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
+                          color: palette.text,
+                        }}
+                      />
+                      <button
+                        type="submit"
+                        className="cursor-pointer rounded-md px-3 py-1.5 text-[11.5px] font-semibold"
+                        style={{ backgroundColor: palette.accent, color: palette.bg }}
+                      >
+                        Add
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onUpdateSettings({ excludePatterns: DEFAULT_EXCLUDE_PATTERNS })}
+                        className="cursor-pointer rounded-md px-2.5 py-1.5 text-[11.5px] opacity-75 hover:opacity-100"
+                        style={subtleBtnStyle}
+                      >
+                        Defaults
+                      </button>
+                    </form>
+
+                    {(settings.excludePatterns ?? []).some(
+                      (p) => !PRESET_EXCLUDE_PATTERNS.some((pr) => pr.pattern.toLowerCase() === p.toLowerCase())
+                    ) && (
+                      <div className="mt-3 flex flex-wrap gap-1.5">
+                        {(settings.excludePatterns ?? [])
+                          .filter(
+                            (p) =>
+                              !PRESET_EXCLUDE_PATTERNS.some(
+                                (pr) => pr.pattern.toLowerCase() === p.toLowerCase()
+                              )
+                          )
+                          .map((custom) => (
+                            <button
+                              key={custom}
+                              type="button"
+                              onClick={() => toggleExcludePattern(custom)}
+                              className="flex cursor-pointer items-center gap-1 rounded-md px-2 py-0.5 font-mono text-[11px]"
+                              style={{
+                                backgroundColor: hexWithAlpha(palette.accent, 0.12),
+                                color: palette.accent,
+                                border: `1px solid ${hexWithAlpha(palette.accent, 0.35)}`,
+                              }}
+                            >
+                              <span>{custom}</span>
+                              <X className="h-2.5 w-2.5" />
+                            </button>
+                          ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* ── SECTION 5: CONFIG & SYNC ── */}
+                {tab === 'sync' && (
+                  <div>
+                    <GroupHeading label="Configuration Files" muted={palette.muted} />
+                    <PrefRow
+                      label=".mindforge/settings.json"
+                      hint="Edit every preference directly in JSON format"
+                      border={palette.border}
+                      text={palette.text}
+                      muted={palette.muted}
+                    >
+                      <button
+                        type="button"
+                        onClick={onSyncSettingsToJson}
+                        className="flex cursor-pointer items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-medium"
+                        style={subtleBtnStyle}
+                      >
+                        <RefreshCw className="h-3 w-3" />
+                        <span>Sync</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={onOpenSettingsJson}
+                        className="cursor-pointer rounded-md px-2.5 py-1 text-[11px] font-semibold"
+                        style={{ backgroundColor: palette.accent, color: palette.bg }}
+                      >
+                        Open
+                      </button>
+                    </PrefRow>
+
+                    <PrefRow
+                      label=".mindforge/init.lua"
+                      hint="Live Neovim Lua options and custom keymaps"
+                      border={palette.border}
+                      text={palette.text}
+                      muted={palette.muted}
+                    >
                       <button
                         type="button"
                         onClick={() => nvimLuaFileRef.current?.click()}
-                        className="flex flex-1 cursor-pointer items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] font-medium"
-                        style={{ backgroundColor: hexWithAlpha(palette.bg, 0.7), color: palette.text }}
+                        className="flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-[11px]"
+                        style={subtleBtnStyle}
                       >
                         <Upload className="h-3 w-3" />
-                        Import
+                        <span>Import</span>
                       </button>
                       <button
                         type="button"
@@ -1646,40 +1999,45 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
                           setPasteMode(pasteMode === 'lua' ? 'none' : 'lua');
                           setPasteDraft('');
                         }}
-                        className="cursor-pointer rounded-lg px-2.5 py-1.5 text-[11px]"
-                        style={{ backgroundColor: hexWithAlpha(palette.bg, 0.7), color: palette.muted }}
+                        className="cursor-pointer rounded-md px-2 py-1 text-[11px]"
+                        style={subtleBtnStyle}
                       >
                         Paste
                       </button>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={onSyncSettingsToLua}
-                      className="flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 text-left text-[11px] font-medium"
-                      style={{ backgroundColor: hexWithAlpha(palette.bg, 0.55), color: palette.muted }}
-                    >
-                      <RefreshCw className="h-3 w-3" />
-                      Write UI → Lua
-                    </button>
-                  </div>
-                </div>
+                      <button
+                        type="button"
+                        onClick={onSyncSettingsToLua}
+                        className="cursor-pointer rounded-md px-2 py-1 text-[11px]"
+                        style={subtleBtnStyle}
+                      >
+                        Write Lua
+                      </button>
+                      <button
+                        type="button"
+                        onClick={onOpenInitLua}
+                        className="cursor-pointer rounded-md px-2.5 py-1 text-[11px] font-medium"
+                        style={subtleBtnStyle}
+                      >
+                        Open
+                      </button>
+                    </PrefRow>
 
-                {/* VS Code Import */}
-                <div
-                  className="flex flex-col justify-between gap-3 rounded-xl p-4"
-                  style={{ backgroundColor: hexWithAlpha(palette.surface, 0.45) }}
-                >
-                  <span className="text-xs font-semibold">VS Code Import</span>
-                  <div className="flex flex-col gap-1.5">
-                    <div className="flex gap-1.5">
+                    <GroupHeading label="VS Code Migration" muted={palette.muted} />
+                    <PrefRow
+                      label="VS Code settings.json"
+                      hint="Auto-maps theme, font, tabs, wrap, and editor preferences"
+                      border={palette.border}
+                      text={palette.text}
+                      muted={palette.muted}
+                    >
                       <button
                         type="button"
                         onClick={() => vscodeSettingsFileRef.current?.click()}
-                        className="flex flex-1 cursor-pointer items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] font-medium"
-                        style={{ backgroundColor: hexWithAlpha(palette.bg, 0.7), color: palette.text }}
+                        className="flex cursor-pointer items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-medium"
+                        style={subtleBtnStyle}
                       >
                         <Upload className="h-3 w-3" />
-                        settings
+                        <span>File</span>
                       </button>
                       <button
                         type="button"
@@ -1687,21 +2045,28 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
                           setPasteMode(pasteMode === 'settings' ? 'none' : 'settings');
                           setPasteDraft('');
                         }}
-                        className="cursor-pointer rounded-lg px-2.5 py-1.5 text-[11px]"
-                        style={{ backgroundColor: hexWithAlpha(palette.bg, 0.7), color: palette.muted }}
+                        className="cursor-pointer rounded-md px-2.5 py-1 text-[11px]"
+                        style={subtleBtnStyle}
                       >
                         Paste
                       </button>
-                    </div>
-                    <div className="flex gap-1.5">
+                    </PrefRow>
+
+                    <PrefRow
+                      label="VS Code keybindings.json"
+                      hint="Imports matching shortcuts safely without breaking IDE defaults"
+                      border={palette.border}
+                      text={palette.text}
+                      muted={palette.muted}
+                    >
                       <button
                         type="button"
                         onClick={() => vscodeKeysFileRef.current?.click()}
-                        className="flex flex-1 cursor-pointer items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] font-medium"
-                        style={{ backgroundColor: hexWithAlpha(palette.bg, 0.7), color: palette.text }}
+                        className="flex cursor-pointer items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-medium"
+                        style={subtleBtnStyle}
                       >
                         <Upload className="h-3 w-3" />
-                        keys
+                        <span>File</span>
                       </button>
                       <button
                         type="button"
@@ -1709,148 +2074,176 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
                           setPasteMode(pasteMode === 'keys' ? 'none' : 'keys');
                           setPasteDraft('');
                         }}
-                        className="cursor-pointer rounded-lg px-2.5 py-1.5 text-[11px]"
-                        style={{ backgroundColor: hexWithAlpha(palette.bg, 0.7), color: palette.muted }}
+                        className="cursor-pointer rounded-md px-2.5 py-1 text-[11px]"
+                        style={subtleBtnStyle}
                       >
                         Paste
                       </button>
-                    </div>
-                  </div>
-                </div>
-              </div>
+                    </PrefRow>
 
-              {/* Workspace & Desktop Updates Action Strip */}
-              <div
-                className="flex flex-wrap items-center justify-between gap-2 rounded-xl px-4 py-3"
-                style={{ backgroundColor: hexWithAlpha(palette.surface, 0.45) }}
-              >
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={onOpenUpdateWizard}
-                    className="flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold"
-                    style={{ backgroundColor: hexWithAlpha(palette.accent, 0.16), color: palette.accent }}
-                  >
-                    <Sparkles className="h-3.5 w-3.5" />
-                    Updates & macOS Installer
-                  </button>
-                  <button
-                    type="button"
-                    onClick={onOpenSettingsDocs}
-                    className="flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium"
-                    style={{ backgroundColor: hexWithAlpha(palette.bg, 0.7), color: palette.text }}
-                  >
-                    <BookOpen className="h-3.5 w-3.5" />
-                    All Keys Docs
-                  </button>
-                </div>
+                    {pasteMode !== 'none' && (
+                      <div
+                        className="my-4 rounded-lg p-3.5"
+                        style={{
+                          backgroundColor: palette.sidebarBg,
+                          border: `1px solid ${hexWithAlpha(palette.border, 0.4)}`,
+                        }}
+                      >
+                        <div className="mb-2 flex items-center justify-between">
+                          <span className="font-mono text-[11.5px] font-medium">
+                            {pasteMode === 'settings'
+                              ? 'Paste VS Code settings.json'
+                              : pasteMode === 'keys'
+                                ? 'Paste VS Code keybindings.json'
+                                : 'Paste Neovim init.lua'}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setPasteMode('none')}
+                            className="cursor-pointer opacity-60 hover:opacity-100"
+                            style={{ color: palette.muted }}
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                        <textarea
+                          value={pasteDraft}
+                          onChange={(e) => setPasteDraft(e.target.value)}
+                          rows={6}
+                          spellCheck={false}
+                          placeholder={
+                            pasteMode === 'settings'
+                              ? '{ "editor.fontSize": 15, "workbench.colorTheme": "Dracula" }'
+                              : pasteMode === 'keys'
+                                ? '[ { "key": "ctrl+shift+p", "command": "workbench.action.showCommands" } ]'
+                                : 'vim.cmd.colorscheme("tokyonight")\nvim.opt.relativenumber = true\nvim.opt.tabstop = 2'
+                          }
+                          className="w-full resize-none rounded-md p-2.5 font-mono text-[11.5px] outline-none"
+                          style={{
+                            backgroundColor: palette.bg,
+                            color: palette.text,
+                            border: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
+                          }}
+                        />
+                        <div className="mt-2.5 flex justify-end">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (pasteMode === 'settings') applyVsCodeSettingsText(pasteDraft);
+                              else if (pasteMode === 'keys') applyVsCodeKeybindingsText(pasteDraft);
+                              else if (pasteDraft.trim()) {
+                                onImportInitLuaSource(pasteDraft);
+                                setImportNote({ ok: true, msg: 'Applied Neovim init.lua configuration' });
+                              }
+                              setPasteMode('none');
+                            }}
+                            className="cursor-pointer rounded-md px-3 py-1 text-[11.5px] font-semibold"
+                            style={{ backgroundColor: palette.accent, color: palette.bg }}
+                          >
+                            Apply
+                          </button>
+                        </div>
+                      </div>
+                    )}
 
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={onExportVault}
-                    className="flex cursor-pointer items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-medium"
-                    style={{ backgroundColor: hexWithAlpha(palette.bg, 0.7), color: palette.text }}
-                  >
-                    <Download className="h-3 w-3" />
-                    Backup
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => fileRef.current?.click()}
-                    className="flex cursor-pointer items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-medium"
-                    style={{ backgroundColor: hexWithAlpha(palette.bg, 0.7), color: palette.text }}
-                  >
-                    <Upload className="h-3 w-3" />
-                    Files
-                  </button>
-                  <button
-                    type="button"
-                    onClick={onResetVault}
-                    className="cursor-pointer rounded-lg px-2.5 py-1.5 text-[11px] font-medium text-rose-400"
-                    style={{ backgroundColor: hexWithAlpha('#F43F5E', 0.12) }}
-                  >
-                    Reset
-                  </button>
-                </div>
-              </div>
+                    {importNote && (
+                      <div
+                        className="my-3 flex items-center justify-between rounded-md px-3 py-2 text-[11.5px] font-medium"
+                        style={{
+                          backgroundColor: importNote.ok
+                            ? hexWithAlpha('#10B981', 0.1)
+                            : hexWithAlpha('#F43F5E', 0.1),
+                          border: `1px solid ${
+                            importNote.ok
+                              ? hexWithAlpha('#10B981', 0.3)
+                              : hexWithAlpha('#F43F5E', 0.3)
+                          }`,
+                          color: importNote.ok ? '#34D399' : '#FB7185',
+                        }}
+                      >
+                        <span>{importNote.msg}</span>
+                        <button type="button" onClick={() => setImportNote(null)} className="cursor-pointer">
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    )}
 
-              {importNote && (
-                <div
-                  className="flex items-center justify-between rounded-xl px-3.5 py-2 text-xs font-medium"
-                  style={{
-                    backgroundColor: importNote.ok ? hexWithAlpha('#10B981', 0.12) : hexWithAlpha('#F43F5E', 0.12),
-                    color: importNote.ok ? '#34D399' : '#FB7185',
-                  }}
-                >
-                  <span>{importNote.msg}</span>
-                  <button type="button" onClick={() => setImportNote(null)} className="cursor-pointer">
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              )}
-
-              {pasteMode !== 'none' && (
-                <div
-                  className="space-y-2 rounded-xl p-3.5"
-                  style={{ backgroundColor: hexWithAlpha(palette.surface, 0.45) }}
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="font-mono text-xs font-medium">
-                      {pasteMode === 'settings'
-                        ? 'VS Code settings.json'
-                        : pasteMode === 'keys'
-                        ? 'VS Code keybindings.json'
-                        : 'Neovim init.lua'}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setPasteMode('none')}
-                      className="cursor-pointer"
-                      style={{ color: palette.muted }}
+                    <GroupHeading label="Workspace & Releases" muted={palette.muted} />
+                    <PrefRow
+                      label="App updates & desktop builds"
+                      hint="macOS universal installer and auto-release channel"
+                      border={palette.border}
+                      text={palette.text}
+                      muted={palette.muted}
                     >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                  <textarea
-                    value={pasteDraft}
-                    onChange={(e) => setPasteDraft(e.target.value)}
-                    rows={6}
-                    spellCheck={false}
-                    placeholder={
-                      pasteMode === 'settings'
-                        ? '{ "editor.fontSize": 15, "workbench.colorTheme": "Dracula" }'
-                        : pasteMode === 'keys'
-                        ? '[ { "key": "ctrl+shift+p", "command": "workbench.action.showCommands" } ]'
-                        : 'vim.cmd.colorscheme("tokyonight")\nvim.opt.relativenumber = true\nvim.opt.tabstop = 2'
-                    }
-                    className="w-full resize-none rounded-lg p-3 font-mono text-xs outline-none"
-                    style={{ backgroundColor: palette.bg, color: palette.text }}
-                  />
-                  <div className="flex justify-end">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (pasteMode === 'settings') applyVsCodeSettingsText(pasteDraft);
-                        else if (pasteMode === 'keys') applyVsCodeKeybindingsText(pasteDraft);
-                        else if (pasteDraft.trim()) {
-                          onImportInitLuaSource(pasteDraft);
-                          setImportNote({ ok: true, msg: 'Applied Neovim init.lua configuration' });
-                        }
-                        setPasteMode('none');
-                      }}
-                      className="cursor-pointer rounded-lg px-3.5 py-1.5 text-xs font-semibold"
-                      style={{ backgroundColor: palette.accent, color: palette.bg }}
+                      <button
+                        type="button"
+                        onClick={onOpenSettingsDocs}
+                        className="flex cursor-pointer items-center gap-1 rounded-md px-2.5 py-1 text-[11px]"
+                        style={subtleBtnStyle}
+                      >
+                        <BookOpen className="h-3 w-3" />
+                        <span>Docs</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={onOpenUpdateWizard}
+                        className="flex cursor-pointer items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-medium"
+                        style={{
+                          backgroundColor: hexWithAlpha(palette.accent, 0.14),
+                          color: palette.accent,
+                          border: `1px solid ${hexWithAlpha(palette.accent, 0.4)}`,
+                        }}
+                      >
+                        <Sparkles className="h-3 w-3" />
+                        <span>Updates</span>
+                      </button>
+                    </PrefRow>
+
+                    <PrefRow
+                      label="Workspace data"
+                      hint="Export backup, import local files, or restore starter workspace"
+                      border={palette.border}
+                      text={palette.text}
+                      muted={palette.muted}
                     >
-                      Import & Apply
-                    </button>
+                      <button
+                        type="button"
+                        onClick={onExportVault}
+                        className="flex cursor-pointer items-center gap-1 rounded-md px-2.5 py-1 text-[11px]"
+                        style={subtleBtnStyle}
+                      >
+                        <Download className="h-3 w-3" />
+                        <span>Backup</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => fileRef.current?.click()}
+                        className="flex cursor-pointer items-center gap-1 rounded-md px-2.5 py-1 text-[11px]"
+                        style={subtleBtnStyle}
+                      >
+                        <Upload className="h-3 w-3" />
+                        <span>Import</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={onResetVault}
+                        className="cursor-pointer rounded-md px-2.5 py-1 text-[11px] font-medium text-rose-400"
+                        style={{
+                          backgroundColor: hexWithAlpha('#F43F5E', 0.1),
+                          border: `1px solid ${hexWithAlpha('#F43F5E', 0.25)}`,
+                        }}
+                      >
+                        Reset
+                      </button>
+                    </PrefRow>
                   </div>
-                </div>
-              )}
-            </div>
-          )}
+                )}
+              </>
+            )}
+          </div>
         </div>
-      </div>
+      </main>
     </div>
   );
 };

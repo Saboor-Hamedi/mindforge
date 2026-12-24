@@ -27,6 +27,13 @@ import {
   resolveFileWikilink,
 } from '../utils/workspace';
 import { filterVisibleFiles, filterVisibleNodes } from '../utils/excludeFilter';
+import {
+  BarnesHutEngine,
+  isSegmentInFrustum,
+  LabelOccupancyGrid,
+  SpatialHashGrid,
+  WorldRect,
+} from '../utils/graphSpatial';
 
 type GraphNodeKind = 'folder' | 'file' | 'table';
 type GraphEdgeKind = 'structure' | 'import' | 'symbol' | 'wikilink' | 'sql';
@@ -368,6 +375,30 @@ const PULSE_FRAG = `
   }
 `;
 
+// High-throughput GPU batched gl.LINES shader for massive-scale edge rendering
+const EDGE_VERT = `
+  attribute vec2 a_pos;
+  attribute vec4 a_color;
+  uniform vec2 u_res;
+  uniform vec2 u_cam;
+  uniform float u_scale;
+  varying vec4 v_color;
+  void main() {
+    vec2 screen = (a_pos - u_cam) * u_scale + u_res * 0.5;
+    vec2 clip = (screen / u_res) * 2.0 - 1.0;
+    gl_Position = vec4(clip.x, -clip.y, 0.0, 1.0);
+    v_color = a_color;
+  }
+`;
+
+const EDGE_FRAG = `
+  precision mediump float;
+  varying vec4 v_color;
+  void main() {
+    gl_FragColor = v_color;
+  }
+`;
+
 function compileShader(gl: WebGLRenderingContext, type: number, source: string): WebGLShader | null {
   const sh = gl.createShader(type);
   if (!sh) return null;
@@ -692,7 +723,16 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
     panCamX: 0,
     panCamY: 0,
     worldBounds: { minX: -300, maxX: 300, minY: -220, maxY: 220 },
+    radii: new Float32Array(0),
+    labelPriority: new Int32Array(0),
   });
+
+  const barnesHutRef = useRef<BarnesHutEngine | null>(null);
+  if (!barnesHutRef.current) barnesHutRef.current = new BarnesHutEngine();
+  const spatialHashRef = useRef<SpatialHashGrid | null>(null);
+  if (!spatialHashRef.current) spatialHashRef.current = new SpatialHashGrid(84);
+  const labelGridRef = useRef<LabelOccupancyGrid | null>(null);
+  if (!labelGridRef.current) labelGridRef.current = new LabelOccupancyGrid();
 
   const graphRef = useRef(graph);
   graphRef.current = graph;
@@ -819,30 +859,22 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
       placed.add(i);
     });
 
-    // Fast 55-step pre-warm so graph opens balanced & crisp on frame 1
-    for (let step = 0; step < 55; step++) {
-      for (let i = 0; i < count; i++) {
-        for (let j = i + 1; j < count; j++) {
-          let dx = px[i] - px[j];
-          let dy = py[i] - py[j];
-          let d2 = dx * dx + dy * dy;
-          if (d2 < 1) {
-            dx = 0.5;
-            dy = -0.5;
-            d2 = 0.5;
-          }
-          const d = Math.sqrt(d2);
-          const minGap = graph.nodes[i].radius + graph.nodes[j].radius + 72;
-          const rep = d < minGap ? (minGap - d) * 0.34 + 3400 / d2 : 3400 / d2;
-          const fx = (dx / d) * rep;
-          const fy = (dy / d) * rep;
-          vx[i] += fx;
-          vy[i] += fy;
-          vx[j] -= fx;
-          vy[j] -= fy;
-        }
-      }
-      for (const e of graph.edges) {
+    const radii = new Float32Array(count);
+    const labelPriority = new Int32Array(count);
+    for (let i = 0; i < count; i++) {
+      radii[i] = graph.nodes[i].radius;
+      labelPriority[i] = i;
+    }
+    labelPriority.sort((a, b) => graph.nodes[b].degree - graph.nodes[a].degree);
+
+    // Scalable O(N log N) Barnes-Hut pre-warm so small and massive graphs open crisp on frame 1
+    const bh = barnesHutRef.current!;
+    const preWarmSteps = count > 2500 ? 16 : count > 600 ? 28 : 50;
+    const preTheta = count > 1000 ? 0.9 : 0.72;
+    for (let step = 0; step < preWarmSteps; step++) {
+      bh.applyRepulsion(px, py, vx, vy, radii, count, 3200, 70, preTheta, 1.0);
+      for (let ei = 0; ei < graph.edges.length; ei++) {
+        const e = graph.edges[ei];
         const dx = px[e.toIdx] - px[e.fromIdx];
         const dy = py[e.toIdx] - py[e.fromIdx];
         const d = Math.max(1, Math.sqrt(dx * dx + dy * dy));
@@ -876,9 +908,12 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
     simRef.current.ty = structured.ty;
     simRef.current.vx = new Float32Array(count);
     simRef.current.vy = new Float32Array(count);
+    simRef.current.radii = radii;
+    simRef.current.labelPriority = labelPriority;
     simRef.current.energy = 0.48;
     simRef.current.hoveredIdx = -1;
     simRef.current.dragIdx = -1;
+    spatialHashRef.current?.rebuild(px, py, count);
 
     if (count > 0 && containerRef.current) {
       let minX = Infinity;
@@ -1029,6 +1064,7 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
 
     let nodeProg: WebGLProgram | null = null;
     let pulseProg: WebGLProgram | null = null;
+    let edgeProg: WebGLProgram | null = null;
     let nodePosBuf: WebGLBuffer | null = null;
     let nodeSizeBuf: WebGLBuffer | null = null;
     let nodeColBuf: WebGLBuffer | null = null;
@@ -1037,11 +1073,39 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
     let pulsePosBuf: WebGLBuffer | null = null;
     let pulseSizeBuf: WebGLBuffer | null = null;
     let pulseColBuf: WebGLBuffer | null = null;
+    let edgePosBuf: WebGLBuffer | null = null;
+    let edgeColBuf: WebGLBuffer | null = null;
+
+    // Cached WebGL shader locations (zero per-frame lookup overhead)
+    let uNodeRes: WebGLUniformLocation | null = null;
+    let uNodeCam: WebGLUniformLocation | null = null;
+    let uNodeScale: WebGLUniformLocation | null = null;
+    let uNodeDpr: WebGLUniformLocation | null = null;
+    let aNodePos = -1;
+    let aNodeSize = -1;
+    let aNodeCol = -1;
+    let aNodeGlow = -1;
+    let aNodePin = -1;
+
+    let uPulseRes: WebGLUniformLocation | null = null;
+    let uPulseCam: WebGLUniformLocation | null = null;
+    let uPulseScale: WebGLUniformLocation | null = null;
+    let uPulseDpr: WebGLUniformLocation | null = null;
+    let aPulsePos = -1;
+    let aPulseSize = -1;
+    let aPulseCol = -1;
+
+    let uEdgeRes: WebGLUniformLocation | null = null;
+    let uEdgeCam: WebGLUniformLocation | null = null;
+    let uEdgeScale: WebGLUniformLocation | null = null;
+    let aEdgePos = -1;
+    let aEdgeCol = -1;
 
     if (gl) {
       nodeProg = createProgram(gl, NODE_VERT, NODE_FRAG);
       pulseProg = createProgram(gl, PULSE_VERT, PULSE_FRAG);
-      if (nodeProg && pulseProg) {
+      edgeProg = createProgram(gl, EDGE_VERT, EDGE_FRAG);
+      if (nodeProg && pulseProg && edgeProg) {
         nodePosBuf = gl.createBuffer();
         nodeSizeBuf = gl.createBuffer();
         nodeColBuf = gl.createBuffer();
@@ -1050,10 +1114,71 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
         pulsePosBuf = gl.createBuffer();
         pulseSizeBuf = gl.createBuffer();
         pulseColBuf = gl.createBuffer();
+        edgePosBuf = gl.createBuffer();
+        edgeColBuf = gl.createBuffer();
+
+        uNodeRes = gl.getUniformLocation(nodeProg, 'u_res');
+        uNodeCam = gl.getUniformLocation(nodeProg, 'u_cam');
+        uNodeScale = gl.getUniformLocation(nodeProg, 'u_scale');
+        uNodeDpr = gl.getUniformLocation(nodeProg, 'u_dpr');
+        aNodePos = gl.getAttribLocation(nodeProg, 'a_pos');
+        aNodeSize = gl.getAttribLocation(nodeProg, 'a_size');
+        aNodeCol = gl.getAttribLocation(nodeProg, 'a_color');
+        aNodeGlow = gl.getAttribLocation(nodeProg, 'a_glow');
+        aNodePin = gl.getAttribLocation(nodeProg, 'a_pinned');
+
+        uPulseRes = gl.getUniformLocation(pulseProg, 'u_res');
+        uPulseCam = gl.getUniformLocation(pulseProg, 'u_cam');
+        uPulseScale = gl.getUniformLocation(pulseProg, 'u_scale');
+        uPulseDpr = gl.getUniformLocation(pulseProg, 'u_dpr');
+        aPulsePos = gl.getAttribLocation(pulseProg, 'a_pos');
+        aPulseSize = gl.getAttribLocation(pulseProg, 'a_size');
+        aPulseCol = gl.getAttribLocation(pulseProg, 'a_color');
+
+        uEdgeRes = gl.getUniformLocation(edgeProg, 'u_res');
+        uEdgeCam = gl.getUniformLocation(edgeProg, 'u_cam');
+        uEdgeScale = gl.getUniformLocation(edgeProg, 'u_scale');
+        aEdgePos = gl.getAttribLocation(edgeProg, 'a_pos');
+        aEdgeCol = gl.getAttribLocation(edgeProg, 'a_color');
+
         gl.enable(gl.BLEND);
         gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
       }
     }
+
+    // Reusable zero-GC typed scratch buffers (grow only when graph expands)
+    let nodeCap = 256;
+    let nodePosScratch = new Float32Array(nodeCap * 2);
+    let nodeSizeScratch = new Float32Array(nodeCap);
+    let nodeColScratch = new Float32Array(nodeCap * 4);
+    let nodeGlowScratch = new Float32Array(nodeCap);
+    let nodePinScratch = new Float32Array(nodeCap);
+
+    const MAX_PULSES = 140;
+    const pulsePosScratch = new Float32Array(MAX_PULSES * 2);
+    const pulseSizeScratch = new Float32Array(MAX_PULSES);
+    const pulseColScratch = new Float32Array(MAX_PULSES * 4);
+
+    let edgeCap = 512;
+    let edgePosScratch = new Float32Array(edgeCap * 4); // 2 vertices * 2 floats per edge
+    let edgeColScratch = new Float32Array(edgeCap * 8); // 2 vertices * 4 floats per edge
+
+    const ensureNodeScratch = (n: number) => {
+      if (n <= nodeCap) return;
+      nodeCap = Math.max(n, nodeCap * 2);
+      nodePosScratch = new Float32Array(nodeCap * 2);
+      nodeSizeScratch = new Float32Array(nodeCap);
+      nodeColScratch = new Float32Array(nodeCap * 4);
+      nodeGlowScratch = new Float32Array(nodeCap);
+      nodePinScratch = new Float32Array(nodeCap);
+    };
+
+    const ensureEdgeScratch = (e: number) => {
+      if (e <= edgeCap) return;
+      edgeCap = Math.max(e, edgeCap * 2);
+      edgePosScratch = new Float32Array(edgeCap * 4);
+      edgeColScratch = new Float32Array(edgeCap * 8);
+    };
 
     let rafId = 0;
 
@@ -1079,43 +1204,32 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
       const mode = layoutModeRef.current;
       const pinned = pinnedIdsRef.current;
       const count = g.nodes.length;
+      const bh = barnesHutRef.current!;
+      const spatialHash = spatialHashRef.current!;
+      const labelGrid = labelGridRef.current!;
 
       // Smooth spring camera interpolation
       sim.camX += (sim.targetCamX - sim.camX) * 0.16;
       sim.camY += (sim.targetCamY - sim.camY) * 0.16;
       sim.scale += (sim.targetScale - sim.scale) * 0.16;
 
-      // Physics or layout morphing
+      // ── SCALABLE O(N log N) BARNES-HUT PHYSICS / LAYOUT MORPHING ──
+      let positionsChanged = false;
       if (count > 0) {
         const px = sim.px;
         const py = sim.py;
         const vx = sim.vx;
         const vy = sim.vy;
+        const radii = sim.radii;
 
         if (mode === 'force') {
-          if (sim.energy > 0.008 || sim.dragIdx !== -1) {
-            for (let i = 0; i < count; i++) {
-              for (let j = i + 1; j < count; j++) {
-                let dx = px[i] - px[j];
-                let dy = py[i] - py[j];
-                let d2 = dx * dx + dy * dy;
-                if (d2 < 1) {
-                  dx = 0.5;
-                  dy = -0.5;
-                  d2 = 0.5;
-                }
-                const d = Math.sqrt(d2);
-                const minGap = g.nodes[i].radius + g.nodes[j].radius + 68;
-                const rep = d < minGap ? (minGap - d) * 0.16 + 1900 / d2 : 1900 / d2;
-                const fx = (dx / d) * rep * 0.25;
-                const fy = (dy / d) * rep * 0.25;
-                vx[i] += fx;
-                vy[i] += fy;
-                vx[j] -= fx;
-                vy[j] -= fy;
-              }
-            }
-            for (const e of g.edges) {
+          if (sim.energy > 0.006 || sim.dragIdx !== -1) {
+            positionsChanged = true;
+            const theta = count > 2000 ? 0.92 : count > 400 ? 0.8 : 0.72;
+            bh.applyRepulsion(px, py, vx, vy, radii, count, 1900, 68, theta, 0.25);
+
+            for (let ei = 0; ei < g.edges.length; ei++) {
+              const e = g.edges[ei];
               const dx = px[e.toIdx] - px[e.fromIdx];
               const dy = py[e.toIdx] - py[e.fromIdx];
               const d = Math.max(1, Math.sqrt(dx * dx + dy * dy));
@@ -1145,8 +1259,8 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
             }
             sim.energy = sim.dragIdx !== -1 ? 0.35 : Math.min(sim.energy * 0.94, maxSpeed * 0.12);
           }
-        } else if (sim.tx.length === count) {
-          // Smooth spring morph toward Radial or Hierarchy targets
+        } else if (sim.tx.length === count && sim.energy > 0.003) {
+          positionsChanged = true;
           let maxDelta = 0;
           for (let i = 0; i < count; i++) {
             if (i === sim.dragIdx || pinned.has(g.nodes[i].id)) continue;
@@ -1160,24 +1274,38 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
           sim.energy = maxDelta * 0.01;
         }
 
-        // Track world bounds for interactive minimap
-        let minX = Infinity;
-        let maxX = -Infinity;
-        let minY = Infinity;
-        let maxY = -Infinity;
-        for (let i = 0; i < count; i++) {
-          if (px[i] < minX) minX = px[i];
-          if (px[i] > maxX) maxX = px[i];
-          if (py[i] < minY) minY = py[i];
-          if (py[i] > maxY) maxY = py[i];
+        if (positionsChanged) {
+          spatialHash.dirty = true;
+          let minX = Infinity;
+          let maxX = -Infinity;
+          let minY = Infinity;
+          let maxY = -Infinity;
+          for (let i = 0; i < count; i++) {
+            const x = px[i];
+            const y = py[i];
+            if (x < minX) minX = x;
+            if (x > maxX) maxX = x;
+            if (y < minY) minY = y;
+            if (y > maxY) maxY = y;
+          }
+          sim.worldBounds = {
+            minX: minX - 80,
+            maxX: maxX + 80,
+            minY: minY - 80,
+            maxY: maxY + 80,
+          };
         }
-        sim.worldBounds = {
-          minX: minX - 80,
-          maxX: maxX + 80,
-          minY: minY - 80,
-          maxY: maxY + 80,
-        };
       }
+
+      // Compute viewport frustum in world coordinates (with generous margin for glow & curves)
+      const invScale = 1 / Math.max(0.02, sim.scale);
+      const padWorld = 96 * invScale;
+      const viewRect: WorldRect = {
+        minX: sim.camX - w * 0.5 * invScale - padWorld,
+        maxX: sim.camX + w * 0.5 * invScale + padWorld,
+        minY: sim.camY - h * 0.5 * invScale - padWorld,
+        maxY: sim.camY + h * 0.5 * invScale + padWorld,
+      };
 
       const focusIdx = sim.hoveredIdx !== -1 ? sim.hoveredIdx : sim.selectedIdx;
       const focusNeighbors =
@@ -1188,7 +1316,7 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
           : null;
       const directNeighbors = focusIdx !== -1 ? g.neighborSets[focusIdx] : null;
 
-      // ── PASS 1: ARCHITECTURAL GUIDES + CLUSTER HULLS + CURVED BEZIER EDGES + ARROWHEADS ──
+      // ── PASS 1: ARCHITECTURAL GUIDES + CLUSTER HULLS + ADAPTIVE BEZIER / GPU EDGES ──
       edgeCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
       edgeCtx.clearRect(0, 0, w, h);
 
@@ -1211,20 +1339,23 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
         edgeCtx.restore();
       }
 
-      // Soft translucent folder cluster halos in Force mode
-      if (showHullsRef.current && mode === 'force' && g.clusters.length > 0) {
+      // Soft translucent folder cluster halos in Force mode (culled by frustum & skipped at extreme scale)
+      if (showHullsRef.current && mode === 'force' && g.clusters.length > 0 && count < 4000) {
         edgeCtx.save();
-        for (const cluster of g.clusters) {
+        for (let ci = 0; ci < g.clusters.length; ci++) {
+          const cluster = g.clusters[ci];
           let sumX = 0;
           let sumY = 0;
-          for (const mIdx of cluster.members) {
+          for (let mi = 0; mi < cluster.members.length; mi++) {
+            const mIdx = cluster.members[mi];
             sumX += sim.px[mIdx];
             sumY += sim.py[mIdx];
           }
           const cx = sumX / cluster.members.length;
           const cy = sumY / cluster.members.length;
           let maxR = 46;
-          for (const mIdx of cluster.members) {
+          for (let mi = 0; mi < cluster.members.length; mi++) {
+            const mIdx = cluster.members[mi];
             const dist = Math.hypot(sim.px[mIdx] - cx, sim.py[mIdx] - cy) + g.nodes[mIdx].radius + 26;
             if (dist > maxR) maxR = dist;
           }
@@ -1246,11 +1377,17 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
         edgeCtx.restore();
       }
 
-      // Draw curved Bezier edges + directional arrowheads on focused edges
-      const pulsePositions: number[] = [];
-      const pulseSizes: number[] = [];
-      const pulseColors: number[] = [];
+      // Adaptive edge rendering:
+      // - Use GPU WebGL gl.LINES batch for background edges when edge count > 260 or zoomed far out (scale < 0.48)
+      // - Always use crisp curved Bezier + directional arrowheads for focused edges and close-up moderate graphs
+      const useGpuEdgeBatch = Boolean(gl && edgeProg && (g.edges.length > 260 || sim.scale < 0.48));
+      let gpuEdgeCount = 0;
+      let pulseCount = 0;
       const timeSec = nowMs * 0.001;
+
+      if (useGpuEdgeBatch) {
+        ensureEdgeScratch(g.edges.length);
+      }
 
       for (let i = 0; i < g.edges.length; i++) {
         const e = g.edges[i];
@@ -1258,7 +1395,9 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
         const y0 = sim.py[e.fromIdx];
         const x1 = sim.px[e.toIdx];
         const y1 = sim.py[e.toIdx];
-        const [cx, cy] = computeControlPoint(x0, y0, x1, y1, e.curveOffset);
+
+        // Frustum cull offscreen edges
+        if (!isSegmentInFrustum(x0, y0, x1, y1, viewRect)) continue;
 
         const isDirectFocus = focusIdx !== -1 && (e.fromIdx === focusIdx || e.toIdx === focusIdx);
         const isTwoHopFocus =
@@ -1280,96 +1419,157 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
                 : 0.055;
 
         const [r, gr, b] = EDGE_COLORS[e.kind];
-        const sx0 = toScreenX(x0);
-        const sy0 = toScreenY(y0);
-        const scx = toScreenX(cx);
-        const scy = toScreenY(cy);
-        const sx1 = toScreenX(x1);
-        const sy1 = toScreenY(y1);
 
-        edgeCtx.strokeStyle = `rgba(${Math.round(r * 255)}, ${Math.round(gr * 255)}, ${Math.round(b * 255)}, ${alpha})`;
-        edgeCtx.lineWidth = isDirectFocus ? 1.8 : e.kind === 'structure' ? 1 : 1.25;
-        edgeCtx.beginPath();
-        edgeCtx.moveTo(sx0, sy0);
-        edgeCtx.quadraticCurveTo(scx, scy, sx1, sy1);
-        edgeCtx.stroke();
+        if (useGpuEdgeBatch && !isDirectFocus) {
+          // Batch into WebGL gl.LINES vertex buffers
+          const pOff = gpuEdgeCount * 4;
+          edgePosScratch[pOff] = x0;
+          edgePosScratch[pOff + 1] = y0;
+          edgePosScratch[pOff + 2] = x1;
+          edgePosScratch[pOff + 3] = y1;
+          const cOff = gpuEdgeCount * 8;
+          edgeColScratch[cOff] = r;
+          edgeColScratch[cOff + 1] = gr;
+          edgeColScratch[cOff + 2] = b;
+          edgeColScratch[cOff + 3] = alpha;
+          edgeColScratch[cOff + 4] = r;
+          edgeColScratch[cOff + 5] = gr;
+          edgeColScratch[cOff + 6] = b;
+          edgeColScratch[cOff + 7] = alpha;
+          gpuEdgeCount++;
+        } else {
+          const [cx, cy] = computeControlPoint(x0, y0, x1, y1, e.curveOffset);
+          const sx0 = toScreenX(x0);
+          const sy0 = toScreenY(y0);
+          const scx = toScreenX(cx);
+          const scy = toScreenY(cy);
+          const sx1 = toScreenX(x1);
+          const sy1 = toScreenY(y1);
 
-        // Crisp directional arrowhead on non-structure focused edges
-        if (isDirectFocus && e.kind !== 'structure') {
-          const tArrow = 0.84;
-          const [ax, ay] = evalQuadBezier(sx0, sy0, scx, scy, sx1, sy1, tArrow);
-          const [bx, by] = evalQuadBezier(sx0, sy0, scx, scy, sx1, sy1, tArrow - 0.04);
-          const ang = Math.atan2(ay - by, ax - bx);
-          const headLen = 6.5;
-          edgeCtx.fillStyle = `rgba(${Math.round(r * 255)}, ${Math.round(gr * 255)}, ${Math.round(b * 255)}, 0.92)`;
+          edgeCtx.strokeStyle = `rgba(${Math.round(r * 255)}, ${Math.round(gr * 255)}, ${Math.round(b * 255)}, ${alpha})`;
+          edgeCtx.lineWidth = isDirectFocus ? 1.8 : e.kind === 'structure' ? 1 : 1.25;
           edgeCtx.beginPath();
-          edgeCtx.moveTo(ax, ay);
-          edgeCtx.lineTo(ax - headLen * Math.cos(ang - 0.42), ay - headLen * Math.sin(ang - 0.42));
-          edgeCtx.lineTo(ax - headLen * Math.cos(ang + 0.42), ay - headLen * Math.sin(ang + 0.42));
-          edgeCtx.closePath();
-          edgeCtx.fill();
-        }
+          edgeCtx.moveTo(sx0, sy0);
+          edgeCtx.quadraticCurveTo(scx, scy, sx1, sy1);
+          edgeCtx.stroke();
 
-        // Queue animated GPU directional flow pulses along semantic edges (imports, calls, links, sql)
-        if (flowEnabledRef.current && e.kind !== 'structure' && (focusIdx === -1 || isDirectFocus || isTwoHopFocus)) {
-          const speed = isDirectFocus ? 0.52 : 0.28;
-          const phase = (timeSec * speed + (i * 0.37) % 1) % 1;
-          const [pxW, pyW] = evalQuadBezier(x0, y0, cx, cy, x1, y1, phase);
-          pulsePositions.push(pxW, pyW);
-          pulseSizes.push(isDirectFocus ? 4.4 : 2.9);
-          pulseColors.push(r, gr, b, isDirectFocus ? 0.95 : 0.65);
+          // Crisp directional arrowhead on non-structure focused edges
+          if (isDirectFocus && e.kind !== 'structure') {
+            const tArrow = 0.84;
+            const [ax, ay] = evalQuadBezier(sx0, sy0, scx, scy, sx1, sy1, tArrow);
+            const [bx, by] = evalQuadBezier(sx0, sy0, scx, scy, sx1, sy1, tArrow - 0.04);
+            const ang = Math.atan2(ay - by, ax - bx);
+            const headLen = 6.5;
+            edgeCtx.fillStyle = `rgba(${Math.round(r * 255)}, ${Math.round(gr * 255)}, ${Math.round(b * 255)}, 0.92)`;
+            edgeCtx.beginPath();
+            edgeCtx.moveTo(ax, ay);
+            edgeCtx.lineTo(ax - headLen * Math.cos(ang - 0.42), ay - headLen * Math.sin(ang - 0.42));
+            edgeCtx.lineTo(ax - headLen * Math.cos(ang + 0.42), ay - headLen * Math.sin(ang + 0.42));
+            edgeCtx.closePath();
+            edgeCtx.fill();
+          }
+
+          // Queue capped animated GPU directional flow pulses along semantic edges
+          if (
+            flowEnabledRef.current &&
+            pulseCount < MAX_PULSES &&
+            e.kind !== 'structure' &&
+            (focusIdx === -1 || isDirectFocus || isTwoHopFocus)
+          ) {
+            const speed = isDirectFocus ? 0.52 : 0.28;
+            const phase = (timeSec * speed + ((i * 0.37) % 1)) % 1;
+            const [pxW, pyW] = evalQuadBezier(x0, y0, cx, cy, x1, y1, phase);
+            pulsePosScratch[pulseCount * 2] = pxW;
+            pulsePosScratch[pulseCount * 2 + 1] = pyW;
+            pulseSizeScratch[pulseCount] = isDirectFocus ? 4.4 : 2.9;
+            pulseColScratch[pulseCount * 4] = r;
+            pulseColScratch[pulseCount * 4 + 1] = gr;
+            pulseColScratch[pulseCount * 4 + 2] = b;
+            pulseColScratch[pulseCount * 4 + 3] = isDirectFocus ? 0.95 : 0.65;
+            pulseCount++;
+          }
         }
       }
 
-      // ── PASS 2: WEBGL SDF GLOW NODES + ENERGY PULSES ──
-      if (gl && nodeProg && pulseProg && nodePosBuf && nodeSizeBuf && nodeColBuf && nodeGlowBuf && nodePinBuf && pulsePosBuf && pulseSizeBuf && pulseColBuf) {
+      // ── PASS 2: WEBGL BATCHED EDGES + SDF GLOW NODES + ENERGY PULSES (FRUSTUM CULLED) ──
+      if (
+        gl &&
+        nodeProg &&
+        pulseProg &&
+        edgeProg &&
+        nodePosBuf &&
+        nodeSizeBuf &&
+        nodeColBuf &&
+        nodeGlowBuf &&
+        nodePinBuf &&
+        pulsePosBuf &&
+        pulseSizeBuf &&
+        pulseColBuf &&
+        edgePosBuf &&
+        edgeColBuf
+      ) {
         gl.viewport(0, 0, glCanvas.width, glCanvas.height);
         gl.clearColor(0, 0, 0, 0);
         gl.clear(gl.COLOR_BUFFER_BIT);
 
-        // 2a. Flowing directional energy pulses
-        const pulseCount = pulseSizes.length;
+        // 2a. GPU Batched Edges (when large-scale or macro zoom)
+        if (gpuEdgeCount > 0) {
+          gl.useProgram(edgeProg);
+          gl.uniform2f(uEdgeRes, w, h);
+          gl.uniform2f(uEdgeCam, sim.camX, sim.camY);
+          gl.uniform1f(uEdgeScale, sim.scale);
+
+          gl.bindBuffer(gl.ARRAY_BUFFER, edgePosBuf);
+          gl.bufferData(gl.ARRAY_BUFFER, edgePosScratch.subarray(0, gpuEdgeCount * 4), gl.DYNAMIC_DRAW);
+          gl.enableVertexAttribArray(aEdgePos);
+          gl.vertexAttribPointer(aEdgePos, 2, gl.FLOAT, false, 0, 0);
+
+          gl.bindBuffer(gl.ARRAY_BUFFER, edgeColBuf);
+          gl.bufferData(gl.ARRAY_BUFFER, edgeColScratch.subarray(0, gpuEdgeCount * 8), gl.DYNAMIC_DRAW);
+          gl.enableVertexAttribArray(aEdgeCol);
+          gl.vertexAttribPointer(aEdgeCol, 4, gl.FLOAT, false, 0, 0);
+
+          gl.drawArrays(gl.LINES, 0, gpuEdgeCount * 2);
+        }
+
+        // 2b. Flowing directional energy pulses
         if (pulseCount > 0) {
           gl.useProgram(pulseProg);
-          gl.uniform2f(gl.getUniformLocation(pulseProg, 'u_res'), w, h);
-          gl.uniform2f(gl.getUniformLocation(pulseProg, 'u_cam'), sim.camX, sim.camY);
-          gl.uniform1f(gl.getUniformLocation(pulseProg, 'u_scale'), sim.scale);
-          gl.uniform1f(gl.getUniformLocation(pulseProg, 'u_dpr'), dpr);
+          gl.uniform2f(uPulseRes, w, h);
+          gl.uniform2f(uPulseCam, sim.camX, sim.camY);
+          gl.uniform1f(uPulseScale, sim.scale);
+          gl.uniform1f(uPulseDpr, dpr);
 
-          const pPos = gl.getAttribLocation(pulseProg, 'a_pos');
           gl.bindBuffer(gl.ARRAY_BUFFER, pulsePosBuf);
-          gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(pulsePositions), gl.DYNAMIC_DRAW);
-          gl.enableVertexAttribArray(pPos);
-          gl.vertexAttribPointer(pPos, 2, gl.FLOAT, false, 0, 0);
+          gl.bufferData(gl.ARRAY_BUFFER, pulsePosScratch.subarray(0, pulseCount * 2), gl.DYNAMIC_DRAW);
+          gl.enableVertexAttribArray(aPulsePos);
+          gl.vertexAttribPointer(aPulsePos, 2, gl.FLOAT, false, 0, 0);
 
-          const pSize = gl.getAttribLocation(pulseProg, 'a_size');
           gl.bindBuffer(gl.ARRAY_BUFFER, pulseSizeBuf);
-          gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(pulseSizes), gl.DYNAMIC_DRAW);
-          gl.enableVertexAttribArray(pSize);
-          gl.vertexAttribPointer(pSize, 1, gl.FLOAT, false, 0, 0);
+          gl.bufferData(gl.ARRAY_BUFFER, pulseSizeScratch.subarray(0, pulseCount), gl.DYNAMIC_DRAW);
+          gl.enableVertexAttribArray(aPulseSize);
+          gl.vertexAttribPointer(aPulseSize, 1, gl.FLOAT, false, 0, 0);
 
-          const pCol = gl.getAttribLocation(pulseProg, 'a_color');
           gl.bindBuffer(gl.ARRAY_BUFFER, pulseColBuf);
-          gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(pulseColors), gl.DYNAMIC_DRAW);
-          gl.enableVertexAttribArray(pCol);
-          gl.vertexAttribPointer(pCol, 4, gl.FLOAT, false, 0, 0);
+          gl.bufferData(gl.ARRAY_BUFFER, pulseColScratch.subarray(0, pulseCount * 4), gl.DYNAMIC_DRAW);
+          gl.enableVertexAttribArray(aPulseCol);
+          gl.vertexAttribPointer(aPulseCol, 4, gl.FLOAT, false, 0, 0);
 
           gl.drawArrays(gl.POINTS, 0, pulseCount);
         }
 
-        // 2b. SDF Glow Nodes
+        // 2c. Frustum-Culled SDF Glow Nodes
         if (count > 0) {
-          const nodePositions = new Float32Array(count * 2);
-          const nodeSizes = new Float32Array(count);
-          const nodeColors = new Float32Array(count * 4);
-          const nodeGlows = new Float32Array(count);
-          const nodePins = new Float32Array(count);
+          ensureNodeScratch(count);
+          let visCount = 0;
 
           for (let i = 0; i < count; i++) {
+            const x = sim.px[i];
+            const y = sim.py[i];
+            if (x < viewRect.minX || x > viewRect.maxX || y < viewRect.minY || y > viewRect.maxY) {
+              continue;
+            }
             const n = g.nodes[i];
-            nodePositions[i * 2] = sim.px[i];
-            nodePositions[i * 2 + 1] = sim.py[i];
-
             const matchesSearch = !q || n.label.toLowerCase().includes(q) || n.path.toLowerCase().includes(q);
             const isFocus = i === focusIdx;
             const isDirect = directNeighbors?.has(i) ?? false;
@@ -1382,66 +1582,69 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
             else if (focusIdx !== -1 && !isFocus && !isTwoHop) alpha = 0.2;
             else if (focusIdx !== -1 && !isFocus && !isDirect && isTwoHop) alpha = 0.62;
 
-            nodeSizes[i] = n.radius * (isFocus ? 1.28 : isActiveFile ? 1.15 : 1.0);
-            nodeGlows[i] = isFocus ? 1.0 : isActiveFile ? 0.72 : isDirect ? 0.55 : isTwoHop ? 0.3 : 0.14;
-            nodePins[i] = isPinned ? 1.0 : 0.0;
+            nodePosScratch[visCount * 2] = x;
+            nodePosScratch[visCount * 2 + 1] = y;
+            nodeSizeScratch[visCount] = n.radius * (isFocus ? 1.28 : isActiveFile ? 1.15 : 1.0);
+            nodeGlowScratch[visCount] = isFocus ? 1.0 : isActiveFile ? 0.72 : isDirect ? 0.55 : isTwoHop ? 0.3 : 0.14;
+            nodePinScratch[visCount] = isPinned ? 1.0 : 0.0;
 
-            nodeColors[i * 4] = n.rgb[0];
-            nodeColors[i * 4 + 1] = n.rgb[1];
-            nodeColors[i * 4 + 2] = n.rgb[2];
-            nodeColors[i * 4 + 3] = alpha;
+            nodeColScratch[visCount * 4] = n.rgb[0];
+            nodeColScratch[visCount * 4 + 1] = n.rgb[1];
+            nodeColScratch[visCount * 4 + 2] = n.rgb[2];
+            nodeColScratch[visCount * 4 + 3] = alpha;
+            visCount++;
           }
 
-          gl.useProgram(nodeProg);
-          gl.uniform2f(gl.getUniformLocation(nodeProg, 'u_res'), w, h);
-          gl.uniform2f(gl.getUniformLocation(nodeProg, 'u_cam'), sim.camX, sim.camY);
-          gl.uniform1f(gl.getUniformLocation(nodeProg, 'u_scale'), sim.scale);
-          gl.uniform1f(gl.getUniformLocation(nodeProg, 'u_dpr'), dpr);
+          if (visCount > 0) {
+            gl.useProgram(nodeProg);
+            gl.uniform2f(uNodeRes, w, h);
+            gl.uniform2f(uNodeCam, sim.camX, sim.camY);
+            gl.uniform1f(uNodeScale, sim.scale);
+            gl.uniform1f(uNodeDpr, dpr);
 
-          const aPos = gl.getAttribLocation(nodeProg, 'a_pos');
-          gl.bindBuffer(gl.ARRAY_BUFFER, nodePosBuf);
-          gl.bufferData(gl.ARRAY_BUFFER, nodePositions, gl.DYNAMIC_DRAW);
-          gl.enableVertexAttribArray(aPos);
-          gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
+            gl.bindBuffer(gl.ARRAY_BUFFER, nodePosBuf);
+            gl.bufferData(gl.ARRAY_BUFFER, nodePosScratch.subarray(0, visCount * 2), gl.DYNAMIC_DRAW);
+            gl.enableVertexAttribArray(aNodePos);
+            gl.vertexAttribPointer(aNodePos, 2, gl.FLOAT, false, 0, 0);
 
-          const aSize = gl.getAttribLocation(nodeProg, 'a_size');
-          gl.bindBuffer(gl.ARRAY_BUFFER, nodeSizeBuf);
-          gl.bufferData(gl.ARRAY_BUFFER, nodeSizes, gl.DYNAMIC_DRAW);
-          gl.enableVertexAttribArray(aSize);
-          gl.vertexAttribPointer(aSize, 1, gl.FLOAT, false, 0, 0);
+            gl.bindBuffer(gl.ARRAY_BUFFER, nodeSizeBuf);
+            gl.bufferData(gl.ARRAY_BUFFER, nodeSizeScratch.subarray(0, visCount), gl.DYNAMIC_DRAW);
+            gl.enableVertexAttribArray(aNodeSize);
+            gl.vertexAttribPointer(aNodeSize, 1, gl.FLOAT, false, 0, 0);
 
-          const aCol = gl.getAttribLocation(nodeProg, 'a_color');
-          gl.bindBuffer(gl.ARRAY_BUFFER, nodeColBuf);
-          gl.bufferData(gl.ARRAY_BUFFER, nodeColors, gl.DYNAMIC_DRAW);
-          gl.enableVertexAttribArray(aCol);
-          gl.vertexAttribPointer(aCol, 4, gl.FLOAT, false, 0, 0);
+            gl.bindBuffer(gl.ARRAY_BUFFER, nodeColBuf);
+            gl.bufferData(gl.ARRAY_BUFFER, nodeColScratch.subarray(0, visCount * 4), gl.DYNAMIC_DRAW);
+            gl.enableVertexAttribArray(aNodeCol);
+            gl.vertexAttribPointer(aNodeCol, 4, gl.FLOAT, false, 0, 0);
 
-          const aGlow = gl.getAttribLocation(nodeProg, 'a_glow');
-          gl.bindBuffer(gl.ARRAY_BUFFER, nodeGlowBuf);
-          gl.bufferData(gl.ARRAY_BUFFER, nodeGlows, gl.DYNAMIC_DRAW);
-          gl.enableVertexAttribArray(aGlow);
-          gl.vertexAttribPointer(aGlow, 1, gl.FLOAT, false, 0, 0);
+            gl.bindBuffer(gl.ARRAY_BUFFER, nodeGlowBuf);
+            gl.bufferData(gl.ARRAY_BUFFER, nodeGlowScratch.subarray(0, visCount), gl.DYNAMIC_DRAW);
+            gl.enableVertexAttribArray(aNodeGlow);
+            gl.vertexAttribPointer(aNodeGlow, 1, gl.FLOAT, false, 0, 0);
 
-          const aPin = gl.getAttribLocation(nodeProg, 'a_pinned');
-          gl.bindBuffer(gl.ARRAY_BUFFER, nodePinBuf);
-          gl.bufferData(gl.ARRAY_BUFFER, nodePins, gl.DYNAMIC_DRAW);
-          gl.enableVertexAttribArray(aPin);
-          gl.vertexAttribPointer(aPin, 1, gl.FLOAT, false, 0, 0);
+            gl.bindBuffer(gl.ARRAY_BUFFER, nodePinBuf);
+            gl.bufferData(gl.ARRAY_BUFFER, nodePinScratch.subarray(0, visCount), gl.DYNAMIC_DRAW);
+            gl.enableVertexAttribArray(aNodePin);
+            gl.vertexAttribPointer(aNodePin, 1, gl.FLOAT, false, 0, 0);
 
-          gl.drawArrays(gl.POINTS, 0, count);
+            gl.drawArrays(gl.POINTS, 0, visCount);
+          }
         }
       } else {
-        // 2D fallback nodes if WebGL unavailable
+        // 2D fallback nodes if WebGL unavailable (frustum culled)
         for (let i = 0; i < count; i++) {
+          const x = sim.px[i];
+          const y = sim.py[i];
+          if (x < viewRect.minX || x > viewRect.maxX || y < viewRect.minY || y > viewRect.maxY) continue;
           const n = g.nodes[i];
           edgeCtx.fillStyle = n.color;
           edgeCtx.beginPath();
-          edgeCtx.arc(toScreenX(sim.px[i]), toScreenY(sim.py[i]), Math.max(4, n.radius * sim.scale * 0.72), 0, Math.PI * 2);
+          edgeCtx.arc(toScreenX(x), toScreenY(y), Math.max(4, n.radius * sim.scale * 0.72), 0, Math.PI * 2);
           edgeCtx.fill();
         }
       }
 
-      // ── PASS 3: CRISP RETINA 2D LABELS (Zoom-LOD aware) ──
+      // ── PASS 3: COLLISION-FREE PRIORITY LOD RETINA 2D LABELS ──
       labelCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
       labelCtx.clearRect(0, 0, w, h);
       labelCtx.textAlign = 'center';
@@ -1449,18 +1652,32 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
       const labelFontSize = Math.max(9.5, Math.min(12.5, 11 * Math.pow(sim.scale, 0.35)));
       labelCtx.font = `500 ${labelFontSize.toFixed(1)}px "${fontFamilyRef.current}", monospace`;
 
-      for (let i = 0; i < count; i++) {
+      labelGrid.reset(w, h);
+      const maxLabels = sim.scale < 0.35 ? 36 : sim.scale < 0.65 ? 72 : 160;
+      let drawnLabels = 0;
+
+      const tryDrawLabel = (i: number, forceImportant: boolean) => {
+        if (drawnLabels >= maxLabels && !forceImportant) return;
         const n = g.nodes[i];
         const sx = toScreenX(sim.px[i]);
         const sy = toScreenY(sim.py[i]);
-        if (sx < -90 || sx > w + 90 || sy < -40 || sy > h + 40) continue;
+        if (sx < -90 || sx > w + 90 || sy < -40 || sy > h + 40) return;
 
         const matchesSearch = !q || n.label.toLowerCase().includes(q) || n.path.toLowerCase().includes(q);
         const isFocus = i === focusIdx;
         const isNeighbor = focusNeighbors?.has(i) ?? false;
         const isActiveFile = n.id === activeFileIdRef.current;
 
-        if (!isFocus && !isNeighbor && !isActiveFile && sim.scale < 0.55 && n.degree < 3 && !q) continue;
+        if (!forceImportant && !isFocus && !isNeighbor && !isActiveFile && sim.scale < 0.45 && n.degree < 3 && !q) {
+          return;
+        }
+
+        const yOff = Math.max(8, n.radius * sim.scale * 0.88) + 6;
+        const estHalfW = Math.min(90, Math.max(24, n.label.length * labelFontSize * 0.33));
+        const labelTop = sy + yOff;
+        if (!labelGrid.tryPlace(sx - estHalfW, labelTop, sx + estHalfW, labelTop + labelFontSize + 4)) {
+          return;
+        }
 
         let alpha = 0.84;
         if (!matchesSearch) alpha = 0.14;
@@ -1469,12 +1686,28 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
 
         labelCtx.globalAlpha = alpha;
         labelCtx.fillStyle = isFocus ? pal.text : n.kind === 'folder' ? pal.highlight : pal.text;
-        const yOff = Math.max(8, n.radius * sim.scale * 0.88) + 6;
-        labelCtx.fillText(n.label, sx, sy + yOff);
+        labelCtx.fillText(n.label, sx, labelTop);
+        drawnLabels++;
+      };
+
+      // Priority pass: focused node & active file first so they always win collision slots
+      if (focusIdx !== -1) tryDrawLabel(focusIdx, true);
+      if (activeFileIdRef.current) {
+        const activeIdx = g.idxMap.get(activeFileIdRef.current);
+        if (activeIdx !== undefined && activeIdx !== focusIdx) tryDrawLabel(activeIdx, true);
+      }
+
+      // Degree-ordered pass for remaining visible nodes
+      const order = sim.labelPriority;
+      const orderLen = order.length === count ? count : 0;
+      for (let k = 0; k < count && drawnLabels < maxLabels; k++) {
+        const idx = orderLen ? order[k] : k;
+        if (idx === focusIdx) continue;
+        tryDrawLabel(idx, false);
       }
       labelCtx.globalAlpha = 1;
 
-      // ── PASS 4: INTERACTIVE MINIMAP ──
+      // ── PASS 4: INTERACTIVE MINIMAP (Stride-sampled for constant-time rendering at any scale) ──
       const mm = minimapCanvasRef.current;
       if (mm && count > 0) {
         const mw = 136;
@@ -1498,18 +1731,21 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
           const mx = (wx: number) => ox + (wx - b.minX) * mScale;
           const my = (wy: number) => oy + (wy - b.minY) * mScale;
 
-          // Subtle edges on minimap
+          // Stride-sampled edges on minimap (capped at ~800 strokes)
+          const edgeStride = Math.max(1, Math.floor(g.edges.length / 800));
           mctx.strokeStyle = hexWithAlpha(pal.border, 0.35);
           mctx.lineWidth = 0.6;
           mctx.beginPath();
-          for (const e of g.edges) {
+          for (let ei = 0; ei < g.edges.length; ei += edgeStride) {
+            const e = g.edges[ei];
             mctx.moveTo(mx(sim.px[e.fromIdx]), my(sim.py[e.fromIdx]));
             mctx.lineTo(mx(sim.px[e.toIdx]), my(sim.py[e.toIdx]));
           }
           mctx.stroke();
 
-          // Nodes on minimap
-          for (let i = 0; i < count; i++) {
+          // Stride-sampled nodes on minimap (capped at ~1200 dots)
+          const nodeStride = Math.max(1, Math.floor(count / 1200));
+          for (let i = 0; i < count; i += nodeStride) {
             const n = g.nodes[i];
             mctx.fillStyle = i === focusIdx ? pal.accent : n.color;
             mctx.beginPath();
@@ -1539,29 +1775,23 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
     return () => window.cancelAnimationFrame(rafId);
   }, []);
 
-  // Hit-testing in world space
+  // O(1) Spatial Hash Hit-Testing in World Space
   const pickNodeAt = (clientX: number, clientY: number): number => {
     const container = containerRef.current;
     if (!container) return -1;
     const rect = container.getBoundingClientRect();
     const sim = simRef.current;
-    const g = graphRef.current;
+    const count = graphRef.current.nodes.length;
+    if (count === 0) return -1;
+
     const wx = (clientX - rect.left - rect.width * 0.5) / sim.scale + sim.camX;
     const wy = (clientY - rect.top - rect.height * 0.5) / sim.scale + sim.camY;
 
-    let best = -1;
-    let bestDist = Infinity;
-    for (let i = 0; i < g.nodes.length; i++) {
-      const dx = sim.px[i] - wx;
-      const dy = sim.py[i] - wy;
-      const hitR = Math.max(16, g.nodes[i].radius * 1.38) / Math.max(0.6, sim.scale);
-      const d = Math.hypot(dx, dy);
-      if (d <= hitR && d < bestDist) {
-        best = i;
-        bestDist = d;
-      }
+    const hash = spatialHashRef.current!;
+    if (hash.dirty) {
+      hash.rebuild(sim.px, sim.py, count);
     }
-    return best;
+    return hash.pickNearest(wx, wy, sim.px, sim.py, sim.radii, sim.scale);
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -1598,6 +1828,7 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
         sim.tx[sim.dragIdx] = wx;
         sim.ty[sim.dragIdx] = wy;
       }
+      if (spatialHashRef.current) spatialHashRef.current.dirty = true;
       sim.energy = 0.42;
       if (Math.hypot(e.clientX - sim.panStartX, e.clientY - sim.panStartY) > 4) {
         sim.dragMoved = true;
@@ -1661,7 +1892,7 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
     const sim = simRef.current;
 
     const factor = e.deltaY < 0 ? 1.14 : 0.88;
-    const nextScale = Math.max(0.28, Math.min(3.5, sim.targetScale * factor));
+    const nextScale = Math.max(0.05, Math.min(5.0, sim.targetScale * factor));
     const mx = e.clientX - rect.left - rect.width * 0.5;
     const my = e.clientY - rect.top - rect.height * 0.5;
     const worldX = mx / sim.targetScale + sim.targetCamX;

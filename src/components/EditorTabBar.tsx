@@ -371,13 +371,13 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = ({
                   }}
                   data-tooltip={tab.path}
                   data-tooltip-sub={isTabDirty ? 'Unsaved · Middle-click to close' : `${tabLang.toUpperCase()} · Middle-click to close`}
-                  className="group relative flex h-8 max-w-[190px] shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-[11.5px] transition-colors"
+                  className="group relative flex h-7 max-w-[184px] shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-[11.5px] transition-colors"
                   style={{
-                    color: active ? palette.text : hexWithAlpha(palette.muted, 0.8),
-                    backgroundColor: active ? hexWithAlpha(palette.bg, 0.84) : 'transparent',
+                    color: active ? palette.text : hexWithAlpha(palette.muted, 0.72),
+                    backgroundColor: active ? hexWithAlpha(palette.bg, 0.78) : 'transparent',
                     opacity: dragIndex === index ? 0.45 : 1,
                     boxShadow: active
-                      ? `inset 0 0 0 1px ${hexWithAlpha(palette.border, 0.32)}`
+                      ? `inset 0 0 0 1px ${hexWithAlpha(palette.border, 0.28)}`
                       : 'none',
                   }}
                 >
@@ -429,7 +429,7 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = ({
                   {active && (
                     <span
                       aria-hidden="true"
-                      className="absolute right-2.5 bottom-0.5 left-2.5 h-[2px] rounded-full"
+                      className="absolute right-2 bottom-0 left-2 h-[1.5px] rounded-full"
                       style={{ backgroundColor: palette.accent }}
                     />
                   )}
@@ -462,11 +462,11 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = ({
               }}
               data-tooltip={viewMeta.subtitle}
               data-tooltip-sub="Click × or press Esc / Ctrl+W to close"
-              className="relative flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-[11.5px] font-medium transition-colors"
+              className="relative flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-[11.5px] font-medium transition-colors"
               style={{
                 color: palette.text,
-                backgroundColor: hexWithAlpha(palette.bg, 0.9),
-                boxShadow: `inset 0 0 0 1px ${hexWithAlpha(palette.accent, 0.36)}`,
+                backgroundColor: hexWithAlpha(palette.bg, 0.82),
+                boxShadow: `inset 0 0 0 1px ${hexWithAlpha(palette.accent, 0.3)}`,
                 fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
               }}
             >
@@ -481,14 +481,14 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = ({
                   e.stopPropagation();
                   onCloseAppMode();
                 }}
-                className="flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded opacity-75 transition-opacity hover:opacity-100"
+                className="flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded opacity-70 transition-opacity hover:opacity-100"
                 style={{ color: palette.text }}
               >
                 <X className="h-3 w-3" />
               </button>
               <span
                 aria-hidden="true"
-                className="absolute right-2.5 bottom-0.5 left-2.5 h-[2px] rounded-full"
+                className="absolute right-2 bottom-0 left-2 h-[1.5px] rounded-full"
                 style={{ backgroundColor: palette.accent }}
               />
             </div>

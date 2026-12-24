@@ -8,7 +8,7 @@ import {
 } from '../types';
 import { SEED_WORKSPACE } from '../data/seedWorkspace';
 import { DEFAULT_INSTALLED_PLUGINS, normalizePluginId } from '../data/plugins';
-import { getAllFilesWithPaths } from './workspace';
+import { deduplicateWorkspaceNodes, getAllFilesWithPaths } from './workspace';
 import { DEFAULT_KEYBINDINGS } from './vscodeImport';
 import { DEFAULT_EXCLUDE_PATTERNS } from './excludeFilter';
 
@@ -94,12 +94,12 @@ function safeWrite(key: string, value: unknown): void {
 
 export function loadWorkspace(): WorkspaceNode[] {
   const stored = safeRead<WorkspaceNode[] | null>(KEYS.workspace, null);
-  if (Array.isArray(stored) && stored.length > 0) return stored;
-  return SEED_WORKSPACE;
+  if (Array.isArray(stored) && stored.length > 0) return deduplicateWorkspaceNodes(stored);
+  return deduplicateWorkspaceNodes(SEED_WORKSPACE);
 }
 
 export function saveWorkspace(nodes: WorkspaceNode[]): void {
-  safeWrite(KEYS.workspace, nodes);
+  safeWrite(KEYS.workspace, deduplicateWorkspaceNodes(nodes));
 }
 
 export function loadSettings(): AppSettings {
@@ -151,12 +151,15 @@ export function loadTabs(nodes: WorkspaceNode[]): OpenTab[] {
   const byId = new Map(files.map((f) => [f.id, f]));
   const stored = safeRead<OpenTab[] | null>(KEYS.tabs, null);
   if (Array.isArray(stored)) {
-    return stored
-      .filter((t) => byId.has(t.fileId))
-      .map((t) => {
-        const f = byId.get(t.fileId)!;
-        return { fileId: f.id, title: f.name, path: f.path, isDirty: false };
-      });
+    const seen = new Set<string>();
+    const deduped: OpenTab[] = [];
+    for (const t of stored) {
+      if (!byId.has(t.fileId) || seen.has(t.fileId)) continue;
+      seen.add(t.fileId);
+      const f = byId.get(t.fileId)!;
+      deduped.push({ fileId: f.id, title: f.name, path: f.path, isDirty: false });
+    }
+    return deduped;
   }
   const defaults = ['file_workspace_tsx', 'file_init_lua', 'file_python_indexer', 'file_doc_arch']
     .map((id) => byId.get(id))
@@ -166,7 +169,13 @@ export function loadTabs(nodes: WorkspaceNode[]): OpenTab[] {
 }
 
 export function saveTabs(tabs: OpenTab[]): void {
-  safeWrite(KEYS.tabs, tabs);
+  const seen = new Set<string>();
+  const unique = tabs.filter((t) => {
+    if (seen.has(t.fileId)) return false;
+    seen.add(t.fileId);
+    return true;
+  });
+  safeWrite(KEYS.tabs, unique);
 }
 
 export function loadActiveFileId(tabs: OpenTab[]): string | null {

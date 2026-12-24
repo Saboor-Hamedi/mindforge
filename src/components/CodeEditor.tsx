@@ -36,7 +36,7 @@ import { analyzePythonCode, formatPythonCode } from '../utils/pythonEngine';
 import { analyzeSqlCode, formatSqlCode } from '../utils/sqlEngine';
 import { analyzeSettingsJson } from '../utils/vscodeImport';
 import { handleVimKey, VimState } from '../utils/vimEngine';
-import { soundEngine } from '../utils/soundEngine';
+import { KeySoundKind, soundEngine } from '../utils/soundEngine';
 import { CaretCanvas, CaretHandle } from './CaretCanvas';
 import { ActivePopoverState, WikilinkPopover } from './WikilinkPopover';
 
@@ -544,7 +544,6 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   const prevFocusSignalRef = useRef<number>(editorFocusSignal);
   const pendingProgrammaticCursorRef = useRef<number | null>(null);
   const suppressNextSelectOffsetRef = useRef<number | null>(null);
-  const lastSoundTimeRef = useRef<number>(0);
   const lastKeyEventRef = useRef<{ key: string; repeat: boolean }>({ key: '', repeat: false });
 
   const [focused, setFocused] = useState(true);
@@ -1070,11 +1069,8 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     [commentWikilinksEnabled, file.language, files, activePlugins, settings.sqlDialect]
   );
 
-  const playTypingSound = (isRepeat: boolean) => {
-    const now = performance.now();
-    if (isRepeat && now - lastSoundTimeRef.current < 55) return;
-    lastSoundTimeRef.current = now;
-    soundEngine.play(settings.soundProfile);
+  const playTypingSound = (isRepeat: boolean, kind: KeySoundKind = 'type') => {
+    soundEngine.play(settings.soundProfile, { kind, isRepeat });
   };
 
   const snapCaretImmediately = (text: string, offset: number, ta: HTMLTextAreaElement | null) => {
@@ -1337,7 +1333,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
           snapCaretImmediately(nextContent, nextCursor, ta);
           setMouseSelection(null);
           onChangeContent(nextContent, nextCursor);
-          playTypingSound(false);
+          playTypingSound(false, 'delete');
           return;
         }
       }
@@ -1395,7 +1391,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
         snapCaretImmediately(nextContent, nextCursor, ta);
         setMouseSelection(null);
         onChangeContent(nextContent, nextCursor);
-        playTypingSound(e.repeat);
+        playTypingSound(e.repeat, 'enter');
         return;
       }
 
@@ -1412,7 +1408,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       snapCaretImmediately(nextContent, nextCursor, ta);
       setMouseSelection(null);
       onChangeContent(nextContent, nextCursor);
-      playTypingSound(e.repeat);
+      playTypingSound(e.repeat, 'enter');
       return;
     }
 
@@ -1426,14 +1422,36 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       snapCaretImmediately(nextContent, nextCursor, ta);
       setMouseSelection(null);
       onChangeContent(nextContent, nextCursor);
+      playTypingSound(e.repeat, 'type');
       return;
     }
 
-    if (!mod && !e.altKey && e.key.length === 1) {
-      playTypingSound(e.repeat);
+    // Instant zero-latency tactile audio for cursor navigation, editing, and rapid key-hold
+    const isNavKey =
+      e.key === 'ArrowLeft' ||
+      e.key === 'ArrowRight' ||
+      e.key === 'ArrowUp' ||
+      e.key === 'ArrowDown' ||
+      e.key === 'Home' ||
+      e.key === 'End' ||
+      e.key === 'PageUp' ||
+      e.key === 'PageDown';
+    const isVimMotionKey =
+      settings.editorInputMode === 'vim' &&
+      vim.subMode !== 'insert' &&
+      !mod &&
+      !e.altKey &&
+      'hjklwbe0$gG{}%ft'.includes(e.key);
+
+    if (isNavKey || isVimMotionKey) {
+      playTypingSound(e.repeat, 'move');
+    } else if (e.key === 'Backspace' || e.key === 'Delete') {
+      playTypingSound(e.repeat, 'delete');
+    } else if (e.key === 'Enter') {
+      playTypingSound(e.repeat, 'enter');
+    } else if (!mod && !e.altKey && e.key.length === 1) {
+      playTypingSound(e.repeat, 'type');
       if (!e.repeat) onRecordKeystroke();
-    } else if (e.key === 'Backspace' || e.key === 'Enter') {
-      playTypingSound(e.repeat);
     }
 
     if (mod && e.shiftKey && e.key.toLowerCase() === 'x' && file.language === 'markdown') {

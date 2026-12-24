@@ -15,6 +15,9 @@ import {
   FolderOpen,
   FolderPlus,
   FolderUp,
+  LocateFixed,
+  Replace,
+  ReplaceAll,
   Search,
   Square,
   Trash2,
@@ -50,6 +53,7 @@ interface ExplorerSidebarProps {
   onRequestDeleteNodes: (nodesToDelete: WorkspaceNode[]) => void;
   onMoveNodes: (dragIds: string[], targetParentId: string | null) => void;
   onDuplicateNodes: (nodeIds: string[]) => void;
+  onReplaceInFiles?: (updates: Array<{ fileId: string; nextContent: string; count: number }>) => void;
   onOpenInitLua: () => void;
   onOpenExcludeSettings?: () => void;
   onStatusToast: (msg: string) => void;
@@ -84,6 +88,7 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
   onRequestDeleteNodes,
   onMoveNodes,
   onDuplicateNodes,
+  onReplaceInFiles,
   onOpenInitLua,
   onOpenExcludeSettings,
   onStatusToast,
@@ -99,8 +104,14 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
   const [treeFilter, setTreeFilter] = useState('');
   const [showFilter, setShowFilter] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [replaceQuery, setReplaceQuery] = useState('');
+  const [showReplace, setShowReplace] = useState(false);
+  const [searchInclude, setSearchInclude] = useState('');
+  const [showSearchFilter, setShowSearchFilter] = useState(false);
   const [searchCase, setSearchCase] = useState(false);
+  const [searchWholeWord, setSearchWholeWord] = useState(false);
   const [searchRegex, setSearchRegex] = useState(false);
+  const [collapsedSearchFiles, setCollapsedSearchFiles] = useState<Record<string, boolean>>({});
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [lastClickedId, setLastClickedId] = useState<string | null>(null);
@@ -120,6 +131,8 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
   const hoverExpandTimer = useRef<number | null>(null);
   const renameInputRef = useRef<HTMLInputElement | null>(null);
   const createInputRef = useRef<HTMLInputElement | null>(null);
+  const rowElMapRef = useRef<Map<string, HTMLDivElement>>(new Map());
+  const [resizing, setResizing] = useState(false);
 
   // Ensure newly created folders default to expanded
   useEffect(() => {
@@ -255,59 +268,85 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
     return flat;
   }, [childrenByParent, expanded, visibleByFilter]);
 
-  // Global cross-file search hits (strictly respects excludePatterns, supports Case + Regex + match range)
+  // Global cross-file search hits (strictly respects excludePatterns, Case + Whole Word + Regex + Include glob filter)
   const searchData = useMemo(() => {
     const raw = searchQuery.trim();
-    if (!raw) return { hits: [] as Array<{ file: FileWithPath; lineNumber: number; text: string; offset: number; matchStart: number; matchEnd: number }>, invalidRegex: false };
-
-    let rx: RegExp | null = null;
-    if (searchRegex) {
-      try {
-        rx = new RegExp(raw, searchCase ? '' : 'i');
-      } catch {
-        return { hits: [], invalidRegex: true };
-      }
+    if (!raw) {
+      return {
+        hits: [] as Array<{
+          file: FileWithPath;
+          lineNumber: number;
+          text: string;
+          offset: number;
+          matchStart: number;
+          matchEnd: number;
+        }>,
+        invalidRegex: false,
+        compiledRegex: null as RegExp | null,
+      };
     }
 
-    const qCmp = searchCase ? raw : raw.toLowerCase();
-    const results: Array<{ file: FileWithPath; lineNumber: number; text: string; offset: number; matchStart: number; matchEnd: number }> = [];
+    const escapeRx = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const patternBody = searchRegex ? raw : escapeRx(raw);
+    const wrapped = searchWholeWord ? `\\b(?:${patternBody})\\b` : patternBody;
+    let rx: RegExp;
+    try {
+      rx = new RegExp(wrapped, searchCase ? 'g' : 'gi');
+    } catch {
+      return { hits: [], invalidRegex: true, compiledRegex: null };
+    }
+
+    // Optional file path include filter (comma-separated, e.g. "*.py, src/")
+    const includeTokens = searchInclude
+      .split(',')
+      .map((t) => t.trim().toLowerCase())
+      .filter(Boolean);
+    const matchesInclude = (filePath: string) => {
+      if (includeTokens.length === 0) return true;
+      const lp = filePath.toLowerCase();
+      return includeTokens.some((tok) => {
+        if (tok.startsWith('*.')) return lp.endsWith(tok.slice(1));
+        return lp.includes(tok);
+      });
+    };
+
+    const results: Array<{
+      file: FileWithPath;
+      lineNumber: number;
+      text: string;
+      offset: number;
+      matchStart: number;
+      matchEnd: number;
+    }> = [];
 
     for (const file of visibleFiles) {
+      if (!matchesInclude(file.path)) continue;
       const lines = file.content.split('\n');
       let offset = 0;
       for (let i = 0; i < lines.length; i++) {
         const line = lines[i];
         const trimmedStart = line.length - line.trimStart().length;
         const trimmedLine = line.trim();
-        let matchIdx = -1;
-        let matchLen = raw.length;
-        if (rx) {
-          const m = rx.exec(trimmedLine);
-          if (m) {
-            matchIdx = m.index;
-            matchLen = Math.max(1, m[0].length);
-          }
-        } else {
-          const hay = searchCase ? trimmedLine : trimmedLine.toLowerCase();
-          matchIdx = hay.indexOf(qCmp);
-        }
-
-        if (matchIdx !== -1) {
+        rx.lastIndex = 0;
+        const m = rx.exec(trimmedLine);
+        if (m && m[0].length > 0) {
+          const matchIdx = m.index;
+          const matchLen = m[0].length;
           results.push({
             file,
             lineNumber: i + 1,
-            text: trimmedLine.slice(0, 108),
+            text: trimmedLine.slice(0, 112),
             offset: offset + trimmedStart + matchIdx,
             matchStart: matchIdx,
-            matchEnd: Math.min(108, matchIdx + matchLen),
+            matchEnd: Math.min(112, matchIdx + matchLen),
           });
-          if (results.length >= 120) return { hits: results, invalidRegex: false };
+          if (results.length >= 250) return { hits: results, invalidRegex: false, compiledRegex: rx };
         }
         offset += line.length + 1;
       }
     }
-    return { hits: results, invalidRegex: false };
-  }, [searchQuery, searchCase, searchRegex, visibleFiles]);
+    return { hits: results, invalidRegex: false, compiledRegex: rx };
+  }, [searchQuery, searchCase, searchWholeWord, searchRegex, searchInclude, visibleFiles]);
 
   const searchHits = searchData.hits;
   const searchGroups = useMemo(() => {
@@ -319,6 +358,24 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
     }
     return Array.from(map.values());
   }, [searchHits]);
+
+  const executeWorkspaceReplace = (targetFileIds?: Set<string>) => {
+    if (!onReplaceInFiles || !searchData.compiledRegex || searchGroups.length === 0) return;
+    const rx = new RegExp(searchData.compiledRegex.source, searchData.compiledRegex.flags);
+    const updates: Array<{ fileId: string; nextContent: string; count: number }> = [];
+    for (const group of searchGroups) {
+      if (targetFileIds && !targetFileIds.has(group.file.id)) continue;
+      let count = 0;
+      const nextContent = group.file.content.replace(rx, () => {
+        count++;
+        return replaceQuery;
+      });
+      if (count > 0 && nextContent !== group.file.content) {
+        updates.push({ fileId: group.file.id, nextContent, count });
+      }
+    }
+    if (updates.length > 0) onReplaceInFiles(updates);
+  };
 
   const anyFolderExpanded = useMemo(
     () => visibleNodes.some((n) => n.kind === 'folder' && (expanded[n.id] ?? true)),
@@ -333,6 +390,27 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
         if (n.kind === 'folder') next[n.id] = targetOpen;
       }
       return next;
+    });
+  };
+
+  const revealActiveFile = () => {
+    if (!activeFileId) return;
+    const ancestors: string[] = [];
+    let cur = nodesById.get(activeFileId)?.parentId ?? null;
+    while (cur) {
+      ancestors.push(cur);
+      cur = nodesById.get(cur)?.parentId ?? null;
+    }
+    if (ancestors.length > 0) {
+      setExpanded((prev) => {
+        const next = { ...prev };
+        for (const id of ancestors) next[id] = true;
+        return next;
+      });
+    }
+    setLastClickedId(activeFileId);
+    window.requestAnimationFrame(() => {
+      rowElMapRef.current.get(activeFileId)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
     });
   };
 
@@ -497,13 +575,15 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
   const startResize = (e: React.MouseEvent) => {
     if (!onResizeWidth) return;
     e.preventDefault();
+    setResizing(true);
     const startX = e.clientX;
     const startW = width;
     const onMove = (mv: MouseEvent) => {
-      const next = Math.max(210, Math.min(440, startW + (mv.clientX - startX)));
+      const next = Math.max(200, Math.min(440, startW + (mv.clientX - startX)));
       onResizeWidth(next);
     };
     const onUp = () => {
+      setResizing(false);
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
     };
@@ -588,16 +668,22 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
           const nodePath = buildNodePath(node.id, nodes);
           const fileLineCount = !isFolder && node.content ? node.content.split('\n').length : 0;
 
+          const isKeyboardFocus = lastClickedId === node.id && !isActive && !isSelected;
+
           return (
             <div key={node.id}>
               <div
+                ref={(el) => {
+                  if (el) rowElMapRef.current.set(node.id, el);
+                  else rowElMapRef.current.delete(node.id);
+                }}
                 draggable={!isRenaming}
                 data-tooltip={!isRenaming ? nodePath : undefined}
                 data-tooltip-sub={
                   !isRenaming
                     ? isFolder
-                      ? `${childCount} ${childCount === 1 ? 'item' : 'items'} · Click to toggle · Drag to move`
-                      : `${(lang ?? 'text').toUpperCase()} · ${fileLineCount} lines`
+                      ? `${childCount} ${childCount === 1 ? 'item' : 'items'}`
+                      : `${(lang ?? 'text').toUpperCase()} · ${fileLineCount}L`
                     : undefined
                 }
                 data-tooltip-pos="right"
@@ -623,31 +709,40 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
                     y: Math.min(e.clientY, window.innerHeight - 230),
                   });
                 }}
-                className="group relative flex cursor-pointer items-center justify-between rounded-md py-[5px] pr-2 text-xs transition-colors"
+                className="group relative flex cursor-pointer items-center justify-between rounded-md py-[4.5px] pr-2 text-[12px] transition-colors"
                 style={{
-                  paddingLeft: `${depth * 14 + 8}px`,
+                  paddingLeft: `${depth * 14 + 10}px`,
                   backgroundColor: isDropHere
-                    ? hexWithAlpha(palette.accent, 0.24)
+                    ? hexWithAlpha(palette.accent, 0.2)
                     : isSelected
-                    ? hexWithAlpha(palette.highlight, 0.2)
+                    ? hexWithAlpha(palette.highlight, 0.16)
                     : isActive
-                    ? hexWithAlpha(palette.accent, 0.14)
-                    : isFocusedFolder
-                    ? hexWithAlpha(palette.surface, 0.72)
+                    ? hexWithAlpha(palette.bg, 0.78)
+                    : isKeyboardFocus || isFocusedFolder
+                    ? hexWithAlpha(palette.bg, 0.42)
                     : 'transparent',
-                  outline: isDropHere ? `1px solid ${palette.accent}` : 'none',
-                  color: isSelected ? palette.text : isActive ? palette.accent : palette.text,
+                  outline: isDropHere ? `1px solid ${hexWithAlpha(palette.accent, 0.7)}` : 'none',
+                  color: isSelected || isActive ? palette.text : isFolder ? hexWithAlpha(palette.text, 0.88) : hexWithAlpha(palette.text, 0.78),
                 }}
               >
-                {/* Continuous VS Code-style tree indent rails at every depth */}
+                {/* Whisper-subtle left accent marker on the active file */}
+                {isActive && (
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute top-1.5 bottom-1.5 left-0.5 w-[2px] rounded-full"
+                    style={{ backgroundColor: palette.accent }}
+                  />
+                )}
+
+                {/* Whisper-thin architectural tree indent guides */}
                 {Array.from({ length: depth }).map((_, d) => (
                   <span
                     key={d}
                     aria-hidden="true"
-                    className="pointer-events-none absolute top-0 bottom-0 w-px"
+                    className="pointer-events-none absolute top-0 bottom-0 w-px transition-opacity"
                     style={{
                       left: `${d * 14 + 15}px`,
-                      backgroundColor: hexWithAlpha(palette.border, 0.45),
+                      backgroundColor: hexWithAlpha(palette.border, 0.28),
                     }}
                   />
                 ))}
@@ -672,23 +767,30 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
                   {isFolder ? (
                     <>
                       {isOpen ? (
-                        <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-60" />
+                        <ChevronDown className="h-3 w-3 shrink-0 opacity-45" />
                       ) : (
-                        <ChevronRight className="h-3.5 w-3.5 shrink-0 opacity-60" />
+                        <ChevronRight className="h-3 w-3 shrink-0 opacity-45" />
                       )}
                       {isOpen ? (
-                        <FolderOpen className="h-3.5 w-3.5 shrink-0" style={{ color: palette.highlight }} />
+                        <FolderOpen
+                          className="h-3.5 w-3.5 shrink-0 opacity-80"
+                          style={{ color: palette.highlight }}
+                        />
                       ) : (
-                        <Folder className="h-3.5 w-3.5 shrink-0" style={{ color: palette.highlight }} />
+                        <Folder
+                          className="h-3.5 w-3.5 shrink-0 opacity-75"
+                          style={{ color: palette.highlight }}
+                        />
                       )}
                     </>
                   ) : (
                     <span
-                      className="w-6 shrink-0 text-center text-[9.5px] font-bold tracking-tight"
-                      style={{ color: badge?.color ?? palette.muted }}
-                    >
-                      {badge?.short}
-                    </span>
+                      className="mx-1 h-1.5 w-1.5 shrink-0 rounded-full"
+                      style={{
+                        backgroundColor: badge?.color ?? palette.muted,
+                        opacity: isActive ? 1 : 0.65,
+                      }}
+                    />
                   )}
 
                   {isRenaming ? (
@@ -716,7 +818,7 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
                       }}
                     />
                   ) : (
-                    <span className={`truncate ${isFolder ? 'font-medium' : ''}`}>{node.name}</span>
+                    <span className={`truncate ${isActive || isFolder ? 'font-medium' : ''}`}>{node.name}</span>
                   )}
                 </div>
 
@@ -824,6 +926,63 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
       tabIndex={0}
       onKeyDown={(e) => {
         if (renamingId || inlineCreate) return;
+        const target = e.target as HTMLElement | null;
+        if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
+
+        if (view === 'explorer' && visibleFlatNodes.length > 0) {
+          const curIdx = visibleFlatNodes.findIndex((n) => n.id === (lastClickedId ?? activeFileId));
+          if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            const nextNode = visibleFlatNodes[Math.min(visibleFlatNodes.length - 1, curIdx + 1)];
+            if (nextNode) {
+              setLastClickedId(nextNode.id);
+              rowElMapRef.current.get(nextNode.id)?.scrollIntoView({ block: 'nearest' });
+            }
+            return;
+          }
+          if (e.key === 'ArrowUp') {
+            e.preventDefault();
+            const prevNode = visibleFlatNodes[Math.max(0, curIdx === -1 ? 0 : curIdx - 1)];
+            if (prevNode) {
+              setLastClickedId(prevNode.id);
+              rowElMapRef.current.get(prevNode.id)?.scrollIntoView({ block: 'nearest' });
+            }
+            return;
+          }
+          const curNode = curIdx !== -1 ? visibleFlatNodes[curIdx] : null;
+          if (e.key === 'ArrowRight' && curNode?.kind === 'folder') {
+            e.preventDefault();
+            if (!(expanded[curNode.id] ?? true)) {
+              setExpanded((p) => ({ ...p, [curNode.id]: true }));
+            } else {
+              const firstChild = (childrenByParent.get(curNode.id) ?? [])[0];
+              if (firstChild) setLastClickedId(firstChild.id);
+            }
+            return;
+          }
+          if (e.key === 'ArrowLeft' && curNode) {
+            e.preventDefault();
+            if (curNode.kind === 'folder' && (expanded[curNode.id] ?? true)) {
+              setExpanded((p) => ({ ...p, [curNode.id]: false }));
+            } else if (curNode.parentId) {
+              setLastClickedId(curNode.parentId);
+              rowElMapRef.current.get(curNode.parentId)?.scrollIntoView({ block: 'nearest' });
+            }
+            return;
+          }
+          if (e.key === 'Enter' && curNode) {
+            e.preventDefault();
+            if (curNode.kind === 'folder') {
+              setFocusedFolderId(curNode.id);
+              toggleFolder(curNode.id);
+            } else {
+              setFocusedFolderId(curNode.parentId);
+              onSelectFile(curNode.id);
+            }
+            return;
+          }
+        }
+
         if ((e.key === 'Delete' || e.key === 'Backspace') && selectedIds.size > 0) {
           e.preventDefault();
           handleBulkDelete();
@@ -902,7 +1061,7 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
               type="button"
               data-tooltip={focusedFolderName ? `New file in /${focusedFolderName}` : 'New file'}
               onClick={() => startInlineCreate('file', focusedFolderId)}
-              className="cursor-pointer rounded p-1 opacity-70 transition-opacity hover:opacity-100"
+              className="cursor-pointer rounded p-1 opacity-55 transition-opacity hover:opacity-100"
               style={{ color: palette.text }}
             >
               <FilePlus2 className="h-3.5 w-3.5" />
@@ -911,16 +1070,27 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
               type="button"
               data-tooltip={focusedFolderName ? `New folder in /${focusedFolderName}` : 'New folder'}
               onClick={() => startInlineCreate('folder', focusedFolderId)}
-              className="cursor-pointer rounded p-1 opacity-70 transition-opacity hover:opacity-100"
+              className="cursor-pointer rounded p-1 opacity-55 transition-opacity hover:opacity-100"
               style={{ color: palette.text }}
             >
               <FolderPlus className="h-3.5 w-3.5" />
             </button>
+            {activeFileId && (
+              <button
+                type="button"
+                data-tooltip="Reveal active file"
+                onClick={revealActiveFile}
+                className="cursor-pointer rounded p-1 opacity-55 transition-opacity hover:opacity-100"
+                style={{ color: palette.text }}
+              >
+                <LocateFixed className="h-3.5 w-3.5" />
+              </button>
+            )}
             <button
               type="button"
               data-tooltip={anyFolderExpanded ? 'Collapse all folders' : 'Expand all folders'}
               onClick={toggleAllFolders}
-              className="cursor-pointer rounded p-1 opacity-70 transition-opacity hover:opacity-100"
+              className="cursor-pointer rounded p-1 opacity-55 transition-opacity hover:opacity-100"
               style={{ color: palette.text }}
             >
               {anyFolderExpanded ? (
@@ -938,7 +1108,7 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
               }}
               className="cursor-pointer rounded p-1 transition-colors"
               style={{
-                color: showFilter ? palette.accent : hexWithAlpha(palette.muted, 0.8),
+                color: showFilter ? palette.accent : hexWithAlpha(palette.muted, 0.7),
               }}
             >
               <Filter className="h-3.5 w-3.5" />
@@ -952,29 +1122,40 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
 
           {/* Optional Quick Filter Input */}
           {showFilter && (
-            <div
-              className="flex items-center gap-1.5 px-2.5 py-1.5"
-              style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.6)}` }}
-            >
-              <Search className="h-3 w-3 shrink-0" style={{ color: palette.muted }} />
-              <input
-                autoFocus
-                value={treeFilter}
-                onChange={(e) => setTreeFilter(e.target.value)}
-                placeholder="Filter files & folders..."
-                className="w-full bg-transparent text-[11px] outline-none"
-                style={{ color: palette.text }}
-              />
-              {treeFilter && (
-                <button
-                  type="button"
-                  onClick={() => setTreeFilter('')}
-                  className="cursor-pointer opacity-70 hover:opacity-100"
-                  style={{ color: palette.muted }}
-                >
-                  <X className="h-3 w-3" />
-                </button>
-              )}
+            <div className="px-2 pt-1 pb-1.5">
+              <div
+                className="flex items-center gap-1.5 rounded-md px-2 py-1"
+                style={{
+                  backgroundColor: hexWithAlpha(palette.bg, 0.6),
+                  border: `1px solid ${hexWithAlpha(palette.border, 0.4)}`,
+                }}
+              >
+                <Search className="h-3 w-3 shrink-0 opacity-60" style={{ color: palette.muted }} />
+                <input
+                  autoFocus
+                  value={treeFilter}
+                  onChange={(e) => setTreeFilter(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') {
+                      setTreeFilter('');
+                      setShowFilter(false);
+                    }
+                  }}
+                  placeholder="Filter files..."
+                  className="w-full bg-transparent text-[11px] outline-none"
+                  style={{ color: palette.text }}
+                />
+                {treeFilter && (
+                  <button
+                    type="button"
+                    onClick={() => setTreeFilter('')}
+                    className="cursor-pointer opacity-60 hover:opacity-100"
+                    style={{ color: palette.muted }}
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                )}
+              </div>
             </div>
           )}
 
@@ -1045,7 +1226,7 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
 
           {/* Nested Tree + Root Drop Zone */}
           <div
-            className="flex-1 overflow-y-auto px-1.5 py-2 transition-colors"
+            className="mf-no-scrollbar flex-1 overflow-y-auto px-1.5 py-1.5 transition-colors"
             style={{
               backgroundColor: dropTargetId === '__root__' ? hexWithAlpha(palette.accent, 0.08) : 'transparent',
               outline: dropTargetId === '__root__' ? `1px dashed ${palette.accent}` : 'none',
@@ -1068,7 +1249,7 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
               <div
                 className="mt-3 rounded-md border border-dashed px-2.5 py-2 text-center text-[10.5px]"
                 style={{
-                  borderColor: dropTargetId === '__root__' ? palette.accent : hexWithAlpha(palette.border, 0.9),
+                  borderColor: dropTargetId === '__root__' ? palette.accent : hexWithAlpha(palette.border, 0.7),
                   color: dropTargetId === '__root__' ? palette.accent : palette.muted,
                 }}
               >
@@ -1078,21 +1259,38 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
           </div>
 
           {/* Quiet Explorer Metadata Strip */}
-          <div className="flex items-center justify-between px-2.5 py-1.5 text-[10.5px] tabular-nums" style={{ color: hexWithAlpha(palette.muted, 0.72) }}>
+          <div
+            className="flex items-center justify-between px-2.5 py-1.5 text-[10.5px] tabular-nums"
+            style={{
+              color: hexWithAlpha(palette.muted, 0.65),
+              borderTop: `1px solid ${hexWithAlpha(palette.border, 0.22)}`,
+            }}
+          >
             <span>{visibleFiles.length} files</span>
-            {hiddenCount > 0 && onOpenExcludeSettings && (
+            <div className="flex items-center gap-2">
+              {hiddenCount > 0 && onOpenExcludeSettings && (
+                <button
+                  type="button"
+                  onClick={onOpenExcludeSettings}
+                  data-tooltip={`${hiddenCount} item${hiddenCount === 1 ? '' : 's'} hidden by exclusion rules`}
+                  data-tooltip-sub={`Excluded: ${excludedSummary.hiddenPaths.slice(0, 4).join(', ')}`}
+                  className="flex cursor-pointer items-center gap-1 opacity-75 transition-opacity hover:opacity-100"
+                  style={{ color: palette.muted }}
+                >
+                  <EyeOff className="h-3 w-3" />
+                  <span>{hiddenCount}</span>
+                </button>
+              )}
               <button
                 type="button"
-                onClick={onOpenExcludeSettings}
-                data-tooltip={`${hiddenCount} item${hiddenCount === 1 ? '' : 's'} hidden by exclusion rules`}
-                data-tooltip-sub={`Excluded: ${excludedSummary.hiddenPaths.slice(0, 4).join(', ')}`}
-                className="flex cursor-pointer items-center gap-1 transition-opacity hover:opacity-100"
+                onClick={onOpenInitLua}
+                data-tooltip="Open .mindforge/init.lua"
+                className="cursor-pointer opacity-60 transition-opacity hover:opacity-100"
                 style={{ color: palette.muted }}
               >
-                <EyeOff className="h-3 w-3" />
-                <span>{hiddenCount} hidden</span>
+                <FileCode2 className="h-3 w-3" />
               </button>
-            )}
+            </div>
           </div>
 
           {/* Right-Click Context Menu */}
@@ -1204,22 +1402,36 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
           )}
         </>
       ) : (
-        /* WORKSPACE SEARCH VIEW */
+        /* WORKSPACE SEARCH & REPLACE VIEW */
         <div className="flex min-h-0 flex-1 flex-col">
-          <div className="p-2.5">
+          <div className="space-y-1.5 p-2">
+            {/* Search Input Row */}
             <div
               className="flex items-center gap-1 rounded-md px-2 py-1.5"
               style={{
                 backgroundColor: hexWithAlpha(palette.bg, 0.65),
-                border: `1px solid ${searchData.invalidRegex ? '#FB7185' : hexWithAlpha(palette.border, 0.5)}`,
+                border: `1px solid ${searchData.invalidRegex ? '#FB7185' : hexWithAlpha(palette.border, 0.45)}`,
               }}
             >
-              <Search className="h-3.5 w-3.5 shrink-0" style={{ color: palette.muted }} />
+              <button
+                type="button"
+                onClick={() => setShowReplace((v) => !v)}
+                data-tooltip={showReplace ? 'Hide replace' : 'Toggle replace'}
+                className="shrink-0 cursor-pointer rounded p-0.5 opacity-60 transition-opacity hover:opacity-100"
+                style={{ color: showReplace ? palette.accent : palette.muted }}
+              >
+                {showReplace ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+              </button>
               <input
                 autoFocus
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search across project..."
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && searchHits[0]) {
+                    onSelectFile(searchHits[0].file.id, searchHits[0].offset);
+                  }
+                }}
+                placeholder="Search project..."
                 className="min-w-0 flex-1 bg-transparent text-xs outline-none"
                 style={{ color: palette.text }}
               />
@@ -1237,8 +1449,20 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
               </button>
               <button
                 type="button"
+                onClick={() => setSearchWholeWord((v) => !v)}
+                data-tooltip="Match whole word"
+                className="cursor-pointer rounded px-1 py-0.5 font-mono text-[10px] font-semibold transition-colors"
+                style={{
+                  backgroundColor: searchWholeWord ? hexWithAlpha(palette.accent, 0.2) : 'transparent',
+                  color: searchWholeWord ? palette.accent : palette.muted,
+                }}
+              >
+                ab
+              </button>
+              <button
+                type="button"
                 onClick={() => setSearchRegex((v) => !v)}
-                data-tooltip="Use regular expression"
+                data-tooltip="Regular expression"
                 className="cursor-pointer rounded px-1 py-0.5 font-mono text-[10px] font-semibold transition-colors"
                 style={{
                   backgroundColor: searchRegex ? hexWithAlpha(palette.accent, 0.2) : 'transparent',
@@ -1248,80 +1472,196 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
                 .*
               </button>
             </div>
-            <div className="mt-2 flex items-center justify-between text-[10.5px] tabular-nums" style={{ color: palette.muted }}>
+
+            {/* Replace Input Row */}
+            {showReplace && (
+              <div
+                className="flex items-center gap-1 rounded-md px-2 py-1"
+                style={{
+                  backgroundColor: hexWithAlpha(palette.bg, 0.52),
+                  border: `1px solid ${hexWithAlpha(palette.border, 0.4)}`,
+                }}
+              >
+                <Replace className="h-3 w-3 shrink-0 opacity-60" style={{ color: palette.muted }} />
+                <input
+                  value={replaceQuery}
+                  onChange={(e) => setReplaceQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                      e.preventDefault();
+                      executeWorkspaceReplace();
+                    }
+                  }}
+                  placeholder="Replace with..."
+                  className="min-w-0 flex-1 bg-transparent text-xs outline-none"
+                  style={{ color: palette.text }}
+                />
+                <button
+                  type="button"
+                  disabled={searchGroups.length === 0 || !onReplaceInFiles}
+                  onClick={() => executeWorkspaceReplace()}
+                  data-tooltip="Replace all in project"
+                  className="flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium transition-opacity disabled:cursor-default disabled:opacity-35"
+                  style={{
+                    backgroundColor: hexWithAlpha(palette.accent, 0.16),
+                    color: palette.accent,
+                  }}
+                >
+                  <ReplaceAll className="h-3 w-3" />
+                  All
+                </button>
+              </div>
+            )}
+
+            {/* Optional Include Path / Extension Scope */}
+            {showSearchFilter && (
+              <div
+                className="flex items-center gap-1.5 rounded-md px-2 py-1"
+                style={{
+                  backgroundColor: hexWithAlpha(palette.bg, 0.45),
+                  border: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
+                }}
+              >
+                <Filter className="h-3 w-3 shrink-0 opacity-55" style={{ color: palette.muted }} />
+                <input
+                  value={searchInclude}
+                  onChange={(e) => setSearchInclude(e.target.value)}
+                  placeholder="Files to include (e.g. *.py, src/)"
+                  className="min-w-0 flex-1 bg-transparent text-[11px] outline-none"
+                  style={{ color: palette.text }}
+                />
+                {searchInclude && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchInclude('')}
+                    className="cursor-pointer opacity-60 hover:opacity-100"
+                    style={{ color: palette.muted }}
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                )}
+              </div>
+            )}
+
+            {/* Subtle Stats & Scope Bar */}
+            <div className="flex items-center justify-between pt-0.5 text-[10.5px] tabular-nums" style={{ color: palette.muted }}>
               {searchQuery.trim() ? (
                 <span style={{ color: searchData.invalidRegex ? '#FB7185' : palette.muted }}>
                   {searchData.invalidRegex
-                    ? 'Invalid regex pattern'
+                    ? 'Invalid regex'
                     : `${searchHits.length} hit${searchHits.length === 1 ? '' : 's'} · ${searchGroups.length} file${searchGroups.length === 1 ? '' : 's'}`}
-                </span>
-              ) : excludePatterns.length > 0 ? (
-                <span className="flex items-center gap-1 truncate">
-                  <EyeOff className="h-3 w-3 shrink-0" />
-                  <span>Excluding {excludePatterns.length} patterns</span>
                 </span>
               ) : (
                 <span>{visibleFiles.length} searchable files</span>
               )}
-              {excludePatterns.length > 0 && onOpenExcludeSettings && (
+              <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={onOpenExcludeSettings}
-                  className="shrink-0 cursor-pointer font-medium hover:underline"
-                  style={{ color: palette.accent }}
+                  onClick={() => setShowSearchFilter((v) => !v)}
+                  className="cursor-pointer transition-opacity hover:opacity-100"
+                  style={{ color: showSearchFilter || searchInclude ? palette.accent : palette.muted }}
                 >
-                  Excludes
+                  Scope
                 </button>
-              )}
+                {excludePatterns.length > 0 && onOpenExcludeSettings && (
+                  <button
+                    type="button"
+                    onClick={onOpenExcludeSettings}
+                    className="shrink-0 cursor-pointer opacity-75 hover:opacity-100"
+                    style={{ color: palette.muted }}
+                  >
+                    Excludes
+                  </button>
+                )}
+              </div>
             </div>
           </div>
-          <div className="flex-1 space-y-2.5 overflow-y-auto px-2 pb-3 text-xs">
+
+          <div className="mf-no-scrollbar flex-1 space-y-2 overflow-y-auto px-2 pb-3 text-xs">
             {!searchQuery.trim() ? (
-              <div className="px-2 py-6 text-center text-[11px]" style={{ color: palette.muted }}>
-                Search across source files, SQL schemas, and Markdown notes.
+              <div className="px-2 py-8 text-center text-[11px] opacity-65" style={{ color: palette.muted }}>
+                Search &amp; replace across code, SQL, and docs.
               </div>
             ) : searchGroups.length === 0 ? (
-              <div className="px-2 py-6 text-center text-[11px]" style={{ color: palette.muted }}>
+              <div className="px-2 py-8 text-center text-[11px] opacity-65" style={{ color: palette.muted }}>
                 No matches for &ldquo;{searchQuery}&rdquo;.
               </div>
             ) : (
-              searchGroups.map((group) => (
-                <div key={group.file.id} className="space-y-0.5">
-                  <div className="flex items-center justify-between px-1.5 py-0.5 text-[11px]">
-                    <span className="truncate font-semibold" style={{ color: palette.accent }}>
-                      {group.file.path}
-                    </span>
-                    <span className="ml-2 shrink-0 text-[10px] tabular-nums" style={{ color: palette.muted }}>
-                      {group.hits.length}
-                    </span>
-                  </div>
-                  {group.hits.map((hit, idx) => (
-                    <button
-                      key={`${hit.file.id}_${hit.lineNumber}_${idx}`}
-                      type="button"
-                      onClick={() => onSelectFile(hit.file.id, hit.offset)}
-                      className="flex w-full cursor-pointer items-baseline gap-2 rounded-md px-2 py-1 text-left transition-colors hover:bg-white/5"
-                    >
-                      <span className="w-6 shrink-0 text-right text-[10px] tabular-nums opacity-60" style={{ color: palette.muted }}>
-                        {hit.lineNumber}
-                      </span>
-                      <span className="min-w-0 flex-1 truncate text-[11px]" style={{ color: palette.text }}>
-                        {hit.text.slice(0, hit.matchStart)}
-                        <mark
-                          className="rounded-xs px-0.5"
-                          style={{
-                            backgroundColor: hexWithAlpha(palette.accent, 0.28),
-                            color: palette.text,
-                          }}
+              searchGroups.map((group) => {
+                const isCollapsed = Boolean(collapsedSearchFiles[group.file.id]);
+                const badge = getLanguageBadge(group.file.language);
+                return (
+                  <div key={group.file.id} className="space-y-0.5">
+                    <div className="group/file flex items-center justify-between gap-1 rounded px-1 py-0.5 text-[11px] transition-colors hover:bg-white/5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setCollapsedSearchFiles((prev) => ({
+                            ...prev,
+                            [group.file.id]: !prev[group.file.id],
+                          }))
+                        }
+                        className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left"
+                      >
+                        {isCollapsed ? (
+                          <ChevronRight className="h-3 w-3 shrink-0 opacity-50" />
+                        ) : (
+                          <ChevronDown className="h-3 w-3 shrink-0 opacity-50" />
+                        )}
+                        <span
+                          className="h-1.5 w-1.5 shrink-0 rounded-full"
+                          style={{ backgroundColor: badge.color }}
+                        />
+                        <span className="truncate font-medium" style={{ color: palette.text }}>
+                          {group.file.path}
+                        </span>
+                      </button>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        {showReplace && onReplaceInFiles && (
+                          <button
+                            type="button"
+                            onClick={() => executeWorkspaceReplace(new Set([group.file.id]))}
+                            data-tooltip={`Replace in ${group.file.name}`}
+                            className="hidden cursor-pointer rounded p-0.5 opacity-75 hover:opacity-100 group-hover/file:inline-flex"
+                            style={{ color: palette.accent }}
+                          >
+                            <Replace className="h-3 w-3" />
+                          </button>
+                        )}
+                        <span className="text-[10px] tabular-nums opacity-60" style={{ color: palette.muted }}>
+                          {group.hits.length}
+                        </span>
+                      </div>
+                    </div>
+                    {!isCollapsed &&
+                      group.hits.map((hit, idx) => (
+                        <button
+                          key={`${hit.file.id}_${hit.lineNumber}_${idx}`}
+                          type="button"
+                          onClick={() => onSelectFile(hit.file.id, hit.offset)}
+                          className="flex w-full cursor-pointer items-baseline gap-2 rounded-md py-1 pr-2 pl-4 text-left transition-colors hover:bg-white/5"
                         >
-                          {hit.text.slice(hit.matchStart, hit.matchEnd)}
-                        </mark>
-                        {hit.text.slice(hit.matchEnd)}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              ))
+                          <span className="w-5 shrink-0 text-right text-[10px] tabular-nums opacity-45" style={{ color: palette.muted }}>
+                            {hit.lineNumber}
+                          </span>
+                          <span className="min-w-0 flex-1 truncate text-[11px]" style={{ color: hexWithAlpha(palette.text, 0.85) }}>
+                            {hit.text.slice(0, hit.matchStart)}
+                            <mark
+                              className="rounded-xs px-0.5"
+                              style={{
+                                backgroundColor: hexWithAlpha(palette.accent, 0.25),
+                                color: palette.text,
+                              }}
+                            >
+                              {hit.text.slice(hit.matchStart, hit.matchEnd)}
+                            </mark>
+                            {hit.text.slice(hit.matchEnd)}
+                          </span>
+                        </button>
+                      ))}
+                  </div>
+                );
+              })
             )}
           </div>
         </div>
@@ -1333,7 +1673,10 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
           onMouseDown={startResize}
           data-tooltip="Drag to resize"
           data-tooltip-pos="right"
-          className="absolute top-0 right-0 bottom-0 w-1 cursor-col-resize transition-colors hover:bg-rose-500/35"
+          className="absolute top-2 right-0 bottom-2 w-1 cursor-col-resize rounded-full transition-colors"
+          style={{
+            backgroundColor: resizing ? hexWithAlpha(palette.accent, 0.55) : 'transparent',
+          }}
         />
       )}
     </aside>

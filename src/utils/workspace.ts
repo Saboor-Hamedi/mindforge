@@ -53,6 +53,85 @@ export function getLanguageBadge(lang: CodeLanguage): { short: string; color: st
   }
 }
 
+export function sanitizeNodeName(raw: string): string {
+  const cleaned = raw.trim().replace(/[/\\:*?"<>|]/g, '');
+  if (!cleaned || cleaned === '.' || cleaned === '..') return '';
+  return cleaned;
+}
+
+export function hasSiblingWithName(
+  name: string,
+  parentId: string | null,
+  nodes: WorkspaceNode[],
+  excludeId?: string
+): boolean {
+  const target = name.trim().toLowerCase();
+  if (!target) return false;
+  return nodes.some(
+    (n) =>
+      n.id !== excludeId &&
+      n.parentId === parentId &&
+      n.name.trim().toLowerCase() === target
+  );
+}
+
+export function makeUniqueSiblingName(
+  name: string,
+  parentId: string | null,
+  kind: 'file' | 'folder',
+  nodes: WorkspaceNode[],
+  excludeId?: string
+): string {
+  const baseName = sanitizeNodeName(name) || (kind === 'folder' ? 'folder' : 'untitled.txt');
+  if (!hasSiblingWithName(baseName, parentId, nodes, excludeId)) return baseName;
+  const dot = kind === 'file' ? baseName.lastIndexOf('.') : -1;
+  const stem = dot > 0 ? baseName.slice(0, dot) : baseName;
+  const ext = dot > 0 ? baseName.slice(dot) : '';
+  let idx = 2;
+  let candidate = `${stem}_${idx}${ext}`;
+  while (hasSiblingWithName(candidate, parentId, nodes, excludeId)) {
+    idx++;
+    candidate = `${stem}_${idx}${ext}`;
+  }
+  return candidate;
+}
+
+/**
+ * Guarantees every node in the workspace has a unique ID and unique case-insensitive
+ * sibling name within its parent folder, eliminating any stale or corrupted duplicates.
+ */
+export function deduplicateWorkspaceNodes(nodes: WorkspaceNode[]): WorkspaceNode[] {
+  const seenIds = new Set<string>();
+  const keptByKey = new Map<string, string>(); // `${parentId ?? '__root__'}::${lowerName}` -> kept nodeId
+  const remapParent = new Map<string, string>();
+  const firstPass: WorkspaceNode[] = [];
+
+  for (const raw of nodes) {
+    if (!raw || !raw.id || seenIds.has(raw.id)) continue;
+    const cleanName = sanitizeNodeName(raw.name);
+    if (!cleanName) continue;
+    seenIds.add(raw.id);
+    const normParent = raw.parentId ?? null;
+    const key = `${normParent ?? '__root__'}::${cleanName.toLowerCase()}`;
+    const existingId = keptByKey.get(key);
+    if (existingId) {
+      // Duplicate folder -> remap children to surviving folder; duplicate file -> drop cleanly
+      if (raw.kind === 'folder') remapParent.set(raw.id, existingId);
+      continue;
+    }
+    keptByKey.set(key, raw.id);
+    firstPass.push(cleanName === raw.name ? raw : { ...raw, name: cleanName });
+  }
+
+  const validIds = new Set(firstPass.map((n) => n.id));
+  return firstPass.map((n) => {
+    if (!n.parentId) return n;
+    const mapped = remapParent.get(n.parentId) ?? n.parentId;
+    const safeParent = validIds.has(mapped) && mapped !== n.id ? mapped : null;
+    return safeParent === n.parentId ? n : { ...n, parentId: safeParent };
+  });
+}
+
 export function buildNodePath(nodeId: string, nodes: WorkspaceNode[]): string {
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const parts: string[] = [];
@@ -134,7 +213,23 @@ export function moveNodesToParent(
     if (!hasSelectedAncestor) topLevelMove.add(id);
   }
   const now = new Date().toISOString();
-  return nodes.map((n) => (topLevelMove.has(n.id) ? { ...n, parentId: targetParentId, updatedAt: now } : n));
+  const destSiblingNames = new Set(
+    nodes
+      .filter((n) => n.parentId === targetParentId && !topLevelMove.has(n.id))
+      .map((n) => n.name.toLowerCase())
+  );
+  const allowedMove = new Set<string>();
+  for (const id of topLevelMove) {
+    const node = nodes.find((n) => n.id === id);
+    if (!node) continue;
+    const lower = node.name.toLowerCase();
+    // Strictly prevent duplicate sibling names in destination folder
+    if (destSiblingNames.has(lower)) continue;
+    destSiblingNames.add(lower);
+    allowedMove.add(id);
+  }
+  if (allowedMove.size === 0) return nodes;
+  return nodes.map((n) => (allowedMove.has(n.id) ? { ...n, parentId: targetParentId, updatedAt: now } : n));
 }
 
 export function duplicateNodeSubtree(nodeId: string, nodes: WorkspaceNode[]): { nextNodes: WorkspaceNode[]; createdRoot: WorkspaceNode | null } {

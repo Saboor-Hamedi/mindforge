@@ -11,7 +11,6 @@ import {
   Minimize2,
   Network,
   Package,
-  PanelLeft,
   Settings,
   Shield,
   SlidersHorizontal,
@@ -41,16 +40,18 @@ import {
 import { getThemePalette, hexWithAlpha, PACK_THEME_KINDS, parseThemeKind } from './data/themes';
 import { MARKETPLACE_PLUGINS, normalizePluginId } from './data/plugins';
 import { SEED_WORKSPACE } from './data/seedWorkspace';
-import { parseSoundProfile } from './utils/soundEngine';
+import { parseSoundProfile, soundEngine } from './utils/soundEngine';
 import { countWords, getRowCol } from './utils/wikilinks';
 import {
   buildNodePath,
   collectDescendantIds,
   duplicateNodeSubtree,
   getAllFilesWithPaths,
+  hasSiblingWithName,
   inferLanguageFromName,
   moveNodesToParent,
   resolveFileWikilink,
+  sanitizeNodeName,
 } from './utils/workspace';
 import { countExcludedNodes, filterVisibleFiles } from './utils/excludeFilter';
 import { evaluateLuaConfig, serializeSettingsToLua } from './utils/luaEngine';
@@ -569,23 +570,33 @@ export default function App() {
     [files]
   );
 
-  // Create file or directory — supports nested paths like "src/services/api.ts"
+  // Create file or directory — supports nested paths like "src/services/api.ts" with strict zero-duplicate guarantee
   const createNodeByPath = useCallback(
     (kind: 'file' | 'folder', parentId: string | null, rawName: string, initialContent?: string) => {
-      const segments = rawName.split('/').map((s) => s.trim()).filter(Boolean);
-      if (segments.length === 0) return;
+      const segments = rawName
+        .split('/')
+        .map((s) => sanitizeNodeName(s))
+        .filter(Boolean);
+      if (segments.length === 0) {
+        showToast('Enter a valid file or folder name');
+        return;
+      }
 
       const now = new Date().toISOString();
       let currentParent = parentId;
-      const added: WorkspaceNode[] = [];
+      let createdAnyFolder = false;
       const working = [...nodes];
 
       const folderSegments = kind === 'folder' ? segments : segments.slice(0, -1);
       for (const seg of folderSegments) {
         const existing = working.find(
-          (n) => n.kind === 'folder' && n.parentId === currentParent && n.name.toLowerCase() === seg.toLowerCase()
+          (n) => n.parentId === currentParent && n.name.toLowerCase() === seg.toLowerCase()
         );
         if (existing) {
+          if (existing.kind !== 'folder') {
+            showToast(`Cannot create folder "${seg}" — a file with that name already exists`);
+            return;
+          }
           currentParent = existing.id;
         } else {
           const folderNode: WorkspaceNode = {
@@ -597,18 +608,42 @@ export default function App() {
             updatedAt: now,
           };
           working.push(folderNode);
-          added.push(folderNode);
+          createdAnyFolder = true;
           currentParent = folderNode.id;
         }
       }
 
       if (kind === 'folder') {
+        if (!createdAnyFolder) {
+          showToast(`Folder "${segments.join('/')}" already exists`);
+          return;
+        }
         setNodes(working);
-        showToast(`Created directory "${rawName}"`);
+        showToast(`Created directory "${segments.join('/')}"`);
         return;
       }
 
       const fileName = segments[segments.length - 1];
+      const existingSibling = working.find(
+        (n) => n.parentId === currentParent && n.name.toLowerCase() === fileName.toLowerCase()
+      );
+      if (existingSibling) {
+        if (existingSibling.kind === 'file') {
+          const existingPath = buildNodePath(existingSibling.id, working);
+          setTabs((prev) =>
+            prev.some((t) => t.fileId === existingSibling.id)
+              ? prev
+              : [...prev, { fileId: existingSibling.id, title: existingSibling.name, path: existingPath, isDirty: false }]
+          );
+          setActiveFileId(existingSibling.id);
+          setAppMode('normal');
+          showToast(`Already exists — opened ${existingPath}`);
+        } else {
+          showToast(`A folder named "${fileName}" already exists here`);
+        }
+        return;
+      }
+
       const lang = inferLanguageFromName(fileName);
       const starter =
         initialContent ??
@@ -639,7 +674,11 @@ export default function App() {
       const nextNodes = [...working, fileNode];
       const fullPath = buildNodePath(fileNode.id, nextNodes);
       setNodes(nextNodes);
-      setTabs((prev) => [...prev, { fileId: fileNode.id, title: fileName, path: fullPath, isDirty: false }]);
+      setTabs((prev) =>
+        prev.some((t) => t.fileId === fileNode.id)
+          ? prev
+          : [...prev, { fileId: fileNode.id, title: fileName, path: fullPath, isDirty: false }]
+      );
       setActiveFileId(fileNode.id);
       setAppMode('normal');
       setCursor(starter.length);
@@ -648,7 +687,7 @@ export default function App() {
       showToast(`Created ${fullPath}`);
       setEditorFocusSignal((s) => s + 1);
     },
-    [nodes, bumpActivity, showToast]
+    [nodes, settings.sqlDialect, bumpActivity, showToast]
   );
 
   const openWikilink = useCallback(
@@ -783,14 +822,26 @@ export default function App() {
   );
 
   const handleRenameNode = useCallback(
-    (id: string, newName: string) => {
+    (id: string, rawNewName: string) => {
+      const cleanName = sanitizeNodeName(rawNewName);
+      if (!cleanName) {
+        showToast('Invalid file or folder name');
+        return;
+      }
+      const target = nodes.find((n) => n.id === id);
+      if (!target) return;
+      if (target.name === cleanName) return;
+      if (hasSiblingWithName(cleanName, target.parentId, nodes, id)) {
+        showToast(`"${cleanName}" already exists in this folder`);
+        return;
+      }
       setNodes((prev) => {
         const next = prev.map((n) =>
           n.id === id
             ? {
                 ...n,
-                name: newName,
-                language: n.kind === 'file' ? inferLanguageFromName(newName) : undefined,
+                name: cleanName,
+                language: n.kind === 'file' ? inferLanguageFromName(cleanName) : undefined,
                 updatedAt: new Date().toISOString(),
               }
             : n
@@ -804,9 +855,9 @@ export default function App() {
         );
         return next;
       });
-      showToast(`Renamed to "${newName}"`);
+      showToast(`Renamed to "${cleanName}"`);
     },
-    [showToast]
+    [nodes, showToast]
   );
 
   const handleDeleteNodes = useCallback(
@@ -838,22 +889,39 @@ export default function App() {
 
   const handleMoveNodes = useCallback(
     (dragIds: string[], targetParentId: string | null) => {
-      setNodes((prev) => {
-        const next = moveNodesToParent(dragIds, targetParentId, prev);
-        if (next === prev) return prev;
-        setTabs((prevTabs) =>
-          prevTabs.map((t) => {
-            const path = buildNodePath(t.fileId, next);
-            const node = next.find((x) => x.id === t.fileId);
-            return node ? { ...t, title: node.name, path } : t;
-          })
-        );
-        const targetName = targetParentId
-          ? next.find((n) => n.id === targetParentId)?.name ?? 'folder'
-          : 'workspace root';
-        showToast(`Moved ${dragIds.length} item${dragIds.length === 1 ? '' : 's'} to ${targetName}`);
-        return next;
-      });
+      const next = moveNodesToParent(dragIds, targetParentId, nodes);
+      if (next === nodes) {
+        showToast('Skipped move — an item with the same name already exists there');
+        return;
+      }
+      setNodes(next);
+      setTabs((prevTabs) =>
+        prevTabs.map((t) => {
+          const path = buildNodePath(t.fileId, next);
+          const node = next.find((x) => x.id === t.fileId);
+          return node ? { ...t, title: node.name, path } : t;
+        })
+      );
+      const targetName = targetParentId
+        ? next.find((n) => n.id === targetParentId)?.name ?? 'folder'
+        : 'workspace root';
+      showToast(`Moved ${dragIds.length} item${dragIds.length === 1 ? '' : 's'} to ${targetName}`);
+    },
+    [nodes, showToast]
+  );
+
+  const handleReplaceInFiles = useCallback(
+    (updates: Array<{ fileId: string; nextContent: string; count: number }>) => {
+      if (updates.length === 0) return;
+      const byId = new Map(updates.map((u) => [u.fileId, u.nextContent]));
+      const totalHits = updates.reduce((sum, u) => sum + u.count, 0);
+      const nowIso = new Date().toISOString();
+      setNodes((prev) =>
+        prev.map((n) => (byId.has(n.id) ? { ...n, content: byId.get(n.id)!, updatedAt: nowIso } : n))
+      );
+      showToast(
+        `Replaced ${totalHits} occurrence${totalHits === 1 ? '' : 's'} across ${updates.length} file${updates.length === 1 ? '' : 's'}`
+      );
     },
     [showToast]
   );
@@ -1046,28 +1114,62 @@ export default function App() {
       const arr = Array.from(fileList);
       if (arr.length === 0) return;
       const now = new Date().toISOString();
-      const created: WorkspaceNode[] = [];
+      const payloads: Array<{ name: string; content: string }> = [];
       for (const f of arr) {
-        const content = await f.text();
-        created.push({
-          id: `file_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-          name: f.name,
-          kind: 'file',
-          parentId: null,
-          language: inferLanguageFromName(f.name),
-          content,
-          createdAt: now,
-          updatedAt: now,
-        });
+        const clean = sanitizeNodeName(f.name);
+        if (!clean) continue;
+        payloads.push({ name: clean, content: await f.text() });
       }
-      setNodes((prev) => [...prev, ...created]);
-      const first = created[0];
-      if (first) {
-        setTabs((prev) => [...prev, { fileId: first.id, title: first.name, path: first.name, isDirty: false }]);
-        setActiveFileId(first.id);
+      if (payloads.length === 0) return;
+
+      let firstOpened: { id: string; name: string } | null = null;
+      let addedCount = 0;
+      let updatedCount = 0;
+
+      setNodes((prev) => {
+        const working = [...prev];
+        for (const p of payloads) {
+          const existingIdx = working.findIndex(
+            (n) => n.parentId === null && n.kind === 'file' && n.name.toLowerCase() === p.name.toLowerCase()
+          );
+          if (existingIdx !== -1) {
+            const existing = working[existingIdx];
+            working[existingIdx] = { ...existing, content: p.content, updatedAt: now };
+            if (!firstOpened) firstOpened = { id: existing.id, name: existing.name };
+            updatedCount++;
+          } else {
+            const id = `file_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+            working.push({
+              id,
+              name: p.name,
+              kind: 'file',
+              parentId: null,
+              language: inferLanguageFromName(p.name),
+              content: p.content,
+              createdAt: now,
+              updatedAt: now,
+            });
+            if (!firstOpened) firstOpened = { id, name: p.name };
+            addedCount++;
+          }
+        }
+        return working;
+      });
+
+      if (firstOpened) {
+        const target = firstOpened as { id: string; name: string };
+        setTabs((prev) =>
+          prev.some((t) => t.fileId === target.id)
+            ? prev
+            : [...prev, { fileId: target.id, title: target.name, path: target.name, isDirty: false }]
+        );
+        setActiveFileId(target.id);
         setAppMode('normal');
       }
-      showToast(`Imported ${created.length} file${created.length === 1 ? '' : 's'}`);
+      const parts: string[] = [];
+      if (addedCount > 0) parts.push(`Imported ${addedCount}`);
+      if (updatedCount > 0) parts.push(`Updated ${updatedCount} existing`);
+      showToast(parts.join(' · ') || 'Files imported');
     },
     [showToast]
   );
@@ -1480,7 +1582,14 @@ export default function App() {
             setAppMode((m) => (m === 'settings' ? 'normal' : 'settings'));
             return;
           case 'toggleSidebar':
-            updateSettings({ sidebarOpen: !settings.sidebarOpen });
+            if (settings.zenMode) {
+              updateSettings({ zenMode: false, sidebarOpen: true });
+            } else if (appMode !== 'normal') {
+              setAppMode('normal');
+              updateSettings({ sidebarOpen: true });
+            } else {
+              updateSettings({ sidebarOpen: !settings.sidebarOpen });
+            }
             return;
           case 'toggleInspector':
             setRightPaneOpen((v) => !v);
@@ -1600,6 +1709,10 @@ export default function App() {
     showToast,
   ]);
 
+  useEffect(() => {
+    soundEngine.prime(settings.soundProfile);
+  }, [settings.soundProfile]);
+
   const { row, col } = useMemo(
     () => (activeFile ? getRowCol(activeFile.content, cursor) : { row: 1, col: 1 }),
     [activeFile, cursor]
@@ -1630,53 +1743,55 @@ export default function App() {
         if (e.dataTransfer.files?.length) void importFiles(e.dataTransfer.files);
       }}
     >
-      {/* Signature MINDFORGE Top Bar — Recessed Architectural Header */}
+      {/* Calm Architectural Top Bar — Sculpted MF Avatar + Scrollable Tabs + Subtle Utility Icons */}
       {settings.showTitlebar && !settings.zenMode && (
         <header
-          className="mf-no-scrollbar relative z-30 flex h-11 shrink-0 items-center justify-between gap-4 px-3 text-xs select-none"
+          className="mf-no-scrollbar relative z-30 flex h-10 shrink-0 items-center justify-between gap-2.5 px-2.5 text-xs select-none"
           style={{
             backgroundColor: 'transparent',
             fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
           }}
         >
-          {/* Left: Bespoke Mindforge Prism Emblem + Sidebar Drawer Toggle */}
-          <div className="flex shrink-0 items-center gap-2">
+          {/* Left: Unified MF Avatar + Sidebar Toggle (Ctrl+B) */}
+          <div className="flex shrink-0 items-center">
             <button
               type="button"
-              onClick={() => updateSettings({ sidebarOpen: !settings.sidebarOpen })}
-              data-tooltip={settings.sidebarOpen ? 'Hide files' : 'Show files'}
+              onClick={() => {
+                if (appMode !== 'normal') {
+                  setAppMode('normal');
+                  updateSettings({ sidebarOpen: true });
+                } else {
+                  updateSettings({ sidebarOpen: !settings.sidebarOpen });
+                }
+              }}
+              data-tooltip={settings.sidebarOpen && appMode === 'normal' ? 'Hide sidebar' : 'Show sidebar'}
               data-shortcut={getShortcutLabel('toggleSidebar') ?? 'Ctrl+B'}
-              className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg transition-colors"
+              aria-label="Toggle sidebar"
+              className="group relative flex h-7 w-7 cursor-pointer items-center justify-center overflow-hidden rounded-lg text-[10.5px] font-bold tracking-tight transition-all hover:opacity-100"
               style={{
-                backgroundColor: settings.sidebarOpen ? hexWithAlpha(palette.bg, 0.72) : 'transparent',
-                color: settings.sidebarOpen ? palette.text : palette.muted,
+                backgroundColor:
+                  settings.sidebarOpen && appMode === 'normal'
+                    ? hexWithAlpha(palette.bg, 0.85)
+                    : hexWithAlpha(palette.bg, 0.45),
+                border: `1px solid ${
+                  settings.sidebarOpen && appMode === 'normal'
+                    ? hexWithAlpha(palette.border, 0.55)
+                    : hexWithAlpha(palette.border, 0.3)
+                }`,
+                color: palette.text,
               }}
             >
-              <PanelLeft className="h-3.5 w-3.5" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setAppMode('normal')}
-              data-tooltip="Return to editor"
-              className="flex cursor-pointer items-center gap-2 rounded-lg px-1.5 py-1 text-[13px] font-semibold tracking-tight whitespace-nowrap transition-opacity hover:opacity-80"
-              style={{ color: palette.text }}
-            >
-              <svg width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true" className="shrink-0">
-                <path
-                  d="M10 2L17.5 6.3V13.7L10 18L2.5 13.7V6.3L10 2Z"
-                  stroke={palette.accent}
-                  strokeWidth="1.6"
-                  strokeLinejoin="round"
-                />
-                <path
-                  d="M10 6.2L13.8 10L10 13.8L6.2 10L10 6.2Z"
-                  fill={palette.accent}
-                  fillOpacity="0.88"
-                />
-              </svg>
-              <span>
-                mind<span style={{ color: palette.accent }}>forge</span>
+              {/* Subtle left sidebar-active indicator rail built directly into the MF avatar */}
+              <span
+                aria-hidden="true"
+                className="absolute top-1.5 bottom-1.5 left-0 w-[2px] rounded-r-full transition-opacity"
+                style={{
+                  backgroundColor: palette.accent,
+                  opacity: settings.sidebarOpen && appMode === 'normal' ? 0.95 : 0,
+                }}
+              />
+              <span className="transition-transform group-hover:scale-105">
+                M<span style={{ color: palette.accent }}>F</span>
               </span>
             </button>
           </div>
@@ -1707,53 +1822,30 @@ export default function App() {
             onCopyPath={copyPathToClipboard}
           />
 
-          {/* Right: Segmented Code/Graph Switch + Calm Studio Actions */}
-          <div className="flex shrink-0 items-center gap-1.5">
-            <div
-              className="flex items-center rounded-lg p-0.5 text-[11px]"
-              style={{
-                backgroundColor: hexWithAlpha(palette.bg, 0.72),
-                border: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
-              }}
-            >
-              <button
-                type="button"
-                onClick={() => setAppMode('normal')}
-                className="cursor-pointer rounded-md px-2.5 py-1 font-medium whitespace-nowrap transition-colors"
-                style={{
-                  backgroundColor: appMode === 'normal' ? palette.surface : 'transparent',
-                  color: appMode === 'normal' ? palette.text : palette.muted,
-                }}
-              >
-                Code
-              </button>
-              <button
-                type="button"
-                onClick={() => setAppMode((m) => (m === 'graph' ? 'normal' : 'graph'))}
-                className="flex cursor-pointer items-center gap-1 rounded-md px-2.5 py-1 font-medium whitespace-nowrap transition-colors"
-                style={{
-                  backgroundColor: appMode === 'graph' ? hexWithAlpha(palette.accent, 0.16) : 'transparent',
-                  color: appMode === 'graph' ? palette.accent : palette.muted,
-                }}
-              >
-                <Network className="h-3 w-3" />
-                Graph
-              </button>
-            </div>
-
+          {/* Right: Quiet, Minimal Utility Icon Strip */}
+          <div className="flex shrink-0 items-center gap-0.5">
             <button
               type="button"
               onClick={() => setPaletteModal({ open: true, mode: 'files' })}
-              data-tooltip="Command Palette"
+              data-tooltip="Quick Open & Commands"
               data-shortcut={getShortcutLabel('quickOpen') ?? 'Ctrl+P'}
-              className="flex h-7 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-[11px] whitespace-nowrap transition-colors"
+              className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg opacity-70 transition-all hover:opacity-100"
+              style={{ color: palette.muted }}
+            >
+              <Command className="h-3.5 w-3.5" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setAppMode((m) => (m === 'graph' ? 'normal' : 'graph'))}
+              data-tooltip={appMode === 'graph' ? 'Back to Code' : 'Project Graph'}
+              className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg transition-all hover:opacity-100"
               style={{
-                backgroundColor: hexWithAlpha(palette.bg, 0.65),
-                color: palette.muted,
+                backgroundColor: appMode === 'graph' ? hexWithAlpha(palette.accent, 0.14) : 'transparent',
+                color: appMode === 'graph' ? palette.accent : hexWithAlpha(palette.muted, 0.78),
               }}
             >
-              <Command className="h-3 w-3" />
-              <span className="hidden sm:inline">Search</span>
+              <Network className="h-3.5 w-3.5" />
             </button>
 
             <button
@@ -1767,12 +1859,12 @@ export default function App() {
                   setRightPaneOpen(true);
                 }
               }}
-              data-tooltip="AI Agent & Inspector"
+              data-tooltip="AI & Inspector"
               data-shortcut={getShortcutLabel('openAi') ?? 'Ctrl+Shift+A'}
-              className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg transition-colors"
+              className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg transition-all hover:opacity-100"
               style={{
-                backgroundColor: rightPaneOpen ? hexWithAlpha(palette.accent, 0.16) : 'transparent',
-                color: rightPaneOpen ? palette.accent : palette.muted,
+                backgroundColor: rightPaneOpen ? hexWithAlpha(palette.accent, 0.14) : 'transparent',
+                color: rightPaneOpen ? palette.accent : hexWithAlpha(palette.muted, 0.78),
               }}
             >
               <Sparkles className="h-3.5 w-3.5" />
@@ -1783,25 +1875,35 @@ export default function App() {
               onClick={() => setTerminalOpen((v) => !v)}
               data-tooltip="Terminal"
               data-shortcut={getShortcutLabel('toggleTerminal') ?? 'Ctrl+J'}
-              className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg transition-colors"
+              className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg transition-all hover:opacity-100"
               style={{
-                backgroundColor: terminalOpen ? hexWithAlpha(palette.accent, 0.16) : 'transparent',
-                color: terminalOpen ? palette.accent : palette.muted,
+                backgroundColor: terminalOpen ? hexWithAlpha(palette.accent, 0.14) : 'transparent',
+                color: terminalOpen ? palette.accent : hexWithAlpha(palette.muted, 0.78),
               }}
             >
               <TerminalIcon className="h-3.5 w-3.5" />
             </button>
 
+            <span
+              aria-hidden="true"
+              className="mx-1 h-3.5 w-px"
+              style={{ backgroundColor: hexWithAlpha(palette.border, 0.45) }}
+            />
+
             <div className="relative">
               <button
                 type="button"
                 onClick={() => setStudioMenuOpen((v) => !v)}
-                data-tooltip="Studio Menu & Preferences"
-                className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg transition-colors"
+                data-tooltip="Settings & Studio Menu"
+                data-shortcut={getShortcutLabel('openSettings') ?? 'Ctrl+,'}
+                className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg transition-all hover:opacity-100"
                 style={{
                   backgroundColor:
-                    studioMenuOpen || appMode === 'settings' ? hexWithAlpha(palette.bg, 0.85) : 'transparent',
-                  color: studioMenuOpen || appMode === 'settings' ? palette.text : palette.muted,
+                    studioMenuOpen || appMode === 'settings' ? hexWithAlpha(palette.bg, 0.78) : 'transparent',
+                  color:
+                    studioMenuOpen || appMode === 'settings'
+                      ? palette.text
+                      : hexWithAlpha(palette.muted, 0.78),
                 }}
               >
                 <SlidersHorizontal className="h-3.5 w-3.5" />
@@ -1937,6 +2039,7 @@ export default function App() {
           onRequestDeleteNodes={setDeleteTargets}
           onMoveNodes={handleMoveNodes}
           onDuplicateNodes={handleDuplicateNodes}
+          onReplaceInFiles={handleReplaceInFiles}
           onOpenInitLua={handleOpenInitLua}
           onOpenExcludeSettings={handleOpenExcludeSettings}
           onStatusToast={showToast}
