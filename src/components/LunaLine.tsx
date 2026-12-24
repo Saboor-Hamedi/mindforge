@@ -96,15 +96,14 @@ export const LunaLine: React.FC<LunaLineProps> = React.memo(
 
     return (
       <footer
-        className="flex h-6 shrink-0 items-center justify-between gap-4 px-3.5 text-[11px] select-none"
+        className="flex h-7 shrink-0 items-center justify-between gap-4 px-3.5 text-[11px] select-none"
         style={{
-          backgroundColor: palette.bg,
-          borderTop: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
+          backgroundColor: 'transparent',
           fontFamily: `"${settings.fontFamily}", monospace`,
           color: palette.muted,
         }}
       >
-        {/* Left: Quiet Mode Word + Active File + Toast */}
+        {/* Left: Bespoke Mode Notch + Active Path + Toast */}
         <div className="flex min-w-0 items-center gap-2.5">
           {cfg.showMode && (
             <button
@@ -112,9 +111,10 @@ export const LunaLine: React.FC<LunaLineProps> = React.memo(
               onClick={onClickMode}
               data-tooltip="Switch Vim / Hybrid mode"
               data-tooltip-pos="top"
-              className="shrink-0 cursor-pointer text-[10px] font-bold tracking-[0.12em] transition-opacity hover:opacity-80"
+              className="flex shrink-0 cursor-pointer items-center gap-1.5 text-[10px] font-bold tracking-[0.12em] transition-opacity hover:opacity-80"
               style={{ color: modeColor }}
             >
+              <span className="h-2.5 w-[2.5px] rounded-full" style={{ backgroundColor: modeColor }} />
               {modeLabel}
             </button>
           )}

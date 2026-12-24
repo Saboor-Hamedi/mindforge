@@ -3,7 +3,6 @@ import {
   BarChart3,
   BookOpen,
   Command,
-  Eye,
   EyeOff,
   FileCode2,
   Maximize2,
@@ -1289,7 +1288,7 @@ export default function App() {
     <div
       className="relative flex h-screen w-screen flex-col overflow-hidden"
       style={{
-        backgroundColor: palette.bg,
+        backgroundColor: palette.sidebarBg,
         color: palette.text,
         fontFamily: `"${settings.fontFamily}", monospace`,
       }}
@@ -1308,43 +1307,58 @@ export default function App() {
         if (e.dataTransfer.files?.length) void importFiles(e.dataTransfer.files);
       }}
     >
-      {/* Unified Single-Row MINDFORGE Studio Header (Zero VS Code chrome, Zero stacked tab bar) */}
+      {/* Signature MINDFORGE Top Bar — Recessed Architectural Header */}
       {settings.showTitlebar && !settings.zenMode && (
         <header
-          className="mf-no-scrollbar relative z-30 flex h-10 shrink-0 items-center justify-between gap-3 px-2.5 text-xs select-none"
+          className="mf-no-scrollbar relative z-30 flex h-11 shrink-0 items-center justify-between gap-4 px-3 text-xs select-none"
           style={{
-            backgroundColor: palette.bg,
-            borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.38)}`,
+            backgroundColor: 'transparent',
             fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
           }}
         >
-          {/* Left: Files Drawer Toggle + Minimal Brand */}
-          <div className="flex shrink-0 items-center gap-1.5">
+          {/* Left: Bespoke Mindforge Prism Emblem + Sidebar Drawer Toggle */}
+          <div className="flex shrink-0 items-center gap-2">
             <button
               type="button"
               onClick={() => updateSettings({ sidebarOpen: !settings.sidebarOpen })}
               data-tooltip={settings.sidebarOpen ? 'Hide files' : 'Show files'}
               data-shortcut={getShortcutLabel('toggleSidebar') ?? 'Ctrl+B'}
-              className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md transition-colors"
+              className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg transition-colors"
               style={{
-                backgroundColor: settings.sidebarOpen ? hexWithAlpha(palette.surface, 0.7) : 'transparent',
+                backgroundColor: settings.sidebarOpen ? hexWithAlpha(palette.bg, 0.72) : 'transparent',
                 color: settings.sidebarOpen ? palette.text : palette.muted,
               }}
             >
               <PanelLeft className="h-3.5 w-3.5" />
             </button>
+
             <button
               type="button"
               onClick={() => setAppMode('normal')}
               data-tooltip="Return to editor"
-              className="cursor-pointer rounded-md px-1.5 py-1 text-[12.5px] font-semibold tracking-tight whitespace-nowrap transition-opacity hover:opacity-80"
+              className="flex cursor-pointer items-center gap-2 rounded-lg px-1.5 py-1 text-[13px] font-semibold tracking-tight whitespace-nowrap transition-opacity hover:opacity-80"
               style={{ color: palette.text }}
             >
-              mind<span style={{ color: palette.accent }}>forge</span>
+              <svg width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true" className="shrink-0">
+                <path
+                  d="M10 2L17.5 6.3V13.7L10 18L2.5 13.7V6.3L10 2Z"
+                  stroke={palette.accent}
+                  strokeWidth="1.6"
+                  strokeLinejoin="round"
+                />
+                <path
+                  d="M10 6.2L13.8 10L10 13.8L6.2 10L10 6.2Z"
+                  fill={palette.accent}
+                  fillOpacity="0.88"
+                />
+              </svg>
+              <span>
+                mind<span style={{ color: palette.accent }}>forge</span>
+              </span>
             </button>
           </div>
 
-          {/* Center: Integrated Inline Tabs (or active Studio view breadcrumb) */}
+          {/* Center: Flush Sculpted Open File Strip (Underline active marker, zero clunky tab boxes) */}
           {appMode === 'normal' ? (
             <div
               onWheel={(e) => {
@@ -1352,7 +1366,7 @@ export default function App() {
                   e.currentTarget.scrollLeft += e.deltaY;
                 }
               }}
-              className="mf-no-scrollbar flex min-w-0 flex-1 items-center gap-1 overflow-x-auto px-1"
+              className="mf-no-scrollbar flex h-full min-w-0 flex-1 items-center gap-1 overflow-x-auto px-2"
               style={{ fontFamily: `"${settings.fontFamily}", monospace` }}
             >
               {settings.showTabs &&
@@ -1371,15 +1385,15 @@ export default function App() {
                       onClick={() => openFileById(tab.fileId)}
                       data-tooltip={tab.path}
                       data-tooltip-sub={isTabDirty ? 'Unsaved changes' : tabLang.toUpperCase()}
-                      className="group flex h-7 max-w-[190px] shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-[11.5px] transition-colors"
+                      className="group relative flex h-8 max-w-[185px] shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-[11.5px] transition-colors"
                       style={{
-                        color: active ? palette.text : hexWithAlpha(palette.muted, 0.85),
-                        backgroundColor: active ? hexWithAlpha(palette.surface, 0.85) : 'transparent',
+                        color: active ? palette.text : hexWithAlpha(palette.muted, 0.78),
+                        backgroundColor: active ? hexWithAlpha(palette.bg, 0.75) : 'transparent',
                       }}
                     >
                       <span
                         className="h-1.5 w-1.5 shrink-0 rounded-full"
-                        style={{ backgroundColor: badge.color, opacity: active ? 1 : 0.45 }}
+                        style={{ backgroundColor: badge.color, opacity: active ? 1 : 0.4 }}
                       />
                       <span className="truncate">{tab.title}</span>
                       {isTabDirty && (
@@ -1399,6 +1413,13 @@ export default function App() {
                       >
                         <X className="h-3 w-3" />
                       </button>
+                      {active && (
+                        <span
+                          aria-hidden="true"
+                          className="absolute right-2.5 bottom-0.5 left-2.5 h-[2px] rounded-full"
+                          style={{ backgroundColor: palette.accent }}
+                        />
+                      )}
                     </div>
                   );
                 })}
@@ -1407,7 +1428,7 @@ export default function App() {
                 onClick={() => setCreateRequest({ kind: 'file', parentId: null, parentPath: '' })}
                 data-tooltip="New file"
                 data-shortcut={getShortcutLabel('newFile') ?? 'Ctrl+N'}
-                className="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md opacity-55 transition-opacity hover:opacity-100"
+                className="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md opacity-50 transition-opacity hover:opacity-100"
                 style={{ color: palette.muted }}
               >
                 <Plus className="h-3.5 w-3.5" />
@@ -1434,34 +1455,53 @@ export default function App() {
             </div>
           )}
 
-          {/* Right: Calm Minimal Studio Controls */}
-          <div className="flex shrink-0 items-center gap-1">
+          {/* Right: Segmented Code/Graph Switch + Calm Studio Actions */}
+          <div className="flex shrink-0 items-center gap-1.5">
+            <div
+              className="flex items-center rounded-lg p-0.5 text-[11px]"
+              style={{
+                backgroundColor: hexWithAlpha(palette.bg, 0.72),
+                border: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => setAppMode('normal')}
+                className="cursor-pointer rounded-md px-2.5 py-1 font-medium whitespace-nowrap transition-colors"
+                style={{
+                  backgroundColor: appMode === 'normal' ? palette.surface : 'transparent',
+                  color: appMode === 'normal' ? palette.text : palette.muted,
+                }}
+              >
+                Code
+              </button>
+              <button
+                type="button"
+                onClick={() => setAppMode((m) => (m === 'graph' ? 'normal' : 'graph'))}
+                className="flex cursor-pointer items-center gap-1 rounded-md px-2.5 py-1 font-medium whitespace-nowrap transition-colors"
+                style={{
+                  backgroundColor: appMode === 'graph' ? hexWithAlpha(palette.accent, 0.16) : 'transparent',
+                  color: appMode === 'graph' ? palette.accent : palette.muted,
+                }}
+              >
+                <Network className="h-3 w-3" />
+                Graph
+              </button>
+            </div>
+
             <button
               type="button"
               onClick={() => setPaletteModal({ open: true, mode: 'files' })}
               data-tooltip="Command Palette"
               data-shortcut={getShortcutLabel('quickOpen') ?? 'Ctrl+P'}
-              className="flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-2 text-[11px] whitespace-nowrap transition-colors"
+              className="flex h-7 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-[11px] whitespace-nowrap transition-colors"
               style={{
-                backgroundColor: hexWithAlpha(palette.surface, 0.58),
+                backgroundColor: hexWithAlpha(palette.bg, 0.65),
                 color: palette.muted,
               }}
             >
               <Command className="h-3 w-3" />
               <span className="hidden sm:inline">Search</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setAppMode((m) => (m === 'graph' ? 'normal' : 'graph'))}
-              data-tooltip="Project Graph"
-              className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md transition-colors"
-              style={{
-                backgroundColor: appMode === 'graph' ? hexWithAlpha(palette.accent, 0.16) : 'transparent',
-                color: appMode === 'graph' ? palette.accent : palette.muted,
-              }}
-            >
-              <Network className="h-3.5 w-3.5" />
             </button>
 
             <button
@@ -1477,7 +1517,7 @@ export default function App() {
               }}
               data-tooltip="AI Agent & Inspector"
               data-shortcut={getShortcutLabel('openAi') ?? 'Ctrl+Shift+A'}
-              className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md transition-colors"
+              className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg transition-colors"
               style={{
                 backgroundColor: rightPaneOpen ? hexWithAlpha(palette.accent, 0.16) : 'transparent',
                 color: rightPaneOpen ? palette.accent : palette.muted,
@@ -1491,7 +1531,7 @@ export default function App() {
               onClick={() => setTerminalOpen((v) => !v)}
               data-tooltip="Terminal"
               data-shortcut={getShortcutLabel('toggleTerminal') ?? 'Ctrl+J'}
-              className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md transition-colors"
+              className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg transition-colors"
               style={{
                 backgroundColor: terminalOpen ? hexWithAlpha(palette.accent, 0.16) : 'transparent',
                 color: terminalOpen ? palette.accent : palette.muted,
@@ -1505,10 +1545,10 @@ export default function App() {
                 type="button"
                 onClick={() => setStudioMenuOpen((v) => !v)}
                 data-tooltip="Studio Menu & Preferences"
-                className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md transition-colors"
+                className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg transition-colors"
                 style={{
                   backgroundColor:
-                    studioMenuOpen || appMode === 'settings' ? hexWithAlpha(palette.surface, 0.85) : 'transparent',
+                    studioMenuOpen || appMode === 'settings' ? hexWithAlpha(palette.bg, 0.85) : 'transparent',
                   color: studioMenuOpen || appMode === 'settings' ? palette.text : palette.muted,
                 }}
               >
@@ -1522,9 +1562,10 @@ export default function App() {
                     onClick={() => setStudioMenuOpen(false)}
                   />
                   <div
-                    className="absolute top-9 right-0 z-50 w-52 overflow-hidden rounded-xl py-1.5 text-xs"
+                    className="mf-tooltip-pop absolute top-9 right-0 z-50 w-52 overflow-hidden rounded-xl py-1.5 text-xs"
                     style={{
-                      backgroundColor: palette.sidebarBg,
+                      backgroundColor: palette.surface,
+                      border: `1px solid ${hexWithAlpha(palette.border, 0.5)}`,
                       boxShadow: `0 18px 42px -10px ${hexWithAlpha('#000000', 0.6)}`,
                     }}
                   >
@@ -1553,7 +1594,7 @@ export default function App() {
                       {
                         label: 'Edit init.lua',
                         icon: <FileCode2 className="h-3.5 w-3.5" />,
-                        onClick: () => (initLuaFile ? openFileById(initLuaFile.id) : executeCommand(':lua')),
+                        onClick: handleOpenInitLua,
                       },
                       {
                         label: 'Documentation',
@@ -1570,15 +1611,6 @@ export default function App() {
                         icon: <BarChart3 className="h-3.5 w-3.5" />,
                         onClick: () => setAppMode('stats'),
                       },
-                      ...(activeFile?.language === 'markdown'
-                        ? [
-                            {
-                              label: settings.inlineMode ? 'Switch to Raw Markdown' : 'Switch to Inline Markdown',
-                              icon: <Eye className="h-3.5 w-3.5" />,
-                              onClick: () => updateSettings({ inlineMode: !settings.inlineMode }),
-                            },
-                          ]
-                        : []),
                       {
                         label: 'Zen Focus Mode',
                         icon: <Maximize2 className="h-3.5 w-3.5" />,
@@ -1620,8 +1652,8 @@ export default function App() {
         </button>
       )}
 
-      {/* Open Studio Workspace: Minimal File Drawer + Full-Height Editor Canvas + Optional Right Drawer */}
-      <div className="flex min-h-0 flex-1 overflow-hidden">
+      {/* Sculpted Recessed Studio Canvas: Matte Sidebar + Floating Rounded Primary Sheet + Companion Drawer */}
+      <div className={`flex min-h-0 flex-1 overflow-hidden ${settings.zenMode ? '' : 'gap-2 px-2 pb-1'}`}>
         <ExplorerSidebar
           open={settings.sidebarOpen && !settings.zenMode && appMode === 'normal'}
           width={settings.sidebarWidth}
@@ -1645,8 +1677,14 @@ export default function App() {
           onStatusToast={showToast}
         />
 
-        {/* Center Editor / Views Column */}
-        <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        {/* Sculpted Primary Studio Surface */}
+        <main
+          className={`flex min-w-0 flex-1 flex-col overflow-hidden ${settings.zenMode ? '' : 'rounded-xl'}`}
+          style={{
+            backgroundColor: palette.bg,
+            border: settings.zenMode ? 'none' : `1px solid ${hexWithAlpha(palette.border, 0.42)}`,
+          }}
+        >
 
           {appMode === 'settings' ? (
             <SettingsStudio
@@ -1810,43 +1848,45 @@ export default function App() {
         </main>
 
         {!settings.zenMode && rightPaneOpen && (
-          <RightInspector
-            open={true}
-            activeTab={rightPaneTab}
-            splitFile={splitFile}
-            onClearSplit={() => setSplitFileId(null)}
-            onSelectTab={setRightPaneTab}
-            onClose={() => {
-              setSplitFileId(null);
-              setRightPaneOpen(false);
-            }}
-            activeFile={activeFile}
-            activeCursorLine={row}
-            files={files}
-            excludePatterns={settings.excludePatterns}
-            hiddenNodeCount={excludedInfo.hiddenFiles + excludedInfo.hiddenFolders}
-            sqlDialect={settings.sqlDialect}
-            palette={palette}
-            fontFamily={settings.fontFamily}
-            fontSize={settings.fontSize}
-            customKeymaps={customKeymaps}
-            luaDiagnostics={luaDiagnostics}
-            aiMessages={aiMessages}
-            onAiMessagesChange={setAiMessages}
-            onOpenWikilink={openWikilink}
-            onOpenFileById={openFileById}
-            onJumpToOffset={(offset) => {
-              setAppMode('normal');
-              setCursor(offset);
-              setEditorFocusSignal((s) => s + 1);
-            }}
-            onToggleCheckbox={toggleCheckboxAtLine}
-            onApplyLuaConfig={() => applyLuaConfig()}
-            onOpenExcludeSettings={() => {
-              setSettingsInitialSection('exclusions');
-              setAppMode('settings');
-            }}
-          />
+          <div
+            className="flex h-full shrink-0 overflow-hidden rounded-xl"
+            style={{ border: `1px solid ${hexWithAlpha(palette.border, 0.42)}` }}
+          >
+            <RightInspector
+              open={true}
+              activeTab={rightPaneTab}
+              splitFile={splitFile}
+              onClearSplit={() => setSplitFileId(null)}
+              onSelectTab={setRightPaneTab}
+              onClose={() => {
+                setSplitFileId(null);
+                setRightPaneOpen(false);
+              }}
+              activeFile={activeFile}
+              activeCursorLine={row}
+              files={files}
+              excludePatterns={settings.excludePatterns}
+              hiddenNodeCount={excludedInfo.hiddenFiles + excludedInfo.hiddenFolders}
+              sqlDialect={settings.sqlDialect}
+              palette={palette}
+              fontFamily={settings.fontFamily}
+              fontSize={settings.fontSize}
+              customKeymaps={customKeymaps}
+              luaDiagnostics={luaDiagnostics}
+              aiMessages={aiMessages}
+              onAiMessagesChange={setAiMessages}
+              onOpenWikilink={openWikilink}
+              onOpenFileById={openFileById}
+              onJumpToOffset={(offset) => {
+                setAppMode('normal');
+                setCursor(offset);
+                setEditorFocusSignal((s) => s + 1);
+              }}
+              onToggleCheckbox={toggleCheckboxAtLine}
+              onApplyLuaConfig={() => applyLuaConfig()}
+              onOpenExcludeSettings={handleOpenExcludeSettings}
+            />
+          </div>
         )}
       </div>
 

@@ -90,8 +90,8 @@ export const CaretCanvas = React.forwardRef<CaretHandle, CaretCanvasProps>(
     const color = resolveCaretColor(caretKind, palette.accent);
     const drawBlock = isBlockMode || caretKind === 'block';
     const drawUnderline = caretKind === 'underline';
-    const caretH = Math.max(10, Math.round(lineHeight) - 4);
-    const blockW = Math.max(Math.ceil(charWidth), 7);
+    const caretH = Math.max(12, Math.round(lineHeight) - 2);
+    const blockW = Math.max(Math.round(charWidth * 100) / 100, 7);
 
     const propsRef = useRef({
       lineHeight,
@@ -139,7 +139,6 @@ export const CaretCanvas = React.forwardRef<CaretHandle, CaretCanvasProps>(
 
         const s = propsRef.current;
 
-        // Comet afterimage trail
         for (let i = trailRef.current.length - 1; i >= 0; i--) {
           const tr = trailRef.current[i];
           tr.alpha -= 0.09;
@@ -148,11 +147,10 @@ export const CaretCanvas = React.forwardRef<CaretHandle, CaretCanvasProps>(
           } else {
             ctx.globalAlpha = tr.alpha * 0.4;
             ctx.fillStyle = s.accent;
-            ctx.fillRect(tr.x, tr.y + 2, 2.2, Math.max(8, s.lineHeight - 4));
+            ctx.fillRect(tr.x, tr.y + 1, 2, Math.max(10, s.lineHeight - 2));
           }
         }
 
-        // Particles
         for (let i = particlesRef.current.length - 1; i >= 0; i--) {
           const p = particlesRef.current[i];
           p.x += p.vx;
@@ -271,9 +269,8 @@ export const CaretCanvas = React.forwardRef<CaretHandle, CaretCanvasProps>(
 
       const el = caretElRef.current;
       if (el) {
-        el.style.transform = `translate3d(${Math.round(nx)}px, ${Math.round(ny) + 2}px, 0)`;
+        el.style.transform = `translate3d(${nx.toFixed(2)}px, ${Math.round(ny) + 1}px, 0)`;
         if (moved || spawnBurst) {
-          // Keep caret solid during rapid movement/typing, resume blink cleanly after 420ms idle
           el.classList.remove('mf-caret-blink');
           if (idleTimerRef.current !== null) window.clearTimeout(idleTimerRef.current);
           if (propsRef.current.blink) {
@@ -296,8 +293,10 @@ export const CaretCanvas = React.forwardRef<CaretHandle, CaretCanvasProps>(
     }));
 
     useEffect(() => {
-      applyTransformNow(x, y, burstTick > 0);
-    }, [x, y, burstTick]);
+      if (burstTick > 0 && propsRef.current.hasParticles) {
+        spawnParticlesAt(posRef.current.x, posRef.current.y, posRef.current.x, posRef.current.y);
+      }
+    }, [burstTick]);
 
     useEffect(() => {
       return () => {
@@ -308,7 +307,6 @@ export const CaretCanvas = React.forwardRef<CaretHandle, CaretCanvasProps>(
 
     return (
       <>
-        {/* Instant 0-frame GPU-composited caret */}
         <div
           ref={caretElRef}
           aria-hidden="true"
@@ -319,20 +317,20 @@ export const CaretCanvas = React.forwardRef<CaretHandle, CaretCanvasProps>(
           }`}
           style={{
             display: visible ? 'block' : 'none',
-            transform: `translate3d(${Math.round(x)}px, ${Math.round(y) + 2}px, 0)`,
+            transform: `translate3d(${posRef.current.x.toFixed(2)}px, ${Math.round(posRef.current.y) + 1}px, 0)`,
             width: drawBlock || drawUnderline ? `${blockW}px` : '2px',
             height: `${caretH}px`,
             borderRadius: drawBlock ? '2px' : '1px',
             backgroundColor: drawUnderline
               ? 'transparent'
               : drawBlock
-              ? `${color}48`
+              ? `${color}40`
               : color,
             border: drawBlock ? `1.5px solid ${color}` : 'none',
             borderBottom: drawUnderline ? `2.5px solid ${color}` : drawBlock ? `1.5px solid ${color}` : 'none',
             boxShadow:
               caretKind === 'neon' || caretKind === 'electric' || caretKind === 'fire'
-                ? `0 0 8px ${color}88`
+                ? `0 0 8px ${color}80`
                 : 'none',
           }}
         />

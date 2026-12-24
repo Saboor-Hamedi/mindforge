@@ -781,36 +781,46 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
       className="relative flex h-full shrink-0 flex-col outline-none select-none"
       style={{
         width: `${width}px`,
-        backgroundColor: hexWithAlpha(palette.sidebarBg, 0.72),
-        borderRight: `1px solid ${hexWithAlpha(palette.border, 0.38)}`,
+        backgroundColor: 'transparent',
         fontFamily: `"${fontFamily}", monospace`,
       }}
     >
-      {/* Minimal Unified Drawer Header (Files / Search + 3 quiet actions) */}
-      <div
-        className="flex h-9 shrink-0 items-center justify-between px-3"
-        style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.3)}` }}
-      >
+      {/* Minimal Unified Drawer Header */}
+      <div className="flex h-8 shrink-0 items-center justify-between px-2.5">
         <div className="flex min-w-0 items-center gap-3">
           <button
             type="button"
             onClick={() => onChangeView?.('explorer')}
-            className="cursor-pointer text-[11.5px] font-medium transition-colors"
+            className="relative cursor-pointer py-1 text-[11.5px] font-medium transition-colors"
             style={{
-              color: view === 'explorer' ? palette.text : hexWithAlpha(palette.muted, 0.75),
+              color: view === 'explorer' ? palette.text : hexWithAlpha(palette.muted, 0.7),
             }}
           >
             Files
+            {view === 'explorer' && (
+              <span
+                aria-hidden="true"
+                className="absolute right-0 bottom-0 left-0 h-[1.5px] rounded-full"
+                style={{ backgroundColor: palette.accent }}
+              />
+            )}
           </button>
           <button
             type="button"
             onClick={() => onChangeView?.('search')}
-            className="cursor-pointer text-[11.5px] font-medium transition-colors"
+            className="relative cursor-pointer py-1 text-[11.5px] font-medium transition-colors"
             style={{
-              color: view === 'search' ? palette.text : hexWithAlpha(palette.muted, 0.75),
+              color: view === 'search' ? palette.text : hexWithAlpha(palette.muted, 0.7),
             }}
           >
             Search
+            {view === 'search' && (
+              <span
+                aria-hidden="true"
+                className="absolute right-0 bottom-0 left-0 h-[1.5px] rounded-full"
+                style={{ backgroundColor: palette.accent }}
+              />
+            )}
           </button>
           {view === 'explorer' && focusedFolderName && (
             <button
@@ -993,36 +1003,22 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
             )}
           </div>
 
-          {/* Explorer Footer */}
-          <div
-            className="flex items-center justify-between px-3 py-2 text-[11px]"
-            style={{ borderTop: `1px solid ${hexWithAlpha(palette.border, 0.65)}` }}
-          >
-            <button
-              type="button"
-              onClick={onOpenInitLua}
-              className="flex cursor-pointer items-center gap-1.5 transition-opacity hover:opacity-100"
-              style={{ color: palette.highlight }}
-            >
-              <FileCode2 className="h-3.5 w-3.5" />
-              <span>init.lua</span>
-            </button>
-            <div className="flex items-center gap-2 tabular-nums" style={{ color: palette.muted }}>
-              {hiddenCount > 0 && onOpenExcludeSettings && (
-                <button
-                  type="button"
-                  onClick={onOpenExcludeSettings}
-                  data-tooltip={`${hiddenCount} item${hiddenCount === 1 ? '' : 's'} hidden by exclusion rules`}
-                  data-tooltip-sub={`Excluded: ${excludedSummary.hiddenPaths.slice(0, 4).join(', ')}`}
-                  className="flex cursor-pointer items-center gap-1 transition-opacity hover:opacity-100"
-                  style={{ color: palette.muted }}
-                >
-                  <EyeOff className="h-3 w-3" />
-                  <span>{hiddenCount}</span>
-                </button>
-              )}
-              <span>{visibleFiles.length} files</span>
-            </div>
+          {/* Quiet Explorer Metadata Strip */}
+          <div className="flex items-center justify-between px-2.5 py-1.5 text-[10.5px] tabular-nums" style={{ color: hexWithAlpha(palette.muted, 0.72) }}>
+            <span>{visibleFiles.length} files</span>
+            {hiddenCount > 0 && onOpenExcludeSettings && (
+              <button
+                type="button"
+                onClick={onOpenExcludeSettings}
+                data-tooltip={`${hiddenCount} item${hiddenCount === 1 ? '' : 's'} hidden by exclusion rules`}
+                data-tooltip-sub={`Excluded: ${excludedSummary.hiddenPaths.slice(0, 4).join(', ')}`}
+                className="flex cursor-pointer items-center gap-1 transition-opacity hover:opacity-100"
+                style={{ color: palette.muted }}
+              >
+                <EyeOff className="h-3 w-3" />
+                <span>{hiddenCount} hidden</span>
+              </button>
+            )}
           </div>
 
           {/* Right-Click Context Menu */}

@@ -57,6 +57,16 @@ body,
   font-feature-settings: "calt" 1, "liga" 1;
 }
 
+.mf-editor-textarea::selection {
+  background: transparent !important;
+  color: transparent !important;
+}
+
+.mf-editor-textarea::-moz-selection {
+  background: transparent !important;
+  color: transparent !important;
+}
+
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;

@@ -2,8 +2,6 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import {
   AlertCircle,
   AlertTriangle,
-  Check,
-  Copy,
   Link2,
   Play,
   RefreshCw,
@@ -33,7 +31,6 @@ import { getTokenColor, SyntaxToken, tokenizeDocument } from '../utils/syntaxHig
 import { getCodeCompletions } from '../utils/completionEngine';
 import { analyzePythonCode, formatPythonCode } from '../utils/pythonEngine';
 import { analyzeSqlCode, formatSqlCode } from '../utils/sqlEngine';
-import { renderInlineTokens } from '../utils/markdown';
 import { findNextSearchMatch, handleVimKey, VimState } from '../utils/vimEngine';
 import { soundEngine } from '../utils/soundEngine';
 import { CaretCanvas, CaretHandle } from './CaretCanvas';
@@ -76,12 +73,20 @@ interface AutocompleteState {
   forceManual: boolean;
 }
 
+interface SelectionBounds {
+  linewise: boolean;
+  startLine: number;
+  startCol: number;
+  endLine: number;
+  endCol: number;
+}
+
 const CODE_PAD_TOP = 24;
-const CODE_PAD_LEFT = 20;
+const CODE_PAD_LEFT = 22;
 
 /**
  * Pure O(line) arithmetic caret positioning for non-wrapped monospace code.
- * Zero DOM queries, zero getComputedStyle, zero forced layout reflow.
+ * Zero DOM mutation, zero getComputedStyle, zero forced layout reflow.
  */
 function computeFastMonospaceCaret(
   text: string,
@@ -120,6 +125,17 @@ function computeFastMonospaceCaret(
   };
 }
 
+function visualColForRawCol(line: string, rawCol: number, tabSize: number): number {
+  const limit = Math.max(0, Math.min(rawCol, line.length));
+  const ts = Math.max(1, tabSize);
+  let col = 0;
+  for (let i = 0; i < limit; i++) {
+    if (line.charCodeAt(i) === 9) col += ts - (col % ts);
+    else col += 1;
+  }
+  return col;
+}
+
 const AUTO_PAIR_MAP: Record<string, string> = {
   '(': ')',
   '[': ']',
@@ -129,26 +145,6 @@ const AUTO_PAIR_MAP: Record<string, string> = {
 };
 
 const CLOSING_CHARS = new Set([')', ']', '}', '"', "'"]);
-
-// Exact monospace glyph measurement cached per font+size for pixel-perfect zoom alignment
-const charWidthCache = new Map<string, number>();
-let measureCanvas: HTMLCanvasElement | null = null;
-
-function measureMonospaceCharWidth(fontFamily: string, fontSize: number): number {
-  const key = `${fontFamily}|${fontSize.toFixed(2)}`;
-  const cached = charWidthCache.get(key);
-  if (cached !== undefined) return cached;
-  if (typeof document === 'undefined') return fontSize * 0.602;
-  if (!measureCanvas) measureCanvas = document.createElement('canvas');
-  const ctx = measureCanvas.getContext('2d');
-  if (!ctx) return fontSize * 0.602;
-  ctx.font = `${fontSize}px "${fontFamily}", monospace`;
-  const sample = 'MMMMMMMMMM';
-  const measured = ctx.measureText(sample).width / sample.length;
-  const result = measured > 2 ? measured : fontSize * 0.602;
-  charWidthCache.set(key, result);
-  return result;
-}
 
 function findMatchingBracket(
   text: string,
@@ -185,7 +181,6 @@ function findMatchingBracket(
     return null;
   };
 
-  // In Vim block mode the cursor sits directly ON a character — never probe cursor - 1
   if (isBlockMode) return probe(cursor);
   return probe(cursor) ?? (cursor > 0 ? probe(cursor - 1) : null);
 }
@@ -205,7 +200,7 @@ const KIND_BADGE: Record<CompletionItem['kind'], { letter: string; color: string
 
 let caretMirrorEl: HTMLDivElement | null = null;
 
-function measureTextareaCaret(
+function measureWrappedTextareaCaret(
   ta: HTMLTextAreaElement,
   offset: number
 ): { x: number; y: number } {
@@ -229,16 +224,12 @@ function measureTextareaCaret(
   mirror.style.fontSize = cs.fontSize;
   mirror.style.fontWeight = cs.fontWeight;
   mirror.style.fontStyle = cs.fontStyle;
-  mirror.style.fontVariantLigatures = cs.fontVariantLigatures;
-  mirror.style.fontFeatureSettings = cs.fontFeatureSettings;
   mirror.style.letterSpacing = cs.letterSpacing;
   mirror.style.lineHeight = cs.lineHeight;
   mirror.style.paddingTop = cs.paddingTop;
   mirror.style.paddingRight = cs.paddingRight;
   mirror.style.paddingBottom = cs.paddingBottom;
   mirror.style.paddingLeft = cs.paddingLeft;
-  mirror.style.borderTopWidth = cs.borderTopWidth;
-  mirror.style.borderLeftWidth = cs.borderLeftWidth;
   mirror.style.tabSize = cs.tabSize;
   mirror.style.whiteSpace = cs.whiteSpace;
   mirror.style.wordBreak = cs.wordBreak;
@@ -246,48 +237,48 @@ function measureTextareaCaret(
 
   const clamped = Math.max(0, Math.min(offset, ta.value.length));
   const beforeText = ta.value.slice(0, clamped);
-
   const marker = document.createElement('span');
   marker.style.display = 'inline-block';
   marker.style.width = '0px';
-  marker.style.overflow = 'hidden';
   marker.style.height = cs.lineHeight;
   marker.style.lineHeight = cs.lineHeight;
   marker.style.verticalAlign = 'top';
   marker.textContent = '\u200B';
 
-  // Fast O(line) path when wordWrap is off: exact line-box y + exact glyph/tab x
-  if (cs.whiteSpace === 'pre') {
-    const lastNl = beforeText.lastIndexOf('\n');
-    let lineIdx = 0;
-    for (let i = 0; i < beforeText.length; i++) {
-      if (beforeText.charCodeAt(i) === 10) lineIdx++;
-    }
-    const linePrefix = lastNl === -1 ? beforeText : beforeText.slice(lastNl + 1);
-    mirror.textContent = linePrefix;
-    mirror.appendChild(marker);
-
-    const padTop = parseFloat(cs.paddingTop) || CODE_PAD_TOP;
-    const lh = parseFloat(cs.lineHeight) || 22;
-    const x = marker.offsetLeft - ta.scrollLeft;
-    const y = padTop + lineIdx * lh - ta.scrollTop;
-    return { x, y };
-  }
-
-  // Wrapped mode: full mirror layout with top-aligned line-box marker
   mirror.textContent = beforeText;
   mirror.appendChild(marker);
 
-  const x = marker.offsetLeft - ta.scrollLeft;
-  const y = marker.offsetTop - ta.scrollTop;
-  return { x, y };
+  return {
+    x: marker.offsetLeft - ta.scrollLeft,
+    y: marker.offsetTop - ta.scrollTop,
+  };
 }
 
-/* ── MEMOIZED SINGLE CODE LINE FOR 60FPS TYPING SPEED ── */
+function computeSelectionBounds(
+  text: string,
+  lowOffset: number,
+  highOffset: number,
+  linewise: boolean,
+  inclusiveEnd: boolean
+): SelectionBounds | null {
+  const low = Math.max(0, Math.min(lowOffset, text.length));
+  const high = Math.max(0, Math.min(highOffset, text.length));
+  if (!linewise && !inclusiveEnd && low === high) return null;
+
+  const beforeLow = text.slice(0, low).split('\n');
+  const beforeHigh = text.slice(0, high).split('\n');
+  const startLine = beforeLow.length - 1;
+  const startCol = beforeLow[beforeLow.length - 1].length;
+  const endLine = beforeHigh.length - 1;
+  const endCol = beforeHigh[beforeHigh.length - 1].length + (inclusiveEnd ? 1 : 0);
+
+  return { linewise, startLine, startCol, endLine, endCol };
+}
+
+/* ── MEMOIZED SINGLE CODE LINE FOR ZERO-JANK 120FPS TYPING & SELECTION ── */
 interface CodeLineRowProps {
   tokens: SyntaxToken[];
   rawLine: string;
-  lineIdx: number;
   lineHeight: number;
   charWidth: number;
   tabSize: number;
@@ -298,9 +289,9 @@ interface CodeLineRowProps {
   showIndentGuides: boolean;
   highlightTodos: boolean;
   bracketCols: number[];
-  visualSelStart: number;
-  visualSelEnd: number;
-  visualSelFullLine: boolean;
+  selStartCol: number;
+  selEndCol: number;
+  selFullLine: boolean;
   palette: ThemePalette;
   resolvedWikiSet: Set<string>;
 }
@@ -319,15 +310,23 @@ const MemoizedCodeLine = React.memo<CodeLineRowProps>(
     showIndentGuides,
     highlightTodos,
     bracketCols,
-    visualSelStart,
-    visualSelEnd,
-    visualSelFullLine,
+    selStartCol,
+    selEndCol,
+    selFullLine,
     palette,
     resolvedWikiSet,
   }) => {
     const leadingSpaces = rawLine.match(/^ */)?.[0].length ?? 0;
     const guideCount = showIndentGuides ? Math.floor(leadingSpaces / Math.max(2, tabSize)) : 0;
-    const hasVisualSel = visualSelFullLine || (visualSelStart >= 0 && visualSelEnd > visualSelStart);
+    const hasSel = selFullLine || (selStartCol >= 0 && selEndCol > selStartCol);
+
+    const visualStart = hasSel && !selFullLine ? visualColForRawCol(rawLine, selStartCol, tabSize) : 0;
+    const visualEnd =
+      hasSel && !selFullLine
+        ? selEndCol > rawLine.length
+          ? visualColForRawCol(rawLine, rawLine.length, tabSize) + (selEndCol - rawLine.length)
+          : visualColForRawCol(rawLine, selEndCol, tabSize)
+        : 0;
 
     return (
       <div
@@ -336,24 +335,24 @@ const MemoizedCodeLine = React.memo<CodeLineRowProps>(
           height: wordWrap ? undefined : `${lineHeight}px`,
           minHeight: `${lineHeight}px`,
           lineHeight: `${lineHeight}px`,
-          backgroundColor: visualSelFullLine
-            ? hexWithAlpha(palette.accent, palette.isLight ? 0.22 : 0.28)
+          backgroundColor: selFullLine
+            ? hexWithAlpha(palette.accent, palette.isLight ? 0.2 : 0.26)
             : isActive && highlightActiveLine
-            ? hexWithAlpha(palette.surface, 0.58)
+            ? hexWithAlpha(palette.surface, 0.52)
             : 'transparent',
           opacity: dimInactive ? 0.44 : 1,
           transition: 'opacity 140ms ease',
         }}
       >
-        {/* Vim Characterwise Visual Selection Highlight (v + h/j/k/l/motions) */}
-        {hasVisualSel && !visualSelFullLine && (
+        {/* Unified Crisp Selection Layer (Mouse Drag + Vim Visual — ZERO double-layer overlap!) */}
+        {hasSel && !selFullLine && visualEnd > visualStart && (
           <span
             aria-hidden="true"
             className="pointer-events-none absolute top-0 bottom-0 rounded-[2px]"
             style={{
-              left: `${visualSelStart * charWidth}px`,
-              width: `${Math.max(1, visualSelEnd - visualSelStart) * charWidth}px`,
-              backgroundColor: hexWithAlpha(palette.accent, palette.isLight ? 0.26 : 0.34),
+              left: `${visualStart * charWidth}px`,
+              width: `${Math.max(1, visualEnd - visualStart) * charWidth}px`,
+              backgroundColor: hexWithAlpha(palette.accent, palette.isLight ? 0.24 : 0.32),
             }}
           />
         )}
@@ -366,26 +365,30 @@ const MemoizedCodeLine = React.memo<CodeLineRowProps>(
               aria-hidden="true"
               className="pointer-events-none absolute top-0 bottom-0 w-px"
               style={{
-                left: `${g * tabSize * charWidth + 1}px`,
-                backgroundColor: hexWithAlpha(palette.border, 0.6),
+                left: `${g * tabSize * charWidth + 0.5}px`,
+                backgroundColor: hexWithAlpha(palette.border, 0.45),
               }}
             />
           ))}
 
-        {/* Subtle 2px Matching Bracket Underline (never resembles a phantom block caret) */}
-        {bracketCols.map((col) => (
-          <span
-            key={`br_${col}`}
-            aria-hidden="true"
-            className="pointer-events-none absolute bottom-[2px] h-[2px] rounded-full"
-            style={{
-              left: `${col * charWidth}px`,
-              width: `${charWidth}px`,
-              backgroundColor: hexWithAlpha(palette.highlight, 0.85),
-            }}
-          />
-        ))}
+        {/* Subtle 2px Matching Bracket Underline */}
+        {bracketCols.map((col) => {
+          const vCol = visualColForRawCol(rawLine, col, tabSize);
+          return (
+            <span
+              key={`br_${col}`}
+              aria-hidden="true"
+              className="pointer-events-none absolute bottom-[2px] h-[2px] rounded-full"
+              style={{
+                left: `${vCol * charWidth}px`,
+                width: `${charWidth}px`,
+                backgroundColor: hexWithAlpha(palette.highlight, 0.85),
+              }}
+            />
+          );
+        })}
 
+        {/* Strict 400 normal weight/style on all spans so <pre> and <textarea> align to 0.00px */}
         {tokens.length === 0 ? (
           '\u200B'
         ) : (
@@ -395,7 +398,6 @@ const MemoizedCodeLine = React.memo<CodeLineRowProps>(
               return (
                 <span
                   key={ti}
-                  className="rounded-xs"
                   style={{
                     color: exists ? palette.accent : palette.muted,
                     backgroundColor: exists ? hexWithAlpha(palette.accent, 0.14) : hexWithAlpha(palette.muted, 0.1),
@@ -412,14 +414,18 @@ const MemoizedCodeLine = React.memo<CodeLineRowProps>(
             if (highlightTodos && tok.kind === 'comment' && /\b(TODO|FIXME|NOTE|HACK)\b:?/.test(tok.value)) {
               const parts = tok.value.split(/(\b(?:TODO|FIXME|NOTE|HACK)\b:?)/g);
               return (
-                <span key={ti} className="italic" style={{ color: getTokenColor(tok.kind, palette) }}>
+                <span key={ti} style={{ color: getTokenColor(tok.kind, palette), opacity: 0.88 }}>
                   {parts.map((part, pi) => {
                     if (/^(TODO|FIXME|NOTE|HACK):?$/.test(part)) {
-                      const tagColor = part.startsWith('FIXME') || part.startsWith('HACK') ? '#F43F5E' : part.startsWith('TODO') ? '#F59E0B' : '#38BDF8';
+                      const tagColor =
+                        part.startsWith('FIXME') || part.startsWith('HACK')
+                          ? '#F43F5E'
+                          : part.startsWith('TODO')
+                          ? '#F59E0B'
+                          : '#38BDF8';
                       return (
                         <span
                           key={pi}
-                          className="not-italic font-bold rounded-[2px]"
                           style={{
                             color: tagColor,
                             backgroundColor: hexWithAlpha(tagColor, 0.18),
@@ -438,8 +444,10 @@ const MemoizedCodeLine = React.memo<CodeLineRowProps>(
             return (
               <span
                 key={ti}
-                className={tok.kind === 'comment' ? 'italic' : undefined}
-                style={{ color: getTokenColor(tok.kind, palette) }}
+                style={{
+                  color: getTokenColor(tok.kind, palette),
+                  opacity: tok.kind === 'comment' ? 0.78 : 1,
+                }}
               >
                 {tok.value}
               </span>
@@ -451,6 +459,14 @@ const MemoizedCodeLine = React.memo<CodeLineRowProps>(
   }
 );
 
+MemoizedCodeLine.displayName = 'MemoizedCodeLine';
+
+/**
+ * Single Unified MINDFORGE Code & Document Editor:
+ * - Every file (.lua, .py, .sql, .ts, .js, .css, .md, .json) runs inside ONE unified editor surface.
+ * - Subpixel-exact DOM font metrics (auto-refreshed on webfont load) eliminate all cursor/line drift.
+ * - Unified selection renderer cleanly paints mouse drags & Vim visual mode with zero overlap.
+ */
 export const CodeEditor: React.FC<CodeEditorProps> = ({
   file,
   files,
@@ -480,8 +496,8 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const preRef = useRef<HTMLPreElement | null>(null);
   const gutterRef = useRef<HTMLDivElement | null>(null);
-  const inlineInputRef = useRef<HTMLTextAreaElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const charMeasureRef = useRef<HTMLSpanElement | null>(null);
   const caretRef = useRef<CaretHandle | null>(null);
   const caretCoordsRef = useRef({ x: CODE_PAD_LEFT, y: CODE_PAD_TOP });
   const autocompleteListRef = useRef<HTMLDivElement | null>(null);
@@ -489,6 +505,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   const popoverHideTimer = useRef<number | null>(null);
   const scrollRafRef = useRef<number | null>(null);
   const hoverRafRef = useRef<number | null>(null);
+  const isMouseDraggingRef = useRef<boolean>(false);
   const prevCursorForScrollRef = useRef<number>(cursor);
   const prevFileIdForScrollRef = useRef<string>(file.id);
 
@@ -498,44 +515,55 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchInput, setSearchInput] = useState('');
   const [popover, setPopover] = useState<ActivePopoverState | null>(null);
-  const [copiedFence, setCopiedFence] = useState<number | null>(null);
-  const [inlineCaretCoords, setInlineCaretCoords] = useState({ x: 76, y: 56 });
   const [containerSize, setContainerSize] = useState({ width: 900, height: 600 });
   const [hoveredCommentLink, setHoveredCommentLink] = useState<WikiLinkMatch | null>(null);
+  const [mouseSelection, setMouseSelection] = useState<{ start: number; end: number } | null>(null);
+
+  const effectiveFontSize = Math.round(settings.fontSize * settings.zoomLevel * 10) / 10;
+  const lineHeight = Math.round(effectiveFontSize * 1.62);
+  const [charWidth, setCharWidth] = useState<number>(() => effectiveFontSize * 0.6);
+
+  // Measure EXACT DOM monospace glyph width from the live rendered font (re-runs when webfonts finish loading!)
+  useLayoutEffect(() => {
+    const measure = () => {
+      const span = charMeasureRef.current;
+      if (!span) return;
+      const w = span.getBoundingClientRect().width / 40;
+      if (w > 2) setCharWidth(w);
+    };
+    measure();
+    let cancelled = false;
+    if (typeof document !== 'undefined' && 'fonts' in document) {
+      void document.fonts.ready.then(() => {
+        if (!cancelled) measure();
+      });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [settings.fontFamily, effectiveFontSize]);
 
   const commentWikilinksEnabled =
     settings.wikilinksInComments && activePlugins.has('mindforge.comment-wikilinks');
-  const useInlineMarkdown = file.language === 'markdown' && settings.inlineMode;
   const lines = useMemo(() => file.content.split('\n'), [file.content]);
-
-  // Exact zoomed font metrics (pixel-accurate across 70%–200% zoom!)
-  const effectiveFontSize = Math.round(settings.fontSize * settings.zoomLevel * 10) / 10;
-  const lineHeight = Math.round(effectiveFontSize * 1.62);
-  const charWidth = useMemo(
-    () => measureMonospaceCharWidth(settings.fontFamily, effectiveFontSize),
-    [settings.fontFamily, effectiveFontSize]
-  );
   const lineDigits = String(Math.max(99, lines.length)).length;
   const gutterWidth = settings.showLineNumbers
-    ? Math.max(54, Math.ceil(lineDigits * charWidth + 32))
+    ? Math.max(52, Math.ceil(lineDigits * charWidth + 28))
     : 0;
-  const langBadge = getLanguageBadge(file.language);
 
   const isLuaConfig = file.path.toLowerCase().endsWith('init.lua');
   const isPythonFile = file.language === 'python';
   const isSqlFile = file.language === 'sql';
   const isRunnableJs = file.language === 'javascript';
-  const showMinimap = !useInlineMarkdown && activePlugins.has('wfxr.minimap');
-  const showGitGutter = !useInlineMarkdown && activePlugins.has('lewis6991.gitsigns');
+  const showMinimap = activePlugins.has('wfxr.minimap');
+  const showGitGutter = activePlugins.has('lewis6991.gitsigns');
   const showIndentGuides = activePlugins.has('lukas-reineke.indent-blankline');
   const showBracketMatch = activePlugins.has('hiphish.rainbow-delimiters');
   const highlightTodos = activePlugins.has('folke.todo-comments');
   const zenDimActive = activePlugins.has('folke.twilight');
-  const smoothGlide = activePlugins.has('neovide.smooth-caret');
   const blackFormatterActive = activePlugins.has('ms-python.black-formatter');
   const sqlToolsActive = activePlugins.has('mtxr.sqltools') || isSqlFile;
 
-  // Track editor viewport dimensions cleanly for popup clamping
   useEffect(() => {
     const el = containerRef.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
@@ -547,19 +575,17 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     return () => ro.disconnect();
   }, []);
 
-  // Reset file-bound popup only when switching files (NEVER on zoom!)
   useEffect(() => {
     setAutocomplete(null);
+    setMouseSelection(null);
     savedAutocompleteScrollTop.current = 0;
   }, [file.id]);
 
-  // Real-time syntax tokenization
   const tokenizedLines = useMemo(
     () => tokenizeDocument(file.content, file.language, commentWikilinksEnabled),
     [file.content, file.language, commentWikilinksEnabled]
   );
 
-  // Real-time Python Pylance / Ruff, SQL dialect & Lua diagnostics
   const diagnostics: CodeDiagnostic[] = useMemo(() => {
     if (
       isPythonFile &&
@@ -591,7 +617,6 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     return map;
   }, [diagnostics]);
 
-  // Git gutter diff against saved baseline
   const diffLines = useMemo(() => {
     if (!showGitGutter) return new Map<number, 'added' | 'modified'>();
     const baseLines = savedContentBaseline.split('\n');
@@ -626,14 +651,13 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     return map;
   }, [allWikilinks]);
 
-  const { activeLineIdx, activeCol } = useMemo(() => {
+  const { activeLineIdx } = useMemo(() => {
     const clamped = Math.max(0, Math.min(cursor, file.content.length));
-    const before = file.content.slice(0, clamped);
-    const parts = before.split('\n');
-    return {
-      activeLineIdx: parts.length - 1,
-      activeCol: parts[parts.length - 1].length,
-    };
+    let lineIdx = 0;
+    for (let i = 0; i < clamped; i++) {
+      if (file.content.charCodeAt(i) === 10) lineIdx++;
+    }
+    return { activeLineIdx: lineIdx };
   }, [file.content, cursor]);
 
   const lineStartOffsets = useMemo(() => {
@@ -648,10 +672,9 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
 
   const isBlockCursor = settings.editorInputMode === 'vim' && vim.subMode !== 'insert';
 
-  // Matching bracket coordinates per line
   const bracketByLine = useMemo(() => {
     const map = new Map<number, number[]>();
-    if (!showBracketMatch || useInlineMarkdown) return map;
+    if (!showBracketMatch) return map;
     const match = findMatchingBracket(file.content, cursor, isBlockCursor);
     if (!match) return map;
     const addOffset = (offset: number) => {
@@ -671,30 +694,35 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     addOffset(match.open);
     addOffset(match.close);
     return map;
-  }, [showBracketMatch, useInlineMarkdown, file.content, cursor, isBlockCursor, lineStartOffsets]);
+  }, [showBracketMatch, file.content, cursor, isBlockCursor, lineStartOffsets]);
 
-  // Exact Vim visual & visual-line selection bounds for painted background highlights
-  const visualSelection = useMemo(() => {
-    if (settings.editorInputMode !== 'vim') return null;
-    if ((vim.subMode !== 'visual' && vim.subMode !== 'visual_line') || vim.anchor === null) return null;
-    const low = Math.max(0, Math.min(vim.anchor, cursor, file.content.length));
-    const high = Math.max(0, Math.min(Math.max(vim.anchor, cursor), file.content.length));
-    const beforeLow = file.content.slice(0, low).split('\n');
-    const beforeHigh = file.content.slice(0, high).split('\n');
-    const startLine = beforeLow.length - 1;
-    const startCol = beforeLow[beforeLow.length - 1].length;
-    const endLine = beforeHigh.length - 1;
-    const endCol = beforeHigh[beforeHigh.length - 1].length + 1;
-    return {
-      linewise: vim.subMode === 'visual_line',
-      startLine,
-      startCol,
-      endLine,
-      endCol,
-    };
-  }, [settings.editorInputMode, vim.subMode, vim.anchor, cursor, file.content]);
+  // Unified Selection Bounds: Vim Visual Mode OR Native Mouse Drag Selection
+  const activeSelection = useMemo<SelectionBounds | null>(() => {
+    if (
+      settings.editorInputMode === 'vim' &&
+      (vim.subMode === 'visual' || vim.subMode === 'visual_line') &&
+      vim.anchor !== null
+    ) {
+      return computeSelectionBounds(
+        file.content,
+        Math.min(vim.anchor, cursor),
+        Math.max(vim.anchor, cursor),
+        vim.subMode === 'visual_line',
+        true
+      );
+    }
+    if (mouseSelection && mouseSelection.end > mouseSelection.start) {
+      return computeSelectionBounds(
+        file.content,
+        mouseSelection.start,
+        mouseSelection.end,
+        false,
+        false
+      );
+    }
+    return null;
+  }, [settings.editorInputMode, vim.subMode, vim.anchor, cursor, mouseSelection, file.content]);
 
-  // Compute live autocomplete items purely from `autocomplete` state (immune to zoom changes!)
   const autocompleteItems: CompletionItem[] = useMemo(() => {
     if (!autocomplete) return [];
     if (autocomplete.mode === 'wikilink') {
@@ -740,63 +768,41 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     return res?.items ?? [];
   }, [autocomplete, files, file.content, file.language, activePlugins, settings.sqlDialect]);
 
-  // Preserve autocomplete list scrollTop across ANY zoom change!
   useLayoutEffect(() => {
     if (autocomplete && autocompleteListRef.current) {
       autocompleteListRef.current.scrollTop = savedAutocompleteScrollTop.current;
     }
   }, [settings.zoomLevel, settings.fontSize, autocomplete]);
 
-  // Focus active editor surface on file switch / signal
   useEffect(() => {
-    const target = useInlineMarkdown ? inlineInputRef.current : textareaRef.current;
+    const target = textareaRef.current;
     if (target) {
       target.focus();
       setFocused(true);
     }
-  }, [editorFocusSignal, useInlineMarkdown, file.id]);
+  }, [editorFocusSignal, file.id]);
 
-  // Sync textarea cursor
+  // Sync textarea cursor ONLY when there is NO active mouse drag selection!
   useEffect(() => {
-    if (!useInlineMarkdown && textareaRef.current) {
-      const el = textareaRef.current;
-      if (
-        document.activeElement === el &&
-        el.selectionStart !== cursor &&
-        vim.subMode !== 'visual' &&
-        vim.subMode !== 'visual_line'
-      ) {
-        el.setSelectionRange(cursor, cursor);
-      }
+    const el = textareaRef.current;
+    if (!el || isMouseDraggingRef.current || mouseSelection !== null) return;
+    if (
+      document.activeElement === el &&
+      el.selectionStart === el.selectionEnd &&
+      el.selectionStart !== cursor &&
+      vim.subMode !== 'visual' &&
+      vim.subMode !== 'visual_line'
+    ) {
+      el.setSelectionRange(cursor, cursor);
     }
-  }, [cursor, useInlineMarkdown, vim.subMode]);
+  }, [cursor, vim.subMode, mouseSelection]);
 
-  // Combined single-pass O(1) auto-scroll + instant 0-frame GPU caret snap (ZERO React re-render!)
+  // Single-pass O(line) auto-scroll + instant 0-frame GPU caret snap
   useLayoutEffect(() => {
     const cursorChanged =
       prevCursorForScrollRef.current !== cursor || prevFileIdForScrollRef.current !== file.id;
     prevCursorForScrollRef.current = cursor;
     prevFileIdForScrollRef.current = file.id;
-
-    if (useInlineMarkdown) {
-      if (cursorChanged) inlineInputRef.current?.scrollIntoView({ block: 'nearest' });
-      if (inlineInputRef.current && containerRef.current) {
-        const el = inlineInputRef.current;
-        const lineStart = lineStartOffsets[activeLineIdx] ?? 0;
-        const localCol = Math.max(0, Math.min(cursor - lineStart, (lines[activeLineIdx] ?? '').length));
-        if (document.activeElement === el && el.selectionStart !== localCol) {
-          el.setSelectionRange(localCol, localCol);
-        }
-        const cRect = containerRef.current.getBoundingClientRect();
-        const eRect = el.getBoundingClientRect();
-        const localPos = measureTextareaCaret(el, localCol);
-        const nx = eRect.left - cRect.left + localPos.x;
-        const ny = eRect.top - cRect.top + localPos.y;
-        caretCoordsRef.current = { x: nx, y: ny };
-        setInlineCaretCoords({ x: nx, y: ny });
-      }
-      return;
-    }
 
     const ta = textareaRef.current;
     if (!ta) return;
@@ -816,12 +822,12 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       contentX = fast.contentX;
       contentY = fast.contentY;
     } else {
-      const measured = measureTextareaCaret(ta, cursor);
+      const measured = measureWrappedTextareaCaret(ta, cursor);
       contentX = measured.x + ta.scrollLeft;
       contentY = measured.y + ta.scrollTop;
     }
 
-    if (cursorChanged) {
+    if (cursorChanged && !isMouseDraggingRef.current) {
       const scrollOffY = Math.min(lineHeight * 3, Math.floor(ta.clientHeight * 0.25));
       let nextTop = ta.scrollTop;
       if (contentY < ta.scrollTop + scrollOffY) {
@@ -861,10 +867,6 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     cursor,
     file.id,
     file.content,
-    activeLineIdx,
-    useInlineMarkdown,
-    lineStartOffsets,
-    lines,
     effectiveFontSize,
     lineHeight,
     charWidth,
@@ -874,7 +876,6 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     containerSize.width,
   ]);
 
-  // Smooth Ctrl+Wheel zoom inside editor without losing focus or autocomplete state!
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
@@ -916,13 +917,11 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     return { line: parts.length - 1, col: parts[parts.length - 1].length };
   };
 
-  // Trigger or update unified autocomplete (Wikilink in comments/MD OR Code LSP)
   const updateAutocompleteTrigger = useCallback(
     (body: string, pos: number, forceManual = false) => {
       const before = body.slice(0, pos);
       const lastNl = before.lastIndexOf('\n');
 
-      // 1. Check [[wikilink]] inside comments or Markdown
       if (commentWikilinksEnabled || file.language === 'markdown') {
         const lastOpen = before.lastIndexOf('[[');
         const lastClose = before.lastIndexOf(']]');
@@ -948,14 +947,12 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
         }
       }
 
-      // 2. Code IntelliSense (outside comments for code files)
       if (file.language !== 'markdown' && !isCursorInComment(body, pos, file.language)) {
         const res = getCodeCompletions(body, pos, file.language, files, activePlugins, forceManual, settings.sqlDialect);
         if (res && res.items.length > 0) {
           const anchor = computeAnchorFromOffset(body, res.triggerStart);
           setAutocomplete((prev) => {
-            const sameSession =
-              prev && prev.mode === 'code' && prev.triggerOffset === res.triggerStart;
+            const sameSession = prev && prev.mode === 'code' && prev.triggerOffset === res.triggerStart;
             return {
               mode: 'code',
               triggerOffset: res.triggerStart,
@@ -1002,7 +999,6 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   const handleKeyDownShared = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     const mod = e.ctrlKey || e.metaKey;
 
-    // Zoom shortcuts handled here too so they NEVER disturb autocomplete state or textarea focus!
     if (mod && (e.key === '=' || e.key === '+' || e.key === '-' || e.key === '0')) {
       e.preventDefault();
       e.stopPropagation();
@@ -1011,14 +1007,17 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       return;
     }
 
-    // Manual IntelliSense trigger (Ctrl+Space)
     if (mod && e.code === 'Space') {
       e.preventDefault();
       updateAutocompleteTrigger(file.content, cursor, true);
       return;
     }
 
-    // Autocomplete keyboard navigation
+    // Allow native Copy / Select All cleanly even in Vim Normal mode when using mouse selection
+    if (mod && (e.key.toLowerCase() === 'c' || e.key.toLowerCase() === 'a')) {
+      return;
+    }
+
     if (autocomplete && autocompleteItems.length > 0) {
       if (e.key === 'ArrowDown') {
         e.preventDefault();
@@ -1048,37 +1047,47 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       }
     }
 
-    if (e.key === 'Escape' && popover) {
-      setPopover(null);
+    if (e.key === 'Escape') {
+      if (popover) setPopover(null);
+      if (mouseSelection) {
+        setMouseSelection(null);
+        textareaRef.current?.setSelectionRange(cursor, cursor);
+      }
     }
 
     const isInsertLike = settings.editorInputMode === 'hybrid' || vim.subMode === 'insert';
+    const ta = e.currentTarget;
+    const selStart = ta.selectionStart ?? cursor;
+    const selEnd = ta.selectionEnd ?? cursor;
 
-    // nvim-autopairs plugin (insert/hybrid mode in code buffers)
-    if (isInsertLike && !useInlineMarkdown && activePlugins.has('windwp.nvim-autopairs') && !mod && !e.altKey) {
-      const nextChar = file.content[cursor];
-      if (CLOSING_CHARS.has(e.key) && nextChar === e.key) {
+    // nvim-autopairs plugin
+    if (isInsertLike && activePlugins.has('windwp.nvim-autopairs') && !mod && !e.altKey) {
+      const nextChar = file.content[selEnd];
+      if (selStart === selEnd && CLOSING_CHARS.has(e.key) && nextChar === e.key) {
         e.preventDefault();
         onCursorChange(cursor + 1, Math.round(((cursor + 1) / Math.max(1, file.content.length)) * 100));
         return;
       }
       const closing = AUTO_PAIR_MAP[e.key];
-      if (closing && (e.key !== '"' && e.key !== "'" || !/[A-Za-z0-9_]/.test(file.content[cursor - 1] ?? ''))) {
+      if (closing && ((e.key !== '"' && e.key !== "'") || !/[A-Za-z0-9_]/.test(file.content[selStart - 1] ?? ''))) {
         e.preventDefault();
-        const nextContent = file.content.slice(0, cursor) + e.key + closing + file.content.slice(cursor);
-        onChangeContent(nextContent, cursor + 1);
+        const selectedText = file.content.slice(selStart, selEnd);
+        const nextContent =
+          file.content.slice(0, selStart) + e.key + selectedText + closing + file.content.slice(selEnd);
+        setMouseSelection(null);
+        onChangeContent(nextContent, selStart + 1 + selectedText.length);
         soundEngine.play(settings.soundProfile);
         setBurstTick((t) => t + 1);
         return;
       }
     }
 
-    // Python / Code Smart Auto-Indent on Enter
-    if (e.key === 'Enter' && isInsertLike && !useInlineMarkdown && !e.shiftKey) {
+    // Smart Auto-Indent on Enter
+    if (e.key === 'Enter' && isInsertLike && !e.shiftKey) {
       e.preventDefault();
       const currLine = lines[activeLineIdx] ?? '';
       const lineStart = lineStartOffsets[activeLineIdx] ?? 0;
-      const beforeInLine = currLine.slice(0, Math.max(0, cursor - lineStart));
+      const beforeInLine = currLine.slice(0, Math.max(0, selStart - lineStart));
       const baseIndent = beforeInLine.match(/^(\s*)/)?.[1] ?? '';
       const trimmedBefore = beforeInLine.trimEnd();
       const shouldIncrease =
@@ -1088,23 +1097,24 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
         (file.language === 'lua' && /\b(then|do|function\([^)]*\))$/.test(trimmedBefore));
       const extraIndent = shouldIncrease ? ' '.repeat(settings.tabSize) : '';
       const insert = `\n${baseIndent}${extraIndent}`;
-      const nextContent = file.content.slice(0, cursor) + insert + file.content.slice(cursor);
-      onChangeContent(nextContent, cursor + insert.length);
+      const nextContent = file.content.slice(0, selStart) + insert + file.content.slice(selEnd);
+      setMouseSelection(null);
+      onChangeContent(nextContent, selStart + insert.length);
       soundEngine.play(settings.soundProfile);
       setBurstTick((t) => t + 1);
       return;
     }
 
-    // Tab indentation in insert/hybrid mode
+    // Tab indentation
     if (e.key === 'Tab' && isInsertLike) {
       e.preventDefault();
       const spaces = ' '.repeat(settings.tabSize);
-      const nextContent = file.content.slice(0, cursor) + spaces + file.content.slice(cursor);
-      onChangeContent(nextContent, cursor + spaces.length);
+      const nextContent = file.content.slice(0, selStart) + spaces + file.content.slice(selEnd);
+      setMouseSelection(null);
+      onChangeContent(nextContent, selStart + spaces.length);
       return;
     }
 
-    // Mechanical switch sound & caret burst
     if (!mod && !e.altKey && e.key.length === 1) {
       soundEngine.play(settings.soundProfile);
       setBurstTick((t) => t + 1);
@@ -1114,7 +1124,6 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       setBurstTick((t) => t + 1);
     }
 
-    // Ctrl+Shift+X toggles Markdown task checkbox
     if (mod && e.shiftKey && e.key.toLowerCase() === 'x' && file.language === 'markdown') {
       e.preventDefault();
       const line = lines[activeLineIdx] ?? '';
@@ -1142,9 +1151,12 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
         if (res.handled) {
           e.preventDefault();
           if (e.key === 'Escape') setAutocomplete(null);
-          // Instant 0ms GPU caret snap BEFORE React even schedules a render!
-          if (!useInlineMarkdown && !settings.wordWrap && textareaRef.current) {
-            const ta = textareaRef.current;
+          if (mouseSelection) {
+            setMouseSelection(null);
+            ta.setSelectionRange(res.cursor, res.cursor);
+          }
+          // Instant 0ms GPU caret snap BEFORE React schedules a render
+          if (!settings.wordWrap) {
             const fast = computeFastMonospaceCaret(
               res.text,
               res.cursor,
@@ -1179,12 +1191,10 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
             if (match && containerRef.current) {
               const rect = containerRef.current.getBoundingClientRect();
               const cc = caretCoordsRef.current;
-              const xOff = useInlineMarkdown ? cc.x : gutterWidth + cc.x;
-              const yOff = cc.y;
               showPopoverAt(
                 match.target,
-                rect.left + xOff,
-                rect.top + yOff + lineHeight,
+                rect.left + gutterWidth + cc.x,
+                rect.top + cc.y + lineHeight,
                 match.inComment,
                 true
               );
@@ -1197,48 +1207,23 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
         }
       }
     }
-
-    // Inline Markdown line navigation
-    if (useInlineMarkdown) {
-      const lineStart = lineStartOffsets[activeLineIdx] ?? 0;
-      const localCol = cursor - lineStart;
-      if (e.key === 'ArrowUp' && activeLineIdx > 0) {
-        e.preventDefault();
-        const prevLine = lines[activeLineIdx - 1];
-        const nextCursor = (lineStartOffsets[activeLineIdx - 1] ?? 0) + Math.min(localCol, prevLine.length);
-        onCursorChange(nextCursor, Math.round((nextCursor / Math.max(1, file.content.length)) * 100));
-        return;
-      }
-      if (e.key === 'ArrowDown' && activeLineIdx < lines.length - 1) {
-        e.preventDefault();
-        const nextLine = lines[activeLineIdx + 1];
-        const nextCursor = (lineStartOffsets[activeLineIdx + 1] ?? 0) + Math.min(localCol, nextLine.length);
-        onCursorChange(nextCursor, Math.round((nextCursor / Math.max(1, file.content.length)) * 100));
-        return;
-      }
-      if (e.key === 'Enter' && !e.shiftKey) {
-        e.preventDefault();
-        const before = file.content.slice(0, cursor);
-        const after = file.content.slice(cursor);
-        const currLine = lines[activeLineIdx] ?? '';
-        const listContinuation = currLine.match(/^(\s*[-*+]\s+\[[ xX]\]\s+|\s*[-*+]\s+)/);
-        const prefix =
-          listContinuation && currLine.trim().length > listContinuation[1].trim().length
-            ? listContinuation[1].replace(/\[[xX]\]/, '[ ]')
-            : '';
-        onChangeContent(`${before}\n${prefix}${after}`, before.length + 1 + prefix.length);
-        return;
-      }
-      if (e.key === 'Backspace' && localCol === 0 && activeLineIdx > 0) {
-        e.preventDefault();
-        onChangeContent(file.content.slice(0, cursor - 1) + file.content.slice(cursor), cursor - 1);
-        return;
-      }
-    }
   };
 
-  // RAF-throttled monospace hover hit-testing for [[wikilinks]] inside code comments
   const handleCodeMouseMove = (e: React.MouseEvent<HTMLTextAreaElement>) => {
+    if (isMouseDraggingRef.current) {
+      const ta = e.currentTarget;
+      const start = ta.selectionStart ?? 0;
+      const end = ta.selectionEnd ?? 0;
+      if (end > start) {
+        setMouseSelection((prev) =>
+          prev && prev.start === start && prev.end === end ? prev : { start, end }
+        );
+      } else {
+        setMouseSelection((prev) => (prev ? null : prev));
+      }
+      return;
+    }
+
     if (!commentWikilinksEnabled || allWikilinks.length === 0) return;
     const clientX = e.clientX;
     const clientY = e.clientY;
@@ -1272,7 +1257,6 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     }
   };
 
-  // Zero-render 120fps scroll sync across textarea, syntax layer, gutter, and GPU caret
   const syncCodeScroll = (e: React.UIEvent<HTMLTextAreaElement>) => {
     const el = e.currentTarget;
     const top = el.scrollTop;
@@ -1297,7 +1281,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       caretCoordsRef.current = { x: fast.x, y: fast.y };
       caretRef.current?.setPosition(fast.x, fast.y, false);
     } else {
-      const measured = measureTextareaCaret(el, cursor);
+      const measured = measureWrappedTextareaCaret(el, cursor);
       caretCoordsRef.current = measured;
       caretRef.current?.setPosition(measured.x, measured.y, false);
     }
@@ -1313,61 +1297,23 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   const jumpToLine = (lineIdx: number) => {
     const clampedIdx = Math.max(0, Math.min(lineIdx, lines.length - 1));
     const offset = lineStartOffsets[clampedIdx] ?? 0;
+    setMouseSelection(null);
     onCursorChange(offset, Math.round((clampedIdx / Math.max(1, lines.length - 1)) * 100));
     if (textareaRef.current) {
       const targetScrollTop = Math.max(0, clampedIdx * lineHeight - textareaRef.current.clientHeight * 0.35);
-      textareaRef.current.scrollTo({ top: targetScrollTop, behavior: smoothGlide ? 'smooth' : 'auto' });
+      textareaRef.current.scrollTo({ top: targetScrollTop, behavior: 'auto' });
+      textareaRef.current.setSelectionRange(offset, offset);
       textareaRef.current.focus();
     }
   };
 
-  // Markdown fence calculation for inline mode
-  const fenceInfo = useMemo(() => {
-    if (!useInlineMarkdown) return [];
-    const info: Array<{ inFence: boolean; isFenceStart: boolean; isFenceEnd: boolean; lang: string }> = [];
-    let inFence = false;
-    let lang = '';
-    for (const l of lines) {
-      const trimmed = l.trim();
-      if (trimmed.startsWith('```')) {
-        if (!inFence) {
-          inFence = true;
-          lang = trimmed.slice(3).trim() || 'code';
-          info.push({ inFence: true, isFenceStart: true, isFenceEnd: false, lang });
-        } else {
-          info.push({ inFence: true, isFenceStart: false, isFenceEnd: true, lang });
-          inFence = false;
-          lang = '';
-        }
-      } else {
-        info.push({ inFence, isFenceStart: false, isFenceEnd: false, lang });
-      }
-    }
-    return info;
-  }, [lines, useInlineMarkdown]);
-
-  const copyFenceBlock = (startIdx: number) => {
-    const codeLines: string[] = [];
-    for (let i = startIdx + 1; i < lines.length; i++) {
-      if (lines[i].trim().startsWith('```')) break;
-      codeLines.push(lines[i]);
-    }
-    void navigator.clipboard?.writeText(codeLines.join('\n'));
-    setCopiedFence(startIdx);
-    setTimeout(() => setCopiedFence(null), 1400);
-  };
-
-  // Compute Zoom-Invariant Autocomplete Popup Coordinates
   const autocompleteCoords = useMemo(() => {
     if (!autocomplete) return { left: 24, top: 64 };
-    const menuWidth = 340;
-    const menuMaxH = 264;
+    const menuWidth = 320;
+    const menuMaxH = 248;
     let rawX: number;
     let rawY: number;
-    if (useInlineMarkdown) {
-      rawX = inlineCaretCoords.x + 8;
-      rawY = inlineCaretCoords.y + lineHeight + 6;
-    } else if (textareaRef.current) {
+    if (textareaRef.current) {
       const ta = textareaRef.current;
       const anchor = !settings.wordWrap
         ? computeFastMonospaceCaret(
@@ -1379,7 +1325,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
             ta.scrollLeft,
             ta.scrollTop
           )
-        : measureTextareaCaret(ta, autocomplete.triggerOffset);
+        : measureWrappedTextareaCaret(ta, autocomplete.triggerOffset);
       rawX = gutterWidth + anchor.x;
       rawY = anchor.y + lineHeight + 4;
     } else {
@@ -1395,28 +1341,21 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     return { left, top };
   }, [
     autocomplete,
-    useInlineMarkdown,
-    inlineCaretCoords,
     file.content,
     gutterWidth,
     charWidth,
     lineHeight,
     containerSize,
-    effectiveFontSize,
     settings.wordWrap,
     settings.tabSize,
   ]);
 
-  const showCustomCaret = focused && (settings.caretAnimations || isBlockCursor || settings.caretKind !== 'beam');
+  const showCustomCaret =
+    focused && (settings.caretAnimations || isBlockCursor || settings.caretKind !== 'beam');
   const errorCount = diagnostics.filter((d) => d.severity === 'error').length;
   const warnCount = diagnostics.filter((d) => d.severity === 'warning').length;
   const hasFloatingActions =
-    isLuaConfig ||
-    isSqlFile ||
-    isPythonFile ||
-    isRunnableJs ||
-    errorCount > 0 ||
-    warnCount > 0;
+    isLuaConfig || isSqlFile || isPythonFile || isRunnableJs || errorCount > 0 || warnCount > 0;
 
   return (
     <div
@@ -1427,13 +1366,30 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
         fontFamily: `"${settings.fontFamily}", monospace`,
       }}
     >
-      {/* Whisper-quiet floating contextual action cluster (zero heavy top sub-bar) */}
+      {/* Hidden exact-font DOM glyph probe (re-measures automatically when webfonts load) */}
+      <span
+        ref={charMeasureRef}
+        aria-hidden="true"
+        className="pointer-events-none fixed top-[-9999px] left-[-9999px] whitespace-pre opacity-0 select-none"
+        style={{
+          fontFamily: `"${settings.fontFamily}", monospace`,
+          fontSize: `${effectiveFontSize}px`,
+          fontWeight: 400,
+          fontStyle: 'normal',
+          letterSpacing: '0px',
+          lineHeight: `${lineHeight}px`,
+        }}
+      >
+        MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM
+      </span>
+
+      {/* Whisper-quiet floating contextual action dock (fades softly until hovered) */}
       {hasFloatingActions && (
         <div
-          className="absolute top-3 right-5 z-25 flex items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] backdrop-blur-md select-none"
+          className="absolute top-3 right-5 z-25 flex items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] opacity-80 backdrop-blur-md transition-opacity hover:opacity-100 select-none"
           style={{
-            backgroundColor: hexWithAlpha(palette.sidebarBg, 0.84),
-            boxShadow: `0 6px 20px -6px ${hexWithAlpha('#000000', 0.45)}`,
+            backgroundColor: hexWithAlpha(palette.sidebarBg, 0.86),
+            border: `1px solid ${hexWithAlpha(palette.border, 0.45)}`,
           }}
         >
           {(errorCount > 0 || warnCount > 0) && (
@@ -1537,27 +1493,10 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
         </div>
       )}
 
-      {/* Inline Markdown Caret Overlay */}
-      {useInlineMarkdown && (
-        <CaretCanvas
-          x={inlineCaretCoords.x}
-          y={inlineCaretCoords.y}
-          lineHeight={lineHeight}
-          charWidth={charWidth}
-          visible={showCustomCaret}
-          caretKind={settings.caretKind}
-          animations={settings.caretAnimations}
-          blink={settings.caretBlink}
-          isBlockMode={isBlockCursor}
-          palette={palette}
-          burstTick={burstTick}
-        />
-      )}
-
       {/* Vim `/` Search Bar */}
       {searchOpen && (
         <div
-          className="absolute top-12 right-6 z-30 flex items-center gap-2 rounded-md px-3 py-1.5 shadow-lg"
+          className="absolute top-12 right-6 z-30 flex items-center gap-2 rounded-lg px-3 py-1.5 shadow-xl"
           style={{ backgroundColor: palette.surface, border: `1px solid ${palette.accent}` }}
         >
           <Search className="h-3.5 w-3.5" style={{ color: palette.accent }} />
@@ -1596,532 +1535,330 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
         </div>
       )}
 
-      {/* EDITOR BODY */}
-      {useInlineMarkdown ? (
-        /* ── LIVE INLINE MARKDOWN MODE (.md) ── */
-        <div
-          className="mf-ligatures flex-1 overflow-y-auto px-4 py-6 sm:px-8"
-          onScroll={(e) => {
-            const el = e.currentTarget;
-            const max = Math.max(1, el.scrollHeight - el.clientHeight);
-            onCursorChange(cursor, Math.round((el.scrollTop / max) * 100));
-          }}
-          onClick={(e) => {
-            if (e.target === e.currentTarget) {
-              onCursorChange(file.content.length, 100);
-              inlineInputRef.current?.focus();
-            }
-          }}
-        >
-          <div className="mx-auto max-w-3xl pb-36">
-            {lines.map((line, idx) => {
-              const isActive = idx === activeLineIdx;
-              const f = fenceInfo[idx] ?? { inFence: false, isFenceStart: false, isFenceEnd: false, lang: '' };
-              const trimmed = line.trim();
-              const lineOffset = lineStartOffsets[idx] ?? 0;
-
-              const headingMatch = !f.inFence ? trimmed.match(/^(#{1,6})\s+(.*)$/) : null;
-              const taskMatch = !f.inFence ? line.match(/^(\s*[-*+]\s+)\[([ xX])\]\s+(.*)$/) : null;
-              const bulletMatch = !f.inFence && !taskMatch ? line.match(/^(\s*[-*+]\s+)(.*)$/) : null;
-              const quoteMatch = !f.inFence ? line.match(/^>\s?(.*)$/) : null;
-              const isHr = !f.inFence && /^(-{3,}|\*{3,}|_{3,})$/.test(trimmed);
-
-              const handleLineClick = () => {
-                const nextPos = lineOffset + line.length;
-                onCursorChange(nextPos, Math.round((nextPos / Math.max(1, file.content.length)) * 100));
-                setTimeout(() => inlineInputRef.current?.focus(), 0);
-              };
-
-              const displayLineNum =
-                settings.relativeLineNumbers && !isActive ? Math.abs(idx - activeLineIdx) : idx + 1;
+      {/* SINGLE UNIFIED CODE & DOCUMENT EDITOR SURFACE */}
+      <div className="relative flex min-h-0 flex-1 overflow-hidden">
+        {settings.showLineNumbers && (
+          <div
+            ref={gutterRef}
+            className="shrink-0 overflow-hidden select-none"
+            style={{
+              width: `${gutterWidth}px`,
+              paddingTop: `${CODE_PAD_TOP}px`,
+              paddingBottom: '120px',
+              backgroundColor: 'transparent',
+              borderRight: `1px solid ${hexWithAlpha(palette.border, 0.22)}`,
+              fontSize: `${Math.max(10, effectiveFontSize - 1.5)}px`,
+              lineHeight: `${lineHeight}px`,
+            }}
+          >
+            {lines.map((_, i) => {
+              const isActive = i === activeLineIdx;
+              const lineLinks = wikilinksByLine.get(i);
+              const diag = diagnosticsByLine.get(i);
+              const diffKind = diffLines.get(i);
+              const displayNum =
+                settings.relativeLineNumbers && !isActive ? Math.abs(i - activeLineIdx) : i + 1;
 
               return (
                 <div
-                  key={idx}
-                  className="group relative flex items-start rounded-sm transition-colors"
+                  key={i}
+                  onClick={() => jumpToLine(i)}
+                  data-tooltip={diag ? `${diag.source.toUpperCase()}: ${diag.message}` : undefined}
+                  data-tooltip-pos="right"
+                  className="relative flex cursor-pointer items-center justify-end gap-1 pr-3 tabular-nums transition-colors"
                   style={{
-                    minHeight: `${lineHeight}px`,
+                    height: `${lineHeight}px`,
                     backgroundColor:
                       isActive && settings.highlightActiveLine
-                        ? hexWithAlpha(palette.surface, 0.75)
-                        : f.inFence
                         ? hexWithAlpha(palette.surface, 0.52)
                         : 'transparent',
+                    color:
+                      diag?.severity === 'error'
+                        ? '#FB7185'
+                        : diag?.severity === 'warning'
+                        ? '#F59E0B'
+                        : isActive
+                        ? palette.accent
+                        : hexWithAlpha(palette.muted, 0.5),
                   }}
                 >
-                  {settings.showLineNumbers && (
+                  {diffKind && (
                     <span
-                      onClick={handleLineClick}
-                      className="shrink-0 cursor-pointer pr-3 text-right tabular-nums select-none"
+                      aria-hidden="true"
+                      className="absolute top-0.5 bottom-0.5 left-0 w-[2px] rounded-r"
                       style={{
-                        width: `${Math.max(44, gutterWidth - 10)}px`,
-                        fontSize: `${Math.max(10, effectiveFontSize - 2)}px`,
-                        lineHeight: `${lineHeight}px`,
-                        color: isActive ? palette.accent : hexWithAlpha(palette.muted, 0.5),
+                        backgroundColor: diffKind === 'added' ? '#10B981' : '#38BDF8',
                       }}
-                    >
-                      {displayLineNum}
+                    />
+                  )}
+
+                  {diag && (
+                    <span className="shrink-0 text-[9px] font-bold">
+                      {diag.severity === 'error' ? '!' : '▲'}
                     </span>
                   )}
 
-                  {isActive ? (
-                    <textarea
-                      ref={inlineInputRef}
-                      rows={1}
-                      value={line}
-                      spellCheck={false}
-                      onFocus={() => setFocused(true)}
-                      onBlur={() => setFocused(false)}
-                      onKeyDown={handleKeyDownShared}
-                      onChange={(e) => {
-                        if (settings.editorInputMode === 'vim' && vim.subMode !== 'insert') return;
-                        const nextLines = [...lines];
-                        nextLines[idx] = e.target.value;
-                        const nextBody = nextLines.join('\n');
-                        const nextCursor = lineOffset + (e.target.selectionStart ?? e.target.value.length);
-                        onChangeContent(nextBody, nextCursor);
-                        updateAutocompleteTrigger(nextBody, nextCursor);
+                  {!diag && lineLinks && lineLinks.length > 0 && (
+                    <button
+                      type="button"
+                      data-tooltip={`Preview [[${lineLinks[0].target}]]`}
+                      data-tooltip-pos="right"
+                      onMouseEnter={(e) => {
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        showPopoverAt(lineLinks[0].target, rect.right + 12, rect.top, lineLinks[0].inComment, false);
                       }}
-                      onSelect={(e) => {
-                        const globalPos = lineOffset + (e.currentTarget.selectionStart ?? 0);
-                        onCursorChange(globalPos, Math.round((globalPos / Math.max(1, file.content.length)) * 100));
+                      onMouseLeave={scheduleHidePopover}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onOpenWikilink(lineLinks[0].target);
                       }}
-                      className="mf-ligatures w-full resize-none overflow-hidden bg-transparent pr-2 outline-none"
-                      style={{
-                        fontSize: `${effectiveFontSize}px`,
-                        lineHeight: `${lineHeight}px`,
-                        height: `${lineHeight}px`,
-                        color: palette.text,
-                        caretColor: showCustomCaret ? 'transparent' : palette.accent,
-                      }}
-                    />
-                  ) : (
-                    <div
-                      onClick={handleLineClick}
-                      className="mf-ligatures min-w-0 flex-1 cursor-text break-words pr-2"
-                      style={{
-                        fontSize: headingMatch
-                          ? `${Math.round(
-                              effectiveFontSize *
-                                (headingMatch[1].length === 1 ? 1.45 : headingMatch[1].length === 2 ? 1.22 : 1.08)
-                            )}px`
-                          : `${effectiveFontSize}px`,
-                        lineHeight: headingMatch ? `${Math.round(lineHeight * 1.2)}px` : `${lineHeight}px`,
-                        color: palette.text,
-                      }}
+                      className="cursor-pointer opacity-75 transition-opacity hover:opacity-100"
+                      style={{ color: palette.accent }}
                     >
-                      {f.isFenceStart ? (
-                        <div
-                          className="flex items-center justify-between px-2 text-[11px]"
-                          style={{ color: palette.muted, borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.5)}` }}
-                        >
-                          <span>{f.lang}</span>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              copyFenceBlock(idx);
-                            }}
-                            className="flex cursor-pointer items-center gap-1 text-[11px] hover:opacity-100"
-                            style={{ color: copiedFence === idx ? palette.accent : palette.muted }}
-                          >
-                            {copiedFence === idx ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-                            {copiedFence === idx ? 'Copied' : 'Copy'}
-                          </button>
-                        </div>
-                      ) : f.isFenceEnd ? (
-                        <div className="h-2" />
-                      ) : f.inFence ? (
-                        <code className="px-2" style={{ color: trimmed.startsWith('#') || trimmed.startsWith('//') ? palette.muted : palette.text }}>
-                          {line || ' '}
-                        </code>
-                      ) : headingMatch ? (
-                        <div className="font-semibold" style={{ color: palette.text }}>
-                          {renderInlineTokens(headingMatch[2], {
-                            palette,
-                            files,
-                            onOpenWikilink,
-                            onHoverWikilink: (target, rect, inC) =>
-                              target && rect ? showPopoverAt(target, rect.left, rect.bottom, Boolean(inC)) : scheduleHidePopover(),
-                          })}
-                        </div>
-                      ) : taskMatch ? (
-                        <div className="flex items-center gap-2.5">
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              toggleCheckboxAtLine(idx);
-                            }}
-                            className="flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded border"
-                            style={{
-                              borderColor: taskMatch[2].toLowerCase() === 'x' ? palette.accent : hexWithAlpha(palette.muted, 0.7),
-                              backgroundColor: taskMatch[2].toLowerCase() === 'x' ? palette.accent : 'transparent',
-                              color: palette.bg,
-                            }}
-                          >
-                            {taskMatch[2].toLowerCase() === 'x' ? <Check className="h-3 w-3 stroke-[3]" /> : null}
-                          </button>
-                          <span className={taskMatch[2].toLowerCase() === 'x' ? 'line-through opacity-60' : ''}>
-                            {renderInlineTokens(taskMatch[3], {
-                              palette,
-                              files,
-                              onOpenWikilink,
-                              onHoverWikilink: (target, rect, inC) =>
-                                target && rect ? showPopoverAt(target, rect.left, rect.bottom, Boolean(inC)) : scheduleHidePopover(),
-                            })}
-                          </span>
-                        </div>
-                      ) : bulletMatch ? (
-                        <div className="flex items-start gap-2">
-                          <span style={{ color: palette.accent }}>•</span>
-                          <span>
-                            {renderInlineTokens(bulletMatch[2], {
-                              palette,
-                              files,
-                              onOpenWikilink,
-                              onHoverWikilink: (target, rect, inC) =>
-                                target && rect ? showPopoverAt(target, rect.left, rect.bottom, Boolean(inC)) : scheduleHidePopover(),
-                            })}
-                          </span>
-                        </div>
-                      ) : quoteMatch ? (
-                        <div
-                          className="rounded px-3 py-0.5"
-                          style={{
-                            backgroundColor: hexWithAlpha(palette.surface, 0.6),
-                            border: `1px solid ${hexWithAlpha(palette.border, 0.65)}`,
-                          }}
-                        >
-                          {renderInlineTokens(quoteMatch[1], {
-                            palette,
-                            files,
-                            onOpenWikilink,
-                            onHoverWikilink: (target, rect, inC) =>
-                              target && rect ? showPopoverAt(target, rect.left, rect.bottom, Boolean(inC)) : scheduleHidePopover(),
-                          })}
-                        </div>
-                      ) : isHr ? (
-                        <div className="my-3 h-px w-full" style={{ backgroundColor: hexWithAlpha(palette.border, 0.9) }} />
-                      ) : trimmed ? (
-                        renderInlineTokens(line, {
-                          palette,
-                          files,
-                          onOpenWikilink,
-                          onHoverWikilink: (target, rect, inC) =>
-                            target && rect ? showPopoverAt(target, rect.left, rect.bottom, Boolean(inC)) : scheduleHidePopover(),
-                        })
-                      ) : (
-                        <span>&nbsp;</span>
-                      )}
-                    </div>
+                      <Link2 className="h-2.5 w-2.5" />
+                    </button>
                   )}
+
+                  <span>{displayNum}</span>
                 </div>
               );
             })}
           </div>
-        </div>
-      ) : (
-        /* ── MULTI-LANGUAGE PYTHON-GRADE SYNTAX HIGHLIGHTED CODE EDITOR ── */
-        <div className="relative flex min-h-0 flex-1 overflow-hidden">
-          {/* Whisper-clean open line-number gutter (zero heavy boxed fill) */}
-          {settings.showLineNumbers && (
-            <div
-              ref={gutterRef}
-              className="shrink-0 overflow-hidden select-none"
-              style={{
-                width: `${gutterWidth}px`,
-                paddingTop: `${CODE_PAD_TOP}px`,
-                paddingBottom: '120px',
-                backgroundColor: 'transparent',
-                borderRight: `1px solid ${hexWithAlpha(palette.border, 0.28)}`,
-                fontSize: `${Math.max(10, effectiveFontSize - 1.5)}px`,
-                lineHeight: `${lineHeight}px`,
-              }}
-            >
-              {lines.map((_, i) => {
-                const isActive = i === activeLineIdx;
-                const lineLinks = wikilinksByLine.get(i);
-                const diag = diagnosticsByLine.get(i);
-                const diffKind = diffLines.get(i);
-                const displayNum =
-                  settings.relativeLineNumbers && !isActive ? Math.abs(i - activeLineIdx) : i + 1;
+        )}
 
+        {/* Pixel-Locked Syntax Layer + Instant GPU Caret + Transparent Native Input */}
+        <div className="relative min-w-0 flex-1 overflow-hidden">
+          <pre
+            ref={preRef}
+            aria-hidden="true"
+            className="mf-ligatures pointer-events-none absolute inset-0 m-0 overflow-hidden border-0"
+            style={{
+              boxSizing: 'border-box',
+              paddingTop: `${CODE_PAD_TOP}px`,
+              paddingLeft: `${CODE_PAD_LEFT}px`,
+              paddingRight: '48px',
+              paddingBottom: '120px',
+              fontSize: `${effectiveFontSize}px`,
+              fontWeight: 400,
+              fontStyle: 'normal',
+              lineHeight: `${lineHeight}px`,
+              letterSpacing: '0px',
+              tabSize: settings.tabSize,
+              whiteSpace: settings.wordWrap ? 'pre-wrap' : 'pre',
+              wordBreak: settings.wordWrap ? 'break-word' : 'normal',
+              overflowWrap: settings.wordWrap ? 'break-word' : 'normal',
+              fontFamily: `"${settings.fontFamily}", monospace`,
+            }}
+          >
+            {tokenizedLines.map((lineTokens, lineIdx) => {
+              const rawLine = lines[lineIdx] ?? '';
+              let selStartCol = -1;
+              let selEndCol = -1;
+              let selFullLine = false;
+              if (activeSelection && lineIdx >= activeSelection.startLine && lineIdx <= activeSelection.endLine) {
+                if (activeSelection.linewise) {
+                  selFullLine = true;
+                } else {
+                  selStartCol = lineIdx === activeSelection.startLine ? activeSelection.startCol : 0;
+                  selEndCol =
+                    lineIdx === activeSelection.endLine
+                      ? activeSelection.endCol
+                      : Math.max(1, rawLine.length + 1);
+                }
+              }
+              return (
+                <MemoizedCodeLine
+                  key={lineIdx}
+                  tokens={lineTokens}
+                  rawLine={rawLine}
+                  lineHeight={lineHeight}
+                  charWidth={charWidth}
+                  tabSize={settings.tabSize}
+                  wordWrap={settings.wordWrap}
+                  isActive={lineIdx === activeLineIdx}
+                  highlightActiveLine={settings.highlightActiveLine}
+                  dimInactive={zenDimActive && Math.abs(lineIdx - activeLineIdx) > 6}
+                  showIndentGuides={showIndentGuides}
+                  highlightTodos={highlightTodos}
+                  bracketCols={bracketByLine.get(lineIdx) ?? EMPTY_NUM_ARR}
+                  selStartCol={selStartCol}
+                  selEndCol={selEndCol}
+                  selFullLine={selFullLine}
+                  palette={palette}
+                  resolvedWikiSet={resolvedWikiSet}
+                />
+              );
+            })}
+          </pre>
+
+          <CaretCanvas
+            ref={caretRef}
+            x={caretCoordsRef.current.x}
+            y={caretCoordsRef.current.y}
+            lineHeight={lineHeight}
+            charWidth={charWidth}
+            visible={showCustomCaret}
+            caretKind={settings.caretKind}
+            animations={settings.caretAnimations}
+            blink={settings.caretBlink}
+            isBlockMode={isBlockCursor}
+            palette={palette}
+            burstTick={burstTick}
+          />
+
+          <textarea
+            ref={textareaRef}
+            value={file.content}
+            wrap={settings.wordWrap ? 'soft' : 'off'}
+            spellCheck={false}
+            autoCapitalize="off"
+            autoCorrect="off"
+            onFocus={() => setFocused(true)}
+            onBlur={() => setFocused(false)}
+            onScroll={syncCodeScroll}
+            onMouseDown={() => {
+              isMouseDraggingRef.current = true;
+              setMouseSelection(null);
+            }}
+            onMouseUp={(e) => {
+              isMouseDraggingRef.current = false;
+              const el = e.currentTarget;
+              const start = el.selectionStart ?? 0;
+              const end = el.selectionEnd ?? 0;
+              if (end > start) {
+                setMouseSelection({ start, end });
+              } else {
+                setMouseSelection(null);
+              }
+            }}
+            onMouseMove={handleCodeMouseMove}
+            onMouseLeave={() => {
+              setHoveredCommentLink(null);
+              if (popover && !popover.pinned) scheduleHidePopover();
+            }}
+            onClick={handleCodeClick}
+            onKeyDown={handleKeyDownShared}
+            onChange={(e) => {
+              if (settings.editorInputMode === 'vim' && vim.subMode !== 'insert') return;
+              const nextBody = e.target.value;
+              const nextCursor = e.target.selectionStart ?? nextBody.length;
+              setMouseSelection(null);
+              if (!settings.wordWrap) {
+                const fast = computeFastMonospaceCaret(
+                  nextBody,
+                  nextCursor,
+                  lineHeight,
+                  charWidth,
+                  settings.tabSize,
+                  e.target.scrollLeft,
+                  e.target.scrollTop
+                );
+                caretCoordsRef.current = { x: fast.x, y: fast.y };
+                caretRef.current?.setPosition(fast.x, fast.y, true);
+              }
+              onChangeContent(nextBody, nextCursor);
+              updateAutocompleteTrigger(nextBody, nextCursor);
+            }}
+            onSelect={(e) => {
+              const el = e.currentTarget;
+              const start = el.selectionStart ?? 0;
+              const end = el.selectionEnd ?? 0;
+              const pos = el.selectionDirection === 'backward' ? start : end;
+              if (end > start) {
+                setMouseSelection((prev) =>
+                  prev && prev.start === start && prev.end === end ? prev : { start, end }
+                );
+              } else {
+                setMouseSelection((prev) => (prev ? null : prev));
+              }
+              if (!settings.wordWrap) {
+                const fast = computeFastMonospaceCaret(
+                  el.value,
+                  pos,
+                  lineHeight,
+                  charWidth,
+                  settings.tabSize,
+                  el.scrollLeft,
+                  el.scrollTop
+                );
+                caretCoordsRef.current = { x: fast.x, y: fast.y };
+                caretRef.current?.setPosition(fast.x, fast.y, false);
+              }
+              const max = Math.max(1, el.scrollHeight - el.clientHeight);
+              onCursorChange(pos, Math.round((el.scrollTop / max) * 100));
+            }}
+            className="mf-ligatures mf-editor-textarea absolute inset-0 h-full w-full resize-none overflow-auto border-0 bg-transparent outline-none"
+            style={{
+              boxSizing: 'border-box',
+              paddingTop: `${CODE_PAD_TOP}px`,
+              paddingLeft: `${CODE_PAD_LEFT}px`,
+              paddingRight: '48px',
+              paddingBottom: '120px',
+              fontSize: `${effectiveFontSize}px`,
+              fontWeight: 400,
+              fontStyle: 'normal',
+              lineHeight: `${lineHeight}px`,
+              letterSpacing: '0px',
+              tabSize: settings.tabSize,
+              whiteSpace: settings.wordWrap ? 'pre-wrap' : 'pre',
+              wordBreak: settings.wordWrap ? 'break-word' : 'normal',
+              overflowWrap: settings.wordWrap ? 'break-word' : 'normal',
+              fontFamily: `"${settings.fontFamily}", monospace`,
+              color: 'transparent',
+              caretColor: showCustomCaret ? 'transparent' : palette.accent,
+              cursor: hoveredCommentLink ? 'pointer' : 'text',
+            }}
+          />
+        </div>
+
+        {/* Fast Code Minimap (optional Marketplace plugin) */}
+        {showMinimap && (
+          <div
+            className="hidden w-16 shrink-0 cursor-pointer overflow-hidden px-1.5 py-3 select-none lg:block"
+            style={{
+              backgroundColor: 'transparent',
+              borderLeft: `1px solid ${hexWithAlpha(palette.border, 0.24)}`,
+            }}
+            onClick={(e) => {
+              const rect = e.currentTarget.getBoundingClientRect();
+              const ratio = Math.max(0, Math.min(1, (e.clientY - rect.top) / Math.max(1, rect.height)));
+              jumpToLine(Math.floor(ratio * lines.length));
+            }}
+            data-tooltip="Click minimap to jump to line"
+            data-tooltip-pos="left"
+          >
+            <div className="space-y-[2px]">
+              {lines.slice(0, 140).map((l, idx) => {
+                const trimmedLen = l.trim().length;
+                const indent = l.length - l.trimStart().length;
+                const widthPct = Math.min(100, Math.max(trimmedLen > 0 ? 12 : 0, trimmedLen * 1.4));
+                const isAct = idx === activeLineIdx;
+                const hasDiag = diagnosticsByLine.has(idx);
                 return (
-                    <div
-                    key={i}
-                    onClick={() => jumpToLine(i)}
-                    data-tooltip={diag ? `${diag.source.toUpperCase()}: ${diag.message}` : undefined}
-                    data-tooltip-pos="right"
-                    className="relative flex cursor-pointer items-center justify-end gap-1 pr-2.5 tabular-nums transition-colors"
-                    style={{
-                      height: `${lineHeight}px`,
-                      backgroundColor:
-                        isActive && settings.highlightActiveLine
-                          ? hexWithAlpha(palette.surface, 0.72)
-                          : 'transparent',
-                      color:
-                        diag?.severity === 'error'
-                          ? '#FB7185'
-                          : diag?.severity === 'warning'
-                          ? '#F59E0B'
-                          : isActive
-                          ? palette.accent
-                          : hexWithAlpha(palette.muted, 0.58),
-                    }}
-                  >
-                    {/* Git Diff Gutter Marker */}
-                    {diffKind && (
-                      <span
-                        aria-hidden="true"
-                        className="absolute top-0.5 bottom-0.5 left-0 w-[2.5px] rounded-r"
+                  <div key={idx} className="h-[3px] w-full">
+                    {widthPct > 0 && (
+                      <div
+                        className="h-full rounded-xs"
                         style={{
-                          backgroundColor: diffKind === 'added' ? '#10B981' : '#38BDF8',
+                          marginLeft: `${Math.min(40, indent * 1.8)}%`,
+                          width: `${widthPct}%`,
+                          backgroundColor: hasDiag
+                            ? '#F43F5E'
+                            : isAct
+                            ? palette.accent
+                            : hexWithAlpha(palette.muted, 0.3),
                         }}
                       />
                     )}
-
-                    {diag && (
-                      <span className="shrink-0 text-[9px] font-bold">
-                        {diag.severity === 'error' ? '!' : '▲'}
-                      </span>
-                    )}
-
-                    {!diag && lineLinks && lineLinks.length > 0 && (
-                      <button
-                        type="button"
-                        data-tooltip={`Preview [[${lineLinks[0].target}]]`}
-                        data-tooltip-pos="right"
-                        onMouseEnter={(e) => {
-                          const rect = e.currentTarget.getBoundingClientRect();
-                          showPopoverAt(lineLinks[0].target, rect.right + 12, rect.top, lineLinks[0].inComment, false);
-                        }}
-                        onMouseLeave={scheduleHidePopover}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onOpenWikilink(lineLinks[0].target);
-                        }}
-                        className="cursor-pointer opacity-80 transition-opacity hover:opacity-100"
-                        style={{ color: palette.accent }}
-                      >
-                        <Link2 className="h-2.5 w-2.5" />
-                      </button>
-                    )}
-
-                    <span>{displayNum}</span>
                   </div>
                 );
               })}
             </div>
-          )}
-
-          {/* Stacked Memoized Syntax Layer + Clipped CaretCanvas + Transparent Interactive Textarea */}
-          <div className="relative min-w-0 flex-1 overflow-hidden">
-            <pre
-              ref={preRef}
-              aria-hidden="true"
-              className="mf-ligatures pointer-events-none absolute inset-0 m-0 overflow-hidden border-0"
-              style={{
-                boxSizing: 'border-box',
-                paddingTop: `${CODE_PAD_TOP}px`,
-                paddingLeft: `${CODE_PAD_LEFT}px`,
-                paddingRight: '48px',
-                paddingBottom: '120px',
-                fontSize: `${effectiveFontSize}px`,
-                lineHeight: `${lineHeight}px`,
-                letterSpacing: '0px',
-                tabSize: settings.tabSize,
-                whiteSpace: settings.wordWrap ? 'pre-wrap' : 'pre',
-                wordBreak: settings.wordWrap ? 'break-word' : 'normal',
-                overflowWrap: settings.wordWrap ? 'break-word' : 'normal',
-                fontFamily: `"${settings.fontFamily}", monospace`,
-              }}
-            >
-              {tokenizedLines.map((lineTokens, lineIdx) => {
-                const rawLine = lines[lineIdx] ?? '';
-                let visualSelStart = -1;
-                let visualSelEnd = -1;
-                let visualSelFullLine = false;
-                if (visualSelection && lineIdx >= visualSelection.startLine && lineIdx <= visualSelection.endLine) {
-                  if (visualSelection.linewise) {
-                    visualSelFullLine = true;
-                  } else {
-                    visualSelStart = lineIdx === visualSelection.startLine ? visualSelection.startCol : 0;
-                    visualSelEnd =
-                      lineIdx === visualSelection.endLine
-                        ? Math.max(visualSelStart + 1, visualSelection.endCol)
-                        : Math.max(1, rawLine.length + 1);
-                  }
-                }
-                return (
-                  <MemoizedCodeLine
-                    key={lineIdx}
-                    tokens={lineTokens}
-                    rawLine={rawLine}
-                    lineIdx={lineIdx}
-                    lineHeight={lineHeight}
-                    charWidth={charWidth}
-                    tabSize={settings.tabSize}
-                    wordWrap={settings.wordWrap}
-                    isActive={lineIdx === activeLineIdx}
-                    highlightActiveLine={settings.highlightActiveLine}
-                    dimInactive={zenDimActive && Math.abs(lineIdx - activeLineIdx) > 6}
-                    showIndentGuides={showIndentGuides}
-                    highlightTodos={highlightTodos}
-                    bracketCols={bracketByLine.get(lineIdx) ?? EMPTY_NUM_ARR}
-                    visualSelStart={visualSelStart}
-                    visualSelEnd={visualSelEnd}
-                    visualSelFullLine={visualSelFullLine}
-                    palette={palette}
-                    resolvedWikiSet={resolvedWikiSet}
-                  />
-                );
-              })}
-            </pre>
-
-            {/* Instant 0-frame GPU Caret (updated directly via caretRef without React re-render) */}
-            <CaretCanvas
-              ref={caretRef}
-              x={caretCoordsRef.current.x}
-              y={caretCoordsRef.current.y}
-              lineHeight={lineHeight}
-              charWidth={charWidth}
-              visible={showCustomCaret}
-              caretKind={settings.caretKind}
-              animations={settings.caretAnimations}
-              blink={settings.caretBlink}
-              isBlockMode={isBlockCursor}
-              palette={palette}
-              burstTick={burstTick}
-            />
-
-            {/* Transparent Interactive Textarea */}
-            <textarea
-              ref={textareaRef}
-              value={file.content}
-              spellCheck={false}
-              autoCapitalize="off"
-              autoCorrect="off"
-              onFocus={() => setFocused(true)}
-              onBlur={() => setFocused(false)}
-              onScroll={syncCodeScroll}
-              onMouseMove={handleCodeMouseMove}
-              onMouseLeave={() => {
-                setHoveredCommentLink(null);
-                if (popover && !popover.pinned) scheduleHidePopover();
-              }}
-              onClick={handleCodeClick}
-              onKeyDown={handleKeyDownShared}
-              onChange={(e) => {
-                if (settings.editorInputMode === 'vim' && vim.subMode !== 'insert') return;
-                const nextBody = e.target.value;
-                const nextCursor = e.target.selectionStart ?? nextBody.length;
-                if (!settings.wordWrap) {
-                  const fast = computeFastMonospaceCaret(
-                    nextBody,
-                    nextCursor,
-                    lineHeight,
-                    charWidth,
-                    settings.tabSize,
-                    e.target.scrollLeft,
-                    e.target.scrollTop
-                  );
-                  caretCoordsRef.current = { x: fast.x, y: fast.y };
-                  caretRef.current?.setPosition(fast.x, fast.y, true);
-                }
-                onChangeContent(nextBody, nextCursor);
-                updateAutocompleteTrigger(nextBody, nextCursor);
-              }}
-              onSelect={(e) => {
-                const el = e.currentTarget;
-                const pos = el.selectionStart ?? 0;
-                if (!settings.wordWrap) {
-                  const fast = computeFastMonospaceCaret(
-                    el.value,
-                    pos,
-                    lineHeight,
-                    charWidth,
-                    settings.tabSize,
-                    el.scrollLeft,
-                    el.scrollTop
-                  );
-                  caretCoordsRef.current = { x: fast.x, y: fast.y };
-                  caretRef.current?.setPosition(fast.x, fast.y, false);
-                }
-                const max = Math.max(1, el.scrollHeight - el.clientHeight);
-                onCursorChange(pos, Math.round((el.scrollTop / max) * 100));
-              }}
-              className="mf-ligatures absolute inset-0 h-full w-full resize-none overflow-auto border-0 bg-transparent outline-none"
-              style={{
-                boxSizing: 'border-box',
-                paddingTop: `${CODE_PAD_TOP}px`,
-                paddingLeft: `${CODE_PAD_LEFT}px`,
-                paddingRight: '48px',
-                paddingBottom: '120px',
-                fontSize: `${effectiveFontSize}px`,
-                lineHeight: `${lineHeight}px`,
-                letterSpacing: '0px',
-                tabSize: settings.tabSize,
-                whiteSpace: settings.wordWrap ? 'pre-wrap' : 'pre',
-                wordBreak: settings.wordWrap ? 'break-word' : 'normal',
-                overflowWrap: settings.wordWrap ? 'break-word' : 'normal',
-                fontFamily: `"${settings.fontFamily}", monospace`,
-                color: 'transparent',
-                caretColor: showCustomCaret ? 'transparent' : palette.accent,
-                cursor: hoveredCommentLink ? 'pointer' : 'text',
-              }}
-            />
           </div>
+        )}
+      </div>
 
-          {/* Fast Code Minimap (activated via Marketplace "code-minimap" plugin) */}
-          {showMinimap && (
-            <div
-              className="hidden w-20 shrink-0 cursor-pointer overflow-hidden py-3 px-1.5 select-none lg:block"
-              style={{
-                backgroundColor: hexWithAlpha(palette.sidebarBg, 0.72),
-                borderLeft: `1px solid ${hexWithAlpha(palette.border, 0.55)}`,
-              }}
-              onClick={(e) => {
-                const rect = e.currentTarget.getBoundingClientRect();
-                const ratio = Math.max(0, Math.min(1, (e.clientY - rect.top) / Math.max(1, rect.height)));
-                jumpToLine(Math.floor(ratio * lines.length));
-              }}
-              data-tooltip="Click minimap to jump to line"
-              data-tooltip-pos="left"
-            >
-              <div className="space-y-[2px]">
-                {lines.slice(0, 140).map((l, idx) => {
-                  const trimmedLen = l.trim().length;
-                  const indent = l.length - l.trimStart().length;
-                  const widthPct = Math.min(100, Math.max(trimmedLen > 0 ? 12 : 0, trimmedLen * 1.4));
-                  const isAct = idx === activeLineIdx;
-                  const hasDiag = diagnosticsByLine.has(idx);
-                  return (
-                    <div key={idx} className="h-[3px] w-full">
-                      {widthPct > 0 && (
-                        <div
-                          className="h-full rounded-xs"
-                          style={{
-                            marginLeft: `${Math.min(40, indent * 1.8)}%`,
-                            width: `${widthPct}%`,
-                            backgroundColor: hasDiag
-                              ? '#F43F5E'
-                              : isAct
-                              ? palette.accent
-                              : hexWithAlpha(palette.muted, 0.36),
-                          }}
-                        />
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* BORDERLESS FLOATING AUTOCOMPLETE & WIKILINK MENU (No Header, No Footer, No Heavy Border) */}
+      {/* BORDERLESS FLOATING AUTOCOMPLETE & WIKILINK MENU */}
       {autocomplete && autocompleteItems.length > 0 && (
         <div
           onMouseDown={(e) => e.preventDefault()}
@@ -2133,7 +1870,6 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
             boxShadow: palette.isLight
               ? '0 16px 40px rgba(15, 23, 42, 0.16), 0 4px 12px rgba(15, 23, 42, 0.08)'
               : '0 20px 48px rgba(0, 0, 0, 0.56), 0 4px 14px rgba(0, 0, 0, 0.3)',
-            transition: smoothGlide ? 'left 90ms ease-out, top 90ms ease-out' : undefined,
           }}
         >
           <div
@@ -2201,10 +1937,10 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       {/* Floating Neovim ShowCmd Keystroke HUD */}
       {settings.showCmdHud && settings.editorInputMode === 'vim' && (vim.pending || vim.lastHudKey) && (
         <div
-          className="pointer-events-none absolute right-5 bottom-11 z-30 flex items-center gap-2 rounded-md px-3 py-1.5 text-xs shadow-lg"
+          className="pointer-events-none absolute right-5 bottom-6 z-30 flex items-center gap-2 rounded-lg px-3 py-1.5 text-xs shadow-lg"
           style={{
             backgroundColor: hexWithAlpha(palette.surface, 0.94),
-            border: `1px solid ${hexWithAlpha(palette.border, 0.9)}`,
+            border: `1px solid ${hexWithAlpha(palette.border, 0.65)}`,
             color: palette.text,
           }}
         >
