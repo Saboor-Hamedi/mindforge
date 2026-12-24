@@ -3,3 +3,6 @@
 *.tar.gz
 *.tgz
 *.ttc
+/node_modules
+.env
+
