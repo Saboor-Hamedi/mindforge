@@ -12,13 +12,11 @@ import {
   Network,
   Package,
   PanelLeft,
-  Plus,
   Settings,
   Shield,
   SlidersHorizontal,
   Sparkles,
   Terminal as TerminalIcon,
-  X,
 } from 'lucide-react';
 import {
   AiMessage,
@@ -50,7 +48,6 @@ import {
   collectDescendantIds,
   duplicateNodeSubtree,
   getAllFilesWithPaths,
-  getLanguageBadge,
   inferLanguageFromName,
   moveNodesToParent,
   resolveFileWikilink,
@@ -97,6 +94,7 @@ import { LunaLine } from './components/LunaLine';
 import { WelcomeDashboard } from './components/WelcomeDashboard';
 import { HelpView, StatsView, WebScanView } from './components/SecondaryViews';
 import { TerminalDrawer } from './components/TerminalDrawer';
+import { EditorTabBar } from './components/EditorTabBar';
 import { CommandDock } from './components/CommandDock';
 import { GlobalTooltipLayer } from './components/IdeTooltip';
 import { UpdateWizardModal } from './components/UpdateWizardModal';
@@ -111,6 +109,7 @@ export default function App() {
   const [nodes, setNodes] = useState<WorkspaceNode[]>(() => loadWorkspace());
   const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
   const [tabs, setTabs] = useState<OpenTab[]>(() => loadTabs(loadWorkspace()));
+  const [closedTabsHistory, setClosedTabsHistory] = useState<string[]>([]);
   const [activeFileId, setActiveFileId] = useState<string | null>(() => loadActiveFileId(loadTabs(loadWorkspace())));
   const [activity, setActivity] = useState<DailyActivity[]>(() => loadActivity());
   const [scans, setScans] = useState<ScanResult[]>(() => loadScans());
@@ -668,16 +667,119 @@ export default function App() {
 
   const closeTab = useCallback(
     (fileId: string) => {
+      setClosedTabsHistory((prev) => [fileId, ...prev.filter((id) => id !== fileId)].slice(0, 25));
       setTabs((prev) => {
         const idx = prev.findIndex((t) => t.fileId === fileId);
+        if (idx === -1) return prev;
         const next = prev.filter((t) => t.fileId !== fileId);
         if (activeFileId === fileId) {
-          setActiveFileId(next[Math.max(0, idx - 1)]?.fileId ?? null);
+          const fallback = next[Math.min(idx, next.length - 1)] ?? next[Math.max(0, idx - 1)];
+          setActiveFileId(fallback?.fileId ?? null);
         }
         return next;
       });
     },
     [activeFileId]
+  );
+
+  const closeOtherTabs = useCallback((keepFileId: string) => {
+    setTabs((prev) => {
+      const removedIds = prev.filter((t) => t.fileId !== keepFileId).map((t) => t.fileId);
+      if (removedIds.length > 0) {
+        setClosedTabsHistory((hist) => [...removedIds.reverse(), ...hist].slice(0, 25));
+      }
+      return prev.filter((t) => t.fileId === keepFileId);
+    });
+    setActiveFileId(keepFileId);
+    setAppMode('normal');
+  }, []);
+
+  const closeTabsToRight = useCallback(
+    (anchorFileId: string) => {
+      setTabs((prev) => {
+        const idx = prev.findIndex((t) => t.fileId === anchorFileId);
+        if (idx === -1 || idx >= prev.length - 1) return prev;
+        const kept = prev.slice(0, idx + 1);
+        const removedIds = prev.slice(idx + 1).map((t) => t.fileId);
+        setClosedTabsHistory((hist) => [...removedIds.reverse(), ...hist].slice(0, 25));
+        if (activeFileId && removedIds.includes(activeFileId)) {
+          setActiveFileId(anchorFileId);
+        }
+        return kept;
+      });
+    },
+    [activeFileId]
+  );
+
+  const closeSavedTabs = useCallback(() => {
+    setTabs((prev) => {
+      const next: OpenTab[] = [];
+      const removedIds: string[] = [];
+      for (const tab of prev) {
+        const f = files.find((x) => x.id === tab.fileId);
+        const isDirty =
+          f !== undefined &&
+          savedBaselines[tab.fileId] !== undefined &&
+          savedBaselines[tab.fileId] !== f.content;
+        if (isDirty) next.push(tab);
+        else removedIds.push(tab.fileId);
+      }
+      if (removedIds.length > 0) {
+        setClosedTabsHistory((hist) => [...removedIds.reverse(), ...hist].slice(0, 25));
+      }
+      if (activeFileId && !next.some((t) => t.fileId === activeFileId)) {
+        setActiveFileId(next[0]?.fileId ?? null);
+      }
+      return next;
+    });
+  }, [files, savedBaselines, activeFileId]);
+
+  const closeAllTabs = useCallback(() => {
+    setTabs((prev) => {
+      if (prev.length > 0) {
+        setClosedTabsHistory((hist) => [...prev.map((t) => t.fileId).reverse(), ...hist].slice(0, 25));
+      }
+      return [];
+    });
+    setActiveFileId(null);
+  }, []);
+
+  const reopenClosedTab = useCallback(() => {
+    const validTarget = closedTabsHistory.find(
+      (id) => !tabs.some((t) => t.fileId === id) && files.some((f) => f.id === id)
+    );
+    if (!validTarget) {
+      showToast('No recently closed tabs to reopen');
+      return;
+    }
+    setClosedTabsHistory((prev) => prev.filter((id) => id !== validTarget));
+    openFileById(validTarget);
+  }, [closedTabsHistory, tabs, files, openFileById, showToast]);
+
+  const reorderTabs = useCallback((fromIndex: number, toIndex: number) => {
+    setTabs((prev) => {
+      if (fromIndex < 0 || fromIndex >= prev.length || toIndex < 0 || toIndex >= prev.length) return prev;
+      const next = [...prev];
+      const [moved] = next.splice(fromIndex, 1);
+      next.splice(toIndex, 0, moved);
+      return next;
+    });
+  }, []);
+
+  const openInSplitPane = useCallback((fileId: string) => {
+    setSplitFileId(fileId);
+    setRightPaneOpen(true);
+    setAppMode('normal');
+  }, []);
+
+  const copyPathToClipboard = useCallback(
+    (path: string) => {
+      if (navigator.clipboard?.writeText) {
+        void navigator.clipboard.writeText(path);
+      }
+      showToast(`Copied path: ${path}`);
+    },
+    [showToast]
   );
 
   const handleRenameNode = useCallback(
@@ -1367,7 +1469,11 @@ export default function App() {
             setCreateRequest({ kind: 'file', parentId: null, parentPath: '' });
             return;
           case 'closeTab':
-            if (activeFileId) closeTab(activeFileId);
+            if (appMode !== 'normal') {
+              setAppMode('normal');
+            } else if (activeFileId) {
+              closeTab(activeFileId);
+            }
             return;
           case 'openSettings':
             setSettingsInitialSection('appearance');
@@ -1430,7 +1536,22 @@ export default function App() {
         handleAdjustZoom(0.1);
         return;
       }
-      if (e.key === 'Escape' && (appMode === 'settings' || appMode === 'doc' || appMode === 'marketplace')) {
+      if (mod && e.shiftKey && key === 't') {
+        e.preventDefault();
+        reopenClosedTab();
+        return;
+      }
+      if (e.altKey && !mod && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && tabs.length > 1) {
+        const curIdx = tabs.findIndex((t) => t.fileId === activeFileId);
+        if (curIdx !== -1) {
+          e.preventDefault();
+          const delta = e.key === 'ArrowRight' ? 1 : -1;
+          const nextIdx = (curIdx + delta + tabs.length) % tabs.length;
+          openFileById(tabs[nextIdx].fileId);
+          return;
+        }
+      }
+      if (e.key === 'Escape' && appMode !== 'normal') {
         const target = e.target as HTMLElement | null;
         if (!target || (target.tagName !== 'INPUT' && target.tagName !== 'TEXTAREA')) {
           setAppMode('normal');
@@ -1472,6 +1593,7 @@ export default function App() {
     updateSettings,
     handleAdjustZoom,
     closeTab,
+    reopenClosedTab,
     openFileById,
     executeCommand,
     runActiveCodeFile,
@@ -1559,102 +1681,31 @@ export default function App() {
             </button>
           </div>
 
-          {/* Center: Flush Sculpted Open File Strip (Underline active marker, zero clunky tab boxes) */}
-          {appMode === 'normal' ? (
-            <div
-              onWheel={(e) => {
-                if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
-                  e.currentTarget.scrollLeft += e.deltaY;
-                }
-              }}
-              className="mf-no-scrollbar flex h-full min-w-0 flex-1 items-center gap-1 overflow-x-auto px-2"
-              style={{ fontFamily: `"${settings.fontFamily}", monospace` }}
-            >
-              {settings.showTabs &&
-                tabs.map((tab) => {
-                  const active = tab.fileId === activeFileId;
-                  const tabLang = inferLanguageFromName(tab.title);
-                  const badge = getLanguageBadge(tabLang);
-                  const tabFile = files.find((f) => f.id === tab.fileId);
-                  const isTabDirty =
-                    tabFile !== undefined &&
-                    savedBaselines[tab.fileId] !== undefined &&
-                    savedBaselines[tab.fileId] !== tabFile.content;
-                  return (
-                    <div
-                      key={tab.fileId}
-                      onClick={() => openFileById(tab.fileId)}
-                      data-tooltip={tab.path}
-                      data-tooltip-sub={isTabDirty ? 'Unsaved changes' : tabLang.toUpperCase()}
-                      className="group relative flex h-8 max-w-[185px] shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-[11.5px] transition-colors"
-                      style={{
-                        color: active ? palette.text : hexWithAlpha(palette.muted, 0.78),
-                        backgroundColor: active ? hexWithAlpha(palette.bg, 0.75) : 'transparent',
-                      }}
-                    >
-                      <span
-                        className="h-1.5 w-1.5 shrink-0 rounded-full"
-                        style={{ backgroundColor: badge.color, opacity: active ? 1 : 0.4 }}
-                      />
-                      <span className="truncate">{tab.title}</span>
-                      {isTabDirty && (
-                        <span
-                          className="h-1.5 w-1.5 shrink-0 rounded-full"
-                          style={{ backgroundColor: palette.accent }}
-                        />
-                      )}
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          closeTab(tab.fileId);
-                        }}
-                        className="cursor-pointer rounded p-0.5 opacity-0 transition-opacity hover:opacity-100 group-hover:opacity-65"
-                        style={{ color: palette.muted }}
-                      >
-                        <X className="h-3 w-3" />
-                      </button>
-                      {active && (
-                        <span
-                          aria-hidden="true"
-                          className="absolute right-2.5 bottom-0.5 left-2.5 h-[2px] rounded-full"
-                          style={{ backgroundColor: palette.accent }}
-                        />
-                      )}
-                    </div>
-                  );
-                })}
-              <button
-                type="button"
-                onClick={() => setCreateRequest({ kind: 'file', parentId: null, parentPath: '' })}
-                data-tooltip="New file"
-                data-shortcut={getShortcutLabel('newFile') ?? 'Ctrl+N'}
-                className="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md opacity-50 transition-opacity hover:opacity-100"
-                style={{ color: palette.muted }}
-              >
-                <Plus className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          ) : (
-            <div className="flex min-w-0 flex-1 items-center gap-2 px-2 text-xs">
-              <span className="opacity-35">/</span>
-              <span className="truncate font-medium" style={{ color: palette.text }}>
-                {appMode === 'marketplace'
-                  ? 'Extensions'
-                  : appMode === 'doc'
-                  ? 'Documentation'
-                  : appMode === 'graph'
-                  ? 'Project Graph'
-                  : appMode === 'settings'
-                  ? 'Preferences'
-                  : appMode === 'scan_report' || appMode === 'scan_history'
-                  ? 'Security Scan'
-                  : appMode === 'stats'
-                  ? 'Statistics'
-                  : 'Help'}
-              </span>
-            </div>
-          )}
+          {/* Center: Scrollable, Reorderable Open File Strip + Closable Studio View Tab */}
+          <EditorTabBar
+            tabs={tabs}
+            files={files}
+            activeFileId={activeFileId}
+            appMode={appMode}
+            showTabs={settings.showTabs}
+            savedBaselines={savedBaselines}
+            closedTabsCount={closedTabsHistory.length}
+            palette={palette}
+            fontFamily={settings.fontFamily}
+            newFileShortcut={getShortcutLabel('newFile') ?? 'Ctrl+N'}
+            onSelectTab={openFileById}
+            onCloseTab={closeTab}
+            onCloseOtherTabs={closeOtherTabs}
+            onCloseTabsToRight={closeTabsToRight}
+            onCloseSavedTabs={closeSavedTabs}
+            onCloseAllTabs={closeAllTabs}
+            onReopenClosedTab={reopenClosedTab}
+            onReorderTabs={reorderTabs}
+            onSplitTab={openInSplitPane}
+            onCloseAppMode={() => setAppMode('normal')}
+            onNewFile={() => setCreateRequest({ kind: 'file', parentId: null, parentPath: '' })}
+            onCopyPath={copyPathToClipboard}
+          />
 
           {/* Right: Segmented Code/Graph Switch + Calm Studio Actions */}
           <div className="flex shrink-0 items-center gap-1.5">

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Terminal as TerminalIcon, Trash2, X } from 'lucide-react';
+import { Check, Copy, Maximize2, Minimize2, Terminal as TerminalIcon, Trash2, X } from 'lucide-react';
 import { FileWithPath, ThemePalette, WorkspaceNode } from '../types';
 import { hexWithAlpha } from '../data/themes';
 import { countWords } from '../utils/wikilinks';
@@ -40,6 +40,9 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({
   const [input, setInput] = useState('');
   const [cmdHistory, setCmdHistory] = useState<string[]>([]);
   const [historyCursor, setHistoryCursor] = useState<number>(-1);
+  const [drawerHeight, setDrawerHeight] = useState<number>(224);
+  const [maximized, setMaximized] = useState(false);
+  const [copiedOut, setCopiedOut] = useState(false);
   const [lines, setLines] = useState<TerminalLine[]>([
     {
       id: 1,
@@ -49,6 +52,36 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({
   ]);
   const endRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const dragStartRef = useRef<{ startY: number; startHeight: number } | null>(null);
+
+  const handleStartResize = (e: React.MouseEvent) => {
+    e.preventDefault();
+    dragStartRef.current = { startY: e.clientY, startHeight: maximized ? 420 : drawerHeight };
+    setMaximized(false);
+
+    const onMove = (ev: MouseEvent) => {
+      if (!dragStartRef.current) return;
+      const delta = dragStartRef.current.startY - ev.clientY;
+      const clamped = Math.max(130, Math.min(540, dragStartRef.current.startHeight + delta));
+      setDrawerHeight(clamped);
+    };
+    const onUp = () => {
+      dragStartRef.current = null;
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
+
+  const handleCopyAllOutput = () => {
+    const plain = lines.map((l) => l.text).join('\n');
+    if (navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(plain);
+    }
+    setCopiedOut(true);
+    window.setTimeout(() => setCopiedOut(false), 1400);
+  };
 
   useEffect(() => {
     if (externalOutput) {
@@ -112,7 +145,7 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({
             kind: 'out',
             text: [
               'IDE Terminal Commands:',
-              '  run / python       Execute active .py, .sql, .js, or .lua file',
+              '  run / python       Execute active .py, .ts, .js, .sql, or .lua file',
               '  tree               Print nested workspace directory tree',
               '  ls                 List all workspace files with line counts',
               '  cat <path>         Print file contents',
@@ -282,13 +315,20 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({
 
   return (
     <div
-      className="flex h-56 shrink-0 flex-col"
+      className="relative flex shrink-0 flex-col"
       style={{
+        height: maximized ? '55%' : `${drawerHeight}px`,
         backgroundColor: palette.sidebarBg,
         borderTop: `1px solid ${hexWithAlpha(palette.border, 0.55)}`,
         fontFamily: `"${fontFamily}", monospace`,
       }}
     >
+      {/* Top Vertical Resize Handle */}
+      <div
+        onMouseDown={handleStartResize}
+        title="Drag to resize terminal"
+        className="absolute -top-1 right-0 left-0 z-10 h-2 cursor-ns-resize transition-colors"
+      />
       <div
         className="flex h-8 shrink-0 items-center justify-between px-3.5 text-[11px]"
         style={{
@@ -300,7 +340,25 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({
           <TerminalIcon className="h-3.5 w-3.5" style={{ color: palette.accent }} />
           <span>Output & Shell</span>
         </div>
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={handleCopyAllOutput}
+            title="Copy terminal output"
+            className="cursor-pointer rounded-md p-1 opacity-70 transition-opacity hover:opacity-100"
+            style={{ color: copiedOut ? palette.accent : palette.muted }}
+          >
+            {copiedOut ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+          </button>
+          <button
+            type="button"
+            onClick={() => setMaximized((m) => !m)}
+            title={maximized ? 'Restore terminal height' : 'Expand terminal'}
+            className="cursor-pointer rounded-md p-1 opacity-70 transition-opacity hover:opacity-100"
+            style={{ color: palette.muted }}
+          >
+            {maximized ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+          </button>
           <button
             type="button"
             onClick={() => setLines([])}

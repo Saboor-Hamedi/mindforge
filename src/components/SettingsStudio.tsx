@@ -165,6 +165,7 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
   onClose,
 }) => {
   const [tab, setTab] = useState<StudioTab>(() => mapSectionToTab(initialSection));
+  const [quickSearch, setQuickSearch] = useState('');
   const [customExcludeDraft, setCustomExcludeDraft] = useState('');
   const [kbFilter, setKbFilter] = useState('');
   const [recordingId, setRecordingId] = useState<KeybindingActionId | null>(null);
@@ -319,6 +320,161 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
     );
   }, [settings.keybindings, kbFilter]);
 
+  const quickSearchMatches = useMemo(() => {
+    const q = quickSearch.trim().toLowerCase();
+    if (!q) return [];
+    type QuickItem = {
+      id: string;
+      label: string;
+      section: StudioTab;
+      sectionLabel: string;
+      keywords: string;
+      toggleValue?: boolean;
+      onAction: () => void;
+      actionText?: string;
+    };
+    const items: QuickItem[] = [
+      {
+        id: 'theme',
+        label: `Color Theme (${settings.themeKind})`,
+        section: 'look',
+        sectionLabel: 'Look',
+        keywords: 'theme color palette dark light accent tokyonight dracula ayu nord gruvbox',
+        onAction: () => { setTab('look'); setQuickSearch(''); },
+        actionText: 'Open Look',
+      },
+      {
+        id: 'caret',
+        label: `Caret Style (${settings.caretKind})`,
+        section: 'look',
+        sectionLabel: 'Look',
+        keywords: 'caret cursor block beam neon blink rainbow trail animation',
+        onAction: () => { setTab('look'); setQuickSearch(''); },
+        actionText: 'Customize',
+      },
+      {
+        id: 'font',
+        label: `Editor Font (${settings.fontFamily} · ${settings.fontSize}px)`,
+        section: 'editor',
+        sectionLabel: 'Editor',
+        keywords: 'font family size ligatures jetbrains fira victor typography zoom',
+        onAction: () => { setTab('editor'); setQuickSearch(''); },
+        actionText: 'Configure',
+      },
+      {
+        id: 'vim',
+        label: 'Neovim Modal Editing',
+        section: 'editor',
+        sectionLabel: 'Editor',
+        keywords: 'vim neovim modal normal insert visual keymaps',
+        toggleValue: settings.editorInputMode === 'vim',
+        onAction: () =>
+          onUpdateSettings({
+            editorInputMode: settings.editorInputMode === 'vim' ? 'hybrid' : 'vim',
+          }),
+      },
+      {
+        id: 'tabs',
+        label: 'Show Open File Tabs',
+        section: 'editor',
+        sectionLabel: 'Editor',
+        keywords: 'tabs strip bar top header',
+        toggleValue: settings.showTabs,
+        onAction: () => onUpdateSettings({ showTabs: !settings.showTabs }),
+      },
+      {
+        id: 'wrap',
+        label: 'Word Wrap',
+        section: 'editor',
+        sectionLabel: 'Editor',
+        keywords: 'word wrap line wrap soft wrap',
+        toggleValue: settings.wordWrap,
+        onAction: () => onUpdateSettings({ wordWrap: !settings.wordWrap }),
+      },
+      {
+        id: 'lineNumbers',
+        label: 'Show Line Numbers',
+        section: 'editor',
+        sectionLabel: 'Editor',
+        keywords: 'line numbers gutter',
+        toggleValue: settings.showLineNumbers,
+        onAction: () => onUpdateSettings({ showLineNumbers: !settings.showLineNumbers }),
+      },
+      {
+        id: 'relativeNumbers',
+        label: 'Relative Line Numbers',
+        section: 'editor',
+        sectionLabel: 'Editor',
+        keywords: 'relative line numbers vim jump gutter',
+        toggleValue: settings.relativeLineNumbers,
+        onAction: () => onUpdateSettings({ relativeLineNumbers: !settings.relativeLineNumbers }),
+      },
+      {
+        id: 'sounds',
+        label: `Mechanical Keystroke Audio (${settings.soundProfile})`,
+        section: 'look',
+        sectionLabel: 'Look',
+        keywords: 'sound audio mechanical typewriter keyboard click volume',
+        toggleValue: settings.soundProfile !== 'off',
+        onAction: () =>
+          onUpdateSettings({
+            soundProfile: settings.soundProfile === 'off' ? 'thocky' : 'off',
+          }),
+      },
+      {
+        id: 'exclusions',
+        label: `Hidden Files & Exclude Patterns (${(settings.excludePatterns ?? []).length})`,
+        section: 'exclusions',
+        sectionLabel: 'Hide',
+        keywords: 'hide exclude ignore node_modules git gitignore dist build agent search',
+        onAction: () => { setTab('exclusions'); setQuickSearch(''); },
+        actionText: 'Manage',
+      },
+      {
+        id: 'keybindings',
+        label: 'Keyboard Shortcuts & Keybindings',
+        section: 'keys',
+        sectionLabel: 'Keys',
+        keywords: 'keys keybindings shortcuts hotkey remap ctrl cmd',
+        onAction: () => { setTab('keys'); setKbFilter(quickSearch); setQuickSearch(''); },
+        actionText: 'Edit Keys',
+      },
+      {
+        id: 'settings-json',
+        label: 'Edit .mindforge/settings.json',
+        section: 'sync',
+        sectionLabel: 'Sync',
+        keywords: 'settings.json vscode json config raw',
+        onAction: () => { setQuickSearch(''); onOpenSettingsJson(); },
+        actionText: 'Open Tab',
+      },
+      {
+        id: 'init-lua',
+        label: 'Edit .mindforge/init.lua (Neovim Config)',
+        section: 'sync',
+        sectionLabel: 'Sync',
+        keywords: 'init.lua lua neovim config vim.opt keymap',
+        onAction: () => { setQuickSearch(''); onOpenInitLua(); },
+        actionText: 'Open Tab',
+      },
+      {
+        id: 'updates',
+        label: 'App Updates & Releases',
+        section: 'sync',
+        sectionLabel: 'Sync',
+        keywords: 'update release version install upgrade mac',
+        onAction: () => { setQuickSearch(''); onOpenUpdateWizard(); },
+        actionText: 'Check',
+      },
+    ];
+    return items.filter(
+      (it) =>
+        it.label.toLowerCase().includes(q) ||
+        it.keywords.includes(q) ||
+        it.sectionLabel.toLowerCase().includes(q)
+    );
+  }, [quickSearch, settings, onUpdateSettings, onOpenSettingsJson, onOpenInitLua, onOpenUpdateWizard]);
+
   const effectivePreviewSize = Math.max(11, Math.min(18, Math.round(settings.fontSize * settings.zoomLevel)));
 
   return (
@@ -421,6 +577,38 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
         </nav>
 
         <div className="flex items-center gap-1.5">
+          <div
+            className="hidden items-center gap-1.5 rounded-lg px-2.5 py-1 md:flex"
+            style={{
+              backgroundColor: hexWithAlpha(palette.surface, 0.72),
+              border: `1px solid ${hexWithAlpha(palette.border, 0.4)}`,
+            }}
+          >
+            <Search className="h-3.5 w-3.5 opacity-55" style={{ color: palette.muted }} />
+            <input
+              value={quickSearch}
+              onChange={(e) => setQuickSearch(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  if (quickSearch) setQuickSearch('');
+                  else onClose();
+                }
+              }}
+              placeholder="Find setting..."
+              className="w-32 bg-transparent text-xs outline-none transition-all focus:w-44"
+              style={{ color: palette.text }}
+            />
+            {quickSearch && (
+              <button
+                type="button"
+                onClick={() => setQuickSearch('')}
+                className="cursor-pointer opacity-60 hover:opacity-100"
+                style={{ color: palette.muted }}
+              >
+                <X className="h-3 w-3" />
+              </button>
+            )}
+          </div>
           <button
             type="button"
             onClick={onOpenSettingsDocs}
@@ -432,7 +620,7 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
             }}
           >
             <BookOpen className="h-3.5 w-3.5" />
-            <span>Docs</span>
+            <span className="hidden lg:inline">Docs</span>
           </button>
           <button
             type="button"
@@ -445,23 +633,118 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
             }}
           >
             <Braces className="h-3.5 w-3.5" style={{ color: palette.accent }} />
-            <span>settings.json</span>
+            <span className="hidden sm:inline">settings.json</span>
           </button>
           <button
             type="button"
             onClick={onOpenInitLua}
             data-tooltip="Open .mindforge/init.lua in Editor tab"
-            className="flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold whitespace-nowrap transition-opacity hover:opacity-90"
+            className="flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap transition-opacity hover:opacity-90"
             style={{ backgroundColor: palette.accent, color: palette.bg }}
           >
             <FileCode2 className="h-3.5 w-3.5" />
-            <span>init.lua</span>
+            <span className="hidden sm:inline">init.lua</span>
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close Settings"
+            data-tooltip="Close Settings"
+            data-shortcut="Esc"
+            className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg transition-colors hover:opacity-100"
+            style={{
+              backgroundColor: hexWithAlpha(palette.surface, 0.72),
+              color: palette.muted,
+              border: `1px solid ${hexWithAlpha(palette.border, 0.4)}`,
+            }}
+          >
+            <X className="h-3.5 w-3.5" />
           </button>
         </div>
       </header>
 
       <div className="invisible-scroll flex-1 overflow-y-auto px-6 py-6">
         <div className="mx-auto max-w-3xl space-y-6 pb-12">
+          {/* Instant Cross-Tab Settings Quick Results */}
+          {quickSearch.trim() && (
+            <div
+              className="overflow-hidden rounded-xl"
+              style={{
+                backgroundColor: palette.sidebarBg,
+                border: `1px solid ${hexWithAlpha(palette.accent, 0.38)}`,
+              }}
+            >
+              <div
+                className="flex items-center justify-between px-4 py-2 text-[11px] font-medium"
+                style={{
+                  borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
+                  color: palette.muted,
+                }}
+              >
+                <span>
+                  {quickSearchMatches.length} matching setting{quickSearchMatches.length === 1 ? '' : 's'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setQuickSearch('')}
+                  className="cursor-pointer opacity-70 hover:opacity-100"
+                  style={{ color: palette.text }}
+                >
+                  Clear
+                </button>
+              </div>
+              {quickSearchMatches.length === 0 ? (
+                <div className="px-4 py-5 text-center text-xs" style={{ color: palette.muted }}>
+                  No settings match &ldquo;{quickSearch}&rdquo;
+                </div>
+              ) : (
+                <div className="divide-y" style={{ borderColor: hexWithAlpha(palette.border, 0.25) }}>
+                  {quickSearchMatches.map((item) => (
+                    <div
+                      key={item.id}
+                      className="flex items-center justify-between gap-3 px-4 py-2.5 text-xs"
+                    >
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <span
+                          className="rounded px-1.5 py-0.5 text-[10px] font-medium"
+                          style={{
+                            backgroundColor: hexWithAlpha(palette.surface, 0.85),
+                            color: palette.muted,
+                          }}
+                        >
+                          {item.sectionLabel}
+                        </span>
+                        <span className="truncate font-medium" style={{ color: palette.text }}>
+                          {item.label}
+                        </span>
+                      </div>
+                      {item.toggleValue !== undefined ? (
+                        <Switch
+                          checked={item.toggleValue}
+                          accent={palette.accent}
+                          surface={palette.surface}
+                          border={palette.border}
+                          onChange={() => item.onAction()}
+                        />
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={item.onAction}
+                          className="cursor-pointer rounded-md px-2.5 py-1 text-[11px] font-medium transition-opacity hover:opacity-90"
+                          style={{
+                            backgroundColor: hexWithAlpha(palette.accent, 0.14),
+                            color: palette.accent,
+                          }}
+                        >
+                          {item.actionText ?? 'Open'}
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
           {/* TAB 1: LOOK (Visual Theme Gallery + Accent + Carets + Audio + Bar) */}
           {tab === 'look' && (
             <>
