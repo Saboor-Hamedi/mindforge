@@ -4,7 +4,7 @@
   "version": "0.1.14",
   "identifier": "dev.mindforge.ide",
   "build": {
-    "beforeDevCommand": "npm run dev",
+    "beforeDevCommand": "npm run dev:web",
     "devUrl": "http://localhost:3000",
     "beforeBuildCommand": "npm run build",
     "frontendDist": "../dist"
@@ -30,6 +30,7 @@
   },
   "bundle": {
     "active": true,
+    "icon": ["../icon.ico"],
     "targets": "all"
   }
 }
