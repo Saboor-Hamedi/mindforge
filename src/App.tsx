@@ -1,11 +1,21 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Columns2,
+  BarChart3,
+  BookOpen,
+  Command,
   Eye,
+  EyeOff,
+  FileCode2,
   Maximize2,
   Minimize2,
+  Network,
+  Package,
+  PanelLeft,
   Plus,
-  Search,
+  Settings,
+  Shield,
+  SlidersHorizontal,
+  Sparkles,
   Terminal as TerminalIcon,
   X,
 } from 'lucide-react';
@@ -69,7 +79,6 @@ import {
   saveWorkspace,
   todayKey,
 } from './utils/storage';
-import { ActivityRail } from './components/ActivityRail';
 import { ExplorerSidebar, MINDFORGE_DRAG_MIME } from './components/ExplorerSidebar';
 import { CodeEditor } from './components/CodeEditor';
 import { RightInspector } from './components/RightInspector';
@@ -103,8 +112,9 @@ export default function App() {
 
   const [appMode, setAppMode] = useState<AppMode>('normal');
   const [sidebarView, setSidebarView] = useState<SidebarView>('explorer');
-  const [rightPaneOpen, setRightPaneOpen] = useState(true);
-  const [rightPaneTab, setRightPaneTab] = useState<RightPaneTab>('preview');
+  const [rightPaneOpen, setRightPaneOpen] = useState(false);
+  const [rightPaneTab, setRightPaneTab] = useState<RightPaneTab>('ai');
+  const [studioMenuOpen, setStudioMenuOpen] = useState(false);
   const [splitFileId, setSplitFileId] = useState<string | null>(null);
   const [terminalOpen, setTerminalOpen] = useState(false);
   const [terminalOutput, setTerminalOutput] = useState<string | null>(null);
@@ -611,6 +621,23 @@ export default function App() {
     [showToast]
   );
 
+  const handleResizeSidebar = useCallback(
+    (nextWidth: number) => updateSettings({ sidebarWidth: nextWidth }),
+    [updateSettings]
+  );
+
+  const handleCreateSidebarNode = useCallback(
+    (kind: 'file' | 'folder', parentId: string | null, name: string) => {
+      createNodeByPath(kind, parentId, name);
+    },
+    [createNodeByPath]
+  );
+
+  const handleOpenExcludeSettings = useCallback(() => {
+    setSettingsInitialSection('exclusions');
+    setAppMode('settings');
+  }, []);
+
   const handleChangeContent = useCallback(
     (nextContent: string, nextCursor?: number) => {
       if (!activeFileId) return;
@@ -1073,6 +1100,11 @@ export default function App() {
     ]
   );
 
+  const handleOpenInitLua = useCallback(() => {
+    if (initLuaFile) openFileById(initLuaFile.id);
+    else executeCommand(':lua');
+  }, [initLuaFile, openFileById, executeCommand]);
+
   const getShortcutLabel = useCallback(
     (actionId: KeybindingActionId): string | undefined => {
       const found = settings.keybindings.find((k) => k.id === actionId);
@@ -1276,127 +1308,301 @@ export default function App() {
         if (e.dataTransfer.files?.length) void importFiles(e.dataTransfer.files);
       }}
     >
-      {/* Top IDE Bar — Zero Bloat, Non-Repeating 3-Zone Header */}
+      {/* Unified Single-Row MINDFORGE Studio Header (Zero VS Code chrome, Zero stacked tab bar) */}
       {settings.showTitlebar && !settings.zenMode && (
         <header
-          className="mf-no-scrollbar flex h-10 shrink-0 items-center justify-between gap-4 overflow-hidden px-3.5 text-xs select-none"
+          className="mf-no-scrollbar relative z-30 flex h-10 shrink-0 items-center justify-between gap-3 px-2.5 text-xs select-none"
           style={{
-            backgroundColor: palette.sidebarBg,
-            borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.78)}`,
+            backgroundColor: palette.bg,
+            borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.38)}`,
+            fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
           }}
         >
-          {/* Left: Brand Wordmark + Context */}
-          <div className="flex min-w-0 items-center gap-2.5">
+          {/* Left: Files Drawer Toggle + Minimal Brand */}
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => updateSettings({ sidebarOpen: !settings.sidebarOpen })}
+              data-tooltip={settings.sidebarOpen ? 'Hide files' : 'Show files'}
+              data-shortcut={getShortcutLabel('toggleSidebar') ?? 'Ctrl+B'}
+              className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md transition-colors"
+              style={{
+                backgroundColor: settings.sidebarOpen ? hexWithAlpha(palette.surface, 0.7) : 'transparent',
+                color: settings.sidebarOpen ? palette.text : palette.muted,
+              }}
+            >
+              <PanelLeft className="h-3.5 w-3.5" />
+            </button>
             <button
               type="button"
               onClick={() => setAppMode('normal')}
-              data-tooltip="MINDFORGE IDE"
-              data-tooltip-sub="Return to active editor"
-              className="shrink-0 cursor-pointer font-bold tracking-[0.18em] whitespace-nowrap transition-opacity hover:opacity-85"
-              style={{ color: palette.accent }}
+              data-tooltip="Return to editor"
+              className="cursor-pointer rounded-md px-1.5 py-1 text-[12.5px] font-semibold tracking-tight whitespace-nowrap transition-opacity hover:opacity-80"
+              style={{ color: palette.text }}
             >
-              MINDFORGE
+              mind<span style={{ color: palette.accent }}>forge</span>
             </button>
-            {appMode !== 'normal' && (
-              <>
-                <span style={{ color: hexWithAlpha(palette.muted, 0.5) }}>/</span>
-                <span className="truncate text-[11px] font-medium capitalize" style={{ color: palette.muted }}>
-                  {appMode === 'marketplace'
-                    ? 'Extensions'
-                    : appMode === 'doc'
-                    ? 'Documentation'
-                    : appMode === 'graph'
-                    ? 'Knowledge Graph'
-                    : appMode === 'scan_report' || appMode === 'scan_history'
-                    ? 'Security Scanner'
-                    : appMode}
-                </span>
-              </>
-            )}
           </div>
 
-          {/* Center: VS Code-style Interactive Command Palette Bar */}
-          <button
-            type="button"
-            onClick={() => setPaletteModal({ open: true, mode: 'files' })}
-            data-tooltip="Open Command Palette"
-            data-tooltip-sub="Search files, > commands, @ symbols, or : line"
-            data-shortcut={getShortcutLabel('quickOpen') ?? 'Ctrl+P'}
-            className="hidden h-7 w-full max-w-md min-w-0 cursor-pointer items-center justify-between gap-2 rounded-md px-3 text-[11.5px] transition-colors sm:flex"
-            style={{
-              backgroundColor: hexWithAlpha(palette.surface, 0.75),
-              border: `1px solid ${hexWithAlpha(palette.border, 0.85)}`,
-              color: palette.muted,
-            }}
-          >
-            <span className="flex min-w-0 items-center gap-2 truncate">
-              <Search className="h-3.5 w-3.5 shrink-0 opacity-75" />
-              <span className="truncate">
-                {activeFile ? activeFile.path : 'Search files, > commands, @ symbols...'}
+          {/* Center: Integrated Inline Tabs (or active Studio view breadcrumb) */}
+          {appMode === 'normal' ? (
+            <div
+              onWheel={(e) => {
+                if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+                  e.currentTarget.scrollLeft += e.deltaY;
+                }
+              }}
+              className="mf-no-scrollbar flex min-w-0 flex-1 items-center gap-1 overflow-x-auto px-1"
+              style={{ fontFamily: `"${settings.fontFamily}", monospace` }}
+            >
+              {settings.showTabs &&
+                tabs.map((tab) => {
+                  const active = tab.fileId === activeFileId;
+                  const tabLang = inferLanguageFromName(tab.title);
+                  const badge = getLanguageBadge(tabLang);
+                  const tabFile = files.find((f) => f.id === tab.fileId);
+                  const isTabDirty =
+                    tabFile !== undefined &&
+                    savedBaselines[tab.fileId] !== undefined &&
+                    savedBaselines[tab.fileId] !== tabFile.content;
+                  return (
+                    <div
+                      key={tab.fileId}
+                      onClick={() => openFileById(tab.fileId)}
+                      data-tooltip={tab.path}
+                      data-tooltip-sub={isTabDirty ? 'Unsaved changes' : tabLang.toUpperCase()}
+                      className="group flex h-7 max-w-[190px] shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-[11.5px] transition-colors"
+                      style={{
+                        color: active ? palette.text : hexWithAlpha(palette.muted, 0.85),
+                        backgroundColor: active ? hexWithAlpha(palette.surface, 0.85) : 'transparent',
+                      }}
+                    >
+                      <span
+                        className="h-1.5 w-1.5 shrink-0 rounded-full"
+                        style={{ backgroundColor: badge.color, opacity: active ? 1 : 0.45 }}
+                      />
+                      <span className="truncate">{tab.title}</span>
+                      {isTabDirty && (
+                        <span
+                          className="h-1.5 w-1.5 shrink-0 rounded-full"
+                          style={{ backgroundColor: palette.accent }}
+                        />
+                      )}
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          closeTab(tab.fileId);
+                        }}
+                        className="cursor-pointer rounded p-0.5 opacity-0 transition-opacity hover:opacity-100 group-hover:opacity-65"
+                        style={{ color: palette.muted }}
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </div>
+                  );
+                })}
+              <button
+                type="button"
+                onClick={() => setCreateRequest({ kind: 'file', parentId: null, parentPath: '' })}
+                data-tooltip="New file"
+                data-shortcut={getShortcutLabel('newFile') ?? 'Ctrl+N'}
+                className="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md opacity-55 transition-opacity hover:opacity-100"
+                style={{ color: palette.muted }}
+              >
+                <Plus className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          ) : (
+            <div className="flex min-w-0 flex-1 items-center gap-2 px-2 text-xs">
+              <span className="opacity-35">/</span>
+              <span className="truncate font-medium" style={{ color: palette.text }}>
+                {appMode === 'marketplace'
+                  ? 'Extensions'
+                  : appMode === 'doc'
+                  ? 'Documentation'
+                  : appMode === 'graph'
+                  ? 'Project Graph'
+                  : appMode === 'settings'
+                  ? 'Preferences'
+                  : appMode === 'scan_report' || appMode === 'scan_history'
+                  ? 'Security Scan'
+                  : appMode === 'stats'
+                  ? 'Statistics'
+                  : 'Help'}
               </span>
-            </span>
-            <kbd
-              className="shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px]"
+            </div>
+          )}
+
+          {/* Right: Calm Minimal Studio Controls */}
+          <div className="flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setPaletteModal({ open: true, mode: 'files' })}
+              data-tooltip="Command Palette"
+              data-shortcut={getShortcutLabel('quickOpen') ?? 'Ctrl+P'}
+              className="flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-2 text-[11px] whitespace-nowrap transition-colors"
               style={{
-                backgroundColor: hexWithAlpha(palette.bg, 0.7),
-                border: `1px solid ${hexWithAlpha(palette.border, 0.7)}`,
+                backgroundColor: hexWithAlpha(palette.surface, 0.58),
                 color: palette.muted,
               }}
             >
-              {getShortcutLabel('quickOpen') ?? 'Ctrl+P'}
-            </kbd>
-          </button>
+              <Command className="h-3 w-3" />
+              <span className="hidden sm:inline">Search</span>
+            </button>
 
-          {/* Right: Minimal Layout Toggles */}
-          <div className="flex shrink-0 items-center gap-1">
-            {activeFile?.language === 'markdown' && (
-              <button
-                type="button"
-                onClick={() => updateSettings({ inlineMode: !settings.inlineMode })}
-                data-tooltip="Toggle Inline / Raw Markdown"
-                data-shortcut={getShortcutLabel('toggleInlineMd') ?? 'Ctrl+E'}
-                className="flex cursor-pointer items-center gap-1 rounded px-2 py-1 text-[11px] whitespace-nowrap"
-                style={{
-                  backgroundColor: settings.inlineMode ? hexWithAlpha(palette.accent, 0.16) : 'transparent',
-                  color: settings.inlineMode ? palette.accent : palette.muted,
-                }}
-              >
-                <Eye className="h-3.5 w-3.5" />
-                <span>{settings.inlineMode ? 'Inline' : 'Raw'}</span>
-              </button>
-            )}
             <button
               type="button"
-              onClick={() => setRightPaneOpen((v) => !v)}
-              data-tooltip="Toggle Right Inspector"
-              data-tooltip-sub="Preview, Symbols, Backlinks & AI Assistant"
-              data-shortcut={getShortcutLabel('toggleInspector') ?? 'Ctrl+\\'}
-              className="cursor-pointer rounded p-1.5 transition-colors"
-              style={{ color: rightPaneOpen ? palette.accent : palette.muted }}
+              onClick={() => setAppMode((m) => (m === 'graph' ? 'normal' : 'graph'))}
+              data-tooltip="Project Graph"
+              className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md transition-colors"
+              style={{
+                backgroundColor: appMode === 'graph' ? hexWithAlpha(palette.accent, 0.16) : 'transparent',
+                color: appMode === 'graph' ? palette.accent : palette.muted,
+              }}
             >
-              <Columns2 className="h-3.5 w-3.5" />
+              <Network className="h-3.5 w-3.5" />
             </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                if (rightPaneOpen && rightPaneTab === 'ai') {
+                  setRightPaneOpen(false);
+                } else {
+                  setSplitFileId(null);
+                  setRightPaneTab('ai');
+                  setRightPaneOpen(true);
+                }
+              }}
+              data-tooltip="AI Agent & Inspector"
+              data-shortcut={getShortcutLabel('openAi') ?? 'Ctrl+Shift+A'}
+              className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md transition-colors"
+              style={{
+                backgroundColor: rightPaneOpen ? hexWithAlpha(palette.accent, 0.16) : 'transparent',
+                color: rightPaneOpen ? palette.accent : palette.muted,
+              }}
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+            </button>
+
             <button
               type="button"
               onClick={() => setTerminalOpen((v) => !v)}
-              data-tooltip="Toggle Terminal"
-              data-tooltip-sub="Run Python, SQL, JS & workspace commands"
+              data-tooltip="Terminal"
               data-shortcut={getShortcutLabel('toggleTerminal') ?? 'Ctrl+J'}
-              className="cursor-pointer rounded p-1.5 transition-colors"
-              style={{ color: terminalOpen ? palette.accent : palette.muted }}
+              className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md transition-colors"
+              style={{
+                backgroundColor: terminalOpen ? hexWithAlpha(palette.accent, 0.16) : 'transparent',
+                color: terminalOpen ? palette.accent : palette.muted,
+              }}
             >
               <TerminalIcon className="h-3.5 w-3.5" />
             </button>
-            <button
-              type="button"
-              onClick={() => updateSettings({ zenMode: !settings.zenMode })}
-              data-tooltip="Toggle Zen Mode"
-              data-shortcut={getShortcutLabel('toggleZen') ?? 'Ctrl+.'}
-              className="cursor-pointer rounded p-1.5 transition-colors"
-              style={{ color: palette.muted }}
-            >
-              <Maximize2 className="h-3.5 w-3.5" />
-            </button>
+
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setStudioMenuOpen((v) => !v)}
+                data-tooltip="Studio Menu & Preferences"
+                className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md transition-colors"
+                style={{
+                  backgroundColor:
+                    studioMenuOpen || appMode === 'settings' ? hexWithAlpha(palette.surface, 0.85) : 'transparent',
+                  color: studioMenuOpen || appMode === 'settings' ? palette.text : palette.muted,
+                }}
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5" />
+              </button>
+
+              {studioMenuOpen && (
+                <>
+                  <div
+                    className="fixed inset-0 z-40"
+                    onClick={() => setStudioMenuOpen(false)}
+                  />
+                  <div
+                    className="absolute top-9 right-0 z-50 w-52 overflow-hidden rounded-xl py-1.5 text-xs"
+                    style={{
+                      backgroundColor: palette.sidebarBg,
+                      boxShadow: `0 18px 42px -10px ${hexWithAlpha('#000000', 0.6)}`,
+                    }}
+                  >
+                    {[
+                      {
+                        label: 'Preferences',
+                        icon: <Settings className="h-3.5 w-3.5" />,
+                        onClick: () => {
+                          setSettingsInitialSection('appearance');
+                          setAppMode('settings');
+                        },
+                      },
+                      {
+                        label: 'Files & Agent Exclusions',
+                        icon: <EyeOff className="h-3.5 w-3.5" />,
+                        onClick: () => {
+                          setSettingsInitialSection('exclusions');
+                          setAppMode('settings');
+                        },
+                      },
+                      {
+                        label: 'Extensions',
+                        icon: <Package className="h-3.5 w-3.5" />,
+                        onClick: () => setAppMode('marketplace'),
+                      },
+                      {
+                        label: 'Edit init.lua',
+                        icon: <FileCode2 className="h-3.5 w-3.5" />,
+                        onClick: () => (initLuaFile ? openFileById(initLuaFile.id) : executeCommand(':lua')),
+                      },
+                      {
+                        label: 'Documentation',
+                        icon: <BookOpen className="h-3.5 w-3.5" />,
+                        onClick: () => setAppMode('doc'),
+                      },
+                      {
+                        label: 'Security Scan',
+                        icon: <Shield className="h-3.5 w-3.5" />,
+                        onClick: () => setAppMode('scan_report'),
+                      },
+                      {
+                        label: 'Statistics',
+                        icon: <BarChart3 className="h-3.5 w-3.5" />,
+                        onClick: () => setAppMode('stats'),
+                      },
+                      ...(activeFile?.language === 'markdown'
+                        ? [
+                            {
+                              label: settings.inlineMode ? 'Switch to Raw Markdown' : 'Switch to Inline Markdown',
+                              icon: <Eye className="h-3.5 w-3.5" />,
+                              onClick: () => updateSettings({ inlineMode: !settings.inlineMode }),
+                            },
+                          ]
+                        : []),
+                      {
+                        label: 'Zen Focus Mode',
+                        icon: <Maximize2 className="h-3.5 w-3.5" />,
+                        onClick: () => updateSettings({ zenMode: true }),
+                      },
+                    ].map((item) => (
+                      <button
+                        key={item.label}
+                        type="button"
+                        onClick={() => {
+                          item.onClick();
+                          setStudioMenuOpen(false);
+                        }}
+                        className="flex w-full cursor-pointer items-center gap-2.5 px-3.5 py-2 text-left transition-colors hover:bg-white/5"
+                        style={{ color: palette.text }}
+                      >
+                        <span style={{ color: palette.muted }}>{item.icon}</span>
+                        <span>{item.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
+            </div>
           </div>
         </header>
       )}
@@ -1407,41 +1613,17 @@ export default function App() {
           type="button"
           onClick={() => updateSettings({ zenMode: false })}
           className="fixed top-3 right-4 z-40 flex cursor-pointer items-center gap-1.5 rounded-full px-3 py-1 text-[11px] opacity-65 transition-opacity hover:opacity-100"
-          style={{ backgroundColor: palette.surface, border: `1px solid ${palette.border}`, color: palette.text }}
+          style={{ backgroundColor: palette.surface, color: palette.text }}
         >
           <Minimize2 className="h-3 w-3" />
           Exit Zen
         </button>
       )}
 
-      {/* IDE Main Body: Activity Rail + Directory Explorer + Editor Column + Right Inspector */}
+      {/* Open Studio Workspace: Minimal File Drawer + Full-Height Editor Canvas + Optional Right Drawer */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        {!settings.zenMode && (
-          <ActivityRail
-            appMode={appMode}
-            sidebarOpen={settings.sidebarOpen}
-            sidebarView={sidebarView}
-            isInitLuaActive={Boolean(activeFile?.path.toLowerCase().endsWith('init.lua'))}
-            activePluginCount={activePlugins.size}
-            palette={palette}
-            onSelectExplorer={() => {
-              if (settings.sidebarOpen && sidebarView === 'explorer') updateSettings({ sidebarOpen: false });
-              else { setSidebarView('explorer'); updateSettings({ sidebarOpen: true }); }
-            }}
-            onSelectSearch={() => {
-              if (settings.sidebarOpen && sidebarView === 'search') updateSettings({ sidebarOpen: false });
-              else { setSidebarView('search'); updateSettings({ sidebarOpen: true }); }
-            }}
-            onToggleGraph={() => setAppMode((m) => (m === 'graph' ? 'normal' : 'graph'))}
-            onToggleMarketplace={() => setAppMode((m) => (m === 'marketplace' ? 'normal' : 'marketplace'))}
-            onOpenInitLua={() => (initLuaFile ? openFileById(initLuaFile.id) : executeCommand(':lua'))}
-            onSetAppMode={setAppMode}
-            onOpenSettings={() => setAppMode((m) => (m === 'settings' ? 'normal' : 'settings'))}
-          />
-        )}
-
         <ExplorerSidebar
-          open={settings.sidebarOpen && !settings.zenMode}
+          open={settings.sidebarOpen && !settings.zenMode && appMode === 'normal'}
           width={settings.sidebarWidth}
           view={sidebarView}
           nodes={nodes}
@@ -1450,96 +1632,21 @@ export default function App() {
           activeFileId={activeFileId}
           palette={palette}
           fontFamily={settings.fontFamily}
-          onResizeWidth={(nextWidth) => updateSettings({ sidebarWidth: nextWidth })}
+          onResizeWidth={handleResizeSidebar}
+          onChangeView={setSidebarView}
           onSelectFile={openFileById}
-          onCreateNode={(kind, parentId, name) => createNodeByPath(kind, parentId, name)}
+          onCreateNode={handleCreateSidebarNode}
           onInlineRename={handleRenameNode}
           onRequestDeleteNodes={setDeleteTargets}
           onMoveNodes={handleMoveNodes}
           onDuplicateNodes={handleDuplicateNodes}
-          onOpenInitLua={() => (initLuaFile ? openFileById(initLuaFile.id) : executeCommand(':lua'))}
-          onOpenExcludeSettings={() => {
-            setSettingsInitialSection('exclusions');
-            setAppMode('settings');
-          }}
+          onOpenInitLua={handleOpenInitLua}
+          onOpenExcludeSettings={handleOpenExcludeSettings}
           onStatusToast={showToast}
         />
 
         {/* Center Editor / Views Column */}
         <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
-          {settings.showTabs && !settings.zenMode && appMode === 'normal' && tabs.length > 0 && (
-            <div
-              onWheel={(e) => {
-                if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
-                  e.currentTarget.scrollLeft += e.deltaY;
-                }
-              }}
-              className="mf-no-scrollbar flex h-9 shrink-0 items-center gap-0.5 overflow-x-auto px-2 select-none"
-              style={{
-                backgroundColor: palette.bg,
-                borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.7)}`,
-              }}
-            >
-              {tabs.map((tab) => {
-                const active = tab.fileId === activeFileId;
-                const tabLang = inferLanguageFromName(tab.title);
-                const badge = getLanguageBadge(tabLang);
-                const tabFile = files.find((f) => f.id === tab.fileId);
-                const isTabDirty =
-                  tabFile !== undefined &&
-                  savedBaselines[tab.fileId] !== undefined &&
-                  savedBaselines[tab.fileId] !== tabFile.content;
-                return (
-                  <div
-                    key={tab.fileId}
-                    onClick={() => openFileById(tab.fileId)}
-                    data-tooltip={tab.path}
-                    data-tooltip-sub={isTabDirty ? `${tabLang.toUpperCase()} · Unsaved changes` : tabLang.toUpperCase()}
-                    className="group flex h-full max-w-[210px] shrink-0 cursor-pointer items-center gap-2 px-3 text-xs transition-colors"
-                    style={{
-                      color: active ? palette.text : palette.muted,
-                      borderBottom: active ? `2px solid ${palette.accent}` : '2px solid transparent',
-                      backgroundColor: active ? hexWithAlpha(palette.surface, 0.55) : 'transparent',
-                    }}
-                  >
-                    <span className="text-[9.5px] font-bold" style={{ color: badge.color }}>
-                      {badge.short}
-                    </span>
-                    <span className="truncate">{tab.title}</span>
-                    {isTabDirty && (
-                      <span
-                        className="h-1.5 w-1.5 shrink-0 rounded-full"
-                        style={{ backgroundColor: palette.accent }}
-                      />
-                    )}
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        closeTab(tab.fileId);
-                      }}
-                      data-tooltip="Close Tab"
-                      data-shortcut={getShortcutLabel('closeTab') ?? 'Ctrl+W'}
-                      className="cursor-pointer rounded p-0.5 opacity-0 transition-opacity hover:opacity-100 group-hover:opacity-75"
-                      style={{ color: palette.muted }}
-                    >
-                      <X className="h-3 w-3" />
-                    </button>
-                  </div>
-                );
-              })}
-              <button
-                type="button"
-                onClick={() => setCreateRequest({ kind: 'file', parentId: null, parentPath: '' })}
-                data-tooltip="New File"
-                data-shortcut={getShortcutLabel('newFile') ?? 'Ctrl+N'}
-                className="ml-1 flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded opacity-70 hover:opacity-100"
-                style={{ color: palette.muted }}
-              >
-                <Plus className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          )}
 
           {appMode === 'settings' ? (
             <SettingsStudio
@@ -1685,24 +1792,26 @@ export default function App() {
             />
           )}
 
-          <TerminalDrawer
-            open={terminalOpen && !settings.zenMode}
-            nodes={nodes}
-            files={files}
-            activeFile={activeFile}
-            palette={palette}
-            fontFamily={settings.fontFamily}
-            externalOutput={terminalOutput}
-            onConsumeExternalOutput={() => setTerminalOutput(null)}
-            onClose={() => setTerminalOpen(false)}
-            onExecuteColonCommand={executeCommand}
-            onRunActiveCode={runActiveCodeFile}
-          />
+          {terminalOpen && !settings.zenMode && (
+            <TerminalDrawer
+              open={true}
+              nodes={nodes}
+              files={files}
+              activeFile={activeFile}
+              palette={palette}
+              fontFamily={settings.fontFamily}
+              externalOutput={terminalOutput}
+              onConsumeExternalOutput={() => setTerminalOutput(null)}
+              onClose={() => setTerminalOpen(false)}
+              onExecuteColonCommand={executeCommand}
+              onRunActiveCode={runActiveCodeFile}
+            />
+          )}
         </main>
 
-        {!settings.zenMode && (
+        {!settings.zenMode && rightPaneOpen && (
           <RightInspector
-            open={rightPaneOpen}
+            open={true}
             activeTab={rightPaneTab}
             splitFile={splitFile}
             onClearSplit={() => setSplitFileId(null)}

@@ -3,8 +3,6 @@ import {
   CheckSquare,
   ChevronDown,
   ChevronRight,
-  ChevronsDownUp,
-  ChevronsUpDown,
   Copy,
   Edit3,
   EyeOff,
@@ -43,6 +41,7 @@ interface ExplorerSidebarProps {
   palette: ThemePalette;
   fontFamily: string;
   onResizeWidth?: (nextWidth: number) => void;
+  onChangeView?: (view: SidebarView) => void;
   onSelectFile: (fileId: string, jumpOffset?: number) => void;
   onCreateNode: (kind: 'file' | 'folder', parentId: string | null, name: string) => void;
   onInlineRename: (nodeId: string, newName: string) => void;
@@ -65,7 +64,7 @@ interface InlineCreateState {
   parentId: string | null;
 }
 
-export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
+export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
   open,
   width,
   view,
@@ -76,6 +75,7 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
   palette,
   fontFamily,
   onResizeWidth,
+  onChangeView,
   onSelectFile,
   onCreateNode,
   onInlineRename,
@@ -281,14 +281,6 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
 
   const toggleFolder = (id: string) => {
     setExpanded((prev) => ({ ...prev, [id]: !(prev[id] ?? true) }));
-  };
-
-  const setAllFolders = (state: boolean) => {
-    const next: Record<string, boolean> = {};
-    for (const n of nodes) {
-      if (n.kind === 'folder') next[n.id] = state;
-    }
-    setExpanded(next);
   };
 
   const startInlineCreate = (kind: 'file' | 'folder', parentId: string | null) => {
@@ -789,105 +781,90 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
       className="relative flex h-full shrink-0 flex-col outline-none select-none"
       style={{
         width: `${width}px`,
-        backgroundColor: palette.sidebarBg,
-        borderRight: `1px solid ${hexWithAlpha(palette.border, 0.78)}`,
+        backgroundColor: hexWithAlpha(palette.sidebarBg, 0.72),
+        borderRight: `1px solid ${hexWithAlpha(palette.border, 0.38)}`,
         fontFamily: `"${fontFamily}", monospace`,
       }}
     >
+      {/* Minimal Unified Drawer Header (Files / Search + 3 quiet actions) */}
+      <div
+        className="flex h-9 shrink-0 items-center justify-between px-3"
+        style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.3)}` }}
+      >
+        <div className="flex min-w-0 items-center gap-3">
+          <button
+            type="button"
+            onClick={() => onChangeView?.('explorer')}
+            className="cursor-pointer text-[11.5px] font-medium transition-colors"
+            style={{
+              color: view === 'explorer' ? palette.text : hexWithAlpha(palette.muted, 0.75),
+            }}
+          >
+            Files
+          </button>
+          <button
+            type="button"
+            onClick={() => onChangeView?.('search')}
+            className="cursor-pointer text-[11.5px] font-medium transition-colors"
+            style={{
+              color: view === 'search' ? palette.text : hexWithAlpha(palette.muted, 0.75),
+            }}
+          >
+            Search
+          </button>
+          {view === 'explorer' && focusedFolderName && (
+            <button
+              type="button"
+              onClick={() => setFocusedFolderId(null)}
+              data-tooltip={`Target folder: /${focusedFolderName}`}
+              className="max-w-[66px] truncate text-[10px] opacity-75 hover:opacity-100"
+              style={{ color: palette.accent }}
+            >
+              /{focusedFolderName}
+            </button>
+          )}
+        </div>
+
+        {view === 'explorer' && (
+          <div className="flex shrink-0 items-center gap-0.5">
+            <button
+              type="button"
+              data-tooltip={focusedFolderName ? `New file in /${focusedFolderName}` : 'New file'}
+              onClick={() => startInlineCreate('file', focusedFolderId)}
+              className="cursor-pointer rounded p-1 opacity-70 transition-opacity hover:opacity-100"
+              style={{ color: palette.text }}
+            >
+              <FilePlus2 className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              data-tooltip={focusedFolderName ? `New folder in /${focusedFolderName}` : 'New folder'}
+              onClick={() => startInlineCreate('folder', focusedFolderId)}
+              className="cursor-pointer rounded p-1 opacity-70 transition-opacity hover:opacity-100"
+              style={{ color: palette.text }}
+            >
+              <FolderPlus className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              data-tooltip="Filter tree"
+              onClick={() => {
+                setShowFilter((v) => !v);
+                if (showFilter) setTreeFilter('');
+              }}
+              className="cursor-pointer rounded p-1 transition-colors"
+              style={{
+                color: showFilter ? palette.accent : hexWithAlpha(palette.muted, 0.8),
+              }}
+            >
+              <Filter className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
+      </div>
+
       {view === 'explorer' ? (
         <>
-          {/* Explorer Header */}
-          <div
-            className="flex items-center justify-between px-3 py-2.5"
-            style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.65)}` }}
-          >
-            <div className="flex min-w-0 items-center gap-1.5">
-              <span className="truncate text-xs font-semibold tracking-tight" style={{ color: palette.text }}>
-                Explorer
-              </span>
-              {focusedFolderName && (
-                <button
-                  type="button"
-                  onClick={() => setFocusedFolderId(null)}
-                  data-tooltip={`Target folder: /${focusedFolderName}`}
-                  data-tooltip-sub="Click to reset target back to workspace root"
-                  className="max-w-[76px] truncate text-[10px] opacity-75 hover:opacity-100"
-                  style={{ color: palette.accent }}
-                >
-                  /{focusedFolderName}
-                </button>
-              )}
-            </div>
-            <div className="flex shrink-0 items-center gap-0.5">
-              <button
-                type="button"
-                data-tooltip={focusedFolderName ? `New File in /${focusedFolderName}` : 'New File at Root'}
-                onClick={() => startInlineCreate('file', focusedFolderId)}
-                className="cursor-pointer rounded p-1 transition-colors hover:opacity-100"
-                style={{ color: palette.accent }}
-              >
-                <FilePlus2 className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                data-tooltip={focusedFolderName ? `New Folder in /${focusedFolderName}` : 'New Folder at Root'}
-                onClick={() => startInlineCreate('folder', focusedFolderId)}
-                className="cursor-pointer rounded p-1 transition-colors hover:opacity-100"
-                style={{ color: palette.highlight }}
-              >
-                <FolderPlus className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                data-tooltip="Filter Explorer Tree"
-                onClick={() => {
-                  setShowFilter((v) => !v);
-                  if (showFilter) setTreeFilter('');
-                }}
-                className="cursor-pointer rounded p-1 transition-colors"
-                style={{
-                  backgroundColor: showFilter ? hexWithAlpha(palette.accent, 0.16) : 'transparent',
-                  color: showFilter ? palette.accent : palette.muted,
-                }}
-              >
-                <Filter className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                data-tooltip={selectMode ? 'Exit Multi-Select' : 'Multi-Select Mode'}
-                data-tooltip-sub="Select multiple files or folders for bulk actions"
-                onClick={() => {
-                  setSelectMode((v) => !v);
-                  if (selectMode) setSelectedIds(new Set());
-                }}
-                className="cursor-pointer rounded p-1 transition-colors"
-                style={{
-                  backgroundColor: selectMode ? hexWithAlpha(palette.accent, 0.18) : 'transparent',
-                  color: selectMode ? palette.accent : palette.muted,
-                }}
-              >
-                <CheckSquare className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                data-tooltip="Expand All Folders"
-                onClick={() => setAllFolders(true)}
-                className="cursor-pointer rounded p-1 opacity-70 hover:opacity-100"
-                style={{ color: palette.muted }}
-              >
-                <ChevronsUpDown className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                data-tooltip="Collapse All Folders"
-                onClick={() => setAllFolders(false)}
-                className="cursor-pointer rounded p-1 opacity-70 hover:opacity-100"
-                style={{ color: palette.muted }}
-              >
-                <ChevronsDownUp className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          </div>
 
           {/* Optional Quick Filter Input */}
           {showFilter && (
@@ -1159,18 +1136,12 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
       ) : (
         /* WORKSPACE SEARCH VIEW */
         <div className="flex min-h-0 flex-1 flex-col">
-          <div
-            className="p-3"
-            style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.65)}` }}
-          >
-            <div className="mb-2 text-xs font-semibold" style={{ color: palette.text }}>
-              Search Workspace
-            </div>
+          <div className="p-2.5">
             <div
               className="flex items-center gap-1.5 rounded-md px-2.5 py-1.5"
               style={{
-                backgroundColor: palette.surface,
-                border: `1px solid ${palette.border}`,
+                backgroundColor: hexWithAlpha(palette.bg, 0.65),
+                border: `1px solid ${hexWithAlpha(palette.border, 0.5)}`,
               }}
             >
               <Search className="h-3.5 w-3.5 shrink-0" style={{ color: palette.muted }} />
@@ -1178,7 +1149,7 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
                 autoFocus
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search Python, SQL, TS, comments..."
+                placeholder="Search across project..."
                 className="w-full bg-transparent text-xs outline-none"
                 style={{ color: palette.text }}
               />
@@ -1245,11 +1216,13 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
       {onResizeWidth && (
         <div
           onMouseDown={startResize}
-          data-tooltip="Drag to resize Explorer"
+          data-tooltip="Drag to resize"
           data-tooltip-pos="right"
-          className="absolute top-0 right-0 bottom-0 w-1 cursor-col-resize transition-colors hover:bg-rose-500/40"
+          className="absolute top-0 right-0 bottom-0 w-1 cursor-col-resize transition-colors hover:bg-rose-500/35"
         />
       )}
     </aside>
   );
-};
+});
+
+ExplorerSidebar.displayName = 'ExplorerSidebar';

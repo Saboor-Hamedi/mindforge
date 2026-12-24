@@ -3,15 +3,11 @@ import {
   AlertCircle,
   AlertTriangle,
   Check,
-  ChevronRight,
   Copy,
   Link2,
-  Minus,
   Play,
-  Plus,
   RefreshCw,
   Search,
-  Sparkles,
   X,
 } from 'lucide-react';
 import {
@@ -40,7 +36,7 @@ import { analyzeSqlCode, formatSqlCode } from '../utils/sqlEngine';
 import { renderInlineTokens } from '../utils/markdown';
 import { findNextSearchMatch, handleVimKey, VimState } from '../utils/vimEngine';
 import { soundEngine } from '../utils/soundEngine';
-import { CaretCanvas } from './CaretCanvas';
+import { CaretCanvas, CaretHandle } from './CaretCanvas';
 import { ActivePopoverState, WikilinkPopover } from './WikilinkPopover';
 
 interface CodeEditorProps {
@@ -80,8 +76,49 @@ interface AutocompleteState {
   forceManual: boolean;
 }
 
-const CODE_PAD_TOP = 18;
-const CODE_PAD_LEFT = 16;
+const CODE_PAD_TOP = 24;
+const CODE_PAD_LEFT = 20;
+
+/**
+ * Pure O(line) arithmetic caret positioning for non-wrapped monospace code.
+ * Zero DOM queries, zero getComputedStyle, zero forced layout reflow.
+ */
+function computeFastMonospaceCaret(
+  text: string,
+  offset: number,
+  lineHeight: number,
+  charWidth: number,
+  tabSize: number,
+  scrollLeft: number,
+  scrollTop: number
+): { x: number; y: number; contentX: number; contentY: number } {
+  const clamped = Math.max(0, Math.min(offset, text.length));
+  let lineIdx = 0;
+  let lineStart = 0;
+  for (let i = 0; i < clamped; i++) {
+    if (text.charCodeAt(i) === 10) {
+      lineIdx++;
+      lineStart = i + 1;
+    }
+  }
+  let visualCol = 0;
+  const ts = Math.max(1, tabSize);
+  for (let i = lineStart; i < clamped; i++) {
+    if (text.charCodeAt(i) === 9) {
+      visualCol += ts - (visualCol % ts);
+    } else {
+      visualCol += 1;
+    }
+  }
+  const contentX = CODE_PAD_LEFT + visualCol * charWidth;
+  const contentY = CODE_PAD_TOP + lineIdx * lineHeight;
+  return {
+    x: contentX - scrollLeft,
+    y: contentY - scrollTop,
+    contentX,
+    contentY,
+  };
+}
 
 const AUTO_PAIR_MAP: Record<string, string> = {
   '(': ')',
@@ -445,6 +482,8 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   const gutterRef = useRef<HTMLDivElement | null>(null);
   const inlineInputRef = useRef<HTMLTextAreaElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const caretRef = useRef<CaretHandle | null>(null);
+  const caretCoordsRef = useRef({ x: CODE_PAD_LEFT, y: CODE_PAD_TOP });
   const autocompleteListRef = useRef<HTMLDivElement | null>(null);
   const savedAutocompleteScrollTop = useRef<number>(0);
   const popoverHideTimer = useRef<number | null>(null);
@@ -460,8 +499,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   const [searchInput, setSearchInput] = useState('');
   const [popover, setPopover] = useState<ActivePopoverState | null>(null);
   const [copiedFence, setCopiedFence] = useState<number | null>(null);
-  const [caretCoords, setCaretCoords] = useState({ x: 76, y: 56 });
-  const [scrollState, setScrollState] = useState({ top: 0, left: 0 });
+  const [inlineCaretCoords, setInlineCaretCoords] = useState({ x: 76, y: 56 });
   const [containerSize, setContainerSize] = useState({ width: 900, height: 600 });
   const [hoveredCommentLink, setHoveredCommentLink] = useState<WikiLinkMatch | null>(null);
 
@@ -733,96 +771,108 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     }
   }, [cursor, useInlineMarkdown, vim.subMode]);
 
-  // Auto-scroll viewport whenever cursor moves (fixes Vim j/k/h/l/G/gg scrolling without fighting manual wheel scroll!)
+  // Combined single-pass O(1) auto-scroll + instant 0-frame GPU caret snap (ZERO React re-render!)
   useLayoutEffect(() => {
     const cursorChanged =
       prevCursorForScrollRef.current !== cursor || prevFileIdForScrollRef.current !== file.id;
     prevCursorForScrollRef.current = cursor;
     prevFileIdForScrollRef.current = file.id;
-    if (!cursorChanged) return;
 
     if (useInlineMarkdown) {
-      inlineInputRef.current?.scrollIntoView({ block: 'nearest' });
+      if (cursorChanged) inlineInputRef.current?.scrollIntoView({ block: 'nearest' });
+      if (inlineInputRef.current && containerRef.current) {
+        const el = inlineInputRef.current;
+        const lineStart = lineStartOffsets[activeLineIdx] ?? 0;
+        const localCol = Math.max(0, Math.min(cursor - lineStart, (lines[activeLineIdx] ?? '').length));
+        if (document.activeElement === el && el.selectionStart !== localCol) {
+          el.setSelectionRange(localCol, localCol);
+        }
+        const cRect = containerRef.current.getBoundingClientRect();
+        const eRect = el.getBoundingClientRect();
+        const localPos = measureTextareaCaret(el, localCol);
+        const nx = eRect.left - cRect.left + localPos.x;
+        const ny = eRect.top - cRect.top + localPos.y;
+        caretCoordsRef.current = { x: nx, y: ny };
+        setInlineCaretCoords({ x: nx, y: ny });
+      }
       return;
     }
 
     const ta = textareaRef.current;
     if (!ta) return;
 
-    const measured = measureTextareaCaret(ta, cursor);
-    // measured.x/y are viewport-relative; recover content-space coordinates
-    const contentX = measured.x + ta.scrollLeft;
-    const contentY = measured.y + ta.scrollTop;
-
-    const scrollOffY = Math.min(lineHeight * 3, Math.floor(ta.clientHeight * 0.25));
-    let nextTop = ta.scrollTop;
-    if (contentY < ta.scrollTop + scrollOffY) {
-      nextTop = Math.max(0, contentY - scrollOffY);
-    } else if (contentY + lineHeight > ta.scrollTop + ta.clientHeight - scrollOffY) {
-      nextTop = Math.max(0, contentY + lineHeight + scrollOffY - ta.clientHeight);
-    }
-
-    let nextLeft = ta.scrollLeft;
+    let contentX: number;
+    let contentY: number;
     if (!settings.wordWrap) {
-      const marginX = Math.max(36, charWidth * 4);
-      if (contentX < ta.scrollLeft + marginX) {
-        nextLeft = Math.max(0, contentX - marginX);
-      } else if (contentX + charWidth > ta.scrollLeft + ta.clientWidth - marginX) {
-        nextLeft = Math.max(0, contentX + charWidth + marginX - ta.clientWidth);
+      const fast = computeFastMonospaceCaret(
+        file.content,
+        cursor,
+        lineHeight,
+        charWidth,
+        settings.tabSize,
+        ta.scrollLeft,
+        ta.scrollTop
+      );
+      contentX = fast.contentX;
+      contentY = fast.contentY;
+    } else {
+      const measured = measureTextareaCaret(ta, cursor);
+      contentX = measured.x + ta.scrollLeft;
+      contentY = measured.y + ta.scrollTop;
+    }
+
+    if (cursorChanged) {
+      const scrollOffY = Math.min(lineHeight * 3, Math.floor(ta.clientHeight * 0.25));
+      let nextTop = ta.scrollTop;
+      if (contentY < ta.scrollTop + scrollOffY) {
+        nextTop = Math.max(0, contentY - scrollOffY);
+      } else if (contentY + lineHeight > ta.scrollTop + ta.clientHeight - scrollOffY) {
+        nextTop = Math.max(0, contentY + lineHeight + scrollOffY - ta.clientHeight);
+      }
+
+      let nextLeft = ta.scrollLeft;
+      if (!settings.wordWrap) {
+        const marginX = Math.max(36, charWidth * 4);
+        if (contentX < ta.scrollLeft + marginX) {
+          nextLeft = Math.max(0, contentX - marginX);
+        } else if (contentX + charWidth > ta.scrollLeft + ta.clientWidth - marginX) {
+          nextLeft = Math.max(0, contentX + charWidth + marginX - ta.clientWidth);
+        }
+      }
+
+      if (Math.abs(nextTop - ta.scrollTop) > 0.5 || Math.abs(nextLeft - ta.scrollLeft) > 0.5) {
+        ta.scrollTop = nextTop;
+        ta.scrollLeft = nextLeft;
+        if (preRef.current) {
+          preRef.current.scrollTop = nextTop;
+          preRef.current.scrollLeft = nextLeft;
+        }
+        if (gutterRef.current) {
+          gutterRef.current.scrollTop = nextTop;
+        }
       }
     }
 
-    if (Math.abs(nextTop - ta.scrollTop) > 0.5 || Math.abs(nextLeft - ta.scrollLeft) > 0.5) {
-      ta.scrollTop = nextTop;
-      ta.scrollLeft = nextLeft;
-      if (preRef.current) {
-        preRef.current.scrollTop = nextTop;
-        preRef.current.scrollLeft = nextLeft;
-      }
-      if (gutterRef.current) {
-        gutterRef.current.scrollTop = nextTop;
-      }
-      setScrollState({ top: ta.scrollTop, left: ta.scrollLeft });
-    }
-  }, [cursor, file.id, useInlineMarkdown, lineHeight, charWidth, settings.wordWrap]);
-
-  // Pixel-exact DOM mirror caret measurement in Code mode (0.0px drift at any zoom, wrap, or scroll!)
-  useLayoutEffect(() => {
-    if (!useInlineMarkdown && textareaRef.current) {
-      const pos = measureTextareaCaret(textareaRef.current, cursor);
-      setCaretCoords(pos);
-    }
+    const viewX = contentX - ta.scrollLeft;
+    const viewY = contentY - ta.scrollTop;
+    caretCoordsRef.current = { x: viewX, y: viewY };
+    caretRef.current?.setPosition(viewX, viewY, cursorChanged);
   }, [
     cursor,
+    file.id,
     file.content,
+    activeLineIdx,
     useInlineMarkdown,
+    lineStartOffsets,
+    lines,
     effectiveFontSize,
     lineHeight,
+    charWidth,
     settings.fontFamily,
     settings.tabSize,
     settings.wordWrap,
-    scrollState,
     containerSize.width,
   ]);
-
-  // Pixel-exact caret measurement in Inline Markdown mode
-  useLayoutEffect(() => {
-    if (useInlineMarkdown && inlineInputRef.current && containerRef.current) {
-      const el = inlineInputRef.current;
-      const lineStart = lineStartOffsets[activeLineIdx] ?? 0;
-      const localCol = Math.max(0, Math.min(cursor - lineStart, (lines[activeLineIdx] ?? '').length));
-      if (document.activeElement === el && el.selectionStart !== localCol) {
-        el.setSelectionRange(localCol, localCol);
-      }
-      const cRect = containerRef.current.getBoundingClientRect();
-      const eRect = el.getBoundingClientRect();
-      const localPos = measureTextareaCaret(el, localCol);
-      setCaretCoords({
-        x: eRect.left - cRect.left + localPos.x,
-        y: eRect.top - cRect.top + localPos.y,
-      });
-    }
-  }, [cursor, activeLineIdx, useInlineMarkdown, lineStartOffsets, lines, effectiveFontSize, settings.fontFamily]);
 
   // Smooth Ctrl+Wheel zoom inside editor without losing focus or autocomplete state!
   useEffect(() => {
@@ -1092,6 +1142,21 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
         if (res.handled) {
           e.preventDefault();
           if (e.key === 'Escape') setAutocomplete(null);
+          // Instant 0ms GPU caret snap BEFORE React even schedules a render!
+          if (!useInlineMarkdown && !settings.wordWrap && textareaRef.current) {
+            const ta = textareaRef.current;
+            const fast = computeFastMonospaceCaret(
+              res.text,
+              res.cursor,
+              lineHeight,
+              charWidth,
+              settings.tabSize,
+              ta.scrollLeft,
+              ta.scrollTop
+            );
+            caretCoordsRef.current = { x: fast.x, y: fast.y };
+            caretRef.current?.setPosition(fast.x, fast.y, true);
+          }
           onVimChange(res.vim);
           if (res.text !== file.content) {
             onChangeContent(res.text, res.cursor);
@@ -1113,8 +1178,9 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
             const match = getWikilinkAtOffset(cursor) ?? wikilinksByLine.get(activeLineIdx)?.[0];
             if (match && containerRef.current) {
               const rect = containerRef.current.getBoundingClientRect();
-              const xOff = useInlineMarkdown ? caretCoords.x : gutterWidth + caretCoords.x;
-              const yOff = useInlineMarkdown ? caretCoords.y : 36 + caretCoords.y;
+              const cc = caretCoordsRef.current;
+              const xOff = useInlineMarkdown ? cc.x : gutterWidth + cc.x;
+              const yOff = cc.y;
               showPopoverAt(
                 match.target,
                 rect.left + xOff,
@@ -1127,7 +1193,6 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
             }
           }
           if (res.statusMessage) onStatusToast(res.statusMessage);
-          setBurstTick((t) => t + 1);
           return;
         }
       }
@@ -1207,7 +1272,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     }
   };
 
-  // 60fps RAF-synchronized scroll across textarea, syntax layer, gutter, and caret
+  // Zero-render 120fps scroll sync across textarea, syntax layer, gutter, and GPU caret
   const syncCodeScroll = (e: React.UIEvent<HTMLTextAreaElement>) => {
     const el = e.currentTarget;
     const top = el.scrollTop;
@@ -1219,14 +1284,29 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     if (gutterRef.current) {
       gutterRef.current.scrollTop = top;
     }
+    if (!settings.wordWrap) {
+      const fast = computeFastMonospaceCaret(
+        file.content,
+        cursor,
+        lineHeight,
+        charWidth,
+        settings.tabSize,
+        left,
+        top
+      );
+      caretCoordsRef.current = { x: fast.x, y: fast.y };
+      caretRef.current?.setPosition(fast.x, fast.y, false);
+    } else {
+      const measured = measureTextareaCaret(el, cursor);
+      caretCoordsRef.current = measured;
+      caretRef.current?.setPosition(measured.x, measured.y, false);
+    }
+
     if (scrollRafRef.current) window.cancelAnimationFrame(scrollRafRef.current);
     scrollRafRef.current = window.requestAnimationFrame(() => {
       scrollRafRef.current = null;
-      const latestTop = el.scrollTop;
-      const latestLeft = el.scrollLeft;
-      setScrollState({ top: latestTop, left: latestLeft });
       const max = Math.max(1, el.scrollHeight - el.clientHeight);
-      onCursorChange(cursor, Math.round((latestTop / max) * 100));
+      onCursorChange(cursor, Math.round((el.scrollTop / max) * 100));
     });
   };
 
@@ -1277,7 +1357,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     setTimeout(() => setCopiedFence(null), 1400);
   };
 
-  // Compute Zoom-Invariant Autocomplete Popup Coordinates via exact DOM mirror
+  // Compute Zoom-Invariant Autocomplete Popup Coordinates
   const autocompleteCoords = useMemo(() => {
     if (!autocomplete) return { left: 24, top: 64 };
     const menuWidth = 340;
@@ -1285,31 +1365,42 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     let rawX: number;
     let rawY: number;
     if (useInlineMarkdown) {
-      rawX = caretCoords.x + 8;
-      rawY = caretCoords.y + lineHeight + 6;
+      rawX = inlineCaretCoords.x + 8;
+      rawY = inlineCaretCoords.y + lineHeight + 6;
     } else if (textareaRef.current) {
-      const anchor = measureTextareaCaret(textareaRef.current, autocomplete.triggerOffset);
+      const ta = textareaRef.current;
+      const anchor = !settings.wordWrap
+        ? computeFastMonospaceCaret(
+            file.content,
+            autocomplete.triggerOffset,
+            lineHeight,
+            charWidth,
+            settings.tabSize,
+            ta.scrollLeft,
+            ta.scrollTop
+          )
+        : measureTextareaCaret(ta, autocomplete.triggerOffset);
       rawX = gutterWidth + anchor.x;
-      rawY = 36 + anchor.y + lineHeight + 4;
+      rawY = anchor.y + lineHeight + 4;
     } else {
-      rawX = gutterWidth + CODE_PAD_LEFT + autocomplete.anchorCol * charWidth - scrollState.left;
-      rawY = 36 + CODE_PAD_TOP + (autocomplete.anchorLine + 1) * lineHeight - scrollState.top + 4;
+      rawX = gutterWidth + CODE_PAD_LEFT + autocomplete.anchorCol * charWidth;
+      rawY = CODE_PAD_TOP + (autocomplete.anchorLine + 1) * lineHeight + 4;
     }
 
     const left = Math.max(16, Math.min(rawX, Math.max(16, containerSize.width - menuWidth - 20)));
     const top =
       rawY + menuMaxH > containerSize.height - 24
-        ? Math.max(42, rawY - lineHeight - menuMaxH - 8)
-        : Math.max(42, rawY);
+        ? Math.max(16, rawY - lineHeight - menuMaxH - 8)
+        : Math.max(16, rawY);
     return { left, top };
   }, [
     autocomplete,
     useInlineMarkdown,
-    caretCoords,
+    inlineCaretCoords,
+    file.content,
     gutterWidth,
     charWidth,
     lineHeight,
-    scrollState,
     containerSize,
     effectiveFontSize,
     settings.wordWrap,
@@ -1317,10 +1408,15 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   ]);
 
   const showCustomCaret = focused && (settings.caretAnimations || isBlockCursor || settings.caretKind !== 'beam');
-  const pathSegments = file.path.split('/');
   const errorCount = diagnostics.filter((d) => d.severity === 'error').length;
   const warnCount = diagnostics.filter((d) => d.severity === 'warning').length;
-  const zoomPct = Math.round(settings.zoomLevel * 100);
+  const hasFloatingActions =
+    isLuaConfig ||
+    isSqlFile ||
+    isPythonFile ||
+    isRunnableJs ||
+    errorCount > 0 ||
+    warnCount > 0;
 
   return (
     <div
@@ -1331,36 +1427,15 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
         fontFamily: `"${settings.fontFamily}", monospace`,
       }}
     >
-      {/* IDE Breadcrumb, Diagnostics, Zoom Controls & Runner Bar */}
-      <div
-        className="flex h-9 shrink-0 items-center justify-between gap-3 px-3.5 text-[11px] select-none"
-        style={{
-          backgroundColor: hexWithAlpha(palette.surface, 0.45),
-          borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.6)}`,
-        }}
-      >
-        <div className="flex min-w-0 items-center gap-1 overflow-hidden">
-          {pathSegments.map((seg, idx) => (
-            <React.Fragment key={idx}>
-              {idx > 0 && <ChevronRight className="h-3 w-3 shrink-0 opacity-45" style={{ color: palette.muted }} />}
-              <span
-                className="truncate"
-                style={{ color: idx === pathSegments.length - 1 ? palette.text : palette.muted }}
-              >
-                {seg}
-              </span>
-            </React.Fragment>
-          ))}
-          <span className="ml-2 shrink-0 font-semibold" style={{ color: langBadge.color }}>
-            {langBadge.short}
-          </span>
-          {allWikilinks.length > 0 && (
-            <span className="ml-2 hidden items-center gap-1 truncate md:inline-flex" style={{ color: palette.muted }}>
-              <span aria-hidden="true">·</span>
-              <Link2 className="h-3 w-3" style={{ color: palette.accent }} />
-              <span>{allWikilinks.length} links</span>
-            </span>
-          )}
+      {/* Whisper-quiet floating contextual action cluster (zero heavy top sub-bar) */}
+      {hasFloatingActions && (
+        <div
+          className="absolute top-3 right-5 z-25 flex items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] backdrop-blur-md select-none"
+          style={{
+            backgroundColor: hexWithAlpha(palette.sidebarBg, 0.84),
+            boxShadow: `0 6px 20px -6px ${hexWithAlpha('#000000', 0.45)}`,
+          }}
+        >
           {(errorCount > 0 || warnCount > 0) && (
             <button
               type="button"
@@ -1369,7 +1444,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
                 if (first) jumpToLine(first.line - 1);
               }}
               data-tooltip={diagnostics[0]?.message || 'Jump to first diagnostic'}
-              className="ml-2 flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap"
+              className="flex cursor-pointer items-center gap-1.5 rounded px-1.5 py-0.5 whitespace-nowrap"
             >
               {errorCount > 0 && (
                 <span className="flex items-center gap-0.5 text-rose-400 tabular-nums">
@@ -1385,31 +1460,22 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
               )}
             </button>
           )}
-        </div>
 
-        <div className="flex shrink-0 items-center gap-2">
-          {/* SQL Dialect Switcher (PostgreSQL / MySQL / SQLite) */}
           {isSqlFile && (
-            <div
-              className="flex items-center overflow-hidden rounded"
-              style={{
-                backgroundColor: hexWithAlpha(palette.bg, 0.55),
-                border: `1px solid ${hexWithAlpha(palette.border, 0.75)}`,
-              }}
-            >
+            <div className="flex items-center gap-0.5">
               {(['postgresql', 'mysql', 'sqlite'] as SqlDialect[]).map((dialect) => {
                 const active = settings.sqlDialect === dialect;
-                const label = dialect === 'postgresql' ? 'PostgreSQL' : dialect === 'mysql' ? 'MySQL' : 'SQLite';
+                const label = dialect === 'postgresql' ? 'PG' : dialect === 'mysql' ? 'MySQL' : 'SQLite';
                 return (
                   <button
                     key={dialect}
                     type="button"
                     onMouseDown={(e) => e.preventDefault()}
                     onClick={() => onChangeSqlDialect?.(dialect)}
-                    data-tooltip={`Switch SQL engine & linter to ${label}`}
-                    className="cursor-pointer px-2 py-0.5 text-[10.5px] font-medium whitespace-nowrap transition-colors"
+                    data-tooltip={`Switch SQL engine to ${dialect.toUpperCase()}`}
+                    className="cursor-pointer rounded px-1.5 py-0.5 text-[10.5px] font-medium whitespace-nowrap transition-colors"
                     style={{
-                      backgroundColor: active ? hexWithAlpha(palette.accent, 0.2) : 'transparent',
+                      backgroundColor: active ? hexWithAlpha(palette.accent, 0.16) : 'transparent',
                       color: active ? palette.accent : palette.muted,
                     }}
                   >
@@ -1420,85 +1486,38 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
             </div>
           )}
 
-          {/* Smooth Zoom Controls — onMouseDown preventDefault keeps editor focus & autocomplete open! */}
-          <div
-            className="flex items-center rounded"
-            style={{
-              backgroundColor: hexWithAlpha(palette.bg, 0.55),
-              border: `1px solid ${hexWithAlpha(palette.border, 0.7)}`,
-            }}
-          >
-            <button
-              type="button"
-              data-tooltip="Zoom Out Editor"
-              data-shortcut="Ctrl+-"
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => onAdjustZoom(-0.1)}
-              className="cursor-pointer px-1.5 py-0.5 opacity-75 hover:opacity-100"
-              style={{ color: palette.muted }}
-            >
-              <Minus className="h-3 w-3" />
-            </button>
-            <button
-              type="button"
-              data-tooltip="Reset Editor Zoom to 100%"
-              data-shortcut="Ctrl+0"
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => onAdjustZoom('reset')}
-              className="min-w-[40px] cursor-pointer px-1 py-0.5 text-center text-[10.5px] tabular-nums"
-              style={{ color: zoomPct === 100 ? palette.muted : palette.accent }}
-            >
-              {zoomPct}%
-            </button>
-            <button
-              type="button"
-              data-tooltip="Zoom In Editor"
-              data-shortcut="Ctrl+="
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => onAdjustZoom(0.1)}
-              className="cursor-pointer px-1.5 py-0.5 opacity-75 hover:opacity-100"
-              style={{ color: palette.muted }}
-            >
-              <Plus className="h-3 w-3" />
-            </button>
-          </div>
-
-          {isLuaConfig && (
-            <button
-              type="button"
-              onClick={onApplyLuaConfig}
-              data-tooltip="Evaluate init.lua and apply settings immediately"
-              data-shortcut="Ctrl+S"
-              className="flex cursor-pointer items-center gap-1.5 rounded px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap transition-opacity hover:opacity-90"
-              style={{ backgroundColor: palette.accent, color: palette.bg }}
-            >
-              <RefreshCw className="h-3 w-3" />
-              Apply init.lua
-            </button>
-          )}
-
           {((isPythonFile && blackFormatterActive) || isSqlFile) && (
             <button
               type="button"
               onClick={() => {
                 const formatted = isSqlFile ? formatSqlCode(file.content) : formatPythonCode(file.content);
                 if (formatted === file.content) {
-                  onStatusToast(isSqlFile ? 'SQL query is already formatted' : 'Already PEP 8 formatted (Black)');
+                  onStatusToast(isSqlFile ? 'SQL already formatted' : 'Already formatted');
                 } else {
                   onChangeContent(formatted, Math.min(cursor, formatted.length));
-                  onStatusToast(isSqlFile ? `Formatted SQL (${settings.sqlDialect})` : 'Formatted with Black Formatter (PEP 8)');
+                  onStatusToast(isSqlFile ? `Formatted SQL (${settings.sqlDialect})` : 'Formatted Python');
                 }
               }}
-              data-tooltip={isSqlFile ? 'Format SQL clauses & uppercase keywords' : 'Format Python with Black Formatter'}
+              data-tooltip="Format file"
               data-shortcut="Alt+Shift+F"
-              className="flex cursor-pointer items-center gap-1 rounded px-2 py-1 text-[11px] font-medium whitespace-nowrap transition-opacity hover:opacity-100"
-              style={{
-                backgroundColor: palette.surface,
-                border: `1px solid ${hexWithAlpha(palette.border, 0.85)}`,
-                color: palette.text,
-              }}
+              className="cursor-pointer rounded px-1.5 py-0.5 text-[10.5px] font-medium whitespace-nowrap transition-colors hover:opacity-100"
+              style={{ color: palette.muted }}
             >
-              <span>Format</span>
+              Format
+            </button>
+          )}
+
+          {isLuaConfig && (
+            <button
+              type="button"
+              onClick={onApplyLuaConfig}
+              data-tooltip="Apply init.lua live"
+              data-shortcut="Ctrl+S"
+              className="flex cursor-pointer items-center gap-1 rounded px-2 py-0.5 text-[10.5px] font-semibold whitespace-nowrap transition-opacity hover:opacity-90"
+              style={{ backgroundColor: palette.accent, color: palette.bg }}
+            >
+              <RefreshCw className="h-3 w-3" />
+              Apply
             </button>
           )}
 
@@ -1506,40 +1525,29 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
             <button
               type="button"
               onClick={onRunCodeFile}
-              data-tooltip={
-                isSqlFile
-                  ? `Execute SQL script against ${settings.sqlDialect} sandbox`
-                  : isPythonFile
-                  ? 'Run Python script in integrated terminal'
-                  : 'Run JavaScript file in integrated terminal'
-              }
+              data-tooltip="Run active file"
               data-shortcut="Ctrl+Enter"
-              className="flex cursor-pointer items-center gap-1.5 rounded px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap transition-opacity hover:opacity-90"
-              style={{
-                backgroundColor: hexWithAlpha(palette.accent, 0.16),
-                border: `1px solid ${hexWithAlpha(palette.accent, 0.45)}`,
-                color: palette.accent,
-              }}
+              className="flex cursor-pointer items-center gap-1 rounded px-2 py-0.5 text-[10.5px] font-semibold whitespace-nowrap transition-opacity hover:opacity-90"
+              style={{ backgroundColor: palette.accent, color: palette.bg }}
             >
               <Play className="h-3 w-3" />
-              {isSqlFile ? 'Run SQL' : isPythonFile ? 'Run Python' : 'Run JS'}
+              Run
             </button>
           )}
         </div>
-      </div>
+      )}
 
-      {/* Inline Markdown Caret Overlay (Code mode renders its clipped CaretCanvas inside the code viewport) */}
+      {/* Inline Markdown Caret Overlay */}
       {useInlineMarkdown && (
         <CaretCanvas
-          x={caretCoords.x}
-          y={caretCoords.y}
+          x={inlineCaretCoords.x}
+          y={inlineCaretCoords.y}
           lineHeight={lineHeight}
           charWidth={charWidth}
           visible={showCustomCaret}
           caretKind={settings.caretKind}
           animations={settings.caretAnimations}
           blink={settings.caretBlink}
-          smoothGlide={smoothGlide}
           isBlockMode={isBlockCursor}
           palette={palette}
           burstTick={burstTick}
@@ -1816,7 +1824,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       ) : (
         /* ── MULTI-LANGUAGE PYTHON-GRADE SYNTAX HIGHLIGHTED CODE EDITOR ── */
         <div className="relative flex min-h-0 flex-1 overflow-hidden">
-          {/* Zoom-Synchronized Line Numbers, Diagnostics, Git Diff & Comment-Wikilink Gutter */}
+          {/* Whisper-clean open line-number gutter (zero heavy boxed fill) */}
           {settings.showLineNumbers && (
             <div
               ref={gutterRef}
@@ -1825,8 +1833,8 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
                 width: `${gutterWidth}px`,
                 paddingTop: `${CODE_PAD_TOP}px`,
                 paddingBottom: '120px',
-                backgroundColor: hexWithAlpha(palette.surface, 0.32),
-                borderRight: `1px solid ${hexWithAlpha(palette.border, 0.55)}`,
+                backgroundColor: 'transparent',
+                borderRight: `1px solid ${hexWithAlpha(palette.border, 0.28)}`,
                 fontSize: `${Math.max(10, effectiveFontSize - 1.5)}px`,
                 lineHeight: `${lineHeight}px`,
               }}
@@ -1971,17 +1979,17 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
               })}
             </pre>
 
-            {/* Clipped, Sub-Pixel Aligned Code Caret Canvas */}
+            {/* Instant 0-frame GPU Caret (updated directly via caretRef without React re-render) */}
             <CaretCanvas
-              x={caretCoords.x}
-              y={caretCoords.y}
+              ref={caretRef}
+              x={caretCoordsRef.current.x}
+              y={caretCoordsRef.current.y}
               lineHeight={lineHeight}
               charWidth={charWidth}
               visible={showCustomCaret}
               caretKind={settings.caretKind}
               animations={settings.caretAnimations}
               blink={settings.caretBlink}
-              smoothGlide={smoothGlide}
               isBlockMode={isBlockCursor}
               palette={palette}
               burstTick={burstTick}
@@ -2008,13 +2016,40 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
                 if (settings.editorInputMode === 'vim' && vim.subMode !== 'insert') return;
                 const nextBody = e.target.value;
                 const nextCursor = e.target.selectionStart ?? nextBody.length;
+                if (!settings.wordWrap) {
+                  const fast = computeFastMonospaceCaret(
+                    nextBody,
+                    nextCursor,
+                    lineHeight,
+                    charWidth,
+                    settings.tabSize,
+                    e.target.scrollLeft,
+                    e.target.scrollTop
+                  );
+                  caretCoordsRef.current = { x: fast.x, y: fast.y };
+                  caretRef.current?.setPosition(fast.x, fast.y, true);
+                }
                 onChangeContent(nextBody, nextCursor);
                 updateAutocompleteTrigger(nextBody, nextCursor);
               }}
               onSelect={(e) => {
-                const pos = e.currentTarget.selectionStart ?? 0;
-                const max = Math.max(1, e.currentTarget.scrollHeight - e.currentTarget.clientHeight);
-                onCursorChange(pos, Math.round((e.currentTarget.scrollTop / max) * 100));
+                const el = e.currentTarget;
+                const pos = el.selectionStart ?? 0;
+                if (!settings.wordWrap) {
+                  const fast = computeFastMonospaceCaret(
+                    el.value,
+                    pos,
+                    lineHeight,
+                    charWidth,
+                    settings.tabSize,
+                    el.scrollLeft,
+                    el.scrollTop
+                  );
+                  caretCoordsRef.current = { x: fast.x, y: fast.y };
+                  caretRef.current?.setPosition(fast.x, fast.y, false);
+                }
+                const max = Math.max(1, el.scrollHeight - el.clientHeight);
+                onCursorChange(pos, Math.round((el.scrollTop / max) * 100));
               }}
               className="mf-ligatures absolute inset-0 h-full w-full resize-none overflow-auto border-0 bg-transparent outline-none"
               style={{

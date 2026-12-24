@@ -46,7 +46,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   showTitlebar: true,
   showTabs: true,
   sidebarOpen: true,
-  sidebarWidth: 274,
+  sidebarWidth: 228,
   zenMode: false,
   caretKind: 'neon',
   caretAnimations: true,
@@ -60,7 +60,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   disabledPlugins: [],
   lunaline: {
     enabled: true,
-    style: 'pill',
+    style: 'minimal',
     colorMode: 'dynamic',
     showMode: true,
     showFileInfo: true,
