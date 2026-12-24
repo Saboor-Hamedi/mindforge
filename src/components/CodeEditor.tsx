@@ -113,7 +113,11 @@ function measureMonospaceCharWidth(fontFamily: string, fontSize: number): number
   return result;
 }
 
-function findMatchingBracket(text: string, cursor: number): { open: number; close: number } | null {
+function findMatchingBracket(
+  text: string,
+  cursor: number,
+  isBlockMode: boolean
+): { open: number; close: number } | null {
   const pairs: Record<string, string> = { '(': ')', '[': ']', '{': '}' };
   const rev: Record<string, string> = { ')': '(', ']': '[', '}': '{' };
 
@@ -144,6 +148,8 @@ function findMatchingBracket(text: string, cursor: number): { open: number; clos
     return null;
   };
 
+  // In Vim block mode the cursor sits directly ON a character — never probe cursor - 1
+  if (isBlockMode) return probe(cursor);
   return probe(cursor) ?? (cursor > 0 ? probe(cursor - 1) : null);
 }
 
@@ -329,17 +335,16 @@ const MemoizedCodeLine = React.memo<CodeLineRowProps>(
             />
           ))}
 
-        {/* Matching Bracket Highlight Boxes */}
+        {/* Subtle 2px Matching Bracket Underline (never resembles a phantom block caret) */}
         {bracketCols.map((col) => (
           <span
             key={`br_${col}`}
             aria-hidden="true"
-            className="pointer-events-none absolute top-0 bottom-0 rounded-[2px]"
+            className="pointer-events-none absolute bottom-[2px] h-[2px] rounded-full"
             style={{
               left: `${col * charWidth}px`,
               width: `${charWidth}px`,
-              backgroundColor: hexWithAlpha(palette.accent, 0.24),
-              boxShadow: `inset 0 0 0 1px ${hexWithAlpha(palette.accent, 0.7)}`,
+              backgroundColor: hexWithAlpha(palette.highlight, 0.85),
             }}
           />
         ))}
@@ -445,6 +450,8 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   const popoverHideTimer = useRef<number | null>(null);
   const scrollRafRef = useRef<number | null>(null);
   const hoverRafRef = useRef<number | null>(null);
+  const prevCursorForScrollRef = useRef<number>(cursor);
+  const prevFileIdForScrollRef = useRef<string>(file.id);
 
   const [burstTick, setBurstTick] = useState(0);
   const [focused, setFocused] = useState(true);
@@ -601,11 +608,13 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     return offsets;
   }, [lines]);
 
+  const isBlockCursor = settings.editorInputMode === 'vim' && vim.subMode !== 'insert';
+
   // Matching bracket coordinates per line
   const bracketByLine = useMemo(() => {
     const map = new Map<number, number[]>();
     if (!showBracketMatch || useInlineMarkdown) return map;
-    const match = findMatchingBracket(file.content, cursor);
+    const match = findMatchingBracket(file.content, cursor, isBlockCursor);
     if (!match) return map;
     const addOffset = (offset: number) => {
       let lo = 0;
@@ -624,7 +633,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     addOffset(match.open);
     addOffset(match.close);
     return map;
-  }, [showBracketMatch, useInlineMarkdown, file.content, cursor, lineStartOffsets]);
+  }, [showBracketMatch, useInlineMarkdown, file.content, cursor, isBlockCursor, lineStartOffsets]);
 
   // Exact Vim visual & visual-line selection bounds for painted background highlights
   const visualSelection = useMemo(() => {
@@ -723,6 +732,59 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       }
     }
   }, [cursor, useInlineMarkdown, vim.subMode]);
+
+  // Auto-scroll viewport whenever cursor moves (fixes Vim j/k/h/l/G/gg scrolling without fighting manual wheel scroll!)
+  useLayoutEffect(() => {
+    const cursorChanged =
+      prevCursorForScrollRef.current !== cursor || prevFileIdForScrollRef.current !== file.id;
+    prevCursorForScrollRef.current = cursor;
+    prevFileIdForScrollRef.current = file.id;
+    if (!cursorChanged) return;
+
+    if (useInlineMarkdown) {
+      inlineInputRef.current?.scrollIntoView({ block: 'nearest' });
+      return;
+    }
+
+    const ta = textareaRef.current;
+    if (!ta) return;
+
+    const measured = measureTextareaCaret(ta, cursor);
+    // measured.x/y are viewport-relative; recover content-space coordinates
+    const contentX = measured.x + ta.scrollLeft;
+    const contentY = measured.y + ta.scrollTop;
+
+    const scrollOffY = Math.min(lineHeight * 3, Math.floor(ta.clientHeight * 0.25));
+    let nextTop = ta.scrollTop;
+    if (contentY < ta.scrollTop + scrollOffY) {
+      nextTop = Math.max(0, contentY - scrollOffY);
+    } else if (contentY + lineHeight > ta.scrollTop + ta.clientHeight - scrollOffY) {
+      nextTop = Math.max(0, contentY + lineHeight + scrollOffY - ta.clientHeight);
+    }
+
+    let nextLeft = ta.scrollLeft;
+    if (!settings.wordWrap) {
+      const marginX = Math.max(36, charWidth * 4);
+      if (contentX < ta.scrollLeft + marginX) {
+        nextLeft = Math.max(0, contentX - marginX);
+      } else if (contentX + charWidth > ta.scrollLeft + ta.clientWidth - marginX) {
+        nextLeft = Math.max(0, contentX + charWidth + marginX - ta.clientWidth);
+      }
+    }
+
+    if (Math.abs(nextTop - ta.scrollTop) > 0.5 || Math.abs(nextLeft - ta.scrollLeft) > 0.5) {
+      ta.scrollTop = nextTop;
+      ta.scrollLeft = nextLeft;
+      if (preRef.current) {
+        preRef.current.scrollTop = nextTop;
+        preRef.current.scrollLeft = nextLeft;
+      }
+      if (gutterRef.current) {
+        gutterRef.current.scrollTop = nextTop;
+      }
+      setScrollState({ top: ta.scrollTop, left: ta.scrollLeft });
+    }
+  }, [cursor, file.id, useInlineMarkdown, lineHeight, charWidth, settings.wordWrap]);
 
   // Pixel-exact DOM mirror caret measurement in Code mode (0.0px drift at any zoom, wrap, or scroll!)
   useLayoutEffect(() => {
@@ -1254,16 +1316,11 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     settings.tabSize,
   ]);
 
-  const isBlockCursor = settings.editorInputMode === 'vim' && vim.subMode !== 'insert';
   const showCustomCaret = focused && (settings.caretAnimations || isBlockCursor || settings.caretKind !== 'beam');
   const pathSegments = file.path.split('/');
   const errorCount = diagnostics.filter((d) => d.severity === 'error').length;
   const warnCount = diagnostics.filter((d) => d.severity === 'warning').length;
   const zoomPct = Math.round(settings.zoomLevel * 100);
-  const selectedCompletion =
-    autocomplete && autocompleteItems.length > 0
-      ? autocompleteItems[Math.min(autocomplete.selectedIdx, autocompleteItems.length - 1)]
-      : null;
 
   return (
     <div
@@ -2029,81 +2086,27 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
         </div>
       )}
 
-      {/* Comment Wikilinks Quick Strip at Bottom of Code File */}
-      {!useInlineMarkdown && allWikilinks.length > 0 && (
-        <div
-          className="flex shrink-0 items-center gap-3 overflow-x-auto px-4 py-1.5 text-[11px]"
-          style={{
-            backgroundColor: hexWithAlpha(palette.surface, 0.72),
-            borderTop: `1px solid ${hexWithAlpha(palette.border, 0.65)}`,
-          }}
-        >
-          <span className="shrink-0 font-medium" style={{ color: palette.muted }}>
-            Comment links:
-          </span>
-          {allWikilinks.map((w, idx) => {
-            const exists = resolvedWikiSet.has(w.target.toLowerCase());
-            return (
-              <button
-                key={`${w.target}_${idx}`}
-                type="button"
-                onMouseEnter={(e) => {
-                  const rect = e.currentTarget.getBoundingClientRect();
-                  showPopoverAt(w.target, rect.left, rect.top - 10, w.inComment, false);
-                }}
-                onMouseLeave={scheduleHidePopover}
-                onClick={() => onOpenWikilink(w.target)}
-                className="flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap underline-offset-2 hover:underline"
-                style={{ color: exists ? palette.accent : palette.muted }}
-              >
-                <span>[[{w.alias || w.target}]]</span>
-                <span className="text-[10px] opacity-60 tabular-nums">L{w.lineIndex + 1}</span>
-              </button>
-            );
-          })}
-        </div>
-      )}
-
-      {/* ZOOM-INVARIANT AUTOCOMPLETE POPUP (Python LSP, Multi-Language & Comment Wikilinks) */}
+      {/* BORDERLESS FLOATING AUTOCOMPLETE & WIKILINK MENU (No Header, No Footer, No Heavy Border) */}
       {autocomplete && autocompleteItems.length > 0 && (
         <div
           onMouseDown={(e) => e.preventDefault()}
-          className="absolute z-40 w-[340px] overflow-hidden rounded-lg shadow-2xl"
+          className="mf-tooltip-pop absolute z-40 w-[320px] overflow-hidden rounded-xl border-0 p-1.5"
           style={{
             left: `${autocompleteCoords.left}px`,
             top: `${autocompleteCoords.top}px`,
-            backgroundColor: palette.sidebarBg,
-            border: `1px solid ${palette.accent}`,
+            backgroundColor: palette.surface,
+            boxShadow: palette.isLight
+              ? '0 16px 40px rgba(15, 23, 42, 0.16), 0 4px 12px rgba(15, 23, 42, 0.08)'
+              : '0 20px 48px rgba(0, 0, 0, 0.56), 0 4px 14px rgba(0, 0, 0, 0.3)',
             transition: smoothGlide ? 'left 90ms ease-out, top 90ms ease-out' : undefined,
           }}
         >
-          <div
-            className="flex items-center justify-between px-3 py-1.5 text-[10.5px]"
-            style={{
-              backgroundColor: palette.surface,
-              color: palette.muted,
-              borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.7)}`,
-            }}
-          >
-            <span className="flex items-center gap-1.5 font-semibold" style={{ color: palette.text }}>
-              <Sparkles className="h-3 w-3" style={{ color: palette.accent }} />
-              {autocomplete.mode === 'wikilink'
-                ? file.language === 'markdown'
-                  ? 'Wikilink'
-                  : 'Comment Wikilink'
-                : `${langBadge.short} IntelliSense`}
-            </span>
-            <span className="tabular-nums">
-              {autocomplete.selectedIdx + 1}/{autocompleteItems.length} · Tab / Enter
-            </span>
-          </div>
-
           <div
             ref={autocompleteListRef}
             onScroll={(e) => {
               savedAutocompleteScrollTop.current = e.currentTarget.scrollTop;
             }}
-            className="max-h-52 overflow-y-auto py-1"
+            className="mf-no-scrollbar max-h-56 overflow-y-auto"
           >
             {autocompleteItems.map((item, idx) => {
               const active = idx === Math.min(autocomplete.selectedIdx, autocompleteItems.length - 1);
@@ -2119,9 +2122,9 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
                     e.preventDefault();
                     acceptCompletion(item);
                   }}
-                  className="flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-1.5 text-left text-xs"
+                  className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors"
                   style={{
-                    backgroundColor: active ? hexWithAlpha(palette.accent, 0.2) : 'transparent',
+                    backgroundColor: active ? hexWithAlpha(palette.accent, 0.18) : 'transparent',
                     color: active ? palette.accent : palette.text,
                   }}
                 >
@@ -2129,7 +2132,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
                     <span
                       className="flex h-4 w-4 shrink-0 items-center justify-center rounded text-[9.5px] font-bold"
                       style={{
-                        backgroundColor: hexWithAlpha(badge.color, 0.16),
+                        backgroundColor: hexWithAlpha(badge.color, 0.14),
                         color: badge.color,
                       }}
                     >
@@ -2137,26 +2140,13 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
                     </span>
                     <span className="truncate font-medium">{item.label}</span>
                   </div>
-                  <span className="max-w-[140px] shrink-0 truncate text-[10px]" style={{ color: palette.muted }}>
+                  <span className="max-w-[120px] shrink-0 truncate text-[10px]" style={{ color: palette.muted }}>
                     {item.detail}
                   </span>
                 </button>
               );
             })}
           </div>
-
-          {selectedCompletion?.documentation && (
-            <div
-              className="px-3 py-1.5 text-[10.5px] leading-snug"
-              style={{
-                backgroundColor: hexWithAlpha(palette.surface, 0.72),
-                borderTop: `1px solid ${hexWithAlpha(palette.border, 0.65)}`,
-                color: palette.muted,
-              }}
-            >
-              {selectedCompletion.documentation}
-            </div>
-          )}
         </div>
       )}
 

@@ -10,6 +10,7 @@ import { SEED_WORKSPACE } from '../data/seedWorkspace';
 import { DEFAULT_INSTALLED_PLUGINS, normalizePluginId } from '../data/plugins';
 import { getAllFilesWithPaths } from './workspace';
 import { DEFAULT_KEYBINDINGS } from './vscodeImport';
+import { DEFAULT_EXCLUDE_PATTERNS } from './excludeFilter';
 
 const KEYS = {
   workspace: 'mindforge_ide_workspace_v2',
@@ -53,6 +54,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   soundProfile: 'off',
   leaderKey: ' ',
   sqlDialect: 'postgresql',
+  excludePatterns: DEFAULT_EXCLUDE_PATTERNS,
   keybindings: DEFAULT_KEYBINDINGS,
   installedPlugins: DEFAULT_INSTALLED_PLUGINS,
   disabledPlugins: [],
@@ -114,6 +116,9 @@ export function loadSettings(): AppSettings {
       stored.sqlDialect === 'postgresql' || stored.sqlDialect === 'mysql' || stored.sqlDialect === 'sqlite'
         ? stored.sqlDialect
         : 'postgresql',
+    excludePatterns: Array.isArray(stored.excludePatterns)
+      ? stored.excludePatterns.filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
+      : DEFAULT_EXCLUDE_PATTERNS,
     keybindings: Array.isArray(stored.keybindings) && stored.keybindings.length > 0
       ? DEFAULT_KEYBINDINGS.map((def) => {
           const match = stored.keybindings?.find((k) => k.id === def.id);

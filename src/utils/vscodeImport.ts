@@ -237,6 +237,27 @@ export function importVsCodeSettingsJson(
         appliedKeys.push(`mindforge.sqlDialect → ${d}`);
       }
     }
+    const excludeMap =
+      (obj['files.exclude'] && typeof obj['files.exclude'] === 'object' ? (obj['files.exclude'] as Record<string, unknown>) : null) ||
+      (obj['search.exclude'] && typeof obj['search.exclude'] === 'object' ? (obj['search.exclude'] as Record<string, unknown>) : null);
+    if (excludeMap) {
+      const nextSet = new Set(current.excludePatterns);
+      const rawFilesExclude = (obj['files.exclude'] && typeof obj['files.exclude'] === 'object'
+        ? (obj['files.exclude'] as Record<string, unknown>)
+        : {}) as Record<string, unknown>;
+      const rawSearchExclude = (obj['search.exclude'] && typeof obj['search.exclude'] === 'object'
+        ? (obj['search.exclude'] as Record<string, unknown>)
+        : {}) as Record<string, unknown>;
+      const merged = { ...rawFilesExclude, ...rawSearchExclude };
+      for (const [pat, enabled] of Object.entries(merged)) {
+        const cleanPat = pat.replace(/^\*\*\//, '').trim();
+        if (!cleanPat) continue;
+        if (enabled === true) nextSet.add(cleanPat);
+        else if (enabled === false) nextSet.delete(cleanPat);
+      }
+      patch.excludePatterns = Array.from(nextSet);
+      appliedKeys.push(`files.exclude / search.exclude → ${patch.excludePatterns.length} patterns`);
+    }
 
     return { ok: true, patch, appliedKeys, pluginAdditions, pluginDisables };
   } catch (err) {
@@ -253,6 +274,11 @@ export function importVsCodeSettingsJson(
 
 export function serializeSettingsToVsCodeJson(settings: AppSettings): string {
   const activeSet = new Set(settings.installedPlugins.filter((id) => !settings.disabledPlugins.includes(id)));
+  const filesExcludeObj: Record<string, boolean> = {};
+  for (const pat of settings.excludePatterns) {
+    const key = pat.includes('/') || pat.startsWith('*') ? pat : `**/${pat}`;
+    filesExcludeObj[key] = true;
+  }
   const obj = {
     'workbench.colorTheme': settings.themeKind,
     'workbench.colorCustomizations': settings.accentOverrides.accent
@@ -277,6 +303,8 @@ export function serializeSettingsToVsCodeJson(settings: AppSettings): string {
     'editor.renderLineHighlight': settings.highlightActiveLine ? 'line' : 'none',
     'editor.minimap.enabled': activeSet.has('wfxr.minimap'),
     'files.autoSave': activeSet.has('vscode.auto-save') ? 'afterDelay' : 'off',
+    'files.exclude': filesExcludeObj,
+    'search.exclude': filesExcludeObj,
     'window.zoomLevel': Math.round((settings.zoomLevel - 1) * 10),
     'mindforge.sqlDialect': settings.sqlDialect,
   };

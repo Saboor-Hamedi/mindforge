@@ -44,6 +44,7 @@ import {
   moveNodesToParent,
   resolveFileWikilink,
 } from './utils/workspace';
+import { countExcludedNodes, filterVisibleFiles } from './utils/excludeFilter';
 import { evaluateLuaConfig, serializeSettingsToLua } from './utils/luaEngine';
 import { formatPythonCode, runPythonSnippet } from './utils/pythonEngine';
 import { formatSqlCode, runSqlScript } from './utils/sqlEngine';
@@ -161,6 +162,14 @@ export default function App() {
   useEffect(() => saveAiMessages(aiMessages), [aiMessages]);
 
   const files = useMemo(() => getAllFilesWithPaths(nodes), [nodes]);
+  const visibleFiles = useMemo(
+    () => filterVisibleFiles(files, settings.excludePatterns),
+    [files, settings.excludePatterns]
+  );
+  const excludedInfo = useMemo(
+    () => countExcludedNodes(nodes, settings.excludePatterns),
+    [nodes, settings.excludePatterns]
+  );
   const activeFile = useMemo(() => files.find((f) => f.id === activeFileId) ?? null, [files, activeFileId]);
   const splitFile = useMemo(() => files.find((f) => f.id === splitFileId) ?? null, [files, splitFileId]);
   const initLuaFile = useMemo(
@@ -882,6 +891,12 @@ export default function App() {
           setSettingsInitialSection('vscode');
           setAppMode('settings');
           break;
+        case 'exclude':
+        case 'ignore':
+        case 'exclusions':
+          setSettingsInitialSection('exclusions');
+          setAppMode('settings');
+          break;
         case 'zoom': {
           const low = arg.toLowerCase();
           if (low === 'in' || low === '+') {
@@ -1431,6 +1446,7 @@ export default function App() {
           view={sidebarView}
           nodes={nodes}
           files={files}
+          excludePatterns={settings.excludePatterns}
           activeFileId={activeFileId}
           palette={palette}
           fontFamily={settings.fontFamily}
@@ -1442,6 +1458,10 @@ export default function App() {
           onMoveNodes={handleMoveNodes}
           onDuplicateNodes={handleDuplicateNodes}
           onOpenInitLua={() => (initLuaFile ? openFileById(initLuaFile.id) : executeCommand(':lua'))}
+          onOpenExcludeSettings={() => {
+            setSettingsInitialSection('exclusions');
+            setAppMode('settings');
+          }}
           onStatusToast={showToast}
         />
 
@@ -1526,6 +1546,7 @@ export default function App() {
               settings={settings}
               palette={palette}
               initLuaSource={initLuaFile?.content ?? serializeSettingsToLua(settings, customKeymaps)}
+              allNodes={nodes}
               initialSection={settingsInitialSection}
               onUpdateSettings={updateSettings}
               onSyncSettingsToLua={syncSettingsToLua}
@@ -1559,8 +1580,10 @@ export default function App() {
             />
           ) : appMode === 'graph' ? (
             <KnowledgeGraphView
+              nodes={nodes}
               files={files}
               activeFileId={activeFileId}
+              excludePatterns={settings.excludePatterns}
               palette={palette}
               fontFamily={settings.fontFamily}
               onOpenFile={openFileById}
@@ -1689,7 +1712,11 @@ export default function App() {
               setRightPaneOpen(false);
             }}
             activeFile={activeFile}
+            activeCursorLine={row}
             files={files}
+            excludePatterns={settings.excludePatterns}
+            hiddenNodeCount={excludedInfo.hiddenFiles + excludedInfo.hiddenFolders}
+            sqlDialect={settings.sqlDialect}
             palette={palette}
             fontFamily={settings.fontFamily}
             fontSize={settings.fontSize}
@@ -1706,6 +1733,10 @@ export default function App() {
             }}
             onToggleCheckbox={toggleCheckboxAtLine}
             onApplyLuaConfig={() => applyLuaConfig()}
+            onOpenExcludeSettings={() => {
+              setSettingsInitialSection('exclusions');
+              setAppMode('settings');
+            }}
           />
         )}
       </div>
@@ -1755,7 +1786,7 @@ export default function App() {
       <QuickPaletteModal
         open={paletteModal.open}
         initialMode={paletteModal.mode}
-        files={files}
+        files={visibleFiles}
         activeFile={activeFile}
         keybindings={settings.keybindings}
         palette={palette}

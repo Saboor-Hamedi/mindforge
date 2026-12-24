@@ -457,4 +457,30 @@ MINDFORGE runs a native modal Vim engine paired with a live Lua configuration in
 - \`K\` — Open floating hover preview for the \`[[wikilink]]\` under cursor
 `,
   },
+
+  // Root .gitignore (hidden by default via Files & Agent Exclusions — toggleable in Preferences)
+  {
+    id: 'file_gitignore',
+    name: '.gitignore',
+    kind: 'file',
+    parentId: null,
+    language: 'text',
+    createdAt: now,
+    updatedAt: now,
+    content: `# Dependencies & build artifacts
+node_modules/
+dist/
+build/
+
+# Python virtual environments & caches
+__pycache__/
+*.pyc
+.venv/
+
+# Local secrets & environment variables
+.env
+.env.local
+.env.*.local
+`,
+  },
 ];

@@ -360,6 +360,7 @@ export interface AppSettings {
   soundProfile: SoundProfile;
   leaderKey: string;
   sqlDialect: SqlDialect;
+  excludePatterns: string[];
   keybindings: IdeKeybinding[];
   installedPlugins: string[];
   disabledPlugins: string[];

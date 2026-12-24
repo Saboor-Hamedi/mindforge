@@ -1,8 +1,8 @@
 import React from 'react';
-import { Columns2, ExternalLink, FilePlus2, Link2, X } from 'lucide-react';
+import { Columns2, ExternalLink, FilePlus2, X } from 'lucide-react';
 import { FileWithPath, ThemePalette } from '../types';
 import { hexWithAlpha } from '../data/themes';
-import { findWorkspaceBacklinks, getLanguageBadge, resolveFileWikilink } from '../utils/workspace';
+import { getLanguageBadge, resolveFileWikilink } from '../utils/workspace';
 import { getTokenColor, tokenizeDocument } from '../utils/syntaxHighlighter';
 import { MarkdownRenderer } from '../utils/markdown';
 
@@ -40,78 +40,93 @@ export const WikilinkPopover: React.FC<WikilinkPopoverProps> = ({
   if (!popover) return null;
 
   const resolved = resolveFileWikilink(popover.target, files);
-  const backlinks = resolved ? findWorkspaceBacklinks(resolved, files, true) : [];
   const badge = resolved ? getLanguageBadge(resolved.language) : null;
-  const lineCount = resolved ? resolved.content.split('\n').length : 0;
 
-  // Keep popover cleanly inside viewport
-  const left = Math.max(16, Math.min(popover.x, window.innerWidth - 460));
-  const top = popover.y + 320 > window.innerHeight ? Math.max(16, popover.y - 315) : popover.y + 10;
+  // Keep borderless floating preview cleanly inside viewport
+  const left = Math.max(16, Math.min(popover.x, window.innerWidth - 430));
+  const top = popover.y + 300 > window.innerHeight ? Math.max(16, popover.y - 295) : popover.y + 10;
 
   return (
     <div
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}
-      className="fixed z-50 flex w-[430px] max-w-[92vw] flex-col overflow-hidden rounded-xl shadow-2xl"
+      className="mf-tooltip-pop fixed z-50 flex w-[410px] max-w-[92vw] flex-col overflow-hidden rounded-xl border-0 p-3.5"
       style={{
         left: `${left}px`,
         top: `${top}px`,
-        backgroundColor: palette.sidebarBg,
-        border: `1px solid ${hexWithAlpha(palette.accent, 0.55)}`,
+        backgroundColor: palette.surface,
+        boxShadow: palette.isLight
+          ? '0 20px 50px rgba(15, 23, 42, 0.18), 0 4px 14px rgba(15, 23, 42, 0.08)'
+          : '0 22px 56px rgba(0, 0, 0, 0.58), 0 6px 18px rgba(0, 0, 0, 0.32)',
         fontFamily: `"${fontFamily}", monospace`,
       }}
     >
-      {/* Header */}
-      <div
-        className="flex items-center justify-between gap-2 px-3.5 py-2.5"
-        style={{
-          backgroundColor: palette.surface,
-          borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.8)}`,
-        }}
-      >
-        <div className="min-w-0">
-          <div className="flex items-center gap-2 text-xs font-semibold" style={{ color: palette.text }}>
-            <Link2 className="h-3.5 w-3.5 shrink-0" style={{ color: palette.accent }} />
-            <span className="truncate">{resolved ? resolved.path : popover.target}</span>
-          </div>
-          <div className="mt-0.5 flex items-center gap-1.5 text-[11px] tabular-nums" style={{ color: palette.muted }}>
-            <span>{popover.inComment ? 'Comment Wikilink' : 'Wikilink'}</span>
-            {resolved && badge ? (
-              <>
-                <span aria-hidden="true">·</span>
-                <span style={{ color: badge.color }}>{badge.short}</span>
-                <span aria-hidden="true">·</span>
-                <span>{lineCount} lines</span>
-                <span aria-hidden="true">·</span>
-                <span>{backlinks.length} backlinks</span>
-              </>
-            ) : (
-              <>
-                <span aria-hidden="true">·</span>
-                <span>Unresolved file</span>
-              </>
-            )}
-          </div>
-        </div>
+      {/* Minimal Inline Title Row — No Bordered Header or Footer Chrome */}
+      <div className="mb-2.5 flex items-center justify-between gap-2">
         <button
           type="button"
-          onClick={onClose}
-          className="cursor-pointer rounded p-1 opacity-70 hover:opacity-100"
-          style={{ color: palette.muted }}
+          onClick={() => {
+            onOpenTarget(popover.target);
+            onClose();
+          }}
+          className="flex min-w-0 cursor-pointer items-center gap-2 text-left text-xs font-semibold transition-opacity hover:opacity-85"
+          style={{ color: palette.text }}
         >
-          <X className="h-3.5 w-3.5" />
+          {badge && (
+            <span className="shrink-0 text-[10px] font-bold" style={{ color: badge.color }}>
+              {badge.short}
+            </span>
+          )}
+          <span className="truncate">{resolved ? resolved.path : popover.target}</span>
         </button>
+
+        <div className="flex shrink-0 items-center gap-1">
+          {resolved && (
+            <button
+              type="button"
+              onClick={() => {
+                onSplitTarget(resolved);
+                onClose();
+              }}
+              data-tooltip="Open in Split View"
+              className="cursor-pointer rounded-md p-1 opacity-70 transition-opacity hover:opacity-100"
+              style={{ color: palette.muted }}
+            >
+              <Columns2 className="h-3.5 w-3.5" />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              onOpenTarget(popover.target);
+              onClose();
+            }}
+            data-tooltip={resolved ? 'Open File' : 'Create File'}
+            className="cursor-pointer rounded-md p-1 opacity-80 transition-opacity hover:opacity-100"
+            style={{ color: palette.accent }}
+          >
+            {resolved ? <ExternalLink className="h-3.5 w-3.5" /> : <FilePlus2 className="h-3.5 w-3.5" />}
+          </button>
+          {popover.pinned && (
+            <button
+              type="button"
+              onClick={onClose}
+              data-tooltip="Close Preview"
+              className="cursor-pointer rounded-md p-1 opacity-65 transition-opacity hover:opacity-100"
+              style={{ color: palette.muted }}
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
       </div>
 
-      {/* Preview Body */}
-      <div className="max-h-60 overflow-y-auto px-3.5 py-3 text-xs">
+      {/* Borderless Scrollable Content */}
+      <div className="mf-no-scrollbar max-h-64 overflow-y-auto text-xs">
         {!resolved ? (
-          <div className="space-y-2 py-2" style={{ color: palette.muted }}>
-            <p className="leading-relaxed">
-              No file matches <strong style={{ color: palette.text }}>[[{popover.target}]]</strong> yet. Click below to
-              create it immediately in your workspace.
-            </p>
-          </div>
+          <p className="py-1 text-[11.5px] leading-relaxed" style={{ color: palette.muted }}>
+            <strong style={{ color: palette.text }}>[[{popover.target}]]</strong> does not exist yet — click the title to create it.
+          </p>
         ) : resolved.language === 'markdown' ? (
           <MarkdownRenderer
             content={resolved.content.slice(0, 1400)}
@@ -127,7 +142,7 @@ export const WikilinkPopover: React.FC<WikilinkPopoverProps> = ({
                 <div key={lineIdx} className="flex min-h-[1.45em]">
                   <span
                     className="w-7 shrink-0 pr-2 text-right tabular-nums select-none"
-                    style={{ color: hexWithAlpha(palette.muted, 0.5) }}
+                    style={{ color: hexWithAlpha(palette.muted, 0.45) }}
                   >
                     {lineIdx + 1}
                   </span>
@@ -150,51 +165,6 @@ export const WikilinkPopover: React.FC<WikilinkPopoverProps> = ({
             )}
           </pre>
         )}
-      </div>
-
-      {/* Footer Actions */}
-      <div
-        className="flex items-center justify-between gap-2 px-3.5 py-2 text-[11px]"
-        style={{
-          backgroundColor: palette.surface,
-          borderTop: `1px solid ${hexWithAlpha(palette.border, 0.75)}`,
-        }}
-      >
-        <span style={{ color: palette.muted }}>
-          {resolved ? 'Ctrl+Click or press gd to jump' : 'Will create file automatically'}
-        </span>
-        <div className="flex items-center gap-2">
-          {resolved && (
-            <button
-              type="button"
-              onClick={() => {
-                onSplitTarget(resolved);
-                onClose();
-              }}
-              className="flex cursor-pointer items-center gap-1 rounded px-2 py-1 whitespace-nowrap transition-opacity hover:opacity-90"
-              style={{
-                backgroundColor: palette.bg,
-                border: `1px solid ${palette.border}`,
-                color: palette.text,
-              }}
-            >
-              <Columns2 className="h-3 w-3" />
-              Split
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => {
-              onOpenTarget(popover.target);
-              onClose();
-            }}
-            className="flex cursor-pointer items-center gap-1 rounded px-2.5 py-1 font-semibold whitespace-nowrap transition-opacity hover:opacity-90"
-            style={{ backgroundColor: palette.accent, color: palette.bg }}
-          >
-            {resolved ? <ExternalLink className="h-3 w-3" /> : <FilePlus2 className="h-3 w-3" />}
-            {resolved ? 'Open File' : 'Create File'}
-          </button>
-        </div>
       </div>
     </div>
   );

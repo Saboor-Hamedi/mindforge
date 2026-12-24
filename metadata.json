@@ -1,5 +1,6 @@
 {
   "name": "MINDFORGE",
   "description": "Local-first developer knowledge system with live inline Markdown, bi-directional wikilinks, modal Vim engine, animated physics carets, built-in docs, and web security scanner.",
-  "requestFramePermissions": []
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

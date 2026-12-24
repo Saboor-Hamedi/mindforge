@@ -2,12 +2,20 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowUp,
+  AtSign,
+  Check,
   CheckCircle2,
   Code2,
+  Copy,
   Eye,
+  FileCode2,
+  FolderKanban,
   Link2,
   ListTree,
+  Loader2,
   RefreshCw,
+  RotateCcw,
+  ShieldCheck,
   Sparkles,
   Trash2,
   X,
@@ -18,6 +26,7 @@ import {
   FileWithPath,
   LuaDiagnostic,
   RightPaneTab,
+  SqlDialect,
   ThemePalette,
 } from '../types';
 import { hexWithAlpha } from '../data/themes';
@@ -29,6 +38,7 @@ import {
   getLanguageBadge,
   resolveFileWikilink,
 } from '../utils/workspace';
+import { filterVisibleFiles, isPathExcluded } from '../utils/excludeFilter';
 import { getTokenColor, tokenizeDocument } from '../utils/syntaxHighlighter';
 
 interface RightInspectorProps {
@@ -39,7 +49,11 @@ interface RightInspectorProps {
   onSelectTab: (tab: RightPaneTab) => void;
   onClose: () => void;
   activeFile: FileWithPath | null;
+  activeCursorLine?: number;
   files: FileWithPath[];
+  excludePatterns: string[];
+  hiddenNodeCount?: number;
+  sqlDialect: SqlDialect;
   palette: ThemePalette;
   fontFamily: string;
   fontSize: number;
@@ -52,6 +66,7 @@ interface RightInspectorProps {
   onJumpToOffset: (charOffset: number) => void;
   onToggleCheckbox: (lineIndex: number) => void;
   onApplyLuaConfig: () => void;
+  onOpenExcludeSettings?: () => void;
 }
 
 export const RightInspector: React.FC<RightInspectorProps> = ({
@@ -62,7 +77,11 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
   onSelectTab,
   onClose,
   activeFile,
+  activeCursorLine = 1,
   files,
+  excludePatterns,
+  hiddenNodeCount = 0,
+  sqlDialect,
   palette,
   fontFamily,
   fontSize,
@@ -75,15 +94,47 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
   onJumpToOffset,
   onToggleCheckbox,
   onApplyLuaConfig,
+  onOpenExcludeSettings,
 }) => {
   const [prompt, setPrompt] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [contextScope, setContextScope] = useState<'project' | 'active'>('project');
+  const [pinnedPaths, setPinnedPaths] = useState<string[]>([]);
+  const [mentionPickerOpen, setMentionPickerOpen] = useState(false);
+  const [mentionFilter, setMentionFilter] = useState('');
+  const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
+
   const chatEndRef = useRef<HTMLDivElement | null>(null);
+  const composerRef = useRef<HTMLTextAreaElement | null>(null);
+
+  // Strictly enforce exclusion patterns so the Agent NEVER sees node_modules, .git, .gitignore, etc.
+  const accessibleFiles = useMemo(
+    () => filterVisibleFiles(files, excludePatterns),
+    [files, excludePatterns]
+  );
+
+  const activeFileAccessible = useMemo(
+    () => (activeFile && !isPathExcluded(activeFile.path, excludePatterns) ? activeFile : null),
+    [activeFile, excludePatterns]
+  );
+
+  const totalIndexedLines = useMemo(
+    () => accessibleFiles.reduce((sum, f) => sum + f.content.split('\n').length, 0),
+    [accessibleFiles]
+  );
+
+  const mentionCandidates = useMemo(() => {
+    const q = mentionFilter.trim().toLowerCase();
+    return accessibleFiles
+      .filter((f) => !pinnedPaths.includes(f.path))
+      .filter((f) => !q || f.path.toLowerCase().includes(q) || f.name.toLowerCase().includes(q))
+      .slice(0, 8);
+  }, [accessibleFiles, pinnedPaths, mentionFilter]);
 
   const backlinks = useMemo(
-    () => (activeFile ? findWorkspaceBacklinks(activeFile, files, true) : []),
-    [activeFile, files]
+    () => (activeFile ? findWorkspaceBacklinks(activeFile, accessibleFiles, true) : []),
+    [activeFile, accessibleFiles]
   );
 
   const outgoing = useMemo(() => {
@@ -106,14 +157,23 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
     if (activeTab === 'ai') chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [aiMessages, activeTab, loading]);
 
+  // Auto-resize composer textarea cleanly up to 148px
+  useEffect(() => {
+    const el = composerRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(148, Math.max(44, el.scrollHeight))}px`;
+  }, [prompt]);
+
   if (!open) return null;
 
   const totalLinks = backlinks.length + outgoing.length;
 
-  const sendAiPrompt = async () => {
-    const trimmed = prompt.trim();
+  const sendAiPrompt = async (overridePrompt?: string) => {
+    const trimmed = (overridePrompt ?? prompt).trim();
     if (!trimmed || loading) return;
     setError(null);
+    setMentionPickerOpen(false);
     const userMsg: AiMessage = {
       id: `u_${Date.now()}`,
       role: 'user',
@@ -122,7 +182,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
     };
     const nextHistory = [...aiMessages, userMsg];
     onAiMessagesChange(nextHistory);
-    setPrompt('');
+    if (!overridePrompt) setPrompt('');
     setLoading(true);
     try {
       const res = await fetch('/api/ai', {
@@ -131,24 +191,74 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
         body: JSON.stringify({
           prompt: trimmed,
           messages: nextHistory.map((m) => ({ role: m.role, content: m.content })),
-          activeNote: activeFile ? { title: activeFile.path, body: activeFile.content } : null,
-          notes: files.map((f) => ({ title: f.path, body: f.content })),
+          projectFiles: accessibleFiles.map((f) => ({
+            path: f.path,
+            language: f.language,
+            content: f.content,
+          })),
+          activeFilePath: activeFileAccessible?.path ?? null,
+          activeCursorLine,
+          mentionedPaths: pinnedPaths.filter((p) => !isPathExcluded(p, excludePatterns)),
+          excludePatterns,
+          sqlDialect,
+          scope: contextScope,
         }),
       });
       const data = (await res.json()) as { reply?: string; error?: string };
-      if (!res.ok || !data.reply) throw new Error(data.error || 'AI companion request failed');
+      if (!res.ok || !data.reply) throw new Error(data.error || 'Agent request failed');
       onAiMessagesChange([
         ...nextHistory,
-        { id: `a_${Date.now()}`, role: 'assistant', content: data.reply, timestamp: new Date().toISOString() },
+        {
+          id: `a_${Date.now()}`,
+          role: 'assistant',
+          content: data.reply,
+          timestamp: new Date().toISOString(),
+        },
       ]);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to reach AI endpoint');
+      setError(err instanceof Error ? err.message : 'Unable to reach AI Agent endpoint');
     } finally {
       setLoading(false);
     }
   };
 
-  // Dedicated Split File Viewer when triggered from a comment wikilink popover!
+  const togglePinFile = (filePath: string) => {
+    setPinnedPaths((prev) =>
+      prev.includes(filePath) ? prev.filter((p) => p !== filePath) : [...prev, filePath]
+    );
+    setMentionPickerOpen(false);
+    setMentionFilter('');
+    composerRef.current?.focus();
+  };
+
+  const starterActions = [
+    {
+      title: activeFileAccessible ? `Explain ${activeFileAccessible.name}` : 'Map project architecture',
+      desc: activeFileAccessible
+        ? `Walk through logic, symbols, and edge cases near line ${activeCursorLine}`
+        : `Trace how all ${accessibleFiles.length} project files connect together`,
+      prompt: activeFileAccessible
+        ? `Explain ${activeFileAccessible.path} in detail, especially around line ${activeCursorLine}, and how it interacts with the rest of the project.`
+        : 'Give me a clear architecture map of this entire project, explaining how all modules, scripts, and docs connect.',
+    },
+    {
+      title: 'Audit bugs & edge cases',
+      desc: `Inspect all ${accessibleFiles.length} indexed files for logic bugs or type issues`,
+      prompt: 'Audit the entire project for potential bugs, edge cases, performance bottlenecks, or missing error handling. Cite exact file paths and line numbers.',
+    },
+    {
+      title: `Review ${sqlDialect.toUpperCase()} & data layer`,
+      desc: 'Analyze queries, schema design, and indexing opportunities',
+      prompt: `Review all SQL queries and data-processing files in the project for ${sqlDialect.toUpperCase()} compatibility, query performance, and schema improvements.`,
+    },
+    {
+      title: 'Trace dependencies & links',
+      desc: 'Find cross-file imports, comment [[wikilinks]], and unused code',
+      prompt: 'Trace all cross-file dependencies, imports, and comment [[wikilinks]] across the project and highlight any tightly coupled modules.',
+    },
+  ];
+
+  // Dedicated Split File Viewer when triggered from a comment wikilink popover
   if (splitFile) {
     const badge = getLanguageBadge(splitFile.language);
     return (
@@ -179,12 +289,18 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
             <button
               type="button"
               onClick={() => onOpenFileById(splitFile.id)}
-              className="cursor-pointer text-[11px] underline"
-              style={{ color: palette.accent }}
+              className="cursor-pointer rounded px-2 py-1 text-[11px] font-medium whitespace-nowrap transition-opacity hover:opacity-90"
+              style={{ backgroundColor: hexWithAlpha(palette.accent, 0.16), color: palette.accent }}
             >
-              Edit
+              Open in Editor
             </button>
-            <button type="button" onClick={onClearSplit} className="cursor-pointer p-1" style={{ color: palette.muted }}>
+            <button
+              type="button"
+              onClick={onClearSplit}
+              data-tooltip="Close Split View"
+              className="cursor-pointer rounded p-1 transition-opacity hover:opacity-100"
+              style={{ color: palette.muted }}
+            >
               <X className="h-3.5 w-3.5" />
             </button>
           </div>
@@ -194,7 +310,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
             <MarkdownRenderer
               content={splitFile.content}
               palette={palette}
-              files={files}
+              files={accessibleFiles}
               onOpenWikilink={onOpenWikilink}
               fontSize={Math.max(13, fontSize - 1)}
             />
@@ -235,26 +351,26 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
 
   const tabs: Array<{ id: RightPaneTab; label: string; icon: React.ReactNode }> = [
     { id: 'preview', label: 'Preview', icon: <Eye className="h-3.5 w-3.5" /> },
-    { id: 'links', label: `Links (${totalLinks})`, icon: <Link2 className="h-3.5 w-3.5" /> },
+    { id: 'links', label: totalLinks > 0 ? `Links (${totalLinks})` : 'Links', icon: <Link2 className="h-3.5 w-3.5" /> },
     { id: 'outline', label: 'Outline', icon: <ListTree className="h-3.5 w-3.5" /> },
-    { id: 'ai', label: 'AI Agent', icon: <Sparkles className="h-3.5 w-3.5" /> },
+    { id: 'ai', label: 'Agent', icon: <Sparkles className="h-3.5 w-3.5" /> },
   ];
 
   return (
     <aside
-      className="flex h-full w-[380px] shrink-0 flex-col xl:w-[430px]"
+      className="flex h-full w-[390px] shrink-0 flex-col xl:w-[440px]"
       style={{
         backgroundColor: palette.sidebarBg,
-        borderLeft: `1px solid ${hexWithAlpha(palette.border, 0.8)}`,
-        fontFamily: `"${fontFamily}", monospace`,
+        borderLeft: `1px solid ${hexWithAlpha(palette.border, 0.78)}`,
+        fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
       }}
     >
       {/* Inspector Tab Bar */}
       <div
-        className="flex items-center justify-between px-2 pt-1.5"
+        className="flex h-9 shrink-0 items-center justify-between px-2"
         style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.7)}` }}
       >
-        <div className="flex items-center gap-1 overflow-x-auto">
+        <div className="mf-no-scrollbar flex h-full items-center gap-0.5 overflow-x-auto">
           {tabs.map((t) => {
             const active = activeTab === t.id;
             return (
@@ -262,7 +378,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                 key={t.id}
                 type="button"
                 onClick={() => onSelectTab(t.id)}
-                className="flex cursor-pointer items-center gap-1.5 px-2.5 py-2 text-xs whitespace-nowrap transition-colors"
+                className="flex h-full cursor-pointer items-center gap-1.5 px-2.5 text-xs font-medium whitespace-nowrap transition-colors"
                 style={{
                   color: active ? palette.text : palette.muted,
                   borderBottom: active ? `2px solid ${palette.accent}` : '2px solid transparent',
@@ -274,12 +390,19 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
             );
           })}
         </div>
-        <button type="button" onClick={onClose} className="cursor-pointer rounded p-1.5 hover:opacity-100" style={{ color: palette.muted }}>
+        <button
+          type="button"
+          onClick={onClose}
+          data-tooltip="Close Inspector"
+          data-shortcut="Ctrl+\\"
+          className="cursor-pointer rounded p-1.5 opacity-75 transition-opacity hover:opacity-100"
+          style={{ color: palette.muted }}
+        >
           <X className="h-3.5 w-3.5" />
         </button>
       </div>
 
-      {/* PREVIEW TAB (Adaptive to Markdown / Lua / Code Comment Wikilinks) */}
+      {/* PREVIEW TAB */}
       {activeTab === 'preview' && (
         <div className="flex-1 overflow-y-auto px-5 py-4 text-xs">
           {!activeFile ? (
@@ -290,27 +413,26 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
             <MarkdownRenderer
               content={activeFile.content}
               palette={palette}
-              files={files}
+              files={accessibleFiles}
               onOpenWikilink={onOpenWikilink}
               onToggleCheckbox={onToggleCheckbox}
               fontSize={Math.max(13, fontSize - 1)}
             />
           ) : activeFile.path.toLowerCase().endsWith('init.lua') ? (
-            /* Live Lua Configuration Inspector */
             <div className="space-y-4">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <div>
-                  <div className="font-semibold" style={{ color: palette.text }}>
+                  <div className="text-[13px] font-semibold" style={{ color: palette.text }}>
                     Live Neovim Lua Runtime
                   </div>
                   <div className="mt-0.5 text-[11px]" style={{ color: palette.muted }}>
-                    Edits to init.lua apply directly on save (Ctrl+S / :source)
+                    Edits to init.lua apply directly on save
                   </div>
                 </div>
                 <button
                   type="button"
                   onClick={onApplyLuaConfig}
-                  className="flex cursor-pointer items-center gap-1.5 rounded px-2.5 py-1.5 text-[11px] font-semibold whitespace-nowrap"
+                  className="flex cursor-pointer items-center gap-1.5 rounded-md px-3 py-1.5 text-[11px] font-semibold whitespace-nowrap transition-opacity hover:opacity-90"
                   style={{ backgroundColor: palette.accent, color: palette.bg }}
                 >
                   <RefreshCw className="h-3 w-3" />
@@ -321,7 +443,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
               {luaDiagnostics.length === 0 ? (
                 <div
                   className="flex items-center gap-2 rounded-lg p-3"
-                  style={{ backgroundColor: palette.surface, border: `1px solid ${palette.border}`, color: '#10B981' }}
+                  style={{ backgroundColor: palette.surface, border: `1px solid ${hexWithAlpha(palette.border, 0.7)}`, color: '#10B981' }}
                 >
                   <CheckCircle2 className="h-4 w-4 shrink-0" />
                   <span>init.lua parsed cleanly with zero diagnostics.</span>
@@ -332,7 +454,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                     <div
                       key={i}
                       className="flex items-start gap-2 rounded-lg p-2.5 text-[11px]"
-                      style={{ backgroundColor: palette.surface, border: `1px solid ${palette.border}`, color: '#F59E0B' }}
+                      style={{ backgroundColor: palette.surface, border: `1px solid ${hexWithAlpha(palette.border, 0.7)}`, color: '#F59E0B' }}
                     >
                       <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                       <span>
@@ -351,8 +473,8 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                   {customKeymaps.map((km, idx) => (
                     <div
                       key={idx}
-                      className="flex items-center justify-between rounded-md px-3 py-2"
-                      style={{ backgroundColor: palette.surface, border: `1px solid ${hexWithAlpha(palette.border, 0.7)}` }}
+                      className="flex items-center justify-between rounded-md px-3 py-2 font-mono text-[11px]"
+                      style={{ backgroundColor: palette.surface, border: `1px solid ${hexWithAlpha(palette.border, 0.6)}` }}
                     >
                       <div>
                         <code className="font-semibold" style={{ color: palette.accent }}>
@@ -364,7 +486,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                         <code style={{ color: palette.highlight }}>{km.rhs}</code>
                       </div>
                       {km.desc && (
-                        <span className="ml-2 truncate text-[10px]" style={{ color: palette.muted }}>
+                        <span className="ml-2 truncate font-sans text-[10.5px]" style={{ color: palette.muted }}>
                           {km.desc}
                         </span>
                       )}
@@ -374,50 +496,52 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
               </div>
             </div>
           ) : (
-            /* Code File Live Comment-Wikilink Preview Deck */
             <div className="space-y-4">
               <div>
-                <div className="flex items-center gap-2 font-semibold" style={{ color: palette.text }}>
+                <div className="flex items-center gap-2 text-[13px] font-semibold" style={{ color: palette.text }}>
                   <Code2 className="h-4 w-4" style={{ color: palette.accent }} />
                   <span>Comment Wikilink Previews</span>
                 </div>
-                <p className="mt-1 text-[11px] leading-relaxed" style={{ color: palette.muted }}>
-                  Every <code>[[wikilink]]</code> written inside comments in <strong>{activeFile.name}</strong> is
-                  resolved and previewed live below (or hover directly on the comment in the editor).
+                <p className="mt-1 text-[11.5px] leading-relaxed" style={{ color: palette.muted }}>
+                  Hover any <code className="font-mono">[[wikilink]]</code> inside comments in{' '}
+                  <strong style={{ color: palette.text }}>{activeFile.name}</strong> or browse linked files below.
                 </p>
               </div>
 
               {outgoing.length === 0 ? (
-                <div className="rounded-lg p-4 text-[11px]" style={{ backgroundColor: palette.surface, color: palette.muted }}>
-                  Add a comment like <code>// See [[docs/Architecture]]</code> to preview linked specs or code right alongside this file.
+                <div
+                  className="rounded-lg p-4 text-[11.5px] leading-relaxed"
+                  style={{ backgroundColor: hexWithAlpha(palette.surface, 0.65), color: palette.muted }}
+                >
+                  Add a comment like <code className="font-mono">// See [[docs/Architecture]]</code> to preview linked specs or modules alongside this file.
                 </div>
               ) : (
                 <div className="space-y-3">
                   {outgoing.map((link) => {
-                    const targetFile = resolveFileWikilink(link.target, files);
+                    const targetFile = resolveFileWikilink(link.target, accessibleFiles);
                     return (
                       <div
                         key={link.target}
                         className="overflow-hidden rounded-lg"
                         style={{
-                          backgroundColor: palette.surface,
-                          border: `1px solid ${hexWithAlpha(palette.border, 0.85)}`,
+                          backgroundColor: hexWithAlpha(palette.surface, 0.72),
+                          border: `1px solid ${hexWithAlpha(palette.border, 0.65)}`,
                         }}
                       >
                         <div
                           className="flex items-center justify-between px-3 py-2"
-                          style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.6)}` }}
+                          style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.45)}` }}
                         >
                           <button
                             type="button"
                             onClick={() => onOpenWikilink(link.target)}
-                            className="cursor-pointer truncate font-semibold hover:underline"
+                            className="cursor-pointer truncate font-mono text-[11.5px] font-semibold hover:underline"
                             style={{ color: palette.accent }}
                           >
                             [[{link.alias || link.target}]]
                           </button>
-                          <span className="text-[10px] tabular-nums" style={{ color: palette.muted }}>
-                            Line {link.lineIndex + 1}
+                          <span className="font-mono text-[10px] tabular-nums" style={{ color: palette.muted }}>
+                            L{link.lineIndex + 1}
                           </span>
                         </div>
                         <div className="max-h-44 overflow-y-auto px-3 py-2.5">
@@ -426,12 +550,12 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                               <MarkdownRenderer
                                 content={targetFile.content.slice(0, 650)}
                                 palette={palette}
-                                files={files}
+                                files={accessibleFiles}
                                 onOpenWikilink={onOpenWikilink}
                                 fontSize={12}
                               />
                             ) : (
-                              <pre className="m-0 overflow-x-auto text-[11px] leading-relaxed" style={{ color: palette.text }}>
+                              <pre className="m-0 overflow-x-auto font-mono text-[11px] leading-relaxed" style={{ color: palette.text }}>
                                 {targetFile.content.split('\n').slice(0, 10).join('\n')}
                               </pre>
                             )
@@ -449,15 +573,15 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
         </div>
       )}
 
-      {/* LINKS TAB (Bi-Directional Comment & Doc Links) */}
+      {/* LINKS TAB */}
       {activeTab === 'links' && (
         <div className="flex-1 space-y-5 overflow-y-auto p-4 text-xs">
           <div>
-            <div className="mb-2 text-[11px] font-semibold" style={{ color: palette.muted }}>
+            <div className="mb-2 text-[11.5px] font-semibold" style={{ color: palette.muted }}>
               Incoming Backlinks ({backlinks.length})
             </div>
             {backlinks.length === 0 ? (
-              <div className="rounded p-3 text-[11px]" style={{ backgroundColor: palette.surface, color: palette.muted }}>
+              <div className="rounded-lg p-3.5 text-[11.5px]" style={{ backgroundColor: hexWithAlpha(palette.surface, 0.6), color: palette.muted }}>
                 No other files link here yet.
               </div>
             ) : (
@@ -467,21 +591,21 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                     key={`${bl.fileId}_${idx}`}
                     type="button"
                     onClick={() => onOpenFileById(bl.fileId, bl.charOffset)}
-                    className="block w-full cursor-pointer rounded-md p-2.5 text-left transition-colors"
+                    className="block w-full cursor-pointer rounded-lg p-2.5 text-left transition-colors hover:opacity-95"
                     style={{
-                      backgroundColor: palette.surface,
-                      border: `1px solid ${hexWithAlpha(palette.border, 0.7)}`,
+                      backgroundColor: hexWithAlpha(palette.surface, 0.72),
+                      border: `1px solid ${hexWithAlpha(palette.border, 0.6)}`,
                     }}
                   >
                     <div className="flex items-center justify-between gap-2 font-medium">
-                      <span className="truncate" style={{ color: palette.accent }}>
+                      <span className="truncate font-mono text-[11.5px]" style={{ color: palette.accent }}>
                         {bl.filePath}
                       </span>
-                      <span className="shrink-0 text-[10px] tabular-nums" style={{ color: palette.muted }}>
+                      <span className="shrink-0 font-mono text-[10px] tabular-nums" style={{ color: palette.muted }}>
                         {bl.inComment ? 'Comment' : 'Markdown'} · L{bl.lineNumber}
                       </span>
                     </div>
-                    <div className="mt-1 line-clamp-2 text-[11px]" style={{ color: palette.text }}>
+                    <div className="mt-1 line-clamp-2 font-mono text-[11px]" style={{ color: palette.text }}>
                       {bl.snippet}
                     </div>
                   </button>
@@ -491,32 +615,32 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
           </div>
 
           <div>
-            <div className="mb-2 text-[11px] font-semibold" style={{ color: palette.muted }}>
+            <div className="mb-2 text-[11.5px] font-semibold" style={{ color: palette.muted }}>
               Outgoing Links ({outgoing.length})
             </div>
             {outgoing.length === 0 ? (
-              <div className="rounded p-3 text-[11px]" style={{ backgroundColor: palette.surface, color: palette.muted }}>
-                Type <code>[[</code> inside Markdown or any code comment to connect files.
+              <div className="rounded-lg p-3.5 text-[11.5px]" style={{ backgroundColor: hexWithAlpha(palette.surface, 0.6), color: palette.muted }}>
+                Type <code className="font-mono">[[</code> inside Markdown or any code comment to connect files.
               </div>
             ) : (
               <div className="space-y-1.5">
                 {outgoing.map((link) => {
-                  const resolved = resolveFileWikilink(link.target, files);
+                  const resolved = resolveFileWikilink(link.target, accessibleFiles);
                   return (
                     <button
                       key={link.target}
                       type="button"
                       onClick={() => onOpenWikilink(link.target)}
-                      className="flex w-full cursor-pointer items-center justify-between rounded-md px-3 py-2 text-left transition-opacity hover:opacity-90"
+                      className="flex w-full cursor-pointer items-center justify-between rounded-lg px-3 py-2 text-left transition-opacity hover:opacity-90"
                       style={{
-                        backgroundColor: palette.surface,
-                        border: `1px solid ${hexWithAlpha(palette.border, 0.7)}`,
+                        backgroundColor: hexWithAlpha(palette.surface, 0.72),
+                        border: `1px solid ${hexWithAlpha(palette.border, 0.6)}`,
                       }}
                     >
-                      <span className="truncate font-medium" style={{ color: resolved ? palette.accent : palette.muted }}>
+                      <span className="truncate font-mono text-[11.5px] font-medium" style={{ color: resolved ? palette.accent : palette.muted }}>
                         [[{link.alias || link.target}]]
                       </span>
-                      <span className="ml-2 shrink-0 text-[10px] tabular-nums" style={{ color: palette.muted }}>
+                      <span className="ml-2 shrink-0 font-mono text-[10px] tabular-nums" style={{ color: palette.muted }}>
                         {link.inComment ? 'Comment' : 'Doc'} · L{link.lineIndex + 1}
                       </span>
                     </button>
@@ -528,15 +652,15 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
         </div>
       )}
 
-      {/* OUTLINE TAB (Multi-language Symbols + Headings) */}
+      {/* OUTLINE TAB */}
       {activeTab === 'outline' && (
         <div className="flex-1 overflow-y-auto p-4 text-xs">
-          <div className="mb-3 text-[11px] font-semibold" style={{ color: palette.muted }}>
+          <div className="mb-3 text-[11.5px] font-semibold" style={{ color: palette.muted }}>
             Symbols &amp; Structure ({outline.length})
           </div>
           {outline.length === 0 ? (
-            <div className="rounded p-3 text-[11px]" style={{ backgroundColor: palette.surface, color: palette.muted }}>
-              No functions, classes, selectors, or headings found in this file.
+            <div className="rounded-lg p-3.5 text-[11.5px]" style={{ backgroundColor: hexWithAlpha(palette.surface, 0.6), color: palette.muted }}>
+              No functions, classes, queries, or headings found in this file.
             </div>
           ) : (
             <div className="space-y-1">
@@ -545,21 +669,21 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                   key={`${sym.lineIndex}_${idx}`}
                   type="button"
                   onClick={() => onJumpToOffset(sym.charOffset)}
-                  className="flex w-full cursor-pointer items-center justify-between rounded px-2.5 py-1.5 text-left transition-colors hover:opacity-90"
+                  className="flex w-full cursor-pointer items-center justify-between rounded-md px-2.5 py-1.5 text-left transition-colors hover:opacity-95"
                   style={{
                     paddingLeft: `${(sym.level - 1) * 14 + 10}px`,
                     backgroundColor: hexWithAlpha(palette.surface, 0.45),
                   }}
                 >
-                  <div className="flex min-w-0 items-center gap-2">
-                    <span className="text-[10px]" style={{ color: palette.highlight }}>
+                  <div className="flex min-w-0 items-center gap-2 font-mono text-[11.5px]">
+                    <span className="text-[10px] font-semibold" style={{ color: palette.highlight }}>
                       {sym.kind.slice(0, 3)}
                     </span>
                     <span className="truncate" style={{ color: sym.level === 1 ? palette.accent : palette.text }}>
                       {sym.text}
                     </span>
                   </div>
-                  <span className="ml-2 shrink-0 text-[10px] tabular-nums" style={{ color: palette.muted }}>
+                  <span className="ml-2 shrink-0 font-mono text-[10px] tabular-nums" style={{ color: palette.muted }}>
                     L{sym.lineIndex + 1}
                   </span>
                 </button>
@@ -569,108 +693,427 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
         </div>
       )}
 
-      {/* AI AGENT TAB */}
+      {/* REBUILT FULL-PROJECT AI AGENT COMPOSER TAB */}
       {activeTab === 'ai' && (
         <div className="flex min-h-0 flex-1 flex-col">
+          {/* Clean Project Context Sub-Header */}
           <div
-            className="flex items-center justify-between px-4 py-2 text-[11px]"
+            className="flex shrink-0 items-center justify-between gap-2 px-4 py-2 text-[11px]"
             style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.5)}` }}
           >
-            <span className="truncate" style={{ color: palette.accent }}>
-              Context: {activeFile ? activeFile.path : 'Workspace'}
-            </span>
-            <button
-              type="button"
-              onClick={() => onAiMessagesChange([])}
-              className="flex cursor-pointer items-center gap-1 opacity-75 hover:opacity-100"
-              style={{ color: palette.muted }}
-            >
-              <Trash2 className="h-3 w-3" />
-              Clear
-            </button>
+            <div className="flex min-w-0 items-center gap-1.5 truncate" style={{ color: palette.muted }}>
+              <FolderKanban className="h-3.5 w-3.5 shrink-0" style={{ color: palette.accent }} />
+              <span className="tabular-nums font-medium" style={{ color: palette.text }}>
+                {accessibleFiles.length} files
+              </span>
+              <span aria-hidden="true">·</span>
+              <span className="tabular-nums">{totalIndexedLines.toLocaleString()} lines</span>
+              {excludePatterns.length > 0 && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <button
+                    type="button"
+                    onClick={onOpenExcludeSettings}
+                    data-tooltip="Excluded from Agent & Search"
+                    data-tooltip-sub={excludePatterns.join(', ')}
+                    className="inline-flex cursor-pointer items-center gap-1 transition-colors hover:underline"
+                    style={{ color: palette.muted }}
+                  >
+                    <ShieldCheck className="h-3 w-3 text-emerald-400" />
+                    <span className="tabular-nums">{excludePatterns.length} ignored</span>
+                  </button>
+                </>
+              )}
+            </div>
+
+            {aiMessages.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  onAiMessagesChange([]);
+                  setError(null);
+                }}
+                data-tooltip="New conversation"
+                className="flex shrink-0 cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[11px] opacity-75 transition-opacity hover:opacity-100"
+                style={{ color: palette.muted }}
+              >
+                <Trash2 className="h-3 w-3" />
+                <span>Clear</span>
+              </button>
+            )}
           </div>
 
-          <div className="flex-1 space-y-4 overflow-y-auto px-4 py-4">
+          {/* Conversation Viewport or Polished Project-Aware Empty State */}
+          <div className="flex-1 overflow-y-auto px-4 py-4">
             {aiMessages.length === 0 ? (
-              <div className="space-y-3 text-xs leading-relaxed" style={{ color: palette.text }}>
-                <p>
-                  Ask questions across your <strong style={{ color: palette.accent }}>{files.length} workspace files</strong>,
-                  trace comment wikilinks, or summarize the active module.
-                </p>
-                <div className="flex flex-wrap gap-1.5">
-                  {['Summarize active file', 'Show links and backlinks', 'Find python or lua references'].map((chip) => (
-                    <button
-                      key={chip}
-                      type="button"
-                      onClick={() => setPrompt(chip)}
-                      className="cursor-pointer rounded px-2.5 py-1 text-[11px]"
-                      style={{ backgroundColor: palette.surface, border: `1px solid ${palette.border}`, color: palette.text }}
-                    >
-                      {chip}
-                    </button>
-                  ))}
+              <div className="flex min-h-full flex-col justify-between gap-6 py-2">
+                <div className="space-y-2.5">
+                  <div
+                    className="inline-flex h-9 w-9 items-center justify-center rounded-xl"
+                    style={{
+                      backgroundColor: hexWithAlpha(palette.accent, 0.14),
+                      color: palette.accent,
+                    }}
+                  >
+                    <Sparkles className="h-4.5 w-4.5" />
+                  </div>
+                  <h3 className="text-[15px] font-semibold tracking-tight" style={{ color: palette.text }}>
+                    Full-Project Engineering Agent
+                  </h3>
+                  <p className="text-xs leading-relaxed" style={{ color: palette.muted }}>
+                    Indexed <strong style={{ color: palette.text }}>{accessibleFiles.length} workspace files</strong>{' '}
+                    ({totalIndexedLines.toLocaleString()} lines) with full source &amp; line-number awareness.
+                    {excludePatterns.length > 0 && (
+                      <>
+                        {' '}
+                        Privacy rules block{' '}
+                        <span className="font-mono text-[11px]" style={{ color: palette.text }}>
+                          {excludePatterns.slice(0, 3).join(', ')}
+                          {excludePatterns.length > 3 ? ` +${excludePatterns.length - 3}` : ''}
+                        </span>
+                        {hiddenNodeCount > 0 ? ` (${hiddenNodeCount} hidden)` : ''}.{' '}
+                        {onOpenExcludeSettings && (
+                          <button
+                            type="button"
+                            onClick={onOpenExcludeSettings}
+                            className="cursor-pointer font-medium underline-offset-2 hover:underline"
+                            style={{ color: palette.accent }}
+                          >
+                            Edit exclusions
+                          </button>
+                        )}
+                      </>
+                    )}
+                  </p>
+                </div>
+
+                {/* Curated Project-Specific Actions */}
+                <div className="space-y-2">
+                  <div className="text-[11px] font-medium" style={{ color: palette.muted }}>
+                    Suggested for this workspace
+                  </div>
+                  <div className="grid grid-cols-1 gap-2">
+                    {starterActions.map((act) => (
+                      <button
+                        key={act.title}
+                        type="button"
+                        onClick={() => void sendAiPrompt(act.prompt)}
+                        className="group flex w-full cursor-pointer flex-col gap-0.5 rounded-lg px-3.5 py-2.5 text-left transition-colors"
+                        style={{
+                          backgroundColor: hexWithAlpha(palette.surface, 0.65),
+                          border: `1px solid ${hexWithAlpha(palette.border, 0.65)}`,
+                        }}
+                      >
+                        <span className="text-xs font-semibold transition-colors" style={{ color: palette.text }}>
+                          {act.title}
+                        </span>
+                        <span className="text-[11px] leading-snug" style={{ color: palette.muted }}>
+                          {act.desc}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
                 </div>
               </div>
             ) : (
-              aiMessages.map((msg) => (
-                <div key={msg.id} className={msg.role === 'user' ? 'flex justify-end' : 'space-y-1'}>
+              <div className="space-y-5">
+                {aiMessages.map((msg) => (
+                  <div key={msg.id} className={msg.role === 'user' ? 'flex justify-end' : 'group space-y-1.5'}>
+                    {msg.role === 'user' ? (
+                      <div
+                        className="max-w-[88%] rounded-xl px-3.5 py-2.5 text-[12.5px] leading-relaxed whitespace-pre-wrap"
+                        style={{
+                          backgroundColor: hexWithAlpha(palette.surface, 0.95),
+                          border: `1px solid ${hexWithAlpha(palette.border, 0.75)}`,
+                          color: palette.text,
+                        }}
+                      >
+                        {msg.content}
+                      </div>
+                    ) : (
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between text-[11px]">
+                          <span className="font-semibold" style={{ color: palette.accent }}>
+                            Agent
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void navigator.clipboard?.writeText(msg.content);
+                              setCopiedMsgId(msg.id);
+                              window.setTimeout(() => setCopiedMsgId(null), 1500);
+                            }}
+                            className="flex cursor-pointer items-center gap-1 opacity-0 transition-opacity group-hover:opacity-80 hover:opacity-100"
+                            style={{ color: copiedMsgId === msg.id ? '#10B981' : palette.muted }}
+                          >
+                            {copiedMsgId === msg.id ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                            <span>{copiedMsgId === msg.id ? 'Copied' : 'Copy'}</span>
+                          </button>
+                        </div>
+                        <div className="text-[12.5px] leading-relaxed" style={{ color: palette.text }}>
+                          <MarkdownRenderer
+                            content={msg.content}
+                            palette={palette}
+                            files={accessibleFiles}
+                            onOpenWikilink={onOpenWikilink}
+                            fontSize={12.5}
+                          />
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                ))}
+
+                {loading && (
+                  <div className="flex items-center gap-2 py-1 text-xs" style={{ color: palette.muted }}>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" style={{ color: palette.accent }} />
+                    <span>
+                      Reading {contextScope === 'project' ? `all ${accessibleFiles.length} project files` : activeFileAccessible?.name ?? 'context'}...
+                    </span>
+                  </div>
+                )}
+
+                {error && (
                   <div
-                    className={msg.role === 'user' ? 'max-w-[85%] rounded-lg px-3 py-2 text-xs' : 'text-xs'}
+                    className="flex items-start justify-between gap-2 rounded-lg p-3 text-xs"
                     style={{
-                      backgroundColor: msg.role === 'user' ? palette.surface : 'transparent',
-                      border: msg.role === 'user' ? `1px solid ${palette.border}` : undefined,
+                      backgroundColor: hexWithAlpha('#F43F5E', 0.1),
+                      border: `1px solid ${hexWithAlpha('#F43F5E', 0.35)}`,
+                      color: '#FDA4AF',
+                    }}
+                  >
+                    <div className="flex items-start gap-2">
+                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-400" />
+                      <span className="leading-relaxed">{error}</span>
+                    </div>
+                    {aiMessages.length > 0 && aiMessages[aiMessages.length - 1]?.role === 'user' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const lastUser = aiMessages[aiMessages.length - 1];
+                          onAiMessagesChange(aiMessages.slice(0, -1));
+                          void sendAiPrompt(lastUser.content);
+                        }}
+                        className="flex shrink-0 cursor-pointer items-center gap-1 rounded px-2 py-1 text-[11px] font-medium text-rose-200 hover:underline"
+                      >
+                        <RotateCcw className="h-3 w-3" />
+                        Retry
+                      </button>
+                    )}
+                  </div>
+                )}
+                <div ref={chatEndRef} />
+              </div>
+            )}
+          </div>
+
+          {/* Modern IDE Agent Composer */}
+          <div className="relative shrink-0 p-3 pt-2">
+            {/* Borderless @ Mention File Picker */}
+            {mentionPickerOpen && (
+              <div
+                className="absolute right-3 bottom-full left-3 z-30 mb-1.5 overflow-hidden rounded-xl py-1.5"
+                style={{
+                  backgroundColor: palette.surface,
+                  boxShadow: '0 16px 40px rgba(0,0,0,0.45)',
+                }}
+              >
+                <div className="px-3 pb-1.5">
+                  <input
+                    autoFocus
+                    value={mentionFilter}
+                    onChange={(e) => setMentionFilter(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') {
+                        setMentionPickerOpen(false);
+                        composerRef.current?.focus();
+                      } else if (e.key === 'Enter' && mentionCandidates[0]) {
+                        e.preventDefault();
+                        togglePinFile(mentionCandidates[0].path);
+                      }
+                    }}
+                    placeholder="Filter workspace files to focus..."
+                    className="w-full bg-transparent text-xs outline-none"
+                    style={{ color: palette.text }}
+                  />
+                </div>
+                <div className="max-h-44 overflow-y-auto">
+                  {mentionCandidates.length === 0 ? (
+                    <div className="px-3 py-2 text-[11px]" style={{ color: palette.muted }}>
+                      No matching accessible files
+                    </div>
+                  ) : (
+                    mentionCandidates.map((f) => {
+                      const b = getLanguageBadge(f.language);
+                      return (
+                        <button
+                          key={f.id}
+                          type="button"
+                          onClick={() => togglePinFile(f.path)}
+                          className="flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-1.5 text-left text-xs transition-colors hover:opacity-95"
+                          style={{ color: palette.text }}
+                        >
+                          <span className="flex min-w-0 items-center gap-2 truncate font-mono text-[11.5px]">
+                            <span className="w-5 text-[10px] font-bold" style={{ color: b.color }}>
+                              {b.short}
+                            </span>
+                            <span className="truncate">{f.path}</span>
+                          </span>
+                          <span className="shrink-0 font-mono text-[10px] tabular-nums" style={{ color: palette.muted }}>
+                            {f.content.split('\n').length}L
+                          </span>
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+            )}
+
+            <div
+              className="rounded-xl transition-colors"
+              style={{
+                backgroundColor: palette.surface,
+                border: `1px solid ${hexWithAlpha(palette.border, 0.85)}`,
+                boxShadow: '0 6px 20px rgba(0,0,0,0.16)',
+              }}
+            >
+              {/* Attached Context Strip */}
+              <div
+                className="flex flex-wrap items-center gap-1.5 px-2.5 pt-2 pb-1.5 text-[11px]"
+                style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.45)}` }}
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMentionPickerOpen((v) => !v);
+                    setMentionFilter('');
+                  }}
+                  data-tooltip="Focus specific project files"
+                  data-tooltip-pos="top"
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-0.5 font-medium transition-colors"
+                  style={{
+                    backgroundColor: mentionPickerOpen ? hexWithAlpha(palette.accent, 0.16) : hexWithAlpha(palette.bg, 0.55),
+                    color: mentionPickerOpen ? palette.accent : palette.muted,
+                  }}
+                >
+                  <AtSign className="h-3 w-3" />
+                  <span>Add file</span>
+                </button>
+
+                {activeFileAccessible && (
+                  <span
+                    className="inline-flex max-w-[170px] items-center gap-1 truncate rounded-md px-2 py-0.5 font-mono text-[10.5px]"
+                    style={{
+                      backgroundColor: hexWithAlpha(palette.bg, 0.55),
                       color: palette.text,
                     }}
                   >
-                    {msg.role === 'assistant' ? (
-                      <MarkdownRenderer
-                        content={msg.content}
-                        palette={palette}
-                        files={files}
-                        onOpenWikilink={onOpenWikilink}
-                        fontSize={12.5}
-                      />
-                    ) : (
-                      msg.content
-                    )}
-                  </div>
-                </div>
-              ))
-            )}
-            {loading && (
-              <div className="text-xs" style={{ color: palette.muted }}>
-                Analyzing workspace...
-              </div>
-            )}
-            {error && <div className="text-xs text-rose-400">{error}</div>}
-            <div ref={chatEndRef} />
-          </div>
+                    <FileCode2 className="h-3 w-3 shrink-0" style={{ color: palette.accent }} />
+                    <span className="truncate">{activeFileAccessible.name}</span>
+                  </span>
+                )}
 
-          <div className="p-3" style={{ borderTop: `1px solid ${hexWithAlpha(palette.border, 0.7)}` }}>
-            <div className="flex items-end gap-2 rounded-lg p-2" style={{ backgroundColor: palette.surface, border: `1px solid ${palette.border}` }}>
-              <textarea
-                rows={2}
-                value={prompt}
-                onChange={(e) => setPrompt(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.shiftKey) {
-                    e.preventDefault();
-                    void sendAiPrompt();
+                {pinnedPaths.map((p) => (
+                  <span
+                    key={p}
+                    className="inline-flex max-w-[170px] items-center gap-1 rounded-md px-2 py-0.5 font-mono text-[10.5px]"
+                    style={{
+                      backgroundColor: hexWithAlpha(palette.accent, 0.14),
+                      color: palette.accent,
+                    }}
+                  >
+                    <span className="truncate">{p.split('/').pop()}</span>
+                    <button
+                      type="button"
+                      onClick={() => setPinnedPaths((prev) => prev.filter((x) => x !== p))}
+                      className="cursor-pointer opacity-75 hover:opacity-100"
+                    >
+                      <X className="h-2.5 w-2.5" />
+                    </button>
+                  </span>
+                ))}
+              </div>
+
+              {/* Clean Multiline Input */}
+              <div className="px-3 pt-2.5 pb-1.5">
+                <textarea
+                  ref={composerRef}
+                  rows={2}
+                  value={prompt}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setPrompt(val);
+                    if (val.endsWith(' @') || val === '@') {
+                      setMentionPickerOpen(true);
+                      setMentionFilter('');
+                    }
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.shiftKey) {
+                      e.preventDefault();
+                      void sendAiPrompt();
+                    }
+                  }}
+                  placeholder={
+                    activeFileAccessible
+                      ? `Ask about ${activeFileAccessible.name} or any file in your project...`
+                      : 'Ask anything about your project, request a refactor, or debug code...'
                   }
-                }}
-                placeholder="Ask about code, Lua config, or docs..."
-                className="max-h-28 flex-1 resize-none bg-transparent text-xs outline-none"
-                style={{ color: palette.text }}
-              />
-              <button
-                type="button"
-                disabled={loading || !prompt.trim()}
-                onClick={() => void sendAiPrompt()}
-                className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md disabled:opacity-40"
-                style={{ backgroundColor: palette.accent, color: palette.bg }}
-              >
-                <ArrowUp className="h-3.5 w-3.5" />
-              </button>
+                  className="max-h-36 w-full resize-none bg-transparent text-[12.5px] leading-relaxed outline-none placeholder:opacity-55"
+                  style={{ color: palette.text }}
+                />
+              </div>
+
+              {/* Composer Action Footer */}
+              <div className="flex items-center justify-between gap-2 px-2.5 pb-2">
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setContextScope('project')}
+                    data-tooltip="Read all non-excluded project files"
+                    data-tooltip-pos="top"
+                    className="cursor-pointer rounded-md px-2 py-1 text-[11px] font-medium whitespace-nowrap transition-colors"
+                    style={{
+                      backgroundColor: contextScope === 'project' ? hexWithAlpha(palette.accent, 0.16) : 'transparent',
+                      color: contextScope === 'project' ? palette.accent : palette.muted,
+                    }}
+                  >
+                    Full Project
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setContextScope('active')}
+                    data-tooltip="Focus only on active & @mentioned files"
+                    data-tooltip-pos="top"
+                    className="cursor-pointer rounded-md px-2 py-1 text-[11px] font-medium whitespace-nowrap transition-colors"
+                    style={{
+                      backgroundColor: contextScope === 'active' ? hexWithAlpha(palette.accent, 0.16) : 'transparent',
+                      color: contextScope === 'active' ? palette.accent : palette.muted,
+                    }}
+                  >
+                    Active File
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <span className="hidden text-[10.5px] xl:inline" style={{ color: hexWithAlpha(palette.muted, 0.75) }}>
+                    Enter ↵
+                  </span>
+                  <button
+                    type="button"
+                    disabled={loading || !prompt.trim()}
+                    onClick={() => void sendAiPrompt()}
+                    data-tooltip="Send to Project Agent"
+                    data-shortcut="Enter"
+                    data-tooltip-pos="top"
+                    className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-lg transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-35"
+                    style={{ backgroundColor: palette.accent, color: palette.bg }}
+                  >
+                    {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ArrowUp className="h-3.5 w-3.5" />}
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
         </div>

@@ -1,5 +1,6 @@
 import express from 'express';
 import { createServer as createViteServer } from 'vite';
+import { GoogleGenAI } from '@google/genai';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import dns from 'node:dns/promises';
@@ -9,6 +10,15 @@ import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = 3000;
 const HOST = '0.0.0.0';
+
+function getGeminiClient(): GoogleGenAI | null {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey) return null;
+  return new GoogleGenAI({
+    apiKey,
+    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+  });
+}
 
 type ScanCategory = 'Headers' | 'Cookies' | 'Tls' | 'Disclosure' | 'Injection' | 'Outdated';
 type ScanSeverity = 'Low' | 'Medium' | 'High';
@@ -319,106 +329,133 @@ async function runWebScan(
   };
 }
 
-function buildLocalKnowledgeReply(
-  prompt: string,
-  activeNote: { title: string; body: string } | null,
-  notes: Array<{ title: string; body: string }>
-): string {
-  const q = prompt.trim().toLowerCase();
-  const totalNotes = notes.length;
-  const activeTitle = activeNote?.title || 'Untitled Note';
-  const activeBody = activeNote?.body || '';
-  const headings = activeBody
+interface ProjectFilePayload {
+  path: string;
+  language?: string;
+  content: string;
+}
+
+function serverGlobToRegex(pattern: string): RegExp {
+  const cleaned = pattern
+    .trim()
+    .replace(/^\/+/, '')
+    .replace(/\/+$/, '')
+    .replace(/^\*\*\//, '');
+  const escaped = cleaned.replace(/[.+^${}()|[\]\\]/g, '\\$&');
+  const regexStr = escaped
+    .replace(/\\\*\\\*/g, '.*')
+    .replace(/\\\*/g, '[^/]*')
+    .replace(/\\\?/g, '[^/]');
+  return new RegExp(`^${regexStr}$`, 'i');
+}
+
+function isServerPathExcluded(rawPath: string, patterns: string[]): boolean {
+  if (!patterns.length) return false;
+  const normalized = rawPath.replace(/\\/g, '/').replace(/^\/+/, '').replace(/\/+$/, '');
+  if (!normalized) return false;
+  const segments = normalized.split('/');
+  for (const rawPattern of patterns) {
+    const stripped = rawPattern
+      .trim()
+      .replace(/^\*\*\//, '')
+      .replace(/\/\*\*$/, '')
+      .replace(/^\/+/, '')
+      .replace(/\/+$/, '');
+    if (!stripped) continue;
+    if (!stripped.includes('/')) {
+      const re = serverGlobToRegex(stripped);
+      if (segments.some((seg) => re.test(seg))) return true;
+    } else {
+      const re = serverGlobToRegex(stripped);
+      if (re.test(normalized)) return true;
+      if (normalized.toLowerCase().startsWith(`${stripped.toLowerCase()}/`)) return true;
+    }
+  }
+  return false;
+}
+
+function withLineNumbers(content: string): string {
+  return content
     .split('\n')
-    .filter((l) => /^#{1,6}\s+/.test(l.trim()))
-    .map((l) => l.trim().replace(/^#+\s+/, ''));
-  const wikilinks = Array.from(activeBody.matchAll(/\[\[([^\]|]+)(?:\|[^\]]+)?\]\]/g)).map((m) => m[1]);
-  const words = activeBody.trim() ? activeBody.trim().split(/\s+/).length : 0;
+    .map((line, idx) => `${String(idx + 1).padStart(3, ' ')} | ${line}`)
+    .join('\n');
+}
 
-  if (q.includes('summary') || q.includes('summarize') || q.includes('explain')) {
-    const previewLines = activeBody
-      .split('\n')
-      .map((l) => l.trim())
-      .filter((l) => l && !l.startsWith('```') && !l.startsWith('#'))
-      .slice(0, 4);
-    return [
-      `### Summary of [[${activeTitle}]]`,
-      '',
-      `- **Length**: ${words} words, ${headings.length} headings, ${wikilinks.length} outgoing wikilinks.`,
-      headings.length > 0 ? `- **Sections**: ${headings.join(' · ')}` : '- **Sections**: No headings yet.',
-      wikilinks.length > 0
-        ? `- **Connected notes**: ${Array.from(new Set(wikilinks)).map((w) => `[[${w}]]`).join(', ')}`
-        : '- **Connected notes**: None yet — type `[[` in the editor to link notes.',
-      '',
-      previewLines.length > 0 ? `> ${previewLines.join(' ')}` : '> This note is currently empty.',
-    ].join('\n');
-  }
+function buildProjectSystemInstruction(params: {
+  files: ProjectFilePayload[];
+  activeFilePath: string | null;
+  activeCursorLine: number | null;
+  mentionedPaths: string[];
+  excludePatterns: string[];
+  sqlDialect: string;
+  scope: 'project' | 'active';
+}): string {
+  const { files, activeFilePath, activeCursorLine, mentionedPaths, excludePatterns, sqlDialect, scope } = params;
 
-  if (q.includes('link') || q.includes('backlink') || q.includes('connect')) {
-    const incoming = notes.filter(
-      (n) =>
-        n.title.toLowerCase() !== activeTitle.toLowerCase() &&
-        n.body.toLowerCase().includes(`[[${activeTitle.toLowerCase()}`)
-    );
-    return [
-      `### Knowledge Graph for [[${activeTitle}]]`,
-      '',
-      `**Outgoing links (${wikilinks.length}):**`,
-      wikilinks.length > 0
-        ? Array.from(new Set(wikilinks)).map((w) => `- [[${w}]]`).join('\n')
-        : '- None found in this note.',
-      '',
-      `**Incoming backlinks (${incoming.length}):**`,
-      incoming.length > 0
-        ? incoming.map((n) => `- [[${n.title}]]`).join('\n')
-        : '- No other notes link here yet.',
-    ].join('\n');
-  }
+  const mentionedSet = new Set(mentionedPaths.map((p) => p.toLowerCase()));
+  const sorted = [...files].sort((a, b) => {
+    const aPriority = a.path === activeFilePath ? 2 : mentionedSet.has(a.path.toLowerCase()) ? 1 : 0;
+    const bPriority = b.path === activeFilePath ? 2 : mentionedSet.has(b.path.toLowerCase()) ? 1 : 0;
+    if (aPriority !== bPriority) return bPriority - aPriority;
+    return a.path.localeCompare(b.path);
+  });
 
-  // Search across notes for matching terms
-  const terms = q.split(/\s+/).filter((t) => t.length > 2);
-  const matches = notes
-    .map((n) => {
-      const hay = `${n.title}\n${n.body}`.toLowerCase();
-      const score = terms.reduce((acc, term) => acc + (hay.includes(term) ? 1 : 0), 0);
-      return { note: n, score };
-    })
-    .filter((m) => m.score > 0)
-    .sort((a, b) => b.score - a.score)
-    .slice(0, 4);
+  const directoryTree = files
+    .map((f) => `- ${f.path} (${f.language || 'text'}, ${f.content.split('\n').length} lines)`)
+    .join('\n');
 
-  if (matches.length > 0) {
-    return [
-      `I found **${matches.length}** matching note${matches.length === 1 ? '' : 's'} in your ${totalNotes}-document workspace:`,
-      '',
-      ...matches.map(({ note }) => {
-        const snippet = note.body
-          .split('\n')
-          .find((l) => terms.some((t) => l.toLowerCase().includes(t)))
-          ?.trim()
-          .slice(0, 110);
-        return `- **[[${note.title}]]**${snippet ? ` — ${snippet}` : ''}`;
-      }),
-      '',
-      `*(Local knowledge search active. Set \`DEEPSEEK_API_KEY\` in environment variables for full DeepSeek cloud completions.)*`,
-    ].join('\n');
+  const MAX_CONTEXT_CHARS = 140_000;
+  let usedChars = 0;
+  const includedBlocks: string[] = [];
+  const omittedPaths: string[] = [];
+
+  for (const f of sorted) {
+    if (scope === 'active' && activeFilePath && f.path !== activeFilePath && !mentionedSet.has(f.path.toLowerCase())) {
+      continue;
+    }
+    const numbered = withLineNumbers(f.content);
+    const block = `### FILE: ${f.path} (${f.language || 'text'})\n\`\`\`${f.language || ''}\n${numbered}\n\`\`\``;
+    if (usedChars + block.length > MAX_CONTEXT_CHARS) {
+      omittedPaths.push(f.path);
+      continue;
+    }
+    includedBlocks.push(block);
+    usedChars += block.length;
   }
 
   return [
-    `Hello! I'm **MindForge**, your knowledge companion. I can see your workspace with **${totalNotes} documents** and **[[${activeTitle}]]** (${words} words) currently open.`,
+    'You are the MINDFORGE IDE Engineering Agent — a senior full-stack software engineer embedded directly inside the user’s live IDE.',
+    'You have complete visibility into the non-excluded workspace files provided below.',
     '',
-    'Try asking me to:',
-    '- **Summarize** the current note',
-    '- **Show links** and backlinks for this topic',
-    '- **Find** notes mentioning SQLite, Vim, shortcuts, or any keyword in your vault',
+    'RULES:',
+    '1. Ground every answer in the exact files, symbols, SQL tables, and line numbers present in the workspace.',
+    '2. When referencing project files, wrap paths in wikilink syntax like [[src/components/Workspace.tsx]] so the user can click straight into them.',
+    '3. Respect workspace exclusion rules strictly. The following paths/patterns are excluded by the user and intentionally unreadable by you: ' +
+      (excludePatterns.length > 0 ? excludePatterns.join(', ') : '(none)') +
+      '. If the user asks about an excluded path (e.g. node_modules, .git, .gitignore, .env), explicitly tell them it is excluded by their workspace privacy settings and cannot be read unless they un-exclude it.',
+    '4. Provide concrete, runnable, idiomatic code blocks (tagged with language like ```python, ```sql, ```ts, ```lua) when proposing edits or fixes.',
+    '5. Be crisp, direct, and structured. Avoid filler pleasantries.',
     '',
-    '*(Tip: Add `DEEPSEEK_API_KEY` to your environment to enable live DeepSeek LLM responses.)*',
-  ].join('\n');
+    `ACTIVE IDE CONTEXT:`,
+    `- Context Scope: ${scope === 'active' ? 'Focused (Active & @mentioned files)' : 'Full Project Workspace'}`,
+    `- Active File: ${activeFilePath ?? '(none open)'}${activeCursorLine ? ` (Cursor at Line ${activeCursorLine})` : ''}`,
+    `- Active SQL Dialect: ${sqlDialect.toUpperCase()}`,
+    mentionedPaths.length > 0 ? `- Pinned @mentioned Files: ${mentionedPaths.join(', ')}` : '',
+    '',
+    `PROJECT FILE TREE (${files.length} accessible files):`,
+    directoryTree || '(workspace is empty)',
+    '',
+    'FULL PROJECT SOURCE CODE:',
+    includedBlocks.join('\n\n') || '(no source files in scope)',
+    omittedPaths.length > 0 ? `\n(Additional files omitted due to size budget: ${omittedPaths.join(', ')})` : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
 }
 
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '2mb' }));
+  app.use(express.json({ limit: '6mb' }));
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, app: 'mindforge-web' });
@@ -447,66 +484,111 @@ async function startServer() {
 
   app.post('/api/ai', async (req, res) => {
     try {
-      const { prompt, messages, activeNote, notes, model, temperature } = req.body ?? {};
-      const apiKey = process.env.DEEPSEEK_API_KEY?.trim();
+      const {
+        prompt,
+        messages,
+        projectFiles,
+        activeFilePath,
+        activeCursorLine,
+        mentionedPaths,
+        excludePatterns,
+        sqlDialect,
+        scope,
+      } = req.body ?? {};
 
-      if (!apiKey) {
-        const reply = buildLocalKnowledgeReply(
-          typeof prompt === 'string' ? prompt : '',
-          activeNote ?? null,
-          Array.isArray(notes) ? notes : []
-        );
-        res.json({ reply, provider: 'local-kb' });
+      const userPrompt = typeof prompt === 'string' ? prompt.trim() : '';
+      if (!userPrompt) {
+        res.status(400).json({ error: 'Prompt is required.' });
         return;
       }
 
-      const systemContext = [
-        'You are MindForge, a concise developer knowledge companion embedded inside the MindForge workspace.',
-        activeNote
-          ? `Active Note Title: ${activeNote.title}\nActive Note Content:\n${String(activeNote.body || '').slice(0, 6000)}`
-          : 'No note is currently active.',
-        Array.isArray(notes)
-          ? `Other Note Titles (${notes.length} total): ${notes
-              .slice(0, 40)
-              .map((n: { title: string }) => n.title)
-              .join(', ')}`
-          : '',
-      ].join('\n\n');
+      const ai = getGeminiClient();
+      if (!ai) {
+        res.status(503).json({
+          error:
+            'GEMINI_API_KEY is not configured on the server. Add it in Settings > Secrets to enable the AI Agent.',
+        });
+        return;
+      }
 
-      const apiMessages = [
-        { role: 'system', content: systemContext },
-        ...(Array.isArray(messages) ? messages.slice(-12) : []),
-      ];
+      const safeExcludes: string[] = Array.isArray(excludePatterns)
+        ? excludePatterns.filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
+        : [];
 
-      const upstream = await fetch('https://api.deepseek.com/chat/completions', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          model: typeof model === 'string' && model ? model : 'deepseek-chat',
-          messages: apiMessages,
-          temperature: typeof temperature === 'number' ? temperature : 0.4,
-          stream: false,
-        }),
+      // Enforce exclusion rules server-side so excluded files can NEVER reach the model
+      const rawFiles: ProjectFilePayload[] = Array.isArray(projectFiles)
+        ? projectFiles
+            .filter(
+              (f): f is ProjectFilePayload =>
+                Boolean(f) &&
+                typeof f.path === 'string' &&
+                typeof f.content === 'string' &&
+                !isServerPathExcluded(f.path, safeExcludes)
+            )
+        : [];
+
+      const safeActivePath =
+        typeof activeFilePath === 'string' && !isServerPathExcluded(activeFilePath, safeExcludes)
+          ? activeFilePath
+          : null;
+
+      const safeMentions: string[] = Array.isArray(mentionedPaths)
+        ? mentionedPaths.filter(
+            (p): p is string => typeof p === 'string' && !isServerPathExcluded(p, safeExcludes)
+          )
+        : [];
+
+      const systemInstruction = buildProjectSystemInstruction({
+        files: rawFiles,
+        activeFilePath: safeActivePath,
+        activeCursorLine: typeof activeCursorLine === 'number' ? activeCursorLine : null,
+        mentionedPaths: safeMentions,
+        excludePatterns: safeExcludes,
+        sqlDialect: typeof sqlDialect === 'string' ? sqlDialect : 'postgresql',
+        scope: scope === 'active' ? 'active' : 'project',
       });
 
-      if (!upstream.ok) {
-        const text = await upstream.text();
-        res.status(502).json({ error: `DeepSeek API error (${upstream.status}): ${text.slice(0, 240)}` });
+      const historyEntries = Array.isArray(messages)
+        ? messages
+            .slice(-12, -1)
+            .filter(
+              (m): m is { role: string; content: string } =>
+                Boolean(m) && typeof m.role === 'string' && typeof m.content === 'string'
+            )
+        : [];
+
+      const inputPayload =
+        historyEntries.length > 0
+          ? [
+              'PREVIOUS CONVERSATION:',
+              ...historyEntries.map((m) => `${m.role === 'user' ? 'User' : 'Assistant'}: ${m.content}`),
+              '',
+              `CURRENT USER REQUEST:\n${userPrompt}`,
+            ].join('\n')
+          : userPrompt;
+
+      const interaction = await ai.interactions.create({
+        model: 'gemini-helium',
+        input: inputPayload,
+        system_instruction: systemInstruction,
+        generation_config: {
+          thinking_level: 'medium',
+        },
+        store: false,
+      });
+
+      const reply = interaction.output_text?.trim();
+      if (!reply) {
+        res.status(502).json({ error: 'The AI model returned an empty response. Please try again.' });
         return;
       }
 
-      const data = (await upstream.json()) as {
-        choices?: Array<{ message?: { content?: string } }>;
-      };
-      const reply = data.choices?.[0]?.message?.content;
-      if (!reply) {
-        res.status(502).json({ error: 'DeepSeek returned an empty response.' });
-        return;
-      }
-      res.json({ reply, provider: 'deepseek' });
+      res.json({
+        reply,
+        provider: 'gemini-helium',
+        indexedFiles: rawFiles.length,
+        excludedPatterns: safeExcludes.length,
+      });
     } catch (err) {
       const message = err instanceof Error ? err.message : 'AI request failed';
       res.status(500).json({ error: message });

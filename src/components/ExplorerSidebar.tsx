@@ -7,6 +7,7 @@ import {
   ChevronsUpDown,
   Copy,
   Edit3,
+  EyeOff,
   FileCode2,
   FilePlus2,
   Filter,
@@ -27,6 +28,7 @@ import {
   getLanguageBadge,
   inferLanguageFromName,
 } from '../utils/workspace';
+import { countExcludedNodes, filterVisibleFiles, filterVisibleNodes } from '../utils/excludeFilter';
 
 export const MINDFORGE_DRAG_MIME = 'application/x-mindforge-nodes';
 
@@ -36,6 +38,7 @@ interface ExplorerSidebarProps {
   view: SidebarView;
   nodes: WorkspaceNode[];
   files: FileWithPath[];
+  excludePatterns?: string[];
   activeFileId: string | null;
   palette: ThemePalette;
   fontFamily: string;
@@ -47,6 +50,7 @@ interface ExplorerSidebarProps {
   onMoveNodes: (dragIds: string[], targetParentId: string | null) => void;
   onDuplicateNodes: (nodeIds: string[]) => void;
   onOpenInitLua: () => void;
+  onOpenExcludeSettings?: () => void;
   onStatusToast: (msg: string) => void;
 }
 
@@ -67,6 +71,7 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
   view,
   nodes,
   files,
+  excludePatterns = [],
   activeFileId,
   palette,
   fontFamily,
@@ -78,6 +83,7 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
   onMoveNodes,
   onDuplicateNodes,
   onOpenInitLua,
+  onOpenExcludeSettings,
   onStatusToast,
 }) => {
   const [expanded, setExpanded] = useState<Record<string, boolean>>(() => {
@@ -175,11 +181,25 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
     };
   }, [contextMenu]);
 
-  const nodesById = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
+  const visibleNodes = useMemo(
+    () => filterVisibleNodes(nodes, excludePatterns),
+    [nodes, excludePatterns]
+  );
+  const visibleFiles = useMemo(
+    () => filterVisibleFiles(files, excludePatterns),
+    [files, excludePatterns]
+  );
+  const excludedSummary = useMemo(
+    () => countExcludedNodes(nodes, excludePatterns),
+    [nodes, excludePatterns]
+  );
+  const hiddenCount = excludedSummary.hiddenFiles + excludedSummary.hiddenFolders;
+
+  const nodesById = useMemo(() => new Map(visibleNodes.map((n) => [n.id, n])), [visibleNodes]);
 
   const childrenByParent = useMemo(() => {
     const map = new Map<string | null, WorkspaceNode[]>();
-    for (const n of nodes) {
+    for (const n of visibleNodes) {
       const validParent = n.parentId && nodesById.has(n.parentId) ? n.parentId : null;
       const list = map.get(validParent) ?? [];
       list.push(n);
@@ -192,14 +212,14 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
       });
     }
     return map;
-  }, [nodes, nodesById]);
+  }, [visibleNodes, nodesById]);
 
   // Filter visibility set (includes ancestors of matching items)
   const visibleByFilter = useMemo(() => {
     const q = treeFilter.trim().toLowerCase();
     if (!q) return null;
     const keep = new Set<string>();
-    for (const n of nodes) {
+    for (const n of visibleNodes) {
       if (n.name.toLowerCase().includes(q)) {
         keep.add(n.id);
         let cur = n.parentId;
@@ -210,7 +230,7 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
       }
     }
     return keep;
-  }, [treeFilter, nodes, nodesById]);
+  }, [treeFilter, visibleNodes, nodesById]);
 
   const countDirectChildren = (folderId: string): number =>
     (childrenByParent.get(folderId) ?? []).length;
@@ -231,12 +251,12 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
     return flat;
   }, [childrenByParent, expanded, visibleByFilter]);
 
-  // Global cross-file search hits
+  // Global cross-file search hits (strictly respects excludePatterns)
   const searchHits = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     if (!q) return [];
     const results: Array<{ file: FileWithPath; lineNumber: number; text: string; offset: number }> = [];
-    for (const file of files) {
+    for (const file of visibleFiles) {
       const lines = file.content.split('\n');
       let offset = 0;
       for (let i = 0; i < lines.length; i++) {
@@ -253,7 +273,7 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
       }
     }
     return results;
-  }, [searchQuery, files]);
+  }, [searchQuery, visibleFiles]);
 
   if (!open) return null;
 
@@ -1010,9 +1030,22 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
               <FileCode2 className="h-3.5 w-3.5" />
               <span>init.lua</span>
             </button>
-            <span className="tabular-nums" style={{ color: palette.muted }}>
-              {files.length} files
-            </span>
+            <div className="flex items-center gap-2 tabular-nums" style={{ color: palette.muted }}>
+              {hiddenCount > 0 && onOpenExcludeSettings && (
+                <button
+                  type="button"
+                  onClick={onOpenExcludeSettings}
+                  data-tooltip={`${hiddenCount} item${hiddenCount === 1 ? '' : 's'} hidden by exclusion rules`}
+                  data-tooltip-sub={`Excluded: ${excludedSummary.hiddenPaths.slice(0, 4).join(', ')}`}
+                  className="flex cursor-pointer items-center gap-1 transition-opacity hover:opacity-100"
+                  style={{ color: palette.muted }}
+                >
+                  <EyeOff className="h-3 w-3" />
+                  <span>{hiddenCount}</span>
+                </button>
+              )}
+              <span>{visibleFiles.length} files</span>
+            </div>
           </div>
 
           {/* Right-Click Context Menu */}
@@ -1145,11 +1178,29 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
                 autoFocus
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search Python, TS, comments, [[links]]..."
+                placeholder="Search Python, SQL, TS, comments..."
                 className="w-full bg-transparent text-xs outline-none"
                 style={{ color: palette.text }}
               />
             </div>
+            {excludePatterns.length > 0 && (
+              <div className="mt-2 flex items-center justify-between text-[10.5px]" style={{ color: palette.muted }}>
+                <span className="flex items-center gap-1 truncate">
+                  <EyeOff className="h-3 w-3 shrink-0" />
+                  <span>Excluding {excludePatterns.length} patterns</span>
+                </span>
+                {onOpenExcludeSettings && (
+                  <button
+                    type="button"
+                    onClick={onOpenExcludeSettings}
+                    className="shrink-0 cursor-pointer font-medium hover:underline"
+                    style={{ color: palette.accent }}
+                  >
+                    Edit
+                  </button>
+                )}
+              </div>
+            )}
           </div>
           <div className="flex-1 space-y-1 overflow-y-auto p-2 text-xs">
             {!searchQuery.trim() ? (

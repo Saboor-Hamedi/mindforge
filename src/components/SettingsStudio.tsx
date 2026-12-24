@@ -6,6 +6,7 @@ import {
   Check,
   Database,
   Download,
+  EyeOff,
   FileCode2,
   Keyboard,
   Minus,
@@ -15,6 +16,7 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
+  ShieldCheck,
   Sliders,
   Sparkles,
   Terminal,
@@ -32,6 +34,7 @@ import {
   LunaStyle,
   SqlDialect,
   ThemePalette,
+  WorkspaceNode,
 } from '../types';
 import {
   CORE_THEME_KINDS,
@@ -41,6 +44,11 @@ import {
   PALETTE_SWATCHES,
 } from '../data/themes';
 import { SOUND_PROFILES, soundEngine } from '../utils/soundEngine';
+import {
+  countExcludedNodes,
+  DEFAULT_EXCLUDE_PATTERNS,
+  PRESET_EXCLUDE_PATTERNS,
+} from '../utils/excludeFilter';
 import {
   DEFAULT_KEYBINDINGS,
   eventToKeyCombo,
@@ -55,6 +63,7 @@ import {
 export type SettingsSection =
   | 'appearance'
   | 'editor'
+  | 'exclusions'
   | 'keybindings'
   | 'vscode'
   | 'lua'
@@ -85,6 +94,7 @@ interface SettingsStudioProps {
   settings: AppSettings;
   palette: ThemePalette;
   initLuaSource: string;
+  allNodes?: WorkspaceNode[];
   initialSection?: SettingsSection;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
   onSyncSettingsToLua: () => void;
@@ -158,6 +168,7 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
   settings,
   palette,
   initLuaSource,
+  allNodes = [],
   initialSection,
   onUpdateSettings,
   onSyncSettingsToLua,
@@ -174,6 +185,7 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
   const [jsonDraft, setJsonDraft] = useState(() => serializeSettingsToVsCodeJson(settings));
   const [jsonFeedback, setJsonFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
   const [search, setSearch] = useState('');
+  const [customExcludeDraft, setCustomExcludeDraft] = useState('');
   const fileRef = useRef<HTMLInputElement | null>(null);
   const vscodeSettingsFileRef = useRef<HTMLInputElement | null>(null);
   const vscodeKeysFileRef = useRef<HTMLInputElement | null>(null);
@@ -193,6 +205,34 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
     details: string[];
     warnings?: string[];
   } | null>(null);
+
+  const excludedStats = useMemo(
+    () => countExcludedNodes(allNodes, settings.excludePatterns ?? []),
+    [allNodes, settings.excludePatterns]
+  );
+
+  const toggleExcludePattern = (pattern: string) => {
+    const current = settings.excludePatterns ?? [];
+    const exists = current.some((p) => p.toLowerCase() === pattern.toLowerCase());
+    const next = exists
+      ? current.filter((p) => p.toLowerCase() !== pattern.toLowerCase())
+      : [...current, pattern];
+    onUpdateSettings({ excludePatterns: next });
+    onStatusToast?.(exists ? `Showing "${pattern}" again` : `Excluded "${pattern}" from IDE & Agent`);
+  };
+
+  const addCustomExcludePattern = () => {
+    const cleaned = customExcludeDraft.trim();
+    if (!cleaned) return;
+    const current = settings.excludePatterns ?? [];
+    if (current.some((p) => p.toLowerCase() === cleaned.toLowerCase())) {
+      setCustomExcludeDraft('');
+      return;
+    }
+    onUpdateSettings({ excludePatterns: [...current, cleaned] });
+    setCustomExcludeDraft('');
+    onStatusToast?.(`Added exclusion rule: ${cleaned}`);
+  };
 
   useEffect(() => {
     if (initialSection) {
@@ -320,6 +360,7 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
   const navItems: Array<{ id: SettingsSection; label: string; desc: string; icon: React.ReactNode }> = [
     { id: 'appearance', label: 'Appearance', desc: 'Themes, accents & contrast', icon: <Palette className="h-4 w-4" /> },
     { id: 'editor', label: 'Editor, SQL & Vim', desc: 'Typography, SQL dialect & zoom', icon: <Sliders className="h-4 w-4" /> },
+    { id: 'exclusions', label: 'Files & Exclusions', desc: 'Hide folders from Search & Agent', icon: <EyeOff className="h-4 w-4" /> },
     { id: 'keybindings', label: 'Keyboard Shortcuts', desc: 'Custom keys & conflict check', icon: <Keyboard className="h-4 w-4" /> },
     { id: 'vscode', label: 'VS Code Import', desc: 'settings.json & keybindings', icon: <Braces className="h-4 w-4" /> },
     { id: 'lua', label: 'Neovim Lua', desc: 'init.lua live bridge', icon: <FileCode2 className="h-4 w-4" /> },
@@ -1758,6 +1799,181 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
                 </div>
               </section>
             )}
+
+            {/* FILES, SEARCH & AGENT EXCLUSIONS SECTION */}
+            {(section === 'exclusions' || q) &&
+              matchesQuery(
+                'exclude',
+                'ignore',
+                'node_modules',
+                '.git',
+                '.gitignore',
+                'agent',
+                'search',
+                'hidden',
+                'env',
+                'files.exclude'
+              ) && (
+                <section className="mb-10">
+                  <div className="mb-5 flex flex-wrap items-start justify-between gap-4">
+                    <div>
+                      <h2 className="text-lg font-semibold tracking-tight" style={{ color: palette.text }}>
+                        Files, Search &amp; Agent Exclusions
+                      </h2>
+                      <p className="mt-1 text-xs leading-relaxed" style={{ color: palette.muted }}>
+                        Matching files and folders are hidden from Explorer, Quick Open, Workspace Search, Project Graph,
+                        and strictly blocked from the AI Agent context (VS Code <code className="font-mono">files.exclude</code>).
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onUpdateSettings({ excludePatterns: [...DEFAULT_EXCLUDE_PATTERNS] });
+                        onStatusToast?.('Restored default exclusion patterns');
+                      }}
+                      className="flex cursor-pointer items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap"
+                      style={{
+                        backgroundColor: palette.surface,
+                        border: `1px solid ${hexWithAlpha(palette.border, 0.9)}`,
+                        color: palette.text,
+                      }}
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" style={{ color: palette.muted }} />
+                      Reset Defaults
+                    </button>
+                  </div>
+
+                  {/* Live Enforcement Summary Strip */}
+                  <div
+                    className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-lg px-4 py-3 text-xs"
+                    style={{
+                      backgroundColor: palette.sidebarBg,
+                      border: `1px solid ${hexWithAlpha(palette.border, 0.8)}`,
+                    }}
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <ShieldCheck className="h-4 w-4 shrink-0" style={{ color: palette.accent }} />
+                      <div>
+                        <div className="font-medium" style={{ color: palette.text }}>
+                          Agent &amp; Search Privacy Shield Active
+                        </div>
+                        <div className="text-[11px] tabular-nums" style={{ color: palette.muted }}>
+                          {(settings.excludePatterns ?? []).length} active rules ·{' '}
+                          {excludedStats.hiddenFiles + excludedStats.hiddenFolders} workspace item
+                          {excludedStats.hiddenFiles + excludedStats.hiddenFolders === 1 ? '' : 's'} currently excluded
+                        </div>
+                      </div>
+                    </div>
+                    {excludedStats.hiddenPaths.length > 0 && (
+                      <div className="font-mono text-[11px]" style={{ color: palette.accent }}>
+                        Hidden: {excludedStats.hiddenPaths.slice(0, 4).join(', ')}
+                        {excludedStats.hiddenPaths.length > 4 ? ` +${excludedStats.hiddenPaths.length - 4}` : ''}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Preset Quick Toggles */}
+                  <div className="mb-6">
+                    <div className="mb-2 text-xs font-semibold" style={{ color: palette.text }}>
+                      Common Exclusions
+                    </div>
+                    <div>
+                      {PRESET_EXCLUDE_PATTERNS.map((preset) => {
+                        const enabled = (settings.excludePatterns ?? []).some(
+                          (p) => p.toLowerCase() === preset.pattern.toLowerCase()
+                        );
+                        return (
+                          <SettingRow
+                            key={preset.pattern}
+                            title={preset.label}
+                            luaKey={`**/${preset.pattern}`}
+                            description={preset.description}
+                            palette={palette}
+                            control={
+                              <ToggleSwitch
+                                checked={enabled}
+                                accent={palette.accent}
+                                surface={palette.surface}
+                                border={palette.border}
+                                onChange={() => toggleExcludePattern(preset.pattern)}
+                              />
+                            }
+                          />
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Custom Glob Pattern Input + Active Rules List */}
+                  <div className="space-y-3 pt-2">
+                    <div>
+                      <div className="text-xs font-semibold" style={{ color: palette.text }}>
+                        Custom Glob Patterns
+                      </div>
+                      <p className="mt-0.5 text-[11px]" style={{ color: palette.muted }}>
+                        Add folder names, exact filenames, or wildcard globs like <code className="font-mono">*.log</code>,{' '}
+                        <code className="font-mono">coverage</code>, or <code className="font-mono">tmp/*</code>.
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <input
+                        value={customExcludeDraft}
+                        onChange={(e) => setCustomExcludeDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            addCustomExcludePattern();
+                          }
+                        }}
+                        placeholder="e.g. *.log, coverage, .DS_Store, secrets/*"
+                        className="min-w-0 flex-1 rounded-md px-3 py-2 font-mono text-xs outline-none"
+                        style={{
+                          backgroundColor: palette.sidebarBg,
+                          border: `1px solid ${hexWithAlpha(palette.border, 0.9)}`,
+                          color: palette.text,
+                        }}
+                      />
+                      <button
+                        type="button"
+                        onClick={addCustomExcludePattern}
+                        className="flex cursor-pointer items-center gap-1.5 rounded-md px-3.5 py-2 text-xs font-semibold whitespace-nowrap transition-opacity hover:opacity-90"
+                        style={{ backgroundColor: palette.accent, color: palette.bg }}
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        Add Pattern
+                      </button>
+                    </div>
+
+                    {(settings.excludePatterns ?? []).length > 0 && (
+                      <div className="flex flex-wrap gap-2 pt-1">
+                        {(settings.excludePatterns ?? []).map((pat) => (
+                          <div
+                            key={pat}
+                            className="flex items-center gap-1.5 rounded-md px-2.5 py-1 font-mono text-[11px]"
+                            style={{
+                              backgroundColor: palette.surface,
+                              border: `1px solid ${hexWithAlpha(palette.border, 0.85)}`,
+                              color: palette.text,
+                            }}
+                          >
+                            <span>{pat}</span>
+                            <button
+                              type="button"
+                              onClick={() => toggleExcludePattern(pat)}
+                              data-tooltip={`Remove ${pat}`}
+                              className="cursor-pointer opacity-60 transition-opacity hover:opacity-100"
+                              style={{ color: palette.muted }}
+                            >
+                              <X className="h-3 w-3" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </section>
+              )}
 
             {/* WORKSPACE & BACKUP SECTION */}
             {(section === 'workspace' || q) && matchesQuery('backup', 'export', 'import', 'reset', 'workspace', 'json') && (
