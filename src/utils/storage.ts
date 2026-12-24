@@ -7,8 +7,9 @@ import {
   WorkspaceNode,
 } from '../types';
 import { SEED_WORKSPACE } from '../data/seedWorkspace';
-import { DEFAULT_INSTALLED_PLUGINS } from '../data/plugins';
+import { DEFAULT_INSTALLED_PLUGINS, normalizePluginId } from '../data/plugins';
 import { getAllFilesWithPaths } from './workspace';
+import { DEFAULT_KEYBINDINGS } from './vscodeImport';
 
 const KEYS = {
   workspace: 'mindforge_ide_workspace_v2',
@@ -51,6 +52,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   caretBlink: true,
   soundProfile: 'off',
   leaderKey: ' ',
+  sqlDialect: 'postgresql',
+  keybindings: DEFAULT_KEYBINDINGS,
   installedPlugins: DEFAULT_INSTALLED_PLUGINS,
   disabledPlugins: [],
   lunaline: {
@@ -107,10 +110,22 @@ export function loadSettings(): AppSettings {
       typeof stored.zoomLevel === 'number' && stored.zoomLevel >= 0.7 && stored.zoomLevel <= 2.0
         ? stored.zoomLevel
         : 1,
+    sqlDialect:
+      stored.sqlDialect === 'postgresql' || stored.sqlDialect === 'mysql' || stored.sqlDialect === 'sqlite'
+        ? stored.sqlDialect
+        : 'postgresql',
+    keybindings: Array.isArray(stored.keybindings) && stored.keybindings.length > 0
+      ? DEFAULT_KEYBINDINGS.map((def) => {
+          const match = stored.keybindings?.find((k) => k.id === def.id);
+          return match ? { ...def, keys: match.keys } : def;
+        })
+      : DEFAULT_KEYBINDINGS,
     installedPlugins: Array.isArray(stored.installedPlugins)
-      ? stored.installedPlugins
+      ? Array.from(new Set(stored.installedPlugins.map(normalizePluginId)))
       : DEFAULT_INSTALLED_PLUGINS,
-    disabledPlugins: Array.isArray(stored.disabledPlugins) ? stored.disabledPlugins : [],
+    disabledPlugins: Array.isArray(stored.disabledPlugins)
+      ? Array.from(new Set(stored.disabledPlugins.map(normalizePluginId)))
+      : [],
     accentOverrides: {
       ...DEFAULT_SETTINGS.accentOverrides,
       ...(stored.accentOverrides ?? {}),

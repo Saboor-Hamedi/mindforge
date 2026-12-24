@@ -9,6 +9,7 @@ export const SEED_WORKSPACE: WorkspaceNode[] = [
   { id: 'dir_src_components', name: 'components', kind: 'folder', parentId: 'dir_src', createdAt: now, updatedAt: now },
   { id: 'dir_src_utils', name: 'utils', kind: 'folder', parentId: 'dir_src', createdAt: now, updatedAt: now },
   { id: 'dir_python', name: 'python', kind: 'folder', parentId: null, createdAt: now, updatedAt: now },
+  { id: 'dir_sql', name: 'sql', kind: 'folder', parentId: null, createdAt: now, updatedAt: now },
   { id: 'dir_styles', name: 'styles', kind: 'folder', parentId: null, createdAt: now, updatedAt: now },
   { id: 'dir_docs', name: 'docs', kind: 'folder', parentId: null, createdAt: now, updatedAt: now },
 
@@ -44,16 +45,16 @@ vim.opt.font = "JetBrains Mono"     -- "JetBrains Mono", "Fira Code", "Victor Mo
 vim.opt.wrap = false
 vim.opt.cursorline = true
 
--- Active IDE Plugins (manage visually in Marketplace or declare right here!)
-mindforge.plugin("pyforge-lsp")
-mindforge.plugin("ruff-lint")
-mindforge.plugin("python-snippets")
-mindforge.plugin("auto-pairs")
-mindforge.plugin("indent-guides")
-mindforge.plugin("bracket-rainbow")
-mindforge.plugin("minimap-pro")
-mindforge.plugin("git-gutter")
-mindforge.plugin("comment-wikilinks-pro")
+-- Active IDE Extensions (Microsoft Python + Neovim ecosystem)
+mindforge.plugin("ms-python.python")
+mindforge.plugin("ms-python.vscode-pylance")
+mindforge.plugin("charliermarsh.ruff")
+mindforge.plugin("ms-python.black-formatter")
+mindforge.plugin("windwp.nvim-autopairs")
+mindforge.plugin("lukas-reineke.indent-blankline")
+mindforge.plugin("hiphish.rainbow-delimiters")
+mindforge.plugin("lewis6991.gitsigns")
+mindforge.plugin("mindforge.comment-wikilinks")
 
 -- Custom Normal-mode keymaps (active immediately when saved!)
 -- Press <Space> + key in Normal mode to trigger any command below
@@ -254,6 +255,47 @@ if __name__ == "__main__":
     # Configured via [[.mindforge/init.lua]]
     indexer = GraphIndex()
     print(f"MINDFORGE Python Indexer ready ({len(indexer.edges)} edges)")
+`,
+  },
+
+  // Runnable SQL workspace (PostgreSQL / MySQL / SQLite)
+  {
+    id: 'file_sql_analytics',
+    name: 'analytics_queries.sql',
+    kind: 'file',
+    parentId: 'dir_sql',
+    language: 'sql',
+    createdAt: now,
+    updatedAt: now,
+    content: `-- MINDFORGE SQL Lab — Supports PostgreSQL, MySQL, and SQLite
+-- Switch dialects in the toolbar above and press Ctrl+Enter (or click Run SQL)
+-- Architecture reference: [[docs/Architecture]] | Python bridge: [[python/graph_indexer.py]]
+
+-- 1. Inspect available relational tables
+SHOW TABLES;
+
+-- 2. Join active engineers with their top starred repositories
+SELECT
+  u.username,
+  u.role,
+  p.name AS project_name,
+  p.language,
+  p.stars
+FROM users u
+INNER JOIN projects p ON p.owner_id = u.id
+WHERE u.active = true
+ORDER BY p.stars DESC
+LIMIT 5;
+
+-- 3. Aggregate repository stars by language
+SELECT
+  language,
+  COUNT(id) AS repo_count,
+  SUM(stars) AS total_stars,
+  AVG(stars) AS avg_stars
+FROM projects
+GROUP BY language
+ORDER BY total_stars DESC;
 `,
   },
 

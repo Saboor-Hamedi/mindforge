@@ -51,6 +51,7 @@ export const COMMAND_CATALOG: CommandCatalogItem[] = [
   { cmd: 'stats', usage: ':stats', category: 'Views', description: 'Open workspace coding statistics' },
 
   { cmd: 'run', usage: ':run', category: 'Tools', description: 'Execute active Python (.py) or JavaScript (.js) file' },
+  { cmd: 'format', usage: ':format', category: 'Tools', description: 'Format active Python file with Black Formatter (PEP 8)' },
   { cmd: 'scan', usage: ':scan <url> [--full]', category: 'Tools', description: 'Run live WebScan security audit on a URL' },
   { cmd: 'scans', usage: ':scans', category: 'Tools', description: 'View WebScan history' },
 ];

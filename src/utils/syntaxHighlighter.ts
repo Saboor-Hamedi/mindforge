@@ -55,10 +55,26 @@ const RUST_KEYWORDS = new Set([
 ]);
 
 const SQL_KEYWORDS = new Set([
-  'SELECT', 'FROM', 'WHERE', 'JOIN', 'LEFT', 'RIGHT', 'INNER', 'OUTER', 'ON', 'AS',
-  'CREATE', 'TABLE', 'INSERT', 'INTO', 'VALUES', 'UPDATE', 'SET', 'DELETE', 'DROP',
-  'PRIMARY', 'KEY', 'FOREIGN', 'NOT', 'NULL', 'DEFAULT', 'ORDER', 'BY', 'GROUP',
-  'HAVING', 'LIMIT', 'OFFSET', 'DISTINCT', 'AND', 'OR', 'LIKE', 'INTEGER', 'TEXT', 'AUTOINCREMENT',
+  'SELECT', 'FROM', 'WHERE', 'JOIN', 'LEFT', 'RIGHT', 'INNER', 'OUTER', 'FULL', 'CROSS', 'ON', 'AS',
+  'CREATE', 'ALTER', 'TABLE', 'VIEW', 'INDEX', 'DATABASE', 'SCHEMA', 'TRIGGER', 'PROCEDURE', 'FUNCTION',
+  'INSERT', 'INTO', 'VALUES', 'UPDATE', 'SET', 'DELETE', 'DROP', 'TRUNCATE', 'RETURNING', 'CONFLICT',
+  'PRIMARY', 'KEY', 'FOREIGN', 'REFERENCES', 'UNIQUE', 'CHECK', 'CONSTRAINT', 'NOT', 'NULL', 'DEFAULT',
+  'ORDER', 'BY', 'GROUP', 'HAVING', 'LIMIT', 'OFFSET', 'FETCH', 'NEXT', 'ROWS', 'ONLY', 'ASC', 'DESC',
+  'DISTINCT', 'ALL', 'UNION', 'INTERSECT', 'EXCEPT', 'WITH', 'RECURSIVE', 'CASE', 'WHEN', 'THEN', 'ELSE', 'END',
+  'AND', 'OR', 'IN', 'EXISTS', 'BETWEEN', 'LIKE', 'ILIKE', 'IS', 'TRUE', 'FALSE', 'IF', 'BEGIN', 'COMMIT', 'ROLLBACK',
+  'OVER', 'PARTITION', 'WINDOW', 'EXPLAIN', 'ANALYZE', 'SHOW', 'TABLES', 'DESCRIBE', 'PRAGMA', 'AUTOINCREMENT', 'AUTO_INCREMENT', 'USING', 'DO', 'NOTHING',
+]);
+
+const SQL_TYPES = new Set([
+  'INT', 'INTEGER', 'BIGINT', 'SMALLINT', 'TINYINT', 'SERIAL', 'BIGSERIAL', 'NUMERIC', 'DECIMAL', 'FLOAT', 'REAL', 'DOUBLE',
+  'TEXT', 'VARCHAR', 'CHAR', 'CHARACTER', 'CLOB', 'BLOB', 'BYTEA', 'BOOLEAN', 'BOOL', 'DATE', 'TIME', 'TIMESTAMP', 'TIMESTAMPTZ',
+  'INTERVAL', 'UUID', 'JSON', 'JSONB', 'ENUM', 'UNSIGNED', 'ENGINE', 'INNODB', 'UTF8MB4',
+]);
+
+const SQL_FUNCTIONS = new Set([
+  'COUNT', 'SUM', 'AVG', 'MIN', 'MAX', 'COALESCE', 'NULLIF', 'CAST', 'LOWER', 'UPPER', 'TRIM', 'LENGTH', 'SUBSTRING',
+  'CONCAT', 'NOW', 'CURRENT_TIMESTAMP', 'DATE_TRUNC', 'EXTRACT', 'JSON_EXTRACT', 'JSONB_BUILD_OBJECT', 'GROUP_CONCAT', 'STRING_AGG',
+  'ROW_NUMBER', 'RANK', 'DENSE_RANK', 'LAG', 'LEAD', 'ROUND', 'ABS', 'CEIL', 'FLOOR', 'IFNULL', 'STRFTIME',
 ]);
 
 const CSS_AT_RULES = new Set([
@@ -349,7 +365,7 @@ export function tokenizeDocument(
 
       // Block comment start /* or <!--
       if (
-        (language === 'typescript' || language === 'javascript' || language === 'rust') &&
+        (language === 'typescript' || language === 'javascript' || language === 'rust' || language === 'sql') &&
         line[i] === '/' &&
         line[i + 1] === '*'
       ) {
@@ -489,7 +505,11 @@ export function tokenizeDocument(
           else if (line[j] === '(' || line[j] === '!') kind = 'function';
           else if (/^[A-Z]/.test(word)) kind = 'type';
         } else if (language === 'sql') {
-          if (SQL_KEYWORDS.has(word.toUpperCase())) kind = 'keyword';
+          const upper = word.toUpperCase();
+          if (SQL_KEYWORDS.has(upper)) kind = 'keyword';
+          else if (SQL_TYPES.has(upper)) kind = 'type';
+          else if (SQL_FUNCTIONS.has(upper) || line[j] === '(') kind = 'function';
+          else if (i > 0 && line[i - 1] === '.') kind = 'property';
         } else if (language === 'json') {
           if (word === 'true' || word === 'false' || word === 'null') kind = 'keyword';
         }

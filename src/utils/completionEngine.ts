@@ -1,5 +1,6 @@
-import { CodeLanguage, CompletionItem, FileWithPath } from '../types';
+import { CodeLanguage, CompletionItem, FileWithPath, SqlDialect } from '../types';
 import { fuzzyScore } from './wikilinks';
+import { getSqlCompletions } from './sqlEngine';
 
 const PYTHON_KEYWORDS: CompletionItem[] = [
   { id: 'py_def', label: 'def', insertText: 'def name(self) -> None:\n    ', kind: 'snippet', detail: 'Function definition', documentation: 'Define a Python function with return type annotation.' },
@@ -243,7 +244,8 @@ export function getCodeCompletions(
   language: CodeLanguage,
   files: FileWithPath[],
   activePlugins: Set<string>,
-  forceManual = false
+  forceManual = false,
+  sqlDialect: SqlDialect = 'postgresql'
 ): CodeCompletionResult | null {
   const before = content.slice(0, cursor);
   const lastNl = before.lastIndexOf('\n');
@@ -301,6 +303,23 @@ export function getCodeCompletions(
         { id: 'js_length', label: 'length', insertText: 'length', kind: 'property', detail: 'number' },
         { id: 'js_log', label: 'log', insertText: 'log()', cursorBack: 1, kind: 'method', detail: 'console.log(...data)' },
       ];
+    } else if (language === 'sql') {
+      const tableCols: Record<string, string[]> = {
+        u: ['id', 'username', 'role', 'region', 'active'],
+        users: ['id', 'username', 'role', 'region', 'active'],
+        p: ['id', 'name', 'owner_id', 'language', 'stars'],
+        projects: ['id', 'name', 'owner_id', 'language', 'stars'],
+        d: ['id', 'project_id', 'env', 'latency_ms', 'status'],
+        deployments: ['id', 'project_id', 'env', 'latency_ms', 'status'],
+      };
+      const cols = tableCols[owner] ?? ['id', 'name', 'created_at', 'status'];
+      pool = cols.map((col) => ({
+        id: `sql_col_${owner}_${col}`,
+        label: col,
+        insertText: col,
+        kind: 'property',
+        detail: `${owner}.${col}`,
+      }));
     }
 
     const scored = pool
@@ -324,7 +343,10 @@ export function getCodeCompletions(
   let pool: CompletionItem[] = [];
 
   if (language === 'python') {
-    const pyEnabled = activePlugins.has('python-intellisense') || forceManual;
+    const pyEnabled =
+      activePlugins.has('ms-python.python') ||
+      activePlugins.has('ms-python.vscode-pylance') ||
+      forceManual;
     if (!pyEnabled) return null;
     const bufferSyms = extractBufferSymbols(content, 'python');
     // Also grab Python module names from workspace .py files
@@ -346,7 +368,7 @@ export function getCodeCompletions(
       ...PYTHON_BUILTINS,
       ...PYTHON_STDLIB_MODULES,
       ...pyFiles,
-      ...(activePlugins.has('python-snippets') ? PYTHON_PLUGIN_SNIPPETS : []),
+      ...(activePlugins.has('ms-python.python-snippets') ? PYTHON_PLUGIN_SNIPPETS : []),
     ];
   } else if (language === 'typescript' || language === 'javascript') {
     pool = [...extractBufferSymbols(content, language), ...TS_JS_COMPLETIONS];
@@ -354,6 +376,8 @@ export function getCodeCompletions(
     pool = LUA_COMPLETIONS;
   } else if (language === 'css') {
     pool = CSS_COMPLETIONS;
+  } else if (language === 'sql') {
+    pool = getSqlCompletions(sqlDialect);
   } else {
     return null;
   }

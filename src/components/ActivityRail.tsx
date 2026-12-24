@@ -47,56 +47,65 @@ export const ActivityRail: React.FC<ActivityRailProps> = ({
   const topItems = [
     {
       id: 'explorer',
-      title: 'Workspace Explorer (Ctrl+B)',
+      label: 'Workspace Explorer',
+      shortcut: 'Ctrl+B',
       icon: <FolderTree className="h-[18px] w-[18px]" />,
       active: sidebarOpen && sidebarView === 'explorer' && appMode === 'normal',
       onClick: onSelectExplorer,
     },
     {
       id: 'search',
-      title: 'Search Across Files (Ctrl+Shift+F)',
+      label: 'Search Across Workspace',
+      shortcut: 'Ctrl+Shift+F',
       icon: <Search className="h-[18px] w-[18px]" />,
       active: sidebarOpen && sidebarView === 'search',
       onClick: onSelectSearch,
     },
     {
       id: 'marketplace',
-      title: `Plugin Marketplace — ${activePluginCount} active (:plugins)`,
+      label: 'Extensions Marketplace',
+      sub: `${activePluginCount} active extensions`,
+      shortcut: 'Ctrl+Shift+X',
       icon: <Package className="h-[18px] w-[18px]" />,
       active: appMode === 'marketplace',
       onClick: onToggleMarketplace,
     },
     {
       id: 'graph',
-      title: 'Code ↔ Docs Knowledge Graph (:graph)',
+      label: 'Knowledge Graph',
+      sub: 'Code ↔ Docs wikilink map',
       icon: <GitFork className="h-[18px] w-[18px]" />,
       active: appMode === 'graph',
       onClick: onToggleGraph,
     },
     {
       id: 'lua',
-      title: 'Neovim Config (.mindforge/init.lua)',
+      label: 'Neovim Config (init.lua)',
+      sub: '.mindforge/init.lua',
       icon: <FileCode2 className="h-[18px] w-[18px]" />,
       active: isInitLuaActive && appMode === 'normal',
       onClick: onOpenInitLua,
     },
     {
       id: 'scan',
-      title: 'WebScan Security Audit (:scan)',
+      label: 'WebScan Security Audit',
+      sub: 'Run :scan to inspect endpoints',
       icon: <Shield className="h-[18px] w-[18px]" />,
       active: appMode === 'scan_report' || appMode === 'scan_history',
       onClick: () => onSetAppMode(appMode === 'scan_report' ? 'normal' : 'scan_report'),
     },
     {
       id: 'docs',
-      title: 'Built-in Guides (:doc)',
+      label: 'Documentation Hub',
+      sub: 'Interactive IDE & Vim reference',
       icon: <BookOpen className="h-[18px] w-[18px]" />,
       active: appMode === 'doc',
       onClick: () => onSetAppMode(appMode === 'doc' ? 'normal' : 'doc'),
     },
     {
       id: 'stats',
-      title: 'Workspace Statistics (:stats)',
+      label: 'Workspace Statistics',
+      sub: 'Coding activity & keystrokes',
       icon: <BarChart3 className="h-[18px] w-[18px]" />,
       active: appMode === 'stats',
       onClick: () => onSetAppMode(appMode === 'stats' ? 'normal' : 'stats'),
@@ -117,7 +126,10 @@ export const ActivityRail: React.FC<ActivityRailProps> = ({
           <button
             key={item.id}
             type="button"
-            title={item.title}
+            data-tooltip={item.label}
+            data-tooltip-sub={item.sub}
+            data-shortcut={item.shortcut}
+            data-tooltip-pos="right"
             onClick={item.onClick}
             className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg transition-colors"
             style={{
@@ -132,10 +144,16 @@ export const ActivityRail: React.FC<ActivityRailProps> = ({
 
       <button
         type="button"
-        title="Settings & Lua Sync (Ctrl+,)"
+        data-tooltip="Settings & Keybindings"
+        data-tooltip-sub="VS Code JSON import · Themes · Shortcuts"
+        data-shortcut="Ctrl+,"
+        data-tooltip-pos="right"
         onClick={onOpenSettings}
         className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg transition-colors hover:opacity-100"
-        style={{ color: palette.muted }}
+        style={{
+          backgroundColor: appMode === 'settings' ? hexWithAlpha(palette.accent, 0.16) : 'transparent',
+          color: appMode === 'settings' ? palette.accent : palette.muted,
+        }}
       >
         <Settings className="h-[18px] w-[18px]" />
       </button>

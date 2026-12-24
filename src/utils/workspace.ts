@@ -18,7 +18,7 @@ export function inferLanguageFromName(filename: string): CodeLanguage {
   if (lower.endsWith('.md') || lower.endsWith('.markdown')) return 'markdown';
   if (lower.endsWith('.json')) return 'json';
   if (lower.endsWith('.html') || lower.endsWith('.htm')) return 'html';
-  if (lower.endsWith('.sql')) return 'sql';
+  if (lower.endsWith('.sql') || lower.endsWith('.psql') || lower.endsWith('.mysql') || lower.endsWith('.sqlite')) return 'sql';
   if (lower.endsWith('.rs')) return 'rust';
   if (lower.endsWith('.sh') || lower.endsWith('.bash')) return 'bash';
   return 'text';
@@ -348,6 +348,13 @@ export function extractFileSymbols(content: string, language: CodeLanguage): Out
       if (fn) symbols.push({ level: 1, text: `${fn[1]}()`, kind: 'function', lineIndex: i, charOffset: offset });
       else if (opt) symbols.push({ level: 2, text: opt[1], kind: 'config', lineIndex: i, charOffset: offset });
       else if (map) symbols.push({ level: 2, text: `keymap ${map[1]}`, kind: 'config', lineIndex: i, charOffset: offset });
+    } else if (language === 'sql') {
+      const createTbl = trimmed.match(/^CREATE\s+(?:OR\s+REPLACE\s+)?(?:TABLE|VIEW|INDEX|FUNCTION)\s+(?:IF\s+NOT\s+EXISTS\s+)?([A-Za-z0-9_."`]+)/i);
+      const cte = trimmed.match(/^WITH\s+([A-Za-z0-9_]+)\s+AS\s*\(/i);
+      const sel = trimmed.match(/^SELECT\s+(.{1,42})/i);
+      if (createTbl) symbols.push({ level: 1, text: createTbl[0].slice(0, 44), kind: 'class', lineIndex: i, charOffset: offset });
+      else if (cte) symbols.push({ level: 1, text: `CTE ${cte[1]}`, kind: 'interface', lineIndex: i, charOffset: offset });
+      else if (sel) symbols.push({ level: 2, text: `SELECT ${sel[1].trim()}`, kind: 'function', lineIndex: i, charOffset: offset });
     }
 
     offset += line.length + 1;
@@ -382,8 +389,14 @@ export function isCursorInComment(content: string, cursor: number, language: Cod
     const lastClose = before.lastIndexOf('*/');
     return lastOpen > lastClose;
   }
-  if (language === 'lua' || language === 'sql') {
+  if (language === 'lua') {
     return lineBefore.includes('--');
+  }
+  if (language === 'sql') {
+    if (lineBefore.includes('--')) return true;
+    const lastOpen = before.lastIndexOf('/*');
+    const lastClose = before.lastIndexOf('*/');
+    return lastOpen > lastClose;
   }
   if (language === 'html') {
     const lastOpen = before.lastIndexOf('<!--');

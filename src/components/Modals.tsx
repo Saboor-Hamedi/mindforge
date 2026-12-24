@@ -1,8 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AtSign,
+  CornerDownLeft,
   Database,
   Download,
   FileCode2,
+  Hash,
   Palette,
   RefreshCw,
   RotateCcw,
@@ -19,6 +22,7 @@ import {
   CaretKind,
   EditorFont,
   FileWithPath,
+  IdeKeybinding,
   LunaColorMode,
   LunaStyle,
   ThemePalette,
@@ -28,17 +32,20 @@ import { CORE_THEME_KINDS, getThemePalette, hexWithAlpha, PACK_THEME_KINDS, PALE
 import { SOUND_PROFILES, soundEngine } from '../utils/soundEngine';
 import { COMMAND_CATALOG } from '../utils/commands';
 import { fuzzyScore } from '../utils/wikilinks';
-import { getLanguageBadge } from '../utils/workspace';
+import { extractFileSymbols, getLanguageBadge } from '../utils/workspace';
+import { formatKeyComboDisplay } from '../utils/vscodeImport';
 
 /* ─── QUICK FILE / COMMAND PALETTE (Ctrl+P / Ctrl+Shift+P) ────────────────── */
 
 export const QuickPaletteModal: React.FC<{
   open: boolean;
-  initialMode: 'files' | 'commands';
+  initialMode: 'files' | 'commands' | 'symbols' | 'line';
   files: FileWithPath[];
+  activeFile?: FileWithPath | null;
+  keybindings?: IdeKeybinding[];
   palette: ThemePalette;
   fontFamily: string;
-  onSelectFile: (id: string) => void;
+  onSelectFile: (id: string, jumpOffset?: number) => void;
   onCreateFileByPath: (path: string) => void;
   onRunCommand: (cmd: string) => void;
   onClose: () => void;
@@ -46,6 +53,8 @@ export const QuickPaletteModal: React.FC<{
   open,
   initialMode,
   files,
+  activeFile,
+  keybindings = [],
   palette,
   fontFamily,
   onSelectFile,
@@ -56,129 +65,448 @@ export const QuickPaletteModal: React.FC<{
   const [query, setQuery] = useState('');
   const [selectedIdx, setSelectedIdx] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (open) {
-      setQuery(initialMode === 'commands' ? '>' : '');
+      setQuery(
+        initialMode === 'commands'
+          ? '>'
+          : initialMode === 'symbols'
+          ? '@'
+          : initialMode === 'line'
+          ? ':'
+          : ''
+      );
       setSelectedIdx(0);
       setTimeout(() => inputRef.current?.focus(), 0);
     }
   }, [open, initialMode]);
 
-  const isCommandMode = query.startsWith('>');
-  const cleanQuery = isCommandMode ? query.slice(1).trim() : query.trim();
+  const paletteMode: 'files' | 'commands' | 'symbols' | 'line' = query.startsWith('>')
+    ? 'commands'
+    : query.startsWith('@')
+    ? 'symbols'
+    : query.startsWith(':')
+    ? 'line'
+    : 'files';
+
+  const cleanQuery =
+    paletteMode === 'files' ? query.trim() : query.slice(1).trim();
+
+  const kbByCmd = useMemo(() => {
+    const map = new Map<string, string>();
+    const lookup: Record<string, string> = {
+      w: 'saveFile',
+      settings: 'openSettings',
+      plugins: 'openMarketplace',
+      term: 'toggleTerminal',
+      zen: 'toggleZen',
+      sidebar: 'toggleSidebar',
+      run: 'runCode',
+      format: 'formatCode',
+      inline: 'toggleInlineMd',
+      ai: 'openAi',
+      'zoom+': 'zoomIn',
+      'zoom-': 'zoomOut',
+    };
+    for (const [cmd, actionId] of Object.entries(lookup)) {
+      const found = keybindings.find((k) => k.id === actionId);
+      if (found?.keys) map.set(cmd, formatKeyComboDisplay(found.keys));
+    }
+    return map;
+  }, [keybindings]);
+
+  const activeFileLines = useMemo(
+    () => (activeFile ? activeFile.content.split('\n') : []),
+    [activeFile]
+  );
+
+  const activeSymbols = useMemo(
+    () => (activeFile ? extractFileSymbols(activeFile.content, activeFile.language) : []),
+    [activeFile]
+  );
 
   const items = useMemo(() => {
-    if (isCommandMode) {
-      return COMMAND_CATALOG.map((c) => ({
-        id: c.cmd,
-        badge: 'CMD',
-        badgeColor: palette.accent,
-        title: c.usage,
-        subtitle: c.description,
-        score: cleanQuery ? fuzzyScore(cleanQuery, `${c.cmd} ${c.description}`) : 1,
-        action: () => onRunCommand(`:${c.cmd}`),
-      }))
-        .filter((x) => x.score !== null)
-        .sort((a, b) => (b.score ?? 0) - (a.score ?? 0))
-        .slice(0, 12);
+    type PaletteRow = {
+      id: string;
+      badge: string;
+      badgeColor: string;
+      title: string;
+      subtitle: string;
+      shortcut?: string;
+      score: number;
+      action: () => void;
+    };
+
+    if (paletteMode === 'line') {
+      if (!activeFile) return [] as PaletteRow[];
+      const total = activeFileLines.length;
+      const parsed = parseInt(cleanQuery, 10);
+      const targetLine = Number.isFinite(parsed)
+        ? Math.max(1, Math.min(total, parsed))
+        : 1;
+      const lineIdx = targetLine - 1;
+      let offset = 0;
+      for (let i = 0; i < lineIdx; i++) offset += (activeFileLines[i]?.length ?? 0) + 1;
+      const preview = (activeFileLines[lineIdx] ?? '').trim() || '(empty line)';
+      return [
+        {
+          id: `goto_line_${targetLine}`,
+          badge: `L${targetLine}`,
+          badgeColor: palette.accent,
+          title: `Go to Line ${targetLine} of ${total}`,
+          subtitle: preview.slice(0, 92),
+          shortcut: 'Enter',
+          score: 100,
+          action: () => onSelectFile(activeFile.id, offset),
+        },
+      ];
     }
 
-    const fileMatches = files
+    if (paletteMode === 'symbols') {
+      if (!activeFile) return [] as PaletteRow[];
+      const colorMap: Record<string, string> = {
+        class: '#F59E0B',
+        function: '#60A5FA',
+        interface: '#2DD4BF',
+        heading: '#FB7185',
+        selector: '#C084FC',
+        config: '#4ADE80',
+        variable: '#94A3B8',
+      };
+      return activeSymbols
+        .map<PaletteRow & { _s: number | null }>((sym, idx) => ({
+          id: `sym_${sym.lineIndex}_${idx}`,
+          badge: sym.kind.slice(0, 3).toUpperCase(),
+          badgeColor: colorMap[sym.kind] ?? palette.accent,
+          title: sym.text,
+          subtitle: `${activeFile.name} · Line ${sym.lineIndex + 1}`,
+          shortcut: `L${sym.lineIndex + 1}`,
+          score: 0,
+          _s: cleanQuery ? fuzzyScore(cleanQuery, `${sym.text} ${sym.kind}`) : 1,
+          action: () => onSelectFile(activeFile.id, sym.charOffset),
+        }))
+        .filter((x) => x._s !== null)
+        .sort((a, b) => (b._s ?? 0) - (a._s ?? 0))
+        .slice(0, 18);
+    }
+
+    if (paletteMode === 'commands') {
+      const extras = [
+        { cmd: 'sql postgres', usage: 'SQL: Switch Dialect to PostgreSQL', description: 'Set active SQL engine & linter to PostgreSQL', category: 'SQL' },
+        { cmd: 'sql mysql', usage: 'SQL: Switch Dialect to MySQL', description: 'Set active SQL engine & linter to MySQL', category: 'SQL' },
+        { cmd: 'sql sqlite', usage: 'SQL: Switch Dialect to SQLite', description: 'Set active SQL engine & linter to SQLite', category: 'SQL' },
+        { cmd: 'keys', usage: 'Preferences: Open Keyboard Shortcuts', description: 'Edit custom IDE shortcuts with duplicate detection', category: 'Settings' },
+        { cmd: 'vscode', usage: 'Preferences: Import VS Code Settings / Keys', description: 'Paste or upload VS Code settings.json & keybindings.json', category: 'Settings' },
+      ];
+      const base = COMMAND_CATALOG.map((c) => ({
+        id: `cmd_${c.cmd}`,
+        badge: 'CMD',
+        badgeColor: palette.accent,
+        title: c.description,
+        subtitle: `:${c.usage}`,
+        shortcut: kbByCmd.get(c.cmd),
+        _s: cleanQuery ? fuzzyScore(cleanQuery, `${c.cmd} ${c.usage} ${c.description}`) : 1,
+        score: 0,
+        action: () => onRunCommand(`:${c.cmd}`),
+      }));
+      const extraRows = extras.map((e) => ({
+        id: `extra_${e.cmd}`,
+        badge: e.category.toUpperCase(),
+        badgeColor: e.category === 'SQL' ? '#2DD4BF' : palette.highlight,
+        title: e.usage,
+        subtitle: e.description,
+        shortcut: undefined,
+        _s: cleanQuery ? fuzzyScore(cleanQuery, `${e.cmd} ${e.usage} ${e.description}`) : 1,
+        score: 0,
+        action: () => onRunCommand(`:${e.cmd}`),
+      }));
+      return [...base, ...extraRows]
+        .filter((x) => x._s !== null)
+        .sort((a, b) => (b._s ?? 0) - (a._s ?? 0))
+        .slice(0, 18);
+    }
+
+    // Default: Fuzzy Files Mode
+    const fileMatches: PaletteRow[] = files
       .map((f) => {
         const b = getLanguageBadge(f.language);
+        const dir = f.path.includes('/') ? f.path.slice(0, f.path.lastIndexOf('/')) : 'root';
+        const s = cleanQuery ? fuzzyScore(cleanQuery, `${f.name} ${f.path}`) : 1;
         return {
           id: f.id,
           badge: b.short,
           badgeColor: b.color,
-          title: f.path,
-          subtitle: f.content.replace(/\s+/g, ' ').slice(0, 76),
-          score: cleanQuery ? fuzzyScore(cleanQuery, `${f.path} ${f.name}`) : 1,
+          title: f.name,
+          subtitle: `${dir} · ${f.content.split('\n').length} lines`,
+          shortcut: activeFile?.id === f.id ? 'Active' : undefined,
+          score: s ?? -1,
           action: () => onSelectFile(f.id),
         };
       })
-      .filter((x) => x.score !== null)
-      .sort((a, b) => (b.score ?? 0) - (a.score ?? 0))
-      .slice(0, 12);
+      .filter((x) => x.score >= 0)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 16);
 
     if (cleanQuery && !files.some((f) => f.path.toLowerCase() === cleanQuery.toLowerCase())) {
       fileMatches.push({
         id: '__create__',
         badge: 'NEW',
         badgeColor: palette.accent,
-        title: `Create file "${cleanQuery}"`,
-        subtitle: 'Creates nested directories automatically if path contains "/"',
+        title: `Create "${cleanQuery}"`,
+        subtitle: 'Creates nested directories automatically when path contains "/"',
+        shortcut: 'Enter',
         score: 0,
         action: () => onCreateFileByPath(cleanQuery),
       });
     }
     return fileMatches;
-  }, [isCommandMode, cleanQuery, files, palette.accent, onRunCommand, onSelectFile, onCreateFileByPath]);
+  }, [
+    paletteMode,
+    activeFile,
+    activeFileLines,
+    activeSymbols,
+    cleanQuery,
+    files,
+    palette.accent,
+    palette.highlight,
+    kbByCmd,
+    onRunCommand,
+    onSelectFile,
+    onCreateFileByPath,
+  ]);
 
   useEffect(() => {
     setSelectedIdx(0);
   }, [query]);
 
+  useEffect(() => {
+    const activeRow = listRef.current?.querySelector<HTMLElement>(`[data-pal-idx="${selectedIdx}"]`);
+    activeRow?.scrollIntoView({ block: 'nearest' });
+  }, [selectedIdx]);
+
   if (!open) return null;
+
+  const setPrefixMode = (mode: 'files' | 'commands' | 'symbols' | 'line') => {
+    const stripped = cleanQuery;
+    if (mode === 'files') setQuery(stripped);
+    else if (mode === 'commands') setQuery(`>${stripped}`);
+    else if (mode === 'symbols') setQuery(`@${stripped}`);
+    else setQuery(`:${stripped}`);
+    inputRef.current?.focus();
+  };
+
+  const modeTabs: Array<{ id: 'files' | 'commands' | 'symbols' | 'line'; label: string; prefix: string }> = [
+    { id: 'files', label: 'Files', prefix: '' },
+    { id: 'commands', label: 'Commands', prefix: '>' },
+    { id: 'symbols', label: 'Symbols', prefix: '@' },
+    { id: 'line', label: 'Go to Line', prefix: ':' },
+  ];
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/60 pt-20 backdrop-blur-[2px]"
+      className="fixed inset-0 z-50 flex items-start justify-center bg-black/55 pt-16 backdrop-blur-[3px]"
       onClick={onClose}
-      style={{ fontFamily: `"${fontFamily}", monospace` }}
+      style={{ fontFamily: '"Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif' }}
     >
       <div
-        className="w-[92%] max-w-xl overflow-hidden rounded-xl shadow-2xl"
-        style={{ backgroundColor: palette.sidebarBg, border: `1px solid ${palette.accent}` }}
+        className="w-[94%] max-w-2xl overflow-hidden rounded-xl shadow-2xl"
+        style={{
+          backgroundColor: palette.sidebarBg,
+          border: `1px solid ${hexWithAlpha(palette.border, 0.95)}`,
+          boxShadow: `0 24px 64px rgba(0,0,0,0.58), 0 0 0 1px ${hexWithAlpha(palette.accent, 0.22)}`,
+        }}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center gap-2.5 px-4 py-3" style={{ borderBottom: `1px solid ${palette.border}` }}>
-          {isCommandMode ? (
-            <Terminal className="h-4 w-4" style={{ color: palette.accent }} />
+        {/* Main Search Input */}
+        <div
+          className="flex items-center gap-3 px-4 py-3.5"
+          style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.75)}` }}
+        >
+          {paletteMode === 'commands' ? (
+            <Terminal className="h-4 w-4 shrink-0" style={{ color: palette.accent }} />
+          ) : paletteMode === 'symbols' ? (
+            <AtSign className="h-4 w-4 shrink-0" style={{ color: palette.accent }} />
+          ) : paletteMode === 'line' ? (
+            <Hash className="h-4 w-4 shrink-0" style={{ color: palette.accent }} />
           ) : (
-            <Search className="h-4 w-4" style={{ color: palette.accent }} />
+            <Search className="h-4 w-4 shrink-0" style={{ color: palette.accent }} />
           )}
+
           <input
             ref={inputRef}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Escape') { e.preventDefault(); onClose(); }
-              else if (e.key === 'ArrowDown') { e.preventDefault(); if (items.length) setSelectedIdx((i) => (i + 1) % items.length); }
-              else if (e.key === 'ArrowUp') { e.preventDefault(); if (items.length) setSelectedIdx((i) => (i - 1 + items.length) % items.length); }
-              else if (e.key === 'Enter') { e.preventDefault(); items[selectedIdx]?.action(); onClose(); }
+              if (e.key === 'Escape') {
+                e.preventDefault();
+                onClose();
+              } else if (e.key === 'ArrowDown') {
+                e.preventDefault();
+                if (items.length) setSelectedIdx((i) => (i + 1) % items.length);
+              } else if (e.key === 'ArrowUp') {
+                e.preventDefault();
+                if (items.length) setSelectedIdx((i) => (i - 1 + items.length) % items.length);
+              } else if (e.key === 'Tab') {
+                e.preventDefault();
+                const order: Array<'files' | 'commands' | 'symbols' | 'line'> = ['files', 'commands', 'symbols', 'line'];
+                const next = order[(order.indexOf(paletteMode) + 1) % order.length];
+                setPrefixMode(next);
+              } else if (e.key === 'Enter') {
+                e.preventDefault();
+                const chosen = items[Math.min(selectedIdx, Math.max(0, items.length - 1))];
+                if (chosen) {
+                  chosen.action();
+                  onClose();
+                }
+              }
             }}
-            placeholder={isCommandMode ? 'Search IDE commands...' : 'Fuzzy find files across directories... (">" for commands)'}
-            className="flex-1 bg-transparent text-xs outline-none"
+            placeholder={
+              paletteMode === 'commands'
+                ? 'Type a command (theme, format, run, sql, keys, vscode)...'
+                : paletteMode === 'symbols'
+                ? `Jump to symbol in ${activeFile?.name ?? 'active file'}...`
+                : paletteMode === 'line'
+                ? `Enter line number (1–${activeFileLines.length || 1})...`
+                : 'Search files by name or path... (">" commands, "@" symbols, ":" line)'
+            }
+            className="flex-1 bg-transparent text-[13.5px] font-medium outline-none"
             style={{ color: palette.text }}
           />
+
+          {query && (
+            <button
+              type="button"
+              onClick={() => setQuery('')}
+              className="cursor-pointer rounded p-1 opacity-60 hover:opacity-100"
+              style={{ color: palette.muted }}
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
         </div>
 
-        <div className="max-h-80 overflow-y-auto py-1.5">
-          {items.map((item, idx) => {
-            const active = idx === selectedIdx;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => { item.action(); onClose(); }}
-                className="flex w-full cursor-pointer items-center justify-between gap-3 px-4 py-2 text-left text-xs"
-                style={{ backgroundColor: active ? hexWithAlpha(palette.accent, 0.18) : 'transparent' }}
-              >
-                <div className="min-w-0">
-                  <div className="truncate font-semibold" style={{ color: active ? palette.accent : palette.text }}>
-                    {item.title}
+        {/* Clean Mode Switcher Strip */}
+        <div
+          className="flex items-center justify-between px-4 py-1.5 text-[11px]"
+          style={{
+            backgroundColor: hexWithAlpha(palette.bg, 0.45),
+            borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.65)}`,
+          }}
+        >
+          <div className="flex items-center gap-1">
+            {modeTabs.map((t) => {
+              const active = paletteMode === t.id;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setPrefixMode(t.id)}
+                  className="flex cursor-pointer items-center gap-1 rounded px-2 py-0.5 font-medium transition-colors"
+                  style={{
+                    backgroundColor: active ? hexWithAlpha(palette.accent, 0.16) : 'transparent',
+                    color: active ? palette.accent : palette.muted,
+                  }}
+                >
+                  {t.prefix && <span className="font-mono text-[10px] opacity-80">{t.prefix}</span>}
+                  <span>{t.label}</span>
+                </button>
+              );
+            })}
+          </div>
+          <span className="tabular-nums text-[10.5px]" style={{ color: palette.muted }}>
+            {items.length} {items.length === 1 ? 'result' : 'results'}
+          </span>
+        </div>
+
+        {/* Result List */}
+        <div ref={listRef} className="mf-no-scrollbar max-h-[340px] overflow-y-auto p-1.5">
+          {items.length === 0 ? (
+            <div className="py-10 text-center text-xs" style={{ color: palette.muted }}>
+              No matching {paletteMode} found.
+            </div>
+          ) : (
+            items.map((item, idx) => {
+              const active = idx === selectedIdx;
+              return (
+                <button
+                  key={item.id}
+                  data-pal-idx={idx}
+                  type="button"
+                  onMouseEnter={() => setSelectedIdx(idx)}
+                  onClick={() => {
+                    item.action();
+                    onClose();
+                  }}
+                  className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-lg px-3 py-2 text-left transition-colors"
+                  style={{
+                    backgroundColor: active ? hexWithAlpha(palette.accent, 0.16) : 'transparent',
+                  }}
+                >
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <span
+                      className="w-10 shrink-0 rounded px-1 py-0.5 text-center font-mono text-[9.5px] font-bold"
+                      style={{
+                        backgroundColor: hexWithAlpha(item.badgeColor, 0.14),
+                        color: item.badgeColor,
+                      }}
+                    >
+                      {item.badge}
+                    </span>
+                    <div className="min-w-0">
+                      <div
+                        className="truncate text-[12.5px] font-semibold"
+                        style={{ color: active ? palette.accent : palette.text }}
+                      >
+                        {item.title}
+                      </div>
+                      <div
+                        className="truncate text-[11px]"
+                        style={{
+                          color: palette.muted,
+                          fontFamily: paletteMode === 'line' ? `"${fontFamily}", monospace` : undefined,
+                        }}
+                      >
+                        {item.subtitle}
+                      </div>
+                    </div>
                   </div>
-                  <div className="truncate text-[11px]" style={{ color: palette.muted }}>
-                    {item.subtitle}
-                  </div>
-                </div>
-                <span className="shrink-0 text-[10px] font-bold" style={{ color: item.badgeColor }}>
-                  {item.badge}
-                </span>
-              </button>
-            );
-          })}
+                  {item.shortcut && (
+                    <kbd
+                      className="shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] font-medium"
+                      style={{
+                        backgroundColor: hexWithAlpha(palette.surface, 0.9),
+                        border: `1px solid ${hexWithAlpha(palette.border, 0.85)}`,
+                        color: active ? palette.accent : palette.muted,
+                      }}
+                    >
+                      {item.shortcut}
+                    </kbd>
+                  )}
+                </button>
+              );
+            })
+          )}
+        </div>
+
+        {/* Crisp Keyboard Hint Footer */}
+        <div
+          className="flex items-center justify-between px-4 py-2 text-[10.5px]"
+          style={{
+            backgroundColor: hexWithAlpha(palette.bg, 0.5),
+            borderTop: `1px solid ${hexWithAlpha(palette.border, 0.65)}`,
+            color: palette.muted,
+          }}
+        >
+          <div className="flex items-center gap-3">
+            <span>↑↓ Navigate</span>
+            <span className="inline-flex items-center gap-1">
+              <CornerDownLeft className="h-3 w-3" /> Select
+            </span>
+            <span>Tab Switch Mode</span>
+          </div>
+          <span>Esc Close</span>
         </div>
       </div>
     </div>

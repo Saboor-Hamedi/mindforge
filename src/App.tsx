@@ -5,6 +5,7 @@ import {
   Maximize2,
   Minimize2,
   Plus,
+  Search,
   Terminal as TerminalIcon,
   X,
 } from 'lucide-react';
@@ -17,6 +18,7 @@ import {
   DailyActivity,
   EditorFont,
   FileWithPath,
+  KeybindingActionId,
   LuaDiagnostic,
   LunaStyle,
   OpenTab,
@@ -24,10 +26,11 @@ import {
   RightPaneTab,
   ScanResult,
   SidebarView,
+  SqlDialect,
   WorkspaceNode,
 } from './types';
 import { getThemePalette, hexWithAlpha, PACK_THEME_KINDS, parseThemeKind } from './data/themes';
-import { MARKETPLACE_PLUGINS } from './data/plugins';
+import { MARKETPLACE_PLUGINS, normalizePluginId } from './data/plugins';
 import { SEED_WORKSPACE } from './data/seedWorkspace';
 import { parseSoundProfile } from './utils/soundEngine';
 import { countWords, getRowCol } from './utils/wikilinks';
@@ -42,7 +45,9 @@ import {
   resolveFileWikilink,
 } from './utils/workspace';
 import { evaluateLuaConfig, serializeSettingsToLua } from './utils/luaEngine';
-import { runPythonSnippet } from './utils/pythonEngine';
+import { formatPythonCode, runPythonSnippet } from './utils/pythonEngine';
+import { formatSqlCode, runSqlScript } from './utils/sqlEngine';
+import { eventToKeyCombo, formatKeyComboDisplay, normalizeKeyCombo } from './utils/vscodeImport';
 import { createInitialVimState, VimState } from './utils/vimEngine';
 import {
   loadActiveFileId,
@@ -69,17 +74,19 @@ import { CodeEditor } from './components/CodeEditor';
 import { RightInspector } from './components/RightInspector';
 import { KnowledgeGraphView } from './components/KnowledgeGraphView';
 import { MarketplaceView } from './components/MarketplaceView';
+import { SettingsSection, SettingsStudio } from './components/SettingsStudio';
+import { DocsHubView } from './components/DocsHubView';
 import { LunaLine } from './components/LunaLine';
 import { WelcomeDashboard } from './components/WelcomeDashboard';
-import { DocsView, HelpView, StatsView, WebScanView } from './components/SecondaryViews';
+import { HelpView, StatsView, WebScanView } from './components/SecondaryViews';
 import { TerminalDrawer } from './components/TerminalDrawer';
 import { CommandDock } from './components/CommandDock';
+import { GlobalTooltipLayer } from './components/IdeTooltip';
 import {
   CreateNodeModal,
   DeleteConfirmModal,
   QuickPaletteModal,
   RenameModal,
-  SettingsModal,
 } from './components/Modals';
 
 export default function App() {
@@ -101,11 +108,14 @@ export default function App() {
   const [terminalOpen, setTerminalOpen] = useState(false);
   const [terminalOutput, setTerminalOutput] = useState<string | null>(null);
   const [commandDockOpen, setCommandDockOpen] = useState(false);
-  const [paletteModal, setPaletteModal] = useState<{ open: boolean; mode: 'files' | 'commands' }>({
+  const [paletteModal, setPaletteModal] = useState<{
+    open: boolean;
+    mode: 'files' | 'commands' | 'symbols' | 'line';
+  }>({
     open: false,
     mode: 'files',
   });
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsInitialSection, setSettingsInitialSection] = useState<SettingsSection>('appearance');
   const [createRequest, setCreateRequest] = useState<{
     kind: 'file' | 'folder';
     parentId: string | null;
@@ -185,9 +195,9 @@ export default function App() {
     [settings.installedPlugins, settings.disabledPlugins]
   );
 
-  // Auto-save plugin: silently commit saved baselines after 2.5s idle
+  // Auto-save plugin (Microsoft Auto Save): silently commit saved baselines after 2.5s idle
   useEffect(() => {
-    if (!activePlugins.has('auto-save') || !activeFile) return;
+    if (!activePlugins.has('vscode.auto-save') || !activeFile) return;
     const baseline = savedBaselines[activeFile.id];
     if (baseline === activeFile.content) return;
     const timer = window.setTimeout(() => {
@@ -237,7 +247,7 @@ export default function App() {
         const installed = prev.installedPlugins.filter((id) => id !== plugin.id);
         const disabled = prev.disabledPlugins.filter((id) => id !== plugin.id);
         const fallbackTheme =
-          plugin.id === 'tokyo-midnight-pack' && PACK_THEME_KINDS.includes(prev.themeKind)
+          plugin.id === 'folke.tokyonight-pack' && PACK_THEME_KINDS.includes(prev.themeKind)
             ? 'ayu'
             : prev.themeKind;
         return {
@@ -277,7 +287,9 @@ export default function App() {
       setCustomKeymaps(res.keymaps);
       setLuaDiagnostics(res.diagnostics);
       const validCatalogIds = new Set(MARKETPLACE_PLUGINS.map((p) => p.id));
-      const requestedPlugins = res.plugins.filter((id) => validCatalogIds.has(id));
+      const requestedPlugins = res.plugins
+        .map(normalizePluginId)
+        .filter((id) => validCatalogIds.has(id));
       setSettings((prev) => {
         const mergedInstalled =
           requestedPlugins.length > 0
@@ -430,6 +442,8 @@ export default function App() {
           ? `# ${fileName.replace(/\.md$/i, '')}\n\n`
           : lang === 'python'
           ? `# ${fileName} — Linked to [[docs/Architecture]]\n\ndef main() -> None:\n    pass\n`
+          : lang === 'sql'
+          ? `-- ${fileName} (${settings.sqlDialect.toUpperCase()}) — Linked to [[docs/Architecture]]\n\nSELECT * FROM users LIMIT 10;\n`
           : lang === 'typescript' || lang === 'javascript'
           ? `// ${fileName} — Reference: [[docs/Architecture]]\n\nexport function init() {\n  return true;\n}\n`
           : lang === 'css'
@@ -618,11 +632,11 @@ export default function App() {
     [activeFile, handleChangeContent]
   );
 
-  // Unified Python + JavaScript + Lua runner for Editor "Run" button & Embedded Terminal
+  // Unified Python + SQL (PostgreSQL / MySQL / SQLite) + JavaScript + Lua runner
   const runActiveCodeFile = useCallback(() => {
     setTerminalOpen(true);
     if (!activeFile) {
-      setTerminalOutput('Open a .py, .js, or .lua file to run it.');
+      setTerminalOutput('Open a .py, .sql, .js, or .lua file to run it.');
       return;
     }
     if (activeFile.language === 'python') {
@@ -633,13 +647,23 @@ export default function App() {
       setTerminalOutput(`${header}\n${result.output}`);
       return;
     }
+    if (activeFile.language === 'sql') {
+      const dialect = settings.sqlDialect ?? 'postgresql';
+      const result = runSqlScript(activeFile.content, dialect, activeFile.path);
+      const tag = dialect === 'postgresql' ? 'psql' : dialect === 'mysql' ? 'mysql' : 'sqlite3';
+      const header = result.ok
+        ? `▶ ${tag} ${activeFile.path} (${result.elapsedMs}ms · ${result.rowCount} row${result.rowCount === 1 ? '' : 's'})`
+        : `✖ ${tag} ${activeFile.path} (${result.elapsedMs}ms)`;
+      setTerminalOutput(`${header}\n${result.output}`);
+      return;
+    }
     if (activeFile.language === 'lua') {
       applyLuaConfig(activeFile.content);
       setTerminalOutput(`▶ Sourced ${activeFile.path} into live IDE configuration.`);
       return;
     }
     if (activeFile.language !== 'javascript') {
-      setTerminalOutput(`Open a .py or .js file (like python/graph_indexer.py or src/utils/lexer.js) to execute it.`);
+      setTerminalOutput(`Open a .py, .sql, .js, or .lua file to execute it.`);
       return;
     }
     const logs: string[] = [];
@@ -656,7 +680,7 @@ export default function App() {
     } catch (err) {
       setTerminalOutput(`✖ Runtime error in ${activeFile.path}: ${err instanceof Error ? err.message : String(err)}`);
     }
-  }, [activeFile, applyLuaConfig]);
+  }, [activeFile, settings.sqlDialect, applyLuaConfig]);
 
   const runWebScan = useCallback(
     async (url: string, opts: { full: boolean; probeForms: boolean; note: string }) => {
@@ -811,6 +835,53 @@ export default function App() {
         case 'run':
           runActiveCodeFile();
           break;
+        case 'format':
+          if (activeFile?.language === 'python') {
+            const formatted = formatPythonCode(activeFile.content);
+            handleChangeContent(formatted, Math.min(cursor, formatted.length));
+            showToast('Formatted Python with Black Formatter (PEP 8)');
+          } else if (activeFile?.language === 'sql') {
+            const formatted = formatSqlCode(activeFile.content);
+            handleChangeContent(formatted, Math.min(cursor, formatted.length));
+            showToast(`Formatted SQL (${(settings.sqlDialect ?? 'postgresql').toUpperCase()})`);
+          } else {
+            showToast('Open a .py or .sql file to format');
+          }
+          break;
+        case 'sql': {
+          const low = arg.toLowerCase();
+          const map: Record<string, SqlDialect> = {
+            pg: 'postgresql',
+            postgres: 'postgresql',
+            postgresql: 'postgresql',
+            mysql: 'mysql',
+            mariadb: 'mysql',
+            sqlite: 'sqlite',
+            sqlite3: 'sqlite',
+          };
+          const next = map[low];
+          if (next) {
+            updateSettings({ sqlDialect: next });
+            showToast(`SQL Dialect set to ${next.toUpperCase()}`);
+          } else {
+            const order: SqlDialect[] = ['postgresql', 'mysql', 'sqlite'];
+            const idx = order.indexOf(settings.sqlDialect ?? 'postgresql');
+            const cycled = order[(idx + 1) % order.length];
+            updateSettings({ sqlDialect: cycled });
+            showToast(`SQL Dialect switched to ${cycled.toUpperCase()}`);
+          }
+          break;
+        }
+        case 'keys':
+        case 'keybindings':
+          setSettingsInitialSection('keybindings');
+          setAppMode('settings');
+          break;
+        case 'vscode':
+        case 'import':
+          setSettingsInitialSection('vscode');
+          setAppMode('settings');
+          break;
         case 'zoom': {
           const low = arg.toLowerCase();
           if (low === 'in' || low === '+') {
@@ -881,7 +952,8 @@ export default function App() {
           break;
         }
         case 'settings':
-          setSettingsOpen(true);
+          setSettingsInitialSection('appearance');
+          setAppMode((m) => (m === 'settings' ? 'normal' : 'settings'));
           break;
         case 'preview':
           setSplitFileId(null);
@@ -986,66 +1058,138 @@ export default function App() {
     ]
   );
 
-  // Global IDE keyboard shortcuts
+  const getShortcutLabel = useCallback(
+    (actionId: KeybindingActionId): string | undefined => {
+      const found = settings.keybindings.find((k) => k.id === actionId);
+      return found?.keys ? formatKeyComboDisplay(found.keys) : undefined;
+    },
+    [settings.keybindings]
+  );
+
+  const cycleSqlDialect = useCallback(() => {
+    const order: SqlDialect[] = ['postgresql', 'mysql', 'sqlite'];
+    const idx = order.indexOf(settings.sqlDialect ?? 'postgresql');
+    const next = order[(idx + 1) % order.length];
+    updateSettings({ sqlDialect: next });
+    showToast(`SQL Dialect: ${next.toUpperCase()}`);
+  }, [settings.sqlDialect, updateSettings, showToast]);
+
+  // Dynamic global IDE keyboard shortcuts (driven by user-customizable settings.keybindings)
   useEffect(() => {
+    const comboToAction = new Map<string, KeybindingActionId>();
+    for (const kb of settings.keybindings) {
+      const norm = normalizeKeyCombo(kb.keys);
+      if (norm && !comboToAction.has(norm)) {
+        comboToAction.set(norm, kb.id);
+      }
+    }
+
     const onKeyDown = (e: KeyboardEvent) => {
+      // Respect keybinding recorder or modal handlers that already captured this keystroke
+      if (e.defaultPrevented) return;
+
       const mod = e.ctrlKey || e.metaKey;
       const key = e.key.toLowerCase();
 
-      // Zoom shortcuts — preserve editor focus & open autocomplete state!
-      if (mod && (e.key === '=' || e.key === '+')) {
+      // Match against customizable keybindings table
+      const pressedCombo = eventToKeyCombo(e);
+      const matchedAction = pressedCombo ? comboToAction.get(pressedCombo) : undefined;
+
+      if (matchedAction) {
+        e.preventDefault();
+        switch (matchedAction) {
+          case 'quickOpen':
+            setPaletteModal({ open: true, mode: 'files' });
+            return;
+          case 'commandPalette':
+            setPaletteModal({ open: true, mode: 'commands' });
+            return;
+          case 'globalSearch':
+            setSidebarView('search');
+            updateSettings({ sidebarOpen: true });
+            return;
+          case 'saveFile':
+            saveWorkspace(nodes);
+            if (activeFile) {
+              setSavedBaselines((prev) => ({ ...prev, [activeFile.id]: activeFile.content }));
+            }
+            if (activeFile?.path.toLowerCase().endsWith('init.lua')) applyLuaConfig(activeFile.content);
+            else showToast(`Saved ${activeFile?.path ?? 'workspace'}`);
+            return;
+          case 'newFile':
+            setCreateRequest({ kind: 'file', parentId: null, parentPath: '' });
+            return;
+          case 'closeTab':
+            if (activeFileId) closeTab(activeFileId);
+            return;
+          case 'openSettings':
+            setSettingsInitialSection('appearance');
+            setAppMode((m) => (m === 'settings' ? 'normal' : 'settings'));
+            return;
+          case 'toggleSidebar':
+            updateSettings({ sidebarOpen: !settings.sidebarOpen });
+            return;
+          case 'toggleInspector':
+            setRightPaneOpen((v) => !v);
+            return;
+          case 'toggleTerminal':
+            setTerminalOpen((v) => !v);
+            return;
+          case 'toggleZen':
+            updateSettings({ zenMode: !settings.zenMode });
+            return;
+          case 'openMarketplace':
+            setAppMode((m) => (m === 'marketplace' ? 'normal' : 'marketplace'));
+            return;
+          case 'toggleInlineMd':
+            updateSettings({ inlineMode: !settings.inlineMode });
+            return;
+          case 'formatCode':
+            executeCommand(':format');
+            return;
+          case 'runCode':
+            runActiveCodeFile();
+            return;
+          case 'zoomIn':
+            handleAdjustZoom(0.1);
+            return;
+          case 'zoomOut':
+            handleAdjustZoom(-0.1);
+            return;
+          case 'zoomReset':
+            handleAdjustZoom('reset');
+            return;
+          case 'openAi':
+            setSplitFileId(null);
+            setRightPaneTab('ai');
+            setRightPaneOpen(true);
+            return;
+        }
+      }
+
+      // Standard secondary shortcuts (Go to Line, Go to Symbol, Plus/Minus Zoom fallback, Tabs 1-9)
+      if (mod && !e.shiftKey && key === 'g') {
+        e.preventDefault();
+        setPaletteModal({ open: true, mode: 'line' });
+        return;
+      }
+      if (mod && e.shiftKey && key === 'o') {
+        e.preventDefault();
+        setPaletteModal({ open: true, mode: 'symbols' });
+        return;
+      }
+      if (mod && e.key === '+') {
         e.preventDefault();
         handleAdjustZoom(0.1);
         return;
       }
-      if (mod && e.key === '-') {
-        e.preventDefault();
-        handleAdjustZoom(-0.1);
-        return;
-      }
-      if (mod && e.key === '0') {
-        e.preventDefault();
-        handleAdjustZoom('reset');
-        return;
-      }
-
-      if (mod && e.shiftKey && key === 'p') { e.preventDefault(); setPaletteModal({ open: true, mode: 'commands' }); return; }
-      if (mod && !e.shiftKey && key === 'p') { e.preventDefault(); setPaletteModal({ open: true, mode: 'files' }); return; }
-      if (mod && e.shiftKey && key === 'f') {
-        e.preventDefault();
-        setSidebarView('search');
-        updateSettings({ sidebarOpen: true });
-        return;
-      }
-      if (mod && key === ',') { e.preventDefault(); setSettingsOpen((v) => !v); return; }
-      if (mod && key === 's') {
-        e.preventDefault();
-        saveWorkspace(nodes);
-        if (activeFile) {
-          setSavedBaselines((prev) => ({ ...prev, [activeFile.id]: activeFile.content }));
+      if (e.key === 'Escape' && (appMode === 'settings' || appMode === 'doc' || appMode === 'marketplace')) {
+        const target = e.target as HTMLElement | null;
+        if (!target || (target.tagName !== 'INPUT' && target.tagName !== 'TEXTAREA')) {
+          setAppMode('normal');
+          return;
         }
-        if (activeFile?.path.toLowerCase().endsWith('init.lua')) applyLuaConfig(activeFile.content);
-        else showToast(`Saved ${activeFile?.path ?? 'workspace'}`);
-        return;
       }
-      if (mod && !e.shiftKey && key === 'n') {
-        e.preventDefault();
-        setCreateRequest({ kind: 'file', parentId: null, parentPath: '' });
-        return;
-      }
-      if (mod && key === 'b') { e.preventDefault(); updateSettings({ sidebarOpen: !settings.sidebarOpen }); return; }
-      if (mod && key === 'e') { e.preventDefault(); updateSettings({ inlineMode: !settings.inlineMode }); return; }
-      if (mod && e.key === '\\') { e.preventDefault(); setRightPaneOpen((v) => !v); return; }
-      if (mod && e.shiftKey && key === 'i') {
-        e.preventDefault();
-        setSplitFileId(null);
-        setRightPaneTab('ai');
-        setRightPaneOpen(true);
-        return;
-      }
-      if (mod && key === 'j') { e.preventDefault(); setTerminalOpen((v) => !v); return; }
-      if (mod && e.key === '.') { e.preventDefault(); updateSettings({ zenMode: !settings.zenMode }); return; }
-      if (mod && key === 'w' && activeFileId) { e.preventDefault(); closeTab(activeFileId); return; }
       if (mod && !e.shiftKey && key >= '1' && key <= '9') {
         const t = tabs[Number(key) - 1];
         if (t) { e.preventDefault(); openFileById(t.fileId); }
@@ -1070,7 +1214,22 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [nodes, settings, activeFile, activeFileId, tabs, applyLuaConfig, updateSettings, handleAdjustZoom, closeTab, openFileById, showToast]);
+  }, [
+    nodes,
+    settings,
+    appMode,
+    activeFile,
+    activeFileId,
+    tabs,
+    applyLuaConfig,
+    updateSettings,
+    handleAdjustZoom,
+    closeTab,
+    openFileById,
+    executeCommand,
+    runActiveCodeFile,
+    showToast,
+  ]);
 
   const { row, col } = useMemo(
     () => (activeFile ? getRowCol(activeFile.content, cursor) : { row: 1, col: 1 }),
@@ -1102,68 +1261,85 @@ export default function App() {
         if (e.dataTransfer.files?.length) void importFiles(e.dataTransfer.files);
       }}
     >
-      {/* Top IDE Bar — Crisp 3-Zone Layout */}
+      {/* Top IDE Bar — Zero Bloat, Non-Repeating 3-Zone Header */}
       {settings.showTitlebar && !settings.zenMode && (
         <header
-          className="flex h-10 shrink-0 items-center justify-between gap-8 px-4 text-xs select-none"
+          className="mf-no-scrollbar flex h-10 shrink-0 items-center justify-between gap-4 overflow-hidden px-3.5 text-xs select-none"
           style={{
             backgroundColor: palette.sidebarBg,
-            borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.8)}`,
+            borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.78)}`,
           }}
         >
-          <span className="shrink-0 font-bold tracking-[0.18em] whitespace-nowrap" style={{ color: palette.accent }}>
-            MINDFORGE
-          </span>
-
-          <div className="hidden min-w-0 items-center gap-6 md:flex">
+          {/* Left: Brand Wordmark + Context */}
+          <div className="flex min-w-0 items-center gap-2.5">
             <button
               type="button"
               onClick={() => setAppMode('normal')}
-              className="cursor-pointer whitespace-nowrap transition-opacity hover:opacity-100"
-              style={{ color: appMode === 'normal' ? palette.text : palette.muted }}
+              data-tooltip="MINDFORGE IDE"
+              data-tooltip-sub="Return to active editor"
+              className="shrink-0 cursor-pointer font-bold tracking-[0.18em] whitespace-nowrap transition-opacity hover:opacity-85"
+              style={{ color: palette.accent }}
             >
-              Editor
+              MINDFORGE
             </button>
-            <button
-              type="button"
-              onClick={() => setAppMode('graph')}
-              className="cursor-pointer whitespace-nowrap transition-opacity hover:opacity-100"
-              style={{ color: appMode === 'graph' ? palette.accent : palette.muted }}
-            >
-              Graph
-            </button>
-            <button
-              type="button"
-              onClick={() => setAppMode((m) => (m === 'marketplace' ? 'normal' : 'marketplace'))}
-              className="cursor-pointer whitespace-nowrap transition-opacity hover:opacity-100"
-              style={{ color: appMode === 'marketplace' ? palette.accent : palette.muted }}
-            >
-              Plugins
-            </button>
-            <button
-              type="button"
-              onClick={() => (initLuaFile ? openFileById(initLuaFile.id) : executeCommand(':lua'))}
-              className="cursor-pointer whitespace-nowrap transition-opacity hover:opacity-100"
-              style={{ color: activeFile?.path.endsWith('init.lua') ? palette.accent : palette.muted }}
-            >
-              init.lua
-            </button>
-            <button
-              type="button"
-              onClick={() => setAppMode('doc')}
-              className="cursor-pointer whitespace-nowrap transition-opacity hover:opacity-100"
-              style={{ color: appMode === 'doc' ? palette.accent : palette.muted }}
-            >
-              Docs
-            </button>
+            {appMode !== 'normal' && (
+              <>
+                <span style={{ color: hexWithAlpha(palette.muted, 0.5) }}>/</span>
+                <span className="truncate text-[11px] font-medium capitalize" style={{ color: palette.muted }}>
+                  {appMode === 'marketplace'
+                    ? 'Extensions'
+                    : appMode === 'doc'
+                    ? 'Documentation'
+                    : appMode === 'graph'
+                    ? 'Knowledge Graph'
+                    : appMode === 'scan_report' || appMode === 'scan_history'
+                    ? 'Security Scanner'
+                    : appMode}
+                </span>
+              </>
+            )}
           </div>
 
-          <div className="flex shrink-0 items-center gap-1.5">
+          {/* Center: VS Code-style Interactive Command Palette Bar */}
+          <button
+            type="button"
+            onClick={() => setPaletteModal({ open: true, mode: 'files' })}
+            data-tooltip="Open Command Palette"
+            data-tooltip-sub="Search files, > commands, @ symbols, or : line"
+            data-shortcut={getShortcutLabel('quickOpen') ?? 'Ctrl+P'}
+            className="hidden h-7 w-full max-w-md min-w-0 cursor-pointer items-center justify-between gap-2 rounded-md px-3 text-[11.5px] transition-colors sm:flex"
+            style={{
+              backgroundColor: hexWithAlpha(palette.surface, 0.75),
+              border: `1px solid ${hexWithAlpha(palette.border, 0.85)}`,
+              color: palette.muted,
+            }}
+          >
+            <span className="flex min-w-0 items-center gap-2 truncate">
+              <Search className="h-3.5 w-3.5 shrink-0 opacity-75" />
+              <span className="truncate">
+                {activeFile ? activeFile.path : 'Search files, > commands, @ symbols...'}
+              </span>
+            </span>
+            <kbd
+              className="shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px]"
+              style={{
+                backgroundColor: hexWithAlpha(palette.bg, 0.7),
+                border: `1px solid ${hexWithAlpha(palette.border, 0.7)}`,
+                color: palette.muted,
+              }}
+            >
+              {getShortcutLabel('quickOpen') ?? 'Ctrl+P'}
+            </kbd>
+          </button>
+
+          {/* Right: Minimal Layout Toggles */}
+          <div className="flex shrink-0 items-center gap-1">
             {activeFile?.language === 'markdown' && (
               <button
                 type="button"
                 onClick={() => updateSettings({ inlineMode: !settings.inlineMode })}
-                title="Toggle Inline / Raw Markdown (Ctrl+E)"
+                data-tooltip="Toggle Inline / Raw Markdown"
+                data-shortcut={getShortcutLabel('toggleInlineMd') ?? 'Ctrl+E'}
                 className="flex cursor-pointer items-center gap-1 rounded px-2 py-1 text-[11px] whitespace-nowrap"
                 style={{
                   backgroundColor: settings.inlineMode ? hexWithAlpha(palette.accent, 0.16) : 'transparent',
@@ -1177,8 +1353,10 @@ export default function App() {
             <button
               type="button"
               onClick={() => setRightPaneOpen((v) => !v)}
-              title="Toggle Right Inspector (Ctrl+\)"
-              className="cursor-pointer rounded p-1.5"
+              data-tooltip="Toggle Right Inspector"
+              data-tooltip-sub="Preview, Symbols, Backlinks & AI Assistant"
+              data-shortcut={getShortcutLabel('toggleInspector') ?? 'Ctrl+\\'}
+              className="cursor-pointer rounded p-1.5 transition-colors"
               style={{ color: rightPaneOpen ? palette.accent : palette.muted }}
             >
               <Columns2 className="h-3.5 w-3.5" />
@@ -1186,8 +1364,10 @@ export default function App() {
             <button
               type="button"
               onClick={() => setTerminalOpen((v) => !v)}
-              title="Toggle Terminal (Ctrl+J)"
-              className="cursor-pointer rounded p-1.5"
+              data-tooltip="Toggle Terminal"
+              data-tooltip-sub="Run Python, SQL, JS & workspace commands"
+              data-shortcut={getShortcutLabel('toggleTerminal') ?? 'Ctrl+J'}
+              className="cursor-pointer rounded p-1.5 transition-colors"
               style={{ color: terminalOpen ? palette.accent : palette.muted }}
             >
               <TerminalIcon className="h-3.5 w-3.5" />
@@ -1195,8 +1375,9 @@ export default function App() {
             <button
               type="button"
               onClick={() => updateSettings({ zenMode: !settings.zenMode })}
-              title="Zen Mode (Ctrl+.)"
-              className="cursor-pointer rounded p-1.5"
+              data-tooltip="Toggle Zen Mode"
+              data-shortcut={getShortcutLabel('toggleZen') ?? 'Ctrl+.'}
+              className="cursor-pointer rounded p-1.5 transition-colors"
               style={{ color: palette.muted }}
             >
               <Maximize2 className="h-3.5 w-3.5" />
@@ -1240,7 +1421,7 @@ export default function App() {
             onToggleMarketplace={() => setAppMode((m) => (m === 'marketplace' ? 'normal' : 'marketplace'))}
             onOpenInitLua={() => (initLuaFile ? openFileById(initLuaFile.id) : executeCommand(':lua'))}
             onSetAppMode={setAppMode}
-            onOpenSettings={() => setSettingsOpen(true)}
+            onOpenSettings={() => setAppMode((m) => (m === 'settings' ? 'normal' : 'settings'))}
           />
         )}
 
@@ -1253,14 +1434,9 @@ export default function App() {
           activeFileId={activeFileId}
           palette={palette}
           fontFamily={settings.fontFamily}
+          onResizeWidth={(nextWidth) => updateSettings({ sidebarWidth: nextWidth })}
           onSelectFile={openFileById}
-          onRequestCreate={(kind, parentId) =>
-            setCreateRequest({
-              kind,
-              parentId,
-              parentPath: parentId ? buildNodePath(parentId, nodes) : '',
-            })
-          }
+          onCreateNode={(kind, parentId, name) => createNodeByPath(kind, parentId, name)}
           onInlineRename={handleRenameNode}
           onRequestDeleteNodes={setDeleteTargets}
           onMoveNodes={handleMoveNodes}
@@ -1273,7 +1449,12 @@ export default function App() {
         <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
           {settings.showTabs && !settings.zenMode && appMode === 'normal' && tabs.length > 0 && (
             <div
-              className="flex h-9 shrink-0 items-center gap-0.5 overflow-x-auto px-2 select-none"
+              onWheel={(e) => {
+                if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+                  e.currentTarget.scrollLeft += e.deltaY;
+                }
+              }}
+              className="mf-no-scrollbar flex h-9 shrink-0 items-center gap-0.5 overflow-x-auto px-2 select-none"
               style={{
                 backgroundColor: palette.bg,
                 borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.7)}`,
@@ -1281,12 +1462,19 @@ export default function App() {
             >
               {tabs.map((tab) => {
                 const active = tab.fileId === activeFileId;
-                const badge = getLanguageBadge(inferLanguageFromName(tab.title));
+                const tabLang = inferLanguageFromName(tab.title);
+                const badge = getLanguageBadge(tabLang);
+                const tabFile = files.find((f) => f.id === tab.fileId);
+                const isTabDirty =
+                  tabFile !== undefined &&
+                  savedBaselines[tab.fileId] !== undefined &&
+                  savedBaselines[tab.fileId] !== tabFile.content;
                 return (
                   <div
                     key={tab.fileId}
                     onClick={() => openFileById(tab.fileId)}
-                    title={tab.path}
+                    data-tooltip={tab.path}
+                    data-tooltip-sub={isTabDirty ? `${tabLang.toUpperCase()} · Unsaved changes` : tabLang.toUpperCase()}
                     className="group flex h-full max-w-[210px] shrink-0 cursor-pointer items-center gap-2 px-3 text-xs transition-colors"
                     style={{
                       color: active ? palette.text : palette.muted,
@@ -1298,12 +1486,20 @@ export default function App() {
                       {badge.short}
                     </span>
                     <span className="truncate">{tab.title}</span>
+                    {isTabDirty && (
+                      <span
+                        className="h-1.5 w-1.5 shrink-0 rounded-full"
+                        style={{ backgroundColor: palette.accent }}
+                      />
+                    )}
                     <button
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
                         closeTab(tab.fileId);
                       }}
+                      data-tooltip="Close Tab"
+                      data-shortcut={getShortcutLabel('closeTab') ?? 'Ctrl+W'}
                       className="cursor-pointer rounded p-0.5 opacity-0 transition-opacity hover:opacity-100 group-hover:opacity-75"
                       style={{ color: palette.muted }}
                     >
@@ -1315,7 +1511,8 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setCreateRequest({ kind: 'file', parentId: null, parentPath: '' })}
-                title="New File (Ctrl+N)"
+                data-tooltip="New File"
+                data-shortcut={getShortcutLabel('newFile') ?? 'Ctrl+N'}
                 className="ml-1 flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded opacity-70 hover:opacity-100"
                 style={{ color: palette.muted }}
               >
@@ -1324,7 +1521,30 @@ export default function App() {
             </div>
           )}
 
-          {appMode === 'marketplace' ? (
+          {appMode === 'settings' ? (
+            <SettingsStudio
+              settings={settings}
+              palette={palette}
+              initLuaSource={initLuaFile?.content ?? serializeSettingsToLua(settings, customKeymaps)}
+              initialSection={settingsInitialSection}
+              onUpdateSettings={updateSettings}
+              onSyncSettingsToLua={syncSettingsToLua}
+              onOpenInitLua={() => (initLuaFile ? openFileById(initLuaFile.id) : executeCommand(':lua'))}
+              onOpenMarketplace={() => setAppMode('marketplace')}
+              onExportVault={exportVaultJson}
+              onImportFiles={(fl) => void importFiles(fl)}
+              onResetVault={() => {
+                setNodes(SEED_WORKSPACE);
+                const seededTabs = loadTabs(SEED_WORKSPACE);
+                setTabs(seededTabs);
+                setActiveFileId(seededTabs[0]?.fileId ?? null);
+                setAppMode('normal');
+                showToast('Restored starter IDE workspace');
+              }}
+              onStatusToast={showToast}
+              onClose={() => setAppMode('normal')}
+            />
+          ) : appMode === 'marketplace' ? (
             <MarketplaceView
               installedPlugins={settings.installedPlugins}
               disabledPlugins={settings.disabledPlugins}
@@ -1356,11 +1576,18 @@ export default function App() {
               onClose={() => setAppMode('normal')}
             />
           ) : appMode === 'doc' ? (
-            <DocsView
+            <DocsHubView
               files={files}
               palette={palette}
-              fontFamily={settings.fontFamily}
-              onOpenWikilink={openWikilink}
+              onOpenFileById={openFileById}
+              onCreatePythonExample={(path, content) => createNodeByPath('file', null, path, content)}
+              onOpenInitLua={() => (initLuaFile ? openFileById(initLuaFile.id) : executeCommand(':lua'))}
+              onOpenMarketplace={() => setAppMode('marketplace')}
+              onOpenGraph={() => setAppMode('graph')}
+              onExecuteCommand={(cmd) => {
+                executeCommand(cmd);
+                setAppMode('normal');
+              }}
               onClose={() => setAppMode('normal')}
             />
           ) : appMode === 'help' ? (
@@ -1410,6 +1637,10 @@ export default function App() {
               onDispatchCommand={executeCommand}
               onApplyLuaConfig={() => applyLuaConfig(activeFile.content)}
               onRunCodeFile={runActiveCodeFile}
+              onChangeSqlDialect={(dialect) => {
+                updateSettings({ sqlDialect: dialect });
+                showToast(`SQL Dialect: ${dialect.toUpperCase()}`);
+              }}
               onAdjustZoom={handleAdjustZoom}
               onStatusToast={showToast}
               onRecordKeystroke={() => bumpActivity({ keystrokes: 1 })}
@@ -1426,7 +1657,7 @@ export default function App() {
               onOpenGraph={() => setAppMode('graph')}
               onToggleTerminal={() => setTerminalOpen((v) => !v)}
               onOpenDocs={() => setAppMode('doc')}
-              onOpenSettings={() => setSettingsOpen(true)}
+              onOpenSettings={() => setAppMode('settings')}
               onOpenFile={openFileById}
             />
           )}
@@ -1485,12 +1716,17 @@ export default function App() {
           palette={palette}
           vimSubMode={vim.subMode}
           activeTitle={activeFile?.path ?? 'Welcome'}
+          activeLanguage={activeFile?.language ?? null}
+          isDirty={
+            activeFile !== null &&
+            savedBaselines[activeFile.id] !== undefined &&
+            savedBaselines[activeFile.id] !== activeFile.content
+          }
           wordCount={wordCount}
           charCount={charCount}
           row={row}
           col={col}
           scrollPct={scrollPct}
-          rightPaneAiOpen={rightPaneOpen && rightPaneTab === 'ai' && !splitFile}
           statusToast={statusToast}
           onClickMode={() => {
             const next = settings.editorInputMode === 'vim' ? 'hybrid' : 'vim';
@@ -1498,12 +1734,12 @@ export default function App() {
             showToast(`Switched to ${next.toUpperCase()} mode`);
           }}
           onOpenCommandDock={() => setCommandDockOpen(true)}
-          onToggleAi={() => {
-            setSplitFileId(null);
-            if (rightPaneOpen && rightPaneTab === 'ai') setRightPaneOpen(false);
-            else { setRightPaneTab('ai'); setRightPaneOpen(true); }
+          onCycleSqlDialect={cycleSqlDialect}
+          onGoToLine={() => setPaletteModal({ open: true, mode: 'line' })}
+          onResetZoom={() => {
+            handleAdjustZoom('reset');
+            showToast('Zoom reset to 100%');
           }}
-          onToggleTerminal={() => setTerminalOpen((v) => !v)}
         />
       )}
 
@@ -1520,32 +1756,14 @@ export default function App() {
         open={paletteModal.open}
         initialMode={paletteModal.mode}
         files={files}
+        activeFile={activeFile}
+        keybindings={settings.keybindings}
         palette={palette}
         fontFamily={settings.fontFamily}
         onSelectFile={openFileById}
         onCreateFileByPath={(path) => createNodeByPath('file', null, path)}
         onRunCommand={executeCommand}
         onClose={() => setPaletteModal((p) => ({ ...p, open: false }))}
-      />
-
-      <SettingsModal
-        open={settingsOpen}
-        settings={settings}
-        palette={palette}
-        initLuaSource={initLuaFile?.content ?? serializeSettingsToLua(settings, customKeymaps)}
-        onUpdateSettings={updateSettings}
-        onSyncSettingsToLua={syncSettingsToLua}
-        onOpenInitLua={() => (initLuaFile ? openFileById(initLuaFile.id) : executeCommand(':lua'))}
-        onExportVault={exportVaultJson}
-        onImportFiles={(fl) => void importFiles(fl)}
-        onResetVault={() => {
-          setNodes(SEED_WORKSPACE);
-          const seededTabs = loadTabs(SEED_WORKSPACE);
-          setTabs(seededTabs);
-          setActiveFileId(seededTabs[0]?.fileId ?? null);
-          showToast('Restored starter IDE workspace');
-        }}
-        onClose={() => setSettingsOpen(false)}
       />
 
       <CreateNodeModal
@@ -1572,6 +1790,8 @@ export default function App() {
         onClose={() => setDeleteTargets([])}
       />
 
+      <GlobalTooltipLayer palette={palette} />
+
       {draggingFiles && (
         <div
           className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center backdrop-blur-xs"
@@ -1579,10 +1799,10 @@ export default function App() {
         >
           <div className="rounded-xl border-2 border-dashed px-10 py-8 text-center" style={{ borderColor: palette.accent, color: palette.text }}>
             <div className="text-sm font-bold" style={{ color: palette.accent }}>
-              Drop Code or Markdown Files to Import
+              Drop Code, SQL, or Markdown Files to Import
             </div>
             <div className="mt-1 text-xs" style={{ color: palette.muted }}>
-              Supports TypeScript, JavaScript, Python, CSS, Lua, Markdown, and JSON
+              Supports Python, SQL (PostgreSQL / MySQL / SQLite), TypeScript, JavaScript, CSS, Lua, Markdown, and JSON
             </div>
           </div>
         </div>

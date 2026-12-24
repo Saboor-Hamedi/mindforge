@@ -1,6 +1,6 @@
 import React from 'react';
-import { FileText, Sparkles, Terminal } from 'lucide-react';
-import { AppSettings, ThemePalette, VimSubMode } from '../types';
+import { Database, FileText } from 'lucide-react';
+import { AppSettings, CodeLanguage, SqlDialect, ThemePalette, VimSubMode } from '../types';
 import { hexWithAlpha } from '../data/themes';
 
 interface LunaLineProps {
@@ -8,35 +8,60 @@ interface LunaLineProps {
   palette: ThemePalette;
   vimSubMode: VimSubMode;
   activeTitle: string;
+  activeLanguage?: CodeLanguage | null;
+  isDirty?: boolean;
   wordCount: number;
   charCount: number;
   row: number;
   col: number;
   scrollPct: number;
-  rightPaneAiOpen: boolean;
   statusToast: string | null;
   onClickMode: () => void;
   onOpenCommandDock: () => void;
-  onToggleAi: () => void;
-  onToggleTerminal: () => void;
+  onCycleSqlDialect?: () => void;
+  onGoToLine?: () => void;
+  onResetZoom?: () => void;
 }
+
+const DIALECT_DISPLAY: Record<SqlDialect, { label: string; color: string }> = {
+  postgresql: { label: 'PostgreSQL', color: '#38BDF8' },
+  mysql: { label: 'MySQL', color: '#F59E0B' },
+  sqlite: { label: 'SQLite', color: '#34D399' },
+};
+
+const LANG_LABEL: Record<CodeLanguage, string> = {
+  python: 'Python',
+  sql: 'SQL',
+  typescript: 'TypeScript',
+  javascript: 'JavaScript',
+  css: 'CSS',
+  lua: 'Lua',
+  markdown: 'Markdown',
+  json: 'JSON',
+  html: 'HTML',
+  rust: 'Rust',
+  bash: 'Bash',
+  text: 'Plain Text',
+};
 
 export const LunaLine: React.FC<LunaLineProps> = ({
   settings,
   palette,
   vimSubMode,
   activeTitle,
+  activeLanguage,
+  isDirty,
   wordCount,
   charCount,
   row,
   col,
   scrollPct,
-  rightPaneAiOpen,
   statusToast,
   onClickMode,
   onOpenCommandDock,
-  onToggleAi,
-  onToggleTerminal,
+  onCycleSqlDialect,
+  onGoToLine,
+  onResetZoom,
 }) => {
   const cfg = settings.lunaline;
   if (!cfg.enabled) return null;
@@ -68,36 +93,40 @@ export const LunaLine: React.FC<LunaLineProps> = ({
   const modeFg = '#0A0E14';
   const readMin = Math.max(1, Math.ceil(wordCount / 220));
   const progressLabel = scrollPct <= 2 ? 'Top' : scrollPct >= 98 ? 'Bot' : `${scrollPct}%`;
+  const zoomPct = Math.round((settings.zoomLevel ?? 1) * 100);
+  const dialectMeta = DIALECT_DISPLAY[settings.sqlDialect ?? 'postgresql'];
 
   const segRadius =
     cfg.style === 'pill'
       ? '9999px'
       : cfg.style === 'floating'
-      ? '8px'
+      ? '6px'
       : cfg.style === 'powerline'
       ? '2px'
       : '0px';
 
-  const segBg = cfg.style === 'minimal' ? 'transparent' : hexWithAlpha(palette.surface, 0.92);
-  const segBorder = cfg.style === 'minimal' ? 'none' : `1px solid ${hexWithAlpha(palette.border, 0.7)}`;
+  const segBg = cfg.style === 'minimal' ? 'transparent' : hexWithAlpha(palette.surface, 0.85);
+  const segBorder = cfg.style === 'minimal' ? 'none' : `1px solid ${hexWithAlpha(palette.border, 0.6)}`;
 
   return (
     <footer
-      className="flex h-8 shrink-0 items-center justify-between px-2.5 text-[11px] select-none"
+      className="flex h-7 shrink-0 items-center justify-between gap-3 px-2.5 text-[11px] select-none"
       style={{
         backgroundColor: palette.sidebarBg,
-        borderTop: `1px solid ${hexWithAlpha(palette.border, 0.75)}`,
+        borderTop: `1px solid ${hexWithAlpha(palette.border, 0.72)}`,
         fontFamily: `"${settings.fontFamily}", monospace`,
       }}
     >
-      {/* Left Cluster */}
+      {/* Left Cluster: Mode, File Path, Status Toast */}
       <div className="flex min-w-0 items-center gap-2">
         {cfg.showMode && (
           <button
             type="button"
             onClick={onClickMode}
-            title="Click to toggle Vim / Hybrid mode"
-            className="cursor-pointer px-2.5 py-0.5 text-[10px] font-bold tracking-wider transition-opacity hover:opacity-90"
+            data-tooltip="Switch Editor Input Mode"
+            data-tooltip-sub="Toggle between Vim modal & Hybrid editing"
+            data-tooltip-pos="top"
+            className="cursor-pointer px-2 py-0.5 text-[10px] font-bold tracking-wider transition-opacity hover:opacity-90"
             style={{
               backgroundColor: modeBg,
               color: modeFg,
@@ -112,8 +141,10 @@ export const LunaLine: React.FC<LunaLineProps> = ({
           <button
             type="button"
             onClick={onOpenCommandDock}
-            title="Click or press ':' to open Command Dock"
-            className="flex max-w-[240px] cursor-pointer items-center gap-1.5 truncate px-2.5 py-0.5 transition-opacity hover:opacity-90"
+            data-tooltip={activeTitle || 'Workspace'}
+            data-tooltip-sub="Click or press ':' to open Command Dock"
+            data-tooltip-pos="top"
+            className="flex max-w-[260px] cursor-pointer items-center gap-1.5 truncate px-2 py-0.5 transition-opacity hover:opacity-90"
             style={{
               backgroundColor: segBg,
               border: segBorder,
@@ -122,22 +153,28 @@ export const LunaLine: React.FC<LunaLineProps> = ({
             }}
           >
             <FileText className="h-3 w-3 shrink-0" style={{ color: palette.highlight }} />
-            <span className="truncate">{activeTitle || 'Untitled Note'}</span>
+            <span className="truncate">{activeTitle || 'Welcome'}</span>
+            {isDirty && (
+              <span
+                className="h-1.5 w-1.5 shrink-0 rounded-full"
+                style={{ backgroundColor: palette.accent }}
+              />
+            )}
           </button>
         )}
 
         {statusToast && (
-          <span className="truncate text-[11px]" style={{ color: palette.accent }}>
+          <span className="truncate text-[11px] font-medium" style={{ color: palette.accent }}>
             {statusToast}
           </span>
         )}
       </div>
 
-      {/* Right Cluster */}
-      <div className="flex items-center gap-1.5">
-        {(cfg.showWordCount || cfg.showReadingTime || cfg.showCharCount) && (
+      {/* Right Cluster: Crisp, Non-Repeating Telemetry */}
+      <div className="flex shrink-0 items-center gap-1.5">
+        {activeLanguage === 'markdown' && (cfg.showWordCount || cfg.showReadingTime || cfg.showCharCount) && (
           <div
-            className="hidden items-center gap-1.5 px-2.5 py-0.5 md:flex"
+            className="hidden items-center gap-1.5 px-2 py-0.5 md:flex"
             style={{
               backgroundColor: segBg,
               border: segBorder,
@@ -145,15 +182,54 @@ export const LunaLine: React.FC<LunaLineProps> = ({
               color: palette.muted,
             }}
           >
-            {cfg.showWordCount && <span>{wordCount} words</span>}
-            {cfg.showReadingTime && <span>· {readMin}m read</span>}
-            {cfg.showCharCount && <span>· {charCount} chars</span>}
+            {cfg.showWordCount && <span>{wordCount}w</span>}
+            {cfg.showReadingTime && <span>· {readMin}m</span>}
+            {cfg.showCharCount && <span>· {charCount}c</span>}
           </div>
         )}
 
+        {activeLanguage === 'sql' ? (
+          <button
+            type="button"
+            onClick={onCycleSqlDialect}
+            data-tooltip={`SQL Dialect: ${dialectMeta.label}`}
+            data-tooltip-sub="Click to switch PostgreSQL / MySQL / SQLite"
+            data-tooltip-pos="top"
+            className="flex cursor-pointer items-center gap-1.5 px-2 py-0.5 font-semibold transition-opacity hover:opacity-90"
+            style={{
+              backgroundColor: hexWithAlpha(dialectMeta.color, 0.14),
+              border: `1px solid ${hexWithAlpha(dialectMeta.color, 0.35)}`,
+              borderRadius: segRadius,
+              color: dialectMeta.color,
+            }}
+          >
+            <Database className="h-3 w-3" />
+            <span>{dialectMeta.label}</span>
+          </button>
+        ) : (
+          activeLanguage && (
+            <span
+              className="hidden px-2 py-0.5 sm:inline-block"
+              style={{
+                backgroundColor: segBg,
+                border: segBorder,
+                borderRadius: segRadius,
+                color: palette.muted,
+              }}
+            >
+              {LANG_LABEL[activeLanguage]}
+            </span>
+          )
+        )}
+
         {cfg.showCursorPos && (
-          <div
-            className="hidden px-2.5 py-0.5 sm:block"
+          <button
+            type="button"
+            onClick={onGoToLine}
+            data-tooltip="Go to Line"
+            data-shortcut="Ctrl+G"
+            data-tooltip-pos="top"
+            className="hidden cursor-pointer px-2 py-0.5 tabular-nums transition-opacity hover:opacity-90 sm:block"
             style={{
               backgroundColor: segBg,
               border: segBorder,
@@ -162,27 +238,43 @@ export const LunaLine: React.FC<LunaLineProps> = ({
             }}
           >
             Ln {row}, Col {col}
-          </div>
+          </button>
         )}
 
-        {Math.round((settings.zoomLevel ?? 1) * 100) !== 100 && (
-          <div
-            className="hidden px-2 py-0.5 tabular-nums sm:block"
+        <span
+          className="hidden px-2 py-0.5 lg:inline-block"
+          style={{
+            backgroundColor: segBg,
+            border: segBorder,
+            borderRadius: segRadius,
+            color: palette.muted,
+          }}
+        >
+          Spaces: {settings.tabSize}
+        </span>
+
+        {zoomPct !== 100 && (
+          <button
+            type="button"
+            onClick={onResetZoom}
+            data-tooltip="Reset Editor Zoom to 100%"
+            data-shortcut="Ctrl+0"
+            data-tooltip-pos="top"
+            className="hidden cursor-pointer px-2 py-0.5 tabular-nums sm:block"
             style={{
-              backgroundColor: segBg,
-              border: segBorder,
+              backgroundColor: hexWithAlpha(palette.accent, 0.14),
+              border: `1px solid ${hexWithAlpha(palette.accent, 0.35)}`,
               borderRadius: segRadius,
               color: palette.accent,
             }}
-            title="Editor Zoom (Ctrl+= / Ctrl+- / Ctrl+0)"
           >
-            {Math.round((settings.zoomLevel ?? 1) * 100)}%
-          </div>
+            {zoomPct}%
+          </button>
         )}
 
         {cfg.showProgress && (
-          <div
-            className="hidden px-2 py-0.5 tabular-nums lg:block"
+          <span
+            className="hidden px-2 py-0.5 tabular-nums xl:inline-block"
             style={{
               backgroundColor: segBg,
               border: segBorder,
@@ -191,12 +283,12 @@ export const LunaLine: React.FC<LunaLineProps> = ({
             }}
           >
             {progressLabel}
-          </div>
+          </span>
         )}
 
         {cfg.showEncoding && (
-          <div
-            className="hidden px-2 py-0.5 xl:block"
+          <span
+            className="hidden px-2 py-0.5 xl:inline-block"
             style={{
               backgroundColor: segBg,
               border: segBorder,
@@ -204,41 +296,8 @@ export const LunaLine: React.FC<LunaLineProps> = ({
               color: palette.muted,
             }}
           >
-            UTF-8 [LF]
-          </div>
-        )}
-
-        <button
-          type="button"
-          onClick={onToggleTerminal}
-          title="Toggle Embedded Terminal (:term)"
-          className="flex cursor-pointer items-center gap-1 px-2 py-0.5 transition-opacity hover:opacity-100"
-          style={{
-            backgroundColor: segBg,
-            border: segBorder,
-            borderRadius: segRadius,
-            color: palette.muted,
-          }}
-        >
-          <Terminal className="h-3 w-3" />
-        </button>
-
-        {cfg.showAiButton && (
-          <button
-            type="button"
-            onClick={onToggleAi}
-            title="Toggle AI Agent (Ctrl+Shift+I)"
-            className="flex cursor-pointer items-center gap-1.5 px-2.5 py-0.5 transition-colors"
-            style={{
-              backgroundColor: rightPaneAiOpen ? hexWithAlpha(palette.accent, 0.22) : segBg,
-              border: rightPaneAiOpen ? `1px solid ${palette.accent}` : segBorder,
-              borderRadius: segRadius,
-              color: rightPaneAiOpen ? palette.accent : palette.text,
-            }}
-          >
-            <Sparkles className="h-3 w-3" />
-            <span>AI Agent</span>
-          </button>
+            UTF-8
+          </span>
         )}
       </div>
     </footer>

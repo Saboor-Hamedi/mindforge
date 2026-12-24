@@ -1,9 +1,11 @@
 import React, { useMemo, useState } from 'react';
 import {
+  ArrowLeft,
+  BadgeCheck,
   Check,
+  Copy,
   Download,
   FileCode2,
-  Package,
   Power,
   RefreshCw,
   Search,
@@ -27,21 +29,35 @@ interface MarketplaceViewProps {
   onClose: () => void;
 }
 
-const CATEGORIES: Array<'All' | 'Installed' | PluginCategory> = [
+type FilterTab = 'All' | 'Installed' | 'Microsoft' | PluginCategory;
+
+const FILTER_TABS: FilterTab[] = [
   'All',
   'Installed',
+  'Microsoft',
   'Python',
+  'SQL',
+  'Neovim',
   'Editor',
   'Workflow',
   'Themes',
-  'Neovim',
 ];
+
+function getPluginMonogram(plugin: PluginManifest): { text: string; bg: string; fg: string } {
+  if (plugin.category === 'SQL') return { text: 'SQL', bg: '#0D9488', fg: '#F0FDFA' };
+  if (plugin.id.startsWith('ms-python.')) return { text: 'Py', bg: '#1D4ED8', fg: '#EFF6FF' };
+  if (plugin.id.includes('ruff')) return { text: 'Rf', bg: '#7C3AED', fg: '#F5F3FF' };
+  if (plugin.id.startsWith('vscode.')) return { text: 'MS', bg: '#0284C7', fg: '#F0F9FF' };
+  if (plugin.publisher === 'Neovim') return { text: 'Nv', bg: '#059669', fg: '#ECFDF5' };
+  if (plugin.publisher === 'folke') return { text: 'Fk', bg: '#4F46E5', fg: '#EEF2FF' };
+  if (plugin.publisher === 'MINDFORGE') return { text: 'MF', bg: '#E11D48', fg: '#FFF1F2' };
+  return { text: plugin.name.slice(0, 2).toUpperCase(), bg: '#334155', fg: '#F8FAFC' };
+}
 
 export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
   installedPlugins,
   disabledPlugins,
   palette,
-  fontFamily,
   onInstallPlugin,
   onUninstallPlugin,
   onTogglePluginEnabled,
@@ -50,8 +66,10 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
   onClose,
 }) => {
   const [query, setQuery] = useState('');
-  const [category, setCategory] = useState<'All' | 'Installed' | PluginCategory>('All');
+  const [filter, setFilter] = useState<FilterTab>('All');
+  const [selectedId, setSelectedId] = useState<string>(MARKETPLACE_PLUGINS[0].id);
   const [installingId, setInstallingId] = useState<string | null>(null);
+  const [copiedLua, setCopiedLua] = useState(false);
 
   const installedSet = useMemo(() => new Set(installedPlugins), [installedPlugins]);
   const disabledSet = useMemo(() => new Set(disabledPlugins), [disabledPlugins]);
@@ -59,52 +77,88 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return MARKETPLACE_PLUGINS.filter((p) => {
-      if (category === 'Installed' && !installedSet.has(p.id)) return false;
-      if (category !== 'All' && category !== 'Installed' && p.category !== category) return false;
+      if (filter === 'Installed' && !installedSet.has(p.id)) return false;
+      if (filter === 'Microsoft' && p.publisher !== 'Microsoft') return false;
+      if (filter !== 'All' && filter !== 'Installed' && filter !== 'Microsoft' && p.category !== filter) {
+        return false;
+      }
       if (!q) return true;
       return (
         p.name.toLowerCase().includes(q) ||
-        p.description.toLowerCase().includes(q) ||
-        p.category.toLowerCase().includes(q) ||
+        p.id.toLowerCase().includes(q) ||
         p.publisher.toLowerCase().includes(q) ||
-        p.id.toLowerCase().includes(q)
+        p.description.toLowerCase().includes(q) ||
+        p.category.toLowerCase().includes(q)
       );
     });
-  }, [query, category, installedSet]);
+  }, [query, filter, installedSet]);
 
-  const handleInstallClick = (plugin: PluginManifest) => {
+  const selectedPlugin =
+    filtered.find((p) => p.id === selectedId) ??
+    MARKETPLACE_PLUGINS.find((p) => p.id === selectedId) ??
+    MARKETPLACE_PLUGINS[0];
+
+  const activeCount = installedPlugins.filter((id) => !disabledSet.has(id)).length;
+
+  const triggerInstall = (plugin: PluginManifest) => {
     setInstallingId(plugin.id);
     window.setTimeout(() => {
       onInstallPlugin(plugin);
       setInstallingId(null);
-    }, 220);
+    }, 160);
   };
 
-  const activeCount = installedPlugins.filter((id) => !disabledSet.has(id)).length;
+  const selInstalled = installedSet.has(selectedPlugin.id);
+  const selDisabled = disabledSet.has(selectedPlugin.id);
+  const selInstalling = installingId === selectedPlugin.id;
+  const selMono = getPluginMonogram(selectedPlugin);
+  const isVerifiedPublisher =
+    selectedPlugin.publisher === 'Microsoft' ||
+    selectedPlugin.publisher === 'Astral Software' ||
+    selectedPlugin.publisher === 'Matheus Teixeira' ||
+    selectedPlugin.publisher === 'Neovim' ||
+    selectedPlugin.publisher === 'folke' ||
+    selectedPlugin.publisher === 'MINDFORGE';
 
   return (
     <div
       className="flex min-h-0 flex-1 flex-col overflow-hidden"
       style={{
         backgroundColor: palette.bg,
-        fontFamily: `"${fontFamily}", monospace`,
+        color: palette.text,
+        fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
       }}
     >
-      {/* Header */}
+      {/* Top Marketplace Header */}
       <div
-        className="flex shrink-0 flex-wrap items-center justify-between gap-4 px-6 py-4"
+        className="flex shrink-0 flex-wrap items-center justify-between gap-4 px-6 py-3"
         style={{
           backgroundColor: palette.sidebarBg,
           borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.78)}`,
         }}
       >
-        <div>
-          <div className="flex items-center gap-2 text-sm font-semibold" style={{ color: palette.text }}>
-            <Package className="h-4 w-4" style={{ color: palette.accent }} />
-            <span>Plugin Marketplace</span>
-          </div>
-          <div className="mt-1 text-[11px] tabular-nums" style={{ color: palette.muted }}>
-            {activeCount} active · {installedPlugins.length} installed · {MARKETPLACE_PLUGINS.length} extensions available
+        <div className="flex items-center gap-4">
+          <button
+            type="button"
+            onClick={onClose}
+            className="flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium whitespace-nowrap"
+            style={{
+              backgroundColor: palette.surface,
+              border: `1px solid ${hexWithAlpha(palette.border, 0.85)}`,
+              color: palette.text,
+            }}
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            Editor
+          </button>
+          <div className="flex items-center gap-2.5 text-xs">
+            <h1 className="text-sm font-semibold tracking-tight" style={{ color: palette.text }}>
+              Extensions
+            </h1>
+            <span aria-hidden="true" style={{ color: palette.muted }}>·</span>
+            <span className="tabular-nums" style={{ color: palette.muted }}>
+              {activeCount} active of {MARKETPLACE_PLUGINS.length}
+            </span>
           </div>
         </div>
 
@@ -112,11 +166,10 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
           <button
             type="button"
             onClick={onSyncPluginsToLua}
-            className="flex cursor-pointer items-center gap-1.5 rounded-md px-3 py-1.5 text-xs whitespace-nowrap transition-opacity hover:opacity-90"
+            className="flex cursor-pointer items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap"
             style={{
-              backgroundColor: hexWithAlpha(palette.accent, 0.15),
-              border: `1px solid ${hexWithAlpha(palette.accent, 0.4)}`,
-              color: palette.accent,
+              backgroundColor: palette.accent,
+              color: palette.bg,
             }}
           >
             <RefreshCw className="h-3.5 w-3.5" />
@@ -125,191 +178,312 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
           <button
             type="button"
             onClick={onOpenInitLua}
-            className="flex cursor-pointer items-center gap-1.5 rounded-md px-3 py-1.5 text-xs whitespace-nowrap transition-opacity hover:opacity-90"
+            className="flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium whitespace-nowrap"
             style={{
               backgroundColor: palette.surface,
-              border: `1px solid ${palette.border}`,
+              border: `1px solid ${hexWithAlpha(palette.border, 0.85)}`,
               color: palette.text,
             }}
           >
             <FileCode2 className="h-3.5 w-3.5" style={{ color: palette.highlight }} />
-            Edit init.lua
-          </button>
-          <button
-            type="button"
-            onClick={onClose}
-            title="Return to Editor"
-            className="cursor-pointer rounded-md p-1.5 opacity-75 hover:opacity-100"
-            style={{ color: palette.muted }}
-          >
-            <X className="h-4 w-4" />
+            init.lua
           </button>
         </div>
       </div>
 
-      {/* Search & Category Filter Bar */}
+      {/* Filter Bar */}
       <div
-        className="flex shrink-0 flex-wrap items-center justify-between gap-3 px-6 py-3"
-        style={{
-          backgroundColor: hexWithAlpha(palette.surface, 0.45),
-          borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.6)}`,
-        }}
+        className="flex shrink-0 flex-wrap items-center justify-between gap-3 px-6 py-2.5"
+        style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.65)}` }}
       >
+        <div className="flex flex-wrap items-center gap-1">
+          {FILTER_TABS.map((tab) => {
+            const active = filter === tab;
+            return (
+              <button
+                key={tab}
+                type="button"
+                onClick={() => setFilter(tab)}
+                className="cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors"
+                style={{
+                  backgroundColor: active ? hexWithAlpha(palette.accent, 0.16) : 'transparent',
+                  color: active ? palette.accent : palette.muted,
+                }}
+              >
+                {tab}
+              </button>
+            );
+          })}
+        </div>
+
         <div
-          className="flex min-w-[240px] flex-1 max-w-md items-center gap-2 rounded-md px-3 py-1.5"
+          className="flex w-72 items-center gap-2 rounded-md px-2.5 py-1.5"
           style={{
-            backgroundColor: palette.bg,
-            border: `1px solid ${palette.border}`,
+            backgroundColor: palette.surface,
+            border: `1px solid ${hexWithAlpha(palette.border, 0.85)}`,
           }}
         >
           <Search className="h-3.5 w-3.5 shrink-0" style={{ color: palette.muted }} />
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search Python LSP, Ruff, Minimap, Themes, Snippets..."
+            placeholder="Search Microsoft, Python, SQL, Ruff, Neovim..."
             className="w-full bg-transparent text-xs outline-none"
             style={{ color: palette.text }}
           />
           {query && (
-            <button
-              type="button"
-              onClick={() => setQuery('')}
-              className="cursor-pointer opacity-70 hover:opacity-100"
-              style={{ color: palette.muted }}
-            >
-              <X className="h-3 w-3" />
+            <button type="button" onClick={() => setQuery('')} className="cursor-pointer opacity-70">
+              <X className="h-3.5 w-3.5" style={{ color: palette.muted }} />
             </button>
           )}
         </div>
-
-        <div className="flex flex-wrap items-center gap-1">
-          {CATEGORIES.map((cat) => {
-            const active = category === cat;
-            return (
-              <button
-                key={cat}
-                type="button"
-                onClick={() => setCategory(cat)}
-                className="cursor-pointer rounded-md px-2.5 py-1 text-[11px] font-medium whitespace-nowrap transition-colors"
-                style={{
-                  backgroundColor: active ? hexWithAlpha(palette.accent, 0.18) : 'transparent',
-                  color: active ? palette.accent : palette.muted,
-                }}
-              >
-                {cat}
-              </button>
-            );
-          })}
-        </div>
       </div>
 
-      {/* Plugin Grid */}
-      <div className="flex-1 overflow-y-auto px-6 py-5">
-        {filtered.length === 0 ? (
-          <div className="py-16 text-center text-xs" style={{ color: palette.muted }}>
-            No plugins matched &ldquo;{query}&rdquo;.
-          </div>
-        ) : (
-          <div className="mx-auto grid max-w-5xl grid-cols-1 gap-3.5 lg:grid-cols-2">
-            {filtered.map((plugin) => {
-              const isInstalled = installedSet.has(plugin.id);
-              const isDisabled = disabledSet.has(plugin.id);
-              const isActive = isInstalled && !isDisabled;
-              const isInstalling = installingId === plugin.id;
+      {/* Master-Detail Split Body */}
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        {/* Left List of Extensions */}
+        <div
+          className="w-80 shrink-0 overflow-y-auto md:w-96"
+          style={{
+            backgroundColor: palette.sidebarBg,
+            borderRight: `1px solid ${hexWithAlpha(palette.border, 0.72)}`,
+          }}
+        >
+          {filtered.length === 0 ? (
+            <div className="px-6 py-12 text-center text-xs" style={{ color: palette.muted }}>
+              No extensions match &ldquo;{query}&rdquo;.
+            </div>
+          ) : (
+            <div className="divide-y" style={{ borderColor: hexWithAlpha(palette.border, 0.45) }}>
+              {filtered.map((plugin) => {
+                const isSelected = plugin.id === selectedPlugin.id;
+                const isInstalled = installedSet.has(plugin.id);
+                const isDisabled = disabledSet.has(plugin.id);
+                const mono = getPluginMonogram(plugin);
 
-              return (
-                <div
-                  key={plugin.id}
-                  className="flex flex-col justify-between rounded-lg p-4 transition-colors"
-                  style={{
-                    backgroundColor: palette.surface,
-                    border: `1px solid ${isActive ? hexWithAlpha(palette.accent, 0.45) : palette.border}`,
-                  }}
-                >
-                  <div>
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0">
-                        <h3 className="truncate text-xs font-semibold" style={{ color: palette.text }}>
+                return (
+                  <div
+                    key={plugin.id}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => setSelectedId(plugin.id)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setSelectedId(plugin.id);
+                      }
+                    }}
+                    className="flex cursor-pointer items-start gap-3 px-4 py-3 text-left transition-colors"
+                    style={{
+                      backgroundColor: isSelected ? hexWithAlpha(palette.accent, 0.12) : 'transparent',
+                      borderColor: hexWithAlpha(palette.border, 0.45),
+                    }}
+                  >
+                    <div
+                      className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg font-mono text-xs font-bold"
+                      style={{ backgroundColor: mono.bg, color: mono.fg }}
+                    >
+                      {mono.text}
+                    </div>
+
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate text-[13px] font-semibold" style={{ color: palette.text }}>
                           {plugin.name}
-                        </h3>
-                        <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] tabular-nums" style={{ color: palette.muted }}>
-                          <span>{plugin.publisher}</span>
-                          <span aria-hidden="true">·</span>
-                          <span>v{plugin.version}</span>
-                          <span aria-hidden="true">·</span>
-                          <span>{plugin.category}</span>
-                          <span aria-hidden="true">·</span>
-                          <span>{plugin.downloads} installs</span>
-                        </div>
-                      </div>
-
-                      <div className="flex shrink-0 items-center gap-1.5">
+                        </span>
                         {isInstalled ? (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() => onTogglePluginEnabled(plugin)}
-                              title={isDisabled ? 'Enable plugin' : 'Disable plugin'}
-                              className="flex cursor-pointer items-center gap-1 rounded px-2.5 py-1 text-[11px] font-medium whitespace-nowrap transition-opacity hover:opacity-90"
-                              style={{
-                                backgroundColor: isActive
-                                  ? hexWithAlpha('#10B981', 0.16)
-                                  : hexWithAlpha(palette.muted, 0.14),
-                                color: isActive ? '#34D399' : palette.muted,
-                              }}
-                            >
-                              {isActive ? <Check className="h-3 w-3" /> : <Power className="h-3 w-3" />}
-                              <span>{isActive ? 'Enabled' : 'Disabled'}</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => onUninstallPlugin(plugin)}
-                              title="Uninstall plugin"
-                              className="cursor-pointer rounded p-1.5 opacity-70 transition-opacity hover:opacity-100"
-                              style={{ color: palette.muted }}
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
-                          </>
+                          <span
+                            className="shrink-0 text-[10.5px] font-medium"
+                            style={{ color: isDisabled ? palette.muted : '#10B981' }}
+                          >
+                            {isDisabled ? 'Disabled' : 'Installed'}
+                          </span>
                         ) : (
                           <button
                             type="button"
-                            disabled={isInstalling}
-                            onClick={() => handleInstallClick(plugin)}
-                            className="flex cursor-pointer items-center gap-1.5 rounded px-3 py-1 text-[11px] font-semibold whitespace-nowrap transition-opacity hover:opacity-90 disabled:opacity-60"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              triggerInstall(plugin);
+                            }}
+                            className="shrink-0 cursor-pointer rounded px-2 py-0.5 text-[10.5px] font-semibold whitespace-nowrap"
                             style={{
                               backgroundColor: palette.accent,
                               color: palette.bg,
                             }}
                           >
-                            <Download className="h-3 w-3" />
-                            <span>{isInstalling ? 'Installing...' : 'Install'}</span>
+                            Install
                           </button>
                         )}
                       </div>
+
+                      <p className="mt-0.5 truncate text-[11.5px]" style={{ color: palette.muted }}>
+                        {plugin.effectSummary}
+                      </p>
+
+                      <div className="mt-1 flex items-center gap-1.5 text-[10.5px]" style={{ color: palette.muted }}>
+                        <span>{plugin.publisher}</span>
+                        <span aria-hidden="true">·</span>
+                        <span className="tabular-nums">{plugin.downloads}</span>
+                        <span aria-hidden="true">·</span>
+                        <span>{plugin.category}</span>
+                      </div>
                     </div>
-
-                    <p className="mt-2.5 text-[11.5px] leading-relaxed" style={{ color: palette.text, opacity: 0.88 }}>
-                      {plugin.description}
-                    </p>
                   </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
 
-                  <div
-                    className="mt-3 flex items-center justify-between gap-2 pt-2.5 text-[10.5px]"
-                    style={{ borderTop: `1px solid ${hexWithAlpha(palette.border, 0.6)}` }}
-                  >
-                    <span className="truncate" style={{ color: palette.muted }}>
-                      {plugin.effectSummary}
-                    </span>
-                    <code className="shrink-0 text-[10px]" style={{ color: palette.highlight }}>
-                      {plugin.luaSnippet}
-                    </code>
-                  </div>
+        {/* Right Rich Extension Inspector */}
+        <div className="flex-1 overflow-y-auto px-8 py-8 lg:px-12">
+          <div className="mx-auto max-w-2xl space-y-7">
+            {/* Extension Header */}
+            <div className="flex flex-wrap items-start gap-5">
+              <div
+                className="flex h-16 w-16 shrink-0 items-center justify-center rounded-xl font-mono text-xl font-bold"
+                style={{ backgroundColor: selMono.bg, color: selMono.fg }}
+              >
+                {selMono.text}
+              </div>
+
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <h2 className="text-xl font-bold tracking-tight" style={{ color: palette.text }}>
+                    {selectedPlugin.name}
+                  </h2>
+                  <span className="font-mono text-xs tabular-nums" style={{ color: palette.muted }}>
+                    v{selectedPlugin.version}
+                  </span>
                 </div>
-              );
-            })}
+
+                <div className="mt-1 flex flex-wrap items-center gap-2 text-xs" style={{ color: palette.muted }}>
+                  <span className="inline-flex items-center gap-1 font-medium" style={{ color: palette.text }}>
+                    {isVerifiedPublisher && <BadgeCheck className="h-3.5 w-3.5 text-sky-400" />}
+                    {selectedPlugin.publisher}
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <code className="font-mono text-[11px]">{selectedPlugin.id}</code>
+                  <span aria-hidden="true">·</span>
+                  <span className="tabular-nums">{selectedPlugin.downloads} installs</span>
+                  <span aria-hidden="true">·</span>
+                  <span className="tabular-nums">★ {selectedPlugin.rating}</span>
+                </div>
+
+                {/* Primary Actions */}
+                <div className="mt-4 flex flex-wrap items-center gap-2">
+                  {!selInstalled ? (
+                    <button
+                      type="button"
+                      disabled={selInstalling}
+                      onClick={() => triggerInstall(selectedPlugin)}
+                      className="flex cursor-pointer items-center gap-1.5 rounded-md px-4 py-2 text-xs font-semibold whitespace-nowrap transition-opacity hover:opacity-90"
+                      style={{ backgroundColor: palette.accent, color: palette.bg }}
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      {selInstalling ? 'Installing...' : 'Install Extension'}
+                    </button>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => onTogglePluginEnabled(selectedPlugin)}
+                        className="flex cursor-pointer items-center gap-1.5 rounded-md px-3.5 py-2 text-xs font-medium whitespace-nowrap"
+                        style={{
+                          backgroundColor: palette.surface,
+                          border: `1px solid ${palette.border}`,
+                          color: palette.text,
+                        }}
+                      >
+                        <Power className="h-3.5 w-3.5" style={{ color: selDisabled ? '#10B981' : palette.muted }} />
+                        {selDisabled ? 'Enable' : 'Disable'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onUninstallPlugin(selectedPlugin)}
+                        className="flex cursor-pointer items-center gap-1.5 rounded-md px-3.5 py-2 text-xs font-medium text-rose-400 whitespace-nowrap"
+                        style={{
+                          backgroundColor: hexWithAlpha('#F43F5E', 0.1),
+                          border: `1px solid ${hexWithAlpha('#F43F5E', 0.35)}`,
+                        }}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        Uninstall
+                      </button>
+                      <span
+                        className="ml-2 inline-flex items-center gap-1 text-xs font-medium"
+                        style={{ color: selDisabled ? palette.muted : '#10B981' }}
+                      >
+                        <Check className="h-3.5 w-3.5" />
+                        {selDisabled ? 'Installed (Disabled)' : 'Active in IDE'}
+                      </span>
+                    </>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="h-px" style={{ backgroundColor: hexWithAlpha(palette.border, 0.65) }} />
+
+            {/* Overview */}
+            <div className="space-y-2.5">
+              <h3 className="text-xs font-semibold tracking-wide" style={{ color: palette.muted }}>
+                Overview
+              </h3>
+              <p className="text-[14px] leading-relaxed" style={{ color: palette.text }}>
+                {selectedPlugin.description}
+              </p>
+            </div>
+
+            {/* Live Integration Capability */}
+            <div
+              className="rounded-lg p-4"
+              style={{
+                backgroundColor: palette.sidebarBg,
+                border: `1px solid ${hexWithAlpha(palette.border, 0.8)}`,
+              }}
+            >
+              <div className="text-xs font-semibold" style={{ color: palette.accent }}>
+                Runtime Integration
+              </div>
+              <p className="mt-1.5 text-xs leading-relaxed" style={{ color: palette.text }}>
+                {selectedPlugin.effectSummary}. Changes take effect immediately in open editor tabs without reloading the workspace.
+              </p>
+            </div>
+
+            {/* Declarative init.lua Spec */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <h3 className="text-xs font-semibold" style={{ color: palette.muted }}>
+                  Declarative .mindforge/init.lua Spec
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(selectedPlugin.luaSnippet);
+                    setCopiedLua(true);
+                    window.setTimeout(() => setCopiedLua(false), 1500);
+                  }}
+                  className="flex cursor-pointer items-center gap-1 text-xs font-medium"
+                  style={{ color: copiedLua ? '#10B981' : palette.muted }}
+                >
+                  {copiedLua ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                  {copiedLua ? 'Copied' : 'Copy Lua'}
+                </button>
+              </div>
+              <pre
+                className="overflow-x-auto rounded-lg p-3.5 font-mono text-xs"
+                style={{
+                  backgroundColor: palette.sidebarBg,
+                  border: `1px solid ${hexWithAlpha(palette.border, 0.8)}`,
+                  color: palette.highlight,
+                }}
+              >
+                {selectedPlugin.luaSnippet}
+              </pre>
+            </div>
           </div>
-        )}
+        </div>
       </div>
     </div>
   );

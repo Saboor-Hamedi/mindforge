@@ -21,6 +21,7 @@ import {
   CustomKeymap,
   FileWithPath,
   LuaDiagnostic,
+  SqlDialect,
   ThemePalette,
   WikiLinkMatch,
 } from '../types';
@@ -34,7 +35,8 @@ import {
 } from '../utils/workspace';
 import { getTokenColor, SyntaxToken, tokenizeDocument } from '../utils/syntaxHighlighter';
 import { getCodeCompletions } from '../utils/completionEngine';
-import { analyzePythonCode } from '../utils/pythonEngine';
+import { analyzePythonCode, formatPythonCode } from '../utils/pythonEngine';
+import { analyzeSqlCode, formatSqlCode } from '../utils/sqlEngine';
 import { renderInlineTokens } from '../utils/markdown';
 import { findNextSearchMatch, handleVimKey, VimState } from '../utils/vimEngine';
 import { soundEngine } from '../utils/soundEngine';
@@ -61,6 +63,7 @@ interface CodeEditorProps {
   onDispatchCommand: (cmd: string) => void;
   onApplyLuaConfig: () => void;
   onRunCodeFile?: () => void;
+  onChangeSqlDialect?: (dialect: SqlDialect) => void;
   onAdjustZoom: (deltaOrReset: number | 'reset') => void;
   onStatusToast: (msg: string) => void;
   onRecordKeystroke: () => void;
@@ -252,6 +255,9 @@ interface CodeLineRowProps {
   showIndentGuides: boolean;
   highlightTodos: boolean;
   bracketCols: number[];
+  visualSelStart: number;
+  visualSelEnd: number;
+  visualSelFullLine: boolean;
   palette: ThemePalette;
   resolvedWikiSet: Set<string>;
 }
@@ -270,11 +276,15 @@ const MemoizedCodeLine = React.memo<CodeLineRowProps>(
     showIndentGuides,
     highlightTodos,
     bracketCols,
+    visualSelStart,
+    visualSelEnd,
+    visualSelFullLine,
     palette,
     resolvedWikiSet,
   }) => {
     const leadingSpaces = rawLine.match(/^ */)?.[0].length ?? 0;
     const guideCount = showIndentGuides ? Math.floor(leadingSpaces / Math.max(2, tabSize)) : 0;
+    const hasVisualSel = visualSelFullLine || (visualSelStart >= 0 && visualSelEnd > visualSelStart);
 
     return (
       <div
@@ -283,11 +293,28 @@ const MemoizedCodeLine = React.memo<CodeLineRowProps>(
           height: wordWrap ? undefined : `${lineHeight}px`,
           minHeight: `${lineHeight}px`,
           lineHeight: `${lineHeight}px`,
-          backgroundColor: isActive && highlightActiveLine ? hexWithAlpha(palette.surface, 0.58) : 'transparent',
+          backgroundColor: visualSelFullLine
+            ? hexWithAlpha(palette.accent, palette.isLight ? 0.22 : 0.28)
+            : isActive && highlightActiveLine
+            ? hexWithAlpha(palette.surface, 0.58)
+            : 'transparent',
           opacity: dimInactive ? 0.44 : 1,
           transition: 'opacity 140ms ease',
         }}
       >
+        {/* Vim Characterwise Visual Selection Highlight (v + h/j/k/l/motions) */}
+        {hasVisualSel && !visualSelFullLine && (
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute top-0 bottom-0 rounded-[2px]"
+            style={{
+              left: `${visualSelStart * charWidth}px`,
+              width: `${Math.max(1, visualSelEnd - visualSelStart) * charWidth}px`,
+              backgroundColor: hexWithAlpha(palette.accent, palette.isLight ? 0.26 : 0.34),
+            }}
+          />
+        )}
+
         {/* Crisp Vertical Indent Guides */}
         {guideCount > 0 &&
           Array.from({ length: guideCount }).map((_, g) => (
@@ -402,6 +429,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   onDispatchCommand,
   onApplyLuaConfig,
   onRunCodeFile,
+  onChangeSqlDialect,
   onAdjustZoom,
   onStatusToast,
   onRecordKeystroke,
@@ -431,7 +459,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   const [hoveredCommentLink, setHoveredCommentLink] = useState<WikiLinkMatch | null>(null);
 
   const commentWikilinksEnabled =
-    settings.wikilinksInComments && activePlugins.has('comment-wikilinks-pro');
+    settings.wikilinksInComments && activePlugins.has('mindforge.comment-wikilinks');
   const useInlineMarkdown = file.language === 'markdown' && settings.inlineMode;
   const lines = useMemo(() => file.content.split('\n'), [file.content]);
 
@@ -450,14 +478,17 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
 
   const isLuaConfig = file.path.toLowerCase().endsWith('init.lua');
   const isPythonFile = file.language === 'python';
+  const isSqlFile = file.language === 'sql';
   const isRunnableJs = file.language === 'javascript';
-  const showMinimap = !useInlineMarkdown && activePlugins.has('code-minimap');
-  const showGitGutter = !useInlineMarkdown && activePlugins.has('git-gutter');
-  const showIndentGuides = activePlugins.has('indent-guides');
-  const showBracketMatch = activePlugins.has('bracket-match');
-  const highlightTodos = activePlugins.has('todo-highlighter');
-  const zenDimActive = activePlugins.has('zen-focus-dim');
-  const smoothGlide = activePlugins.has('smooth-scroll-caret');
+  const showMinimap = !useInlineMarkdown && activePlugins.has('wfxr.minimap');
+  const showGitGutter = !useInlineMarkdown && activePlugins.has('lewis6991.gitsigns');
+  const showIndentGuides = activePlugins.has('lukas-reineke.indent-blankline');
+  const showBracketMatch = activePlugins.has('hiphish.rainbow-delimiters');
+  const highlightTodos = activePlugins.has('folke.todo-comments');
+  const zenDimActive = activePlugins.has('folke.twilight');
+  const smoothGlide = activePlugins.has('neovide.smooth-caret');
+  const blackFormatterActive = activePlugins.has('ms-python.black-formatter');
+  const sqlToolsActive = activePlugins.has('mtxr.sqltools') || isSqlFile;
 
   // Track editor viewport dimensions cleanly for popup clamping
   useEffect(() => {
@@ -483,10 +514,18 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     [file.content, file.language, commentWikilinksEnabled]
   );
 
-  // Real-time Python LSP / Ruff + Lua diagnostics
+  // Real-time Python Pylance / Ruff, SQL dialect & Lua diagnostics
   const diagnostics: CodeDiagnostic[] = useMemo(() => {
-    if (isPythonFile && (activePlugins.has('python-intellisense') || activePlugins.has('ruff-linter'))) {
-      return analyzePythonCode(file.content, activePlugins.has('ruff-linter'));
+    if (
+      isPythonFile &&
+      (activePlugins.has('ms-python.python') ||
+        activePlugins.has('ms-python.vscode-pylance') ||
+        activePlugins.has('charliermarsh.ruff'))
+    ) {
+      return analyzePythonCode(file.content, activePlugins.has('charliermarsh.ruff'));
+    }
+    if (isSqlFile && sqlToolsActive) {
+      return analyzeSqlCode(file.content, settings.sqlDialect);
     }
     if (isLuaConfig) {
       return luaDiagnostics.map((d) => ({
@@ -497,7 +536,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       }));
     }
     return [];
-  }, [isPythonFile, isLuaConfig, file.content, activePlugins, luaDiagnostics]);
+  }, [isPythonFile, isSqlFile, sqlToolsActive, isLuaConfig, file.content, activePlugins, luaDiagnostics, settings.sqlDialect]);
 
   const diagnosticsByLine = useMemo(() => {
     const map = new Map<number, CodeDiagnostic>();
@@ -587,6 +626,27 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     return map;
   }, [showBracketMatch, useInlineMarkdown, file.content, cursor, lineStartOffsets]);
 
+  // Exact Vim visual & visual-line selection bounds for painted background highlights
+  const visualSelection = useMemo(() => {
+    if (settings.editorInputMode !== 'vim') return null;
+    if ((vim.subMode !== 'visual' && vim.subMode !== 'visual_line') || vim.anchor === null) return null;
+    const low = Math.max(0, Math.min(vim.anchor, cursor, file.content.length));
+    const high = Math.max(0, Math.min(Math.max(vim.anchor, cursor), file.content.length));
+    const beforeLow = file.content.slice(0, low).split('\n');
+    const beforeHigh = file.content.slice(0, high).split('\n');
+    const startLine = beforeLow.length - 1;
+    const startCol = beforeLow[beforeLow.length - 1].length;
+    const endLine = beforeHigh.length - 1;
+    const endCol = beforeHigh[beforeHigh.length - 1].length + 1;
+    return {
+      linewise: vim.subMode === 'visual_line',
+      startLine,
+      startCol,
+      endLine,
+      endCol,
+    };
+  }, [settings.editorInputMode, vim.subMode, vim.anchor, cursor, file.content]);
+
   // Compute live autocomplete items purely from `autocomplete` state (immune to zoom changes!)
   const autocompleteItems: CompletionItem[] = useMemo(() => {
     if (!autocomplete) return [];
@@ -627,10 +687,11 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       file.language,
       files,
       activePlugins,
-      autocomplete.forceManual
+      autocomplete.forceManual,
+      settings.sqlDialect
     );
     return res?.items ?? [];
-  }, [autocomplete, files, file.content, file.language, activePlugins]);
+  }, [autocomplete, files, file.content, file.language, activePlugins, settings.sqlDialect]);
 
   // Preserve autocomplete list scrollTop across ANY zoom change!
   useLayoutEffect(() => {
@@ -777,7 +838,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
 
       // 2. Code IntelliSense (outside comments for code files)
       if (file.language !== 'markdown' && !isCursorInComment(body, pos, file.language)) {
-        const res = getCodeCompletions(body, pos, file.language, files, activePlugins, forceManual);
+        const res = getCodeCompletions(body, pos, file.language, files, activePlugins, forceManual, settings.sqlDialect);
         if (res && res.items.length > 0) {
           const anchor = computeAnchorFromOffset(body, res.triggerStart);
           setAutocomplete((prev) => {
@@ -802,7 +863,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
         savedAutocompleteScrollTop.current = 0;
       }
     },
-    [commentWikilinksEnabled, file.language, files, activePlugins]
+    [commentWikilinksEnabled, file.language, files, activePlugins, settings.sqlDialect]
   );
 
   const acceptCompletion = (item: CompletionItem) => {
@@ -881,8 +942,8 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
 
     const isInsertLike = settings.editorInputMode === 'hybrid' || vim.subMode === 'insert';
 
-    // Smart Auto-Pairs plugin (insert/hybrid mode in code buffers)
-    if (isInsertLike && !useInlineMarkdown && activePlugins.has('auto-pairs') && !mod && !e.altKey) {
+    // nvim-autopairs plugin (insert/hybrid mode in code buffers)
+    if (isInsertLike && !useInlineMarkdown && activePlugins.has('windwp.nvim-autopairs') && !mod && !e.altKey) {
       const nextChar = file.content[cursor];
       if (CLOSING_CHARS.has(e.key) && nextChar === e.key) {
         e.preventDefault();
@@ -1250,7 +1311,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
                 const first = diagnostics[0];
                 if (first) jumpToLine(first.line - 1);
               }}
-              title={diagnostics[0]?.message}
+              data-tooltip={diagnostics[0]?.message || 'Jump to first diagnostic'}
               className="ml-2 flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap"
             >
               {errorCount > 0 && (
@@ -1270,6 +1331,38 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
         </div>
 
         <div className="flex shrink-0 items-center gap-2">
+          {/* SQL Dialect Switcher (PostgreSQL / MySQL / SQLite) */}
+          {isSqlFile && (
+            <div
+              className="flex items-center overflow-hidden rounded"
+              style={{
+                backgroundColor: hexWithAlpha(palette.bg, 0.55),
+                border: `1px solid ${hexWithAlpha(palette.border, 0.75)}`,
+              }}
+            >
+              {(['postgresql', 'mysql', 'sqlite'] as SqlDialect[]).map((dialect) => {
+                const active = settings.sqlDialect === dialect;
+                const label = dialect === 'postgresql' ? 'PostgreSQL' : dialect === 'mysql' ? 'MySQL' : 'SQLite';
+                return (
+                  <button
+                    key={dialect}
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => onChangeSqlDialect?.(dialect)}
+                    data-tooltip={`Switch SQL engine & linter to ${label}`}
+                    className="cursor-pointer px-2 py-0.5 text-[10.5px] font-medium whitespace-nowrap transition-colors"
+                    style={{
+                      backgroundColor: active ? hexWithAlpha(palette.accent, 0.2) : 'transparent',
+                      color: active ? palette.accent : palette.muted,
+                    }}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
           {/* Smooth Zoom Controls — onMouseDown preventDefault keeps editor focus & autocomplete open! */}
           <div
             className="flex items-center rounded"
@@ -1280,7 +1373,8 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
           >
             <button
               type="button"
-              title="Zoom Out (Ctrl+-)"
+              data-tooltip="Zoom Out Editor"
+              data-shortcut="Ctrl+-"
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => onAdjustZoom(-0.1)}
               className="cursor-pointer px-1.5 py-0.5 opacity-75 hover:opacity-100"
@@ -1290,7 +1384,8 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
             </button>
             <button
               type="button"
-              title="Reset Zoom to 100% (Ctrl+0)"
+              data-tooltip="Reset Editor Zoom to 100%"
+              data-shortcut="Ctrl+0"
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => onAdjustZoom('reset')}
               className="min-w-[40px] cursor-pointer px-1 py-0.5 text-center text-[10.5px] tabular-nums"
@@ -1300,7 +1395,8 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
             </button>
             <button
               type="button"
-              title="Zoom In (Ctrl+=)"
+              data-tooltip="Zoom In Editor"
+              data-shortcut="Ctrl+="
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => onAdjustZoom(0.1)}
               className="cursor-pointer px-1.5 py-0.5 opacity-75 hover:opacity-100"
@@ -1314,6 +1410,8 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
             <button
               type="button"
               onClick={onApplyLuaConfig}
+              data-tooltip="Evaluate init.lua and apply settings immediately"
+              data-shortcut="Ctrl+S"
               className="flex cursor-pointer items-center gap-1.5 rounded px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap transition-opacity hover:opacity-90"
               style={{ backgroundColor: palette.accent, color: palette.bg }}
             >
@@ -1322,10 +1420,43 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
             </button>
           )}
 
-          {(isPythonFile || isRunnableJs) && onRunCodeFile && (
+          {((isPythonFile && blackFormatterActive) || isSqlFile) && (
+            <button
+              type="button"
+              onClick={() => {
+                const formatted = isSqlFile ? formatSqlCode(file.content) : formatPythonCode(file.content);
+                if (formatted === file.content) {
+                  onStatusToast(isSqlFile ? 'SQL query is already formatted' : 'Already PEP 8 formatted (Black)');
+                } else {
+                  onChangeContent(formatted, Math.min(cursor, formatted.length));
+                  onStatusToast(isSqlFile ? `Formatted SQL (${settings.sqlDialect})` : 'Formatted with Black Formatter (PEP 8)');
+                }
+              }}
+              data-tooltip={isSqlFile ? 'Format SQL clauses & uppercase keywords' : 'Format Python with Black Formatter'}
+              data-shortcut="Alt+Shift+F"
+              className="flex cursor-pointer items-center gap-1 rounded px-2 py-1 text-[11px] font-medium whitespace-nowrap transition-opacity hover:opacity-100"
+              style={{
+                backgroundColor: palette.surface,
+                border: `1px solid ${hexWithAlpha(palette.border, 0.85)}`,
+                color: palette.text,
+              }}
+            >
+              <span>Format</span>
+            </button>
+          )}
+
+          {(isPythonFile || isRunnableJs || isSqlFile) && onRunCodeFile && (
             <button
               type="button"
               onClick={onRunCodeFile}
+              data-tooltip={
+                isSqlFile
+                  ? `Execute SQL script against ${settings.sqlDialect} sandbox`
+                  : isPythonFile
+                  ? 'Run Python script in integrated terminal'
+                  : 'Run JavaScript file in integrated terminal'
+              }
+              data-shortcut="Ctrl+Enter"
               className="flex cursor-pointer items-center gap-1.5 rounded px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap transition-opacity hover:opacity-90"
               style={{
                 backgroundColor: hexWithAlpha(palette.accent, 0.16),
@@ -1334,7 +1465,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
               }}
             >
               <Play className="h-3 w-3" />
-              {isPythonFile ? 'Run Python' : 'Run JS'}
+              {isSqlFile ? 'Run SQL' : isPythonFile ? 'Run Python' : 'Run JS'}
             </button>
           )}
         </div>
@@ -1652,10 +1783,11 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
                   settings.relativeLineNumbers && !isActive ? Math.abs(i - activeLineIdx) : i + 1;
 
                 return (
-                  <div
+                    <div
                     key={i}
                     onClick={() => jumpToLine(i)}
-                    title={diag ? `${diag.source}: ${diag.message}` : undefined}
+                    data-tooltip={diag ? `${diag.source.toUpperCase()}: ${diag.message}` : undefined}
+                    data-tooltip-pos="right"
                     className="relative flex cursor-pointer items-center justify-end gap-1 pr-2.5 tabular-nums transition-colors"
                     style={{
                       height: `${lineHeight}px`,
@@ -1693,7 +1825,8 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
                     {!diag && lineLinks && lineLinks.length > 0 && (
                       <button
                         type="button"
-                        title={`Preview [[${lineLinks[0].target}]]`}
+                        data-tooltip={`Preview [[${lineLinks[0].target}]]`}
+                        data-tooltip-pos="right"
                         onMouseEnter={(e) => {
                           const rect = e.currentTarget.getBoundingClientRect();
                           showPopoverAt(lineLinks[0].target, rect.right + 12, rect.top, lineLinks[0].inComment, false);
@@ -1739,26 +1872,46 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
                 fontFamily: `"${settings.fontFamily}", monospace`,
               }}
             >
-              {tokenizedLines.map((lineTokens, lineIdx) => (
-                <MemoizedCodeLine
-                  key={lineIdx}
-                  tokens={lineTokens}
-                  rawLine={lines[lineIdx] ?? ''}
-                  lineIdx={lineIdx}
-                  lineHeight={lineHeight}
-                  charWidth={charWidth}
-                  tabSize={settings.tabSize}
-                  wordWrap={settings.wordWrap}
-                  isActive={lineIdx === activeLineIdx}
-                  highlightActiveLine={settings.highlightActiveLine}
-                  dimInactive={zenDimActive && Math.abs(lineIdx - activeLineIdx) > 6}
-                  showIndentGuides={showIndentGuides}
-                  highlightTodos={highlightTodos}
-                  bracketCols={bracketByLine.get(lineIdx) ?? EMPTY_NUM_ARR}
-                  palette={palette}
-                  resolvedWikiSet={resolvedWikiSet}
-                />
-              ))}
+              {tokenizedLines.map((lineTokens, lineIdx) => {
+                const rawLine = lines[lineIdx] ?? '';
+                let visualSelStart = -1;
+                let visualSelEnd = -1;
+                let visualSelFullLine = false;
+                if (visualSelection && lineIdx >= visualSelection.startLine && lineIdx <= visualSelection.endLine) {
+                  if (visualSelection.linewise) {
+                    visualSelFullLine = true;
+                  } else {
+                    visualSelStart = lineIdx === visualSelection.startLine ? visualSelection.startCol : 0;
+                    visualSelEnd =
+                      lineIdx === visualSelection.endLine
+                        ? Math.max(visualSelStart + 1, visualSelection.endCol)
+                        : Math.max(1, rawLine.length + 1);
+                  }
+                }
+                return (
+                  <MemoizedCodeLine
+                    key={lineIdx}
+                    tokens={lineTokens}
+                    rawLine={rawLine}
+                    lineIdx={lineIdx}
+                    lineHeight={lineHeight}
+                    charWidth={charWidth}
+                    tabSize={settings.tabSize}
+                    wordWrap={settings.wordWrap}
+                    isActive={lineIdx === activeLineIdx}
+                    highlightActiveLine={settings.highlightActiveLine}
+                    dimInactive={zenDimActive && Math.abs(lineIdx - activeLineIdx) > 6}
+                    showIndentGuides={showIndentGuides}
+                    highlightTodos={highlightTodos}
+                    bracketCols={bracketByLine.get(lineIdx) ?? EMPTY_NUM_ARR}
+                    visualSelStart={visualSelStart}
+                    visualSelEnd={visualSelEnd}
+                    visualSelFullLine={visualSelFullLine}
+                    palette={palette}
+                    resolvedWikiSet={resolvedWikiSet}
+                  />
+                );
+              })}
             </pre>
 
             {/* Clipped, Sub-Pixel Aligned Code Caret Canvas */}
@@ -1841,7 +1994,8 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
                 const ratio = Math.max(0, Math.min(1, (e.clientY - rect.top) / Math.max(1, rect.height)));
                 jumpToLine(Math.floor(ratio * lines.length));
               }}
-              title="Click minimap to jump to line"
+              data-tooltip="Click minimap to jump to line"
+              data-tooltip-pos="left"
             >
               <div className="space-y-[2px]">
                 {lines.slice(0, 140).map((l, idx) => {

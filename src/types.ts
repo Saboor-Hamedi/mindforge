@@ -1,4 +1,4 @@
-export type AppMode = 'normal' | 'graph' | 'marketplace' | 'stats' | 'doc' | 'help' | 'scan_report' | 'scan_history';
+export type AppMode = 'normal' | 'graph' | 'marketplace' | 'settings' | 'stats' | 'doc' | 'help' | 'scan_report' | 'scan_history';
 
 export type SidebarView = 'explorer' | 'search';
 
@@ -21,6 +21,37 @@ export type CodeLanguage =
   | 'rust'
   | 'bash'
   | 'text';
+
+export type SqlDialect = 'postgresql' | 'mysql' | 'sqlite';
+
+export type KeybindingActionId =
+  | 'quickOpen'
+  | 'commandPalette'
+  | 'globalSearch'
+  | 'saveFile'
+  | 'newFile'
+  | 'closeTab'
+  | 'openSettings'
+  | 'toggleSidebar'
+  | 'toggleInspector'
+  | 'toggleTerminal'
+  | 'toggleZen'
+  | 'openMarketplace'
+  | 'toggleInlineMd'
+  | 'formatCode'
+  | 'runCode'
+  | 'zoomIn'
+  | 'zoomOut'
+  | 'zoomReset'
+  | 'openAi';
+
+export interface IdeKeybinding {
+  id: KeybindingActionId;
+  label: string;
+  category: 'Navigation' | 'Files' | 'View' | 'Editor' | 'Tools';
+  keys: string;
+  vscodeCommand: string;
+}
 
 export interface WorkspaceNode {
   id: string;
@@ -157,7 +188,7 @@ export interface LuaEvalResult {
   diagnostics: LuaDiagnostic[];
 }
 
-export type PluginCategory = 'Python' | 'Editor' | 'Workflow' | 'Themes' | 'Neovim';
+export type PluginCategory = 'Python' | 'SQL' | 'Editor' | 'Workflow' | 'Themes' | 'Neovim';
 
 export interface PluginManifest {
   id: string;
@@ -175,7 +206,7 @@ export interface PluginManifest {
 export interface CodeDiagnostic {
   line: number;
   severity: 'error' | 'warning' | 'info';
-  source: 'pyforge' | 'ruff' | 'lua';
+  source: 'pyforge' | 'ruff' | 'lua' | 'sql';
   message: string;
 }
 
@@ -328,6 +359,8 @@ export interface AppSettings {
   caretBlink: boolean;
   soundProfile: SoundProfile;
   leaderKey: string;
+  sqlDialect: SqlDialect;
+  keybindings: IdeKeybinding[];
   installedPlugins: string[];
   disabledPlugins: string[];
   lunaline: LunaLineConfig;

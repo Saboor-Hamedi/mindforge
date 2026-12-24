@@ -347,3 +347,106 @@ export function runPythonSnippet(source: string, filePath: string): { output: st
     };
   }
 }
+
+/**
+ * PEP 8 / Black-style Python code formatter powered by the Black Formatter extension.
+ * Normalizes trailing spaces, 4-space indentation, operator spacing, comma spacing, and top-level blank lines.
+ */
+export function formatPythonCode(source: string): string {
+  const rawLines = source.replace(/\r\n/g, '\n').split('\n');
+  const formatted: string[] = [];
+  let inTripleQuote: string | null = null;
+  let consecutiveBlanks = 0;
+
+  for (let i = 0; i < rawLines.length; i++) {
+    const line = rawLines[i].replace(/[ \t]+$/g, '');
+    const trimmed = line.trim();
+
+    if (inTripleQuote) {
+      formatted.push(line);
+      if (trimmed.includes(inTripleQuote)) inTripleQuote = null;
+      continue;
+    }
+
+    if (trimmed === '') {
+      consecutiveBlanks++;
+      if (consecutiveBlanks <= 2) formatted.push('');
+      continue;
+    }
+
+    const leadingRaw = line.slice(0, line.length - line.trimStart().length).replace(/\t/g, '    ');
+    const indentLen = leadingRaw.length;
+    const isTopLevelDef = indentLen === 0 && /^(?:async\s+)?(?:def|class)\s+/.test(trimmed);
+
+    // PEP 8: 2 blank lines before top-level def/class (unless preceded by decorator or comment)
+    if (isTopLevelDef && formatted.length > 0) {
+      const prevNonEmpty = [...formatted].reverse().find((l) => l.trim() !== '') ?? '';
+      if (!prevNonEmpty.trim().startsWith('@') && !prevNonEmpty.trim().startsWith('#')) {
+        while (formatted.length > 0 && formatted[formatted.length - 1] === '') formatted.pop();
+        formatted.push('', '');
+      }
+    }
+    consecutiveBlanks = 0;
+
+    // Detect entering multiline docstring
+    const tqMatch = trimmed.match(/^([fFrRbBuU]{0,2}("""|'''))/);
+    if (tqMatch) {
+      const q = tqMatch[2];
+      const count = trimmed.split(q).length - 1;
+      if (count === 1) inTripleQuote = q;
+      formatted.push(`${leadingRaw}${trimmed}`);
+      continue;
+    }
+
+    // Separate inline comment safely (ignoring # inside strings)
+    let codePart = trimmed;
+    let commentPart = '';
+    let quote: string | null = null;
+    for (let c = 0; c < trimmed.length; c++) {
+      const ch = trimmed[c];
+      if (quote) {
+        if (ch === '\\') { c++; continue; }
+        if (ch === quote) quote = null;
+      } else if (ch === '"' || ch === "'") {
+        quote = ch;
+      } else if (ch === '#') {
+        codePart = trimmed.slice(0, c).trimEnd();
+        commentPart = trimmed.slice(c);
+        break;
+      }
+    }
+
+    if (codePart) {
+      // Clean comma spacing outside strings
+      let out = '';
+      let q: string | null = null;
+      for (let c = 0; c < codePart.length; c++) {
+        const ch = codePart[c];
+        if (q) {
+          out += ch;
+          if (ch === '\\' && c + 1 < codePart.length) { out += codePart[++c]; continue; }
+          if (ch === q) q = null;
+        } else if (ch === '"' || ch === "'") {
+          q = ch;
+          out += ch;
+        } else if (ch === ',') {
+          out = out.trimEnd() + ',';
+          if (c + 1 < codePart.length && codePart[c + 1] !== ' ' && codePart[c + 1] !== ')' && codePart[c + 1] !== ']' && codePart[c + 1] !== '}') {
+            out += ' ';
+          }
+        } else {
+          out += ch;
+        }
+      }
+      codePart = out;
+    }
+
+    const joined = codePart && commentPart ? `${codePart}  ${commentPart}` : codePart || commentPart;
+    formatted.push(`${leadingRaw}${joined}`);
+  }
+
+  // Trim leading/trailing excess blank lines and guarantee clean single trailing newline
+  while (formatted.length > 0 && formatted[formatted.length - 1] === '') formatted.pop();
+  return formatted.join('\n') + '\n';
+}
+

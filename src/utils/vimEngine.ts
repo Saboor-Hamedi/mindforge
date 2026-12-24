@@ -494,9 +494,32 @@ export function handleVimKey(
         : { ...noOp({ ...vim, lastHudKey: 'N' }, cursor, true), statusMessage: vim.searchQuery ? 'Pattern not found' : 'No search pattern' };
     }
     case 'v':
-      return noOp({ ...vim, subMode: vim.subMode === 'visual' ? 'normal' : 'visual', anchor: vim.subMode === 'visual' ? null : cursor, lastHudKey: 'v' }, cursor, true);
+      return noOp(
+        {
+          ...vim,
+          subMode: vim.subMode === 'visual' ? 'normal' : 'visual',
+          anchor: vim.subMode === 'visual' ? null : (vim.anchor ?? cursor),
+          lastHudKey: 'v',
+        },
+        cursor,
+        true
+      );
     case 'V':
-      return noOp({ ...vim, subMode: vim.subMode === 'visual_line' ? 'normal' : 'visual_line', anchor: vim.subMode === 'visual_line' ? null : cursor, lastHudKey: 'V' }, cursor, true);
+      return noOp(
+        {
+          ...vim,
+          subMode: vim.subMode === 'visual_line' ? 'normal' : 'visual_line',
+          anchor: vim.subMode === 'visual_line' ? null : (vim.anchor ?? cursor),
+          lastHudKey: 'V',
+        },
+        cursor,
+        true
+      );
+    case 'o':
+      if ((vim.subMode === 'visual' || vim.subMode === 'visual_line') && vim.anchor !== null) {
+        return noOp({ ...vim, anchor: cursor, lastHudKey: 'o' }, vim.anchor, true);
+      }
+      break;
   }
 
   if (vim.subMode === 'normal') {
