@@ -1,0 +1,561 @@
+import { CodeLanguage, ThemePalette } from '../types';
+
+export type TokenKind =
+  | 'plain'
+  | 'keyword'
+  | 'type'
+  | 'string'
+  | 'number'
+  | 'function'
+  | 'property'
+  | 'operator'
+  | 'punctuation'
+  | 'decorator'
+  | 'tag'
+  | 'tailwind'
+  | 'comment'
+  | 'comment-wikilink'
+  | 'markdown-heading'
+  | 'markdown-wikilink';
+
+export interface SyntaxToken {
+  kind: TokenKind;
+  value: string;
+  colStart: number;
+  colEnd: number;
+  wikiTarget?: string;
+  wikiAlias?: string | null;
+}
+
+const TS_JS_KEYWORDS = new Set([
+  'import', 'export', 'from', 'default', 'as', 'const', 'let', 'var', 'function',
+  'return', 'if', 'else', 'for', 'while', 'do', 'switch', 'case', 'break', 'continue',
+  'try', 'catch', 'finally', 'throw', 'new', 'typeof', 'instanceof', 'in', 'of',
+  'async', 'await', 'class', 'extends', 'implements', 'interface', 'type', 'enum',
+  'public', 'private', 'protected', 'readonly', 'static', 'void', 'null', 'undefined',
+  'true', 'false', 'this', 'super', 'keyof', 'satisfies', 'declare', 'namespace',
+]);
+
+const PYTHON_KEYWORDS = new Set([
+  'def', 'class', 'return', 'if', 'elif', 'else', 'for', 'while', 'in', 'not', 'and',
+  'or', 'is', 'import', 'from', 'as', 'pass', 'break', 'continue', 'try', 'except',
+  'finally', 'raise', 'with', 'yield', 'lambda', 'async', 'await', 'None', 'True',
+  'False', 'global', 'nonlocal', 'del', 'assert', 'match', 'case', 'self',
+]);
+
+const LUA_KEYWORDS = new Set([
+  'local', 'function', 'end', 'if', 'then', 'else', 'elseif', 'for', 'while', 'do',
+  'repeat', 'until', 'return', 'break', 'in', 'and', 'or', 'not', 'nil', 'true', 'false',
+]);
+
+const RUST_KEYWORDS = new Set([
+  'fn', 'let', 'mut', 'pub', 'struct', 'enum', 'impl', 'trait', 'match', 'if', 'else',
+  'for', 'while', 'loop', 'return', 'use', 'mod', 'crate', 'const', 'static', 'type',
+  'where', 'async', 'await', 'move', 'ref', 'self', 'Self', 'true', 'false', 'Some', 'None', 'Ok', 'Err',
+]);
+
+const SQL_KEYWORDS = new Set([
+  'SELECT', 'FROM', 'WHERE', 'JOIN', 'LEFT', 'RIGHT', 'INNER', 'OUTER', 'ON', 'AS',
+  'CREATE', 'TABLE', 'INSERT', 'INTO', 'VALUES', 'UPDATE', 'SET', 'DELETE', 'DROP',
+  'PRIMARY', 'KEY', 'FOREIGN', 'NOT', 'NULL', 'DEFAULT', 'ORDER', 'BY', 'GROUP',
+  'HAVING', 'LIMIT', 'OFFSET', 'DISTINCT', 'AND', 'OR', 'LIKE', 'INTEGER', 'TEXT', 'AUTOINCREMENT',
+]);
+
+const CSS_AT_RULES = new Set([
+  '@import', '@apply', '@theme', '@layer', '@media', '@keyframes', '@supports',
+  '@custom-variant', '@utility', '@variant', '@property', '@font-face',
+]);
+
+const TAILWIND_PREFIX_RE =
+  /^(?:hover:|focus:|active:|dark:|sm:|md:|lg:|xl:|2xl:)*(?:flex|grid|block|inline|hidden|relative|absolute|fixed|sticky|inset|top|right|bottom|left|z-|w-|h-|min-|max-|p-|px-|py-|pt-|pb-|pl-|pr-|m-|mx-|my-|mt-|mb-|ml-|mr-|gap-|space-|text-|font-|leading-|tracking-|bg-|border|rounded|shadow|opacity-|transition|duration-|items-|justify-|content-|self-|overflow-|cursor-|select-|outline-|ring-|backdrop-|col-|row-|grid-cols-|truncate|whitespace-)/;
+
+function splitCommentWithWikilinks(
+  commentText: string,
+  baseCol: number,
+  enableWikilinks: boolean
+): SyntaxToken[] {
+  if (!enableWikilinks || !commentText.includes('[[')) {
+    return [
+      {
+        kind: 'comment',
+        value: commentText,
+        colStart: baseCol,
+        colEnd: baseCol + commentText.length,
+      },
+    ];
+  }
+
+  const out: SyntaxToken[] = [];
+  const re = /\[\[([^\[\]\n]+?)\]\]/g;
+  let last = 0;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(commentText)) !== null) {
+    if (m.index > last) {
+      out.push({
+        kind: 'comment',
+        value: commentText.slice(last, m.index),
+        colStart: baseCol + last,
+        colEnd: baseCol + m.index,
+      });
+    }
+    const inner = m[1];
+    const pipe = inner.indexOf('|');
+    const target = (pipe >= 0 ? inner.slice(0, pipe) : inner).trim();
+    const alias = pipe >= 0 ? inner.slice(pipe + 1).trim() : null;
+    out.push({
+      kind: 'comment-wikilink',
+      value: m[0],
+      colStart: baseCol + m.index,
+      colEnd: baseCol + m.index + m[0].length,
+      wikiTarget: target,
+      wikiAlias: alias,
+    });
+    last = m.index + m[0].length;
+  }
+  if (last < commentText.length) {
+    out.push({
+      kind: 'comment',
+      value: commentText.slice(last),
+      colStart: baseCol + last,
+      colEnd: baseCol + commentText.length,
+    });
+  }
+  return out;
+}
+
+function tokenizeCssLine(line: string, inBlockComment: boolean, enableWikilinks: boolean): { tokens: SyntaxToken[]; nextBlockComment: boolean } {
+  const tokens: SyntaxToken[] = [];
+  let i = 0;
+  let blockComment = inBlockComment;
+  const n = line.length;
+
+  while (i < n) {
+    if (blockComment) {
+      const end = line.indexOf('*/', i);
+      if (end === -1) {
+        tokens.push(...splitCommentWithWikilinks(line.slice(i), i, enableWikilinks));
+        return { tokens, nextBlockComment: true };
+      }
+      tokens.push(...splitCommentWithWikilinks(line.slice(i, end + 2), i, enableWikilinks));
+      i = end + 2;
+      blockComment = false;
+      continue;
+    }
+
+    if (line[i] === '/' && line[i + 1] === '*') {
+      const end = line.indexOf('*/', i + 2);
+      if (end === -1) {
+        tokens.push(...splitCommentWithWikilinks(line.slice(i), i, enableWikilinks));
+        return { tokens, nextBlockComment: true };
+      }
+      tokens.push(...splitCommentWithWikilinks(line.slice(i, end + 2), i, enableWikilinks));
+      i = end + 2;
+      continue;
+    }
+
+    // At-rules (@apply, @import, @theme, @media...)
+    if (line[i] === '@') {
+      let j = i + 1;
+      while (j < n && /[A-Za-z0-9_-]/.test(line[j])) j++;
+      const word = line.slice(i, j);
+      tokens.push({
+        kind: CSS_AT_RULES.has(word) ? 'keyword' : 'decorator',
+        value: word,
+        colStart: i,
+        colEnd: j,
+      });
+      i = j;
+      continue;
+    }
+
+    // Strings
+    if (line[i] === '"' || line[i] === "'") {
+      const q = line[i];
+      let j = i + 1;
+      while (j < n && line[j] !== q) {
+        if (line[j] === '\\') j++;
+        j++;
+      }
+      if (j < n) j++;
+      tokens.push({ kind: 'string', value: line.slice(i, j), colStart: i, colEnd: j });
+      i = j;
+      continue;
+    }
+
+    // Hex colors & numbers with units
+    if (line[i] === '#' && /[0-9a-fA-F]{3,8}/.test(line.slice(i + 1))) {
+      let j = i + 1;
+      while (j < n && /[0-9a-fA-F]/.test(line[j])) j++;
+      tokens.push({ kind: 'number', value: line.slice(i, j), colStart: i, colEnd: j });
+      i = j;
+      continue;
+    }
+
+    if (/\d/.test(line[i])) {
+      let j = i;
+      while (j < n && /[0-9.%a-zA-Z]/.test(line[j])) j++;
+      tokens.push({ kind: 'number', value: line.slice(i, j), colStart: i, colEnd: j });
+      i = j;
+      continue;
+    }
+
+    // Custom properties --mf-accent
+    if (line[i] === '-' && line[i + 1] === '-') {
+      let j = i + 2;
+      while (j < n && /[A-Za-z0-9_-]/.test(line[j])) j++;
+      tokens.push({ kind: 'property', value: line.slice(i, j), colStart: i, colEnd: j });
+      i = j;
+      continue;
+    }
+
+    // Identifiers / Tailwind utilities / CSS selectors / properties
+    if (/[A-Za-z_.:-]/.test(line[i])) {
+      let j = i;
+      while (j < n && /[A-Za-z0-9_.:/\-[\]]/.test(line[j])) j++;
+      const word = line.slice(i, j);
+      const isApplyLine = line.trimStart().startsWith('@apply');
+      let kind: TokenKind = 'plain';
+      if (isApplyLine && TAILWIND_PREFIX_RE.test(word)) {
+        kind = 'tailwind';
+      } else if (word.startsWith('.') || word.startsWith(':')) {
+        kind = 'type';
+      } else if (line.slice(j).trimStart().startsWith(':')) {
+        kind = 'property';
+      } else if (line[j] === '(') {
+        kind = 'function';
+      }
+      tokens.push({ kind, value: word, colStart: i, colEnd: j });
+      i = j;
+      continue;
+    }
+
+    tokens.push({
+      kind: /[{}();:,]/.test(line[i]) ? 'punctuation' : 'plain',
+      value: line[i],
+      colStart: i,
+      colEnd: i + 1,
+    });
+    i++;
+  }
+
+  return { tokens, nextBlockComment: blockComment };
+}
+
+export function tokenizeDocument(
+  source: string,
+  language: CodeLanguage,
+  enableWikilinksInComments = true
+): SyntaxToken[][] {
+  const lines = source.split('\n');
+  const result: SyntaxToken[][] = [];
+
+  let inBlockComment = false;
+  let inPythonTriple: '"""' | "'''" | null = null;
+
+  for (let lineIdx = 0; lineIdx < lines.length; lineIdx++) {
+    const line = lines[lineIdx];
+
+    if (language === 'css') {
+      const { tokens, nextBlockComment } = tokenizeCssLine(line, inBlockComment, enableWikilinksInComments);
+      inBlockComment = nextBlockComment;
+      result.push(tokens);
+      continue;
+    }
+
+    if (language === 'markdown') {
+      const tokens: SyntaxToken[] = [];
+      const trimmed = line.trimStart();
+      if (/^#{1,6}\s/.test(trimmed)) {
+        tokens.push({ kind: 'markdown-heading', value: line, colStart: 0, colEnd: line.length });
+      } else {
+        const re = /\[\[([^\[\]\n]+?)\]\]/g;
+        let last = 0;
+        let m: RegExpExecArray | null;
+        while ((m = re.exec(line)) !== null) {
+          if (m.index > last) {
+            tokens.push({ kind: 'plain', value: line.slice(last, m.index), colStart: last, colEnd: m.index });
+          }
+          const inner = m[1];
+          const pipe = inner.indexOf('|');
+          tokens.push({
+            kind: 'markdown-wikilink',
+            value: m[0],
+            colStart: m.index,
+            colEnd: m.index + m[0].length,
+            wikiTarget: (pipe >= 0 ? inner.slice(0, pipe) : inner).trim(),
+            wikiAlias: pipe >= 0 ? inner.slice(pipe + 1).trim() : null,
+          });
+          last = m.index + m[0].length;
+        }
+        if (last < line.length) {
+          tokens.push({ kind: 'plain', value: line.slice(last), colStart: last, colEnd: line.length });
+        }
+      }
+      result.push(tokens);
+      continue;
+    }
+
+    const tokens: SyntaxToken[] = [];
+    let i = 0;
+    const n = line.length;
+
+    while (i < n) {
+      // Multi-line Python docstring / comment block
+      if (language === 'python' && inPythonTriple) {
+        const end = line.indexOf(inPythonTriple, i);
+        if (end === -1) {
+          tokens.push(...splitCommentWithWikilinks(line.slice(i), i, enableWikilinksInComments));
+          i = n;
+          break;
+        }
+        tokens.push(...splitCommentWithWikilinks(line.slice(i, end + 3), i, enableWikilinksInComments));
+        i = end + 3;
+        inPythonTriple = null;
+        continue;
+      }
+
+      // Multi-line C-style / HTML block comment
+      if (inBlockComment) {
+        const closeSeq = language === 'html' ? '-->' : '*/';
+        const end = line.indexOf(closeSeq, i);
+        if (end === -1) {
+          tokens.push(...splitCommentWithWikilinks(line.slice(i), i, enableWikilinksInComments));
+          i = n;
+          break;
+        }
+        tokens.push(...splitCommentWithWikilinks(line.slice(i, end + closeSeq.length), i, enableWikilinksInComments));
+        i = end + closeSeq.length;
+        inBlockComment = false;
+        continue;
+      }
+
+      // Line comments per language
+      if (
+        (language === 'typescript' || language === 'javascript' || language === 'rust') &&
+        line[i] === '/' &&
+        line[i + 1] === '/'
+      ) {
+        tokens.push(...splitCommentWithWikilinks(line.slice(i), i, enableWikilinksInComments));
+        break;
+      }
+      if ((language === 'python' || language === 'bash') && line[i] === '#') {
+        tokens.push(...splitCommentWithWikilinks(line.slice(i), i, enableWikilinksInComments));
+        break;
+      }
+      if ((language === 'lua' || language === 'sql') && line[i] === '-' && line[i + 1] === '-') {
+        tokens.push(...splitCommentWithWikilinks(line.slice(i), i, enableWikilinksInComments));
+        break;
+      }
+
+      // Block comment start /* or <!--
+      if (
+        (language === 'typescript' || language === 'javascript' || language === 'rust') &&
+        line[i] === '/' &&
+        line[i + 1] === '*'
+      ) {
+        const end = line.indexOf('*/', i + 2);
+        if (end === -1) {
+          tokens.push(...splitCommentWithWikilinks(line.slice(i), i, enableWikilinksInComments));
+          inBlockComment = true;
+          break;
+        }
+        tokens.push(...splitCommentWithWikilinks(line.slice(i, end + 2), i, enableWikilinksInComments));
+        i = end + 2;
+        continue;
+      }
+      if (language === 'html' && line.slice(i, i + 4) === '<!--') {
+        const end = line.indexOf('-->', i + 4);
+        if (end === -1) {
+          tokens.push(...splitCommentWithWikilinks(line.slice(i), i, enableWikilinksInComments));
+          inBlockComment = true;
+          break;
+        }
+        tokens.push(...splitCommentWithWikilinks(line.slice(i, end + 3), i, enableWikilinksInComments));
+        i = end + 3;
+        continue;
+      }
+
+      // Python triple quotes (docstrings — also support wikilinks!)
+      if (language === 'python' && (line.slice(i, i + 3) === '"""' || line.slice(i, i + 3) === "'''")) {
+        const delim = line.slice(i, i + 3) as '"""' | "'''";
+        const end = line.indexOf(delim, i + 3);
+        if (end === -1) {
+          tokens.push(...splitCommentWithWikilinks(line.slice(i), i, enableWikilinksInComments));
+          inPythonTriple = delim;
+          break;
+        }
+        tokens.push(...splitCommentWithWikilinks(line.slice(i, end + 3), i, enableWikilinksInComments));
+        i = end + 3;
+        continue;
+      }
+
+      // Python / TS decorators
+      if ((language === 'python' || language === 'typescript') && line[i] === '@') {
+        let j = i + 1;
+        while (j < n && /[A-Za-z0-9_.]/.test(line[j])) j++;
+        tokens.push({ kind: 'decorator', value: line.slice(i, j), colStart: i, colEnd: j });
+        i = j;
+        continue;
+      }
+
+      // Strings (detect Tailwind className="..." inside TS/JS/HTML!)
+      if (line[i] === '"' || line[i] === "'" || line[i] === '`') {
+        const q = line[i];
+        let j = i + 1;
+        while (j < n && line[j] !== q) {
+          if (line[j] === '\\') j++;
+          j++;
+        }
+        if (j < n) j++;
+        const rawStr = line.slice(i, j);
+        const before = line.slice(0, i);
+        const isClassAttr = /(?:className|class)\s*=\s*$/.test(before);
+        if (isClassAttr && rawStr.length >= 2) {
+          tokens.push({ kind: 'string', value: q, colStart: i, colEnd: i + 1 });
+          const inner = rawStr.slice(1, rawStr.endsWith(q) ? -1 : undefined);
+          let local = 0;
+          const parts = inner.split(/(\s+)/);
+          for (const part of parts) {
+            if (!part) continue;
+            const kind: TokenKind = TAILWIND_PREFIX_RE.test(part) ? 'tailwind' : 'string';
+            tokens.push({
+              kind,
+              value: part,
+              colStart: i + 1 + local,
+              colEnd: i + 1 + local + part.length,
+            });
+            local += part.length;
+          }
+          if (rawStr.endsWith(q)) {
+            tokens.push({ kind: 'string', value: q, colStart: j - 1, colEnd: j });
+          }
+        } else {
+          tokens.push({ kind: 'string', value: rawStr, colStart: i, colEnd: j });
+        }
+        i = j;
+        continue;
+      }
+
+      // Numbers
+      if (/\d/.test(line[i]) && (i === 0 || !/[A-Za-z_]/.test(line[i - 1]))) {
+        let j = i;
+        while (j < n && /[0-9a-fA-FxXoObB._]/.test(line[j])) j++;
+        tokens.push({ kind: 'number', value: line.slice(i, j), colStart: i, colEnd: j });
+        i = j;
+        continue;
+      }
+
+      // JSX / HTML opening/closing tag names
+      if ((language === 'typescript' || language === 'javascript' || language === 'html') && line[i] === '<') {
+        const tagMatch = line.slice(i).match(/^<\/?([A-Za-z][A-Za-z0-9_.-]*)/);
+        if (tagMatch) {
+          const prefixLen = line[i + 1] === '/' ? 2 : 1;
+          tokens.push({ kind: 'punctuation', value: line.slice(i, i + prefixLen), colStart: i, colEnd: i + prefixLen });
+          tokens.push({
+            kind: /^[A-Z]/.test(tagMatch[1]) ? 'type' : 'tag',
+            value: tagMatch[1],
+            colStart: i + prefixLen,
+            colEnd: i + tagMatch[0].length,
+          });
+          i += tagMatch[0].length;
+          continue;
+        }
+      }
+
+      // Identifiers & Keywords
+      if (/[A-Za-z_$]/.test(line[i])) {
+        let j = i + 1;
+        while (j < n && /[A-Za-z0-9_$]/.test(line[j])) j++;
+        const word = line.slice(i, j);
+        let kind: TokenKind = 'plain';
+
+        if (language === 'typescript' || language === 'javascript') {
+          if (TS_JS_KEYWORDS.has(word)) kind = 'keyword';
+          else if (line[j] === '(') kind = 'function';
+          else if (/^[A-Z][A-Za-z0-9_]*$/.test(word)) kind = 'type';
+          else if (i > 0 && line[i - 1] === '.') kind = 'property';
+        } else if (language === 'python') {
+          if (PYTHON_KEYWORDS.has(word)) kind = 'keyword';
+          else if (line[j] === '(') kind = 'function';
+          else if (/^[A-Z][A-Za-z0-9_]*$/.test(word)) kind = 'type';
+          else if (i > 0 && line[i - 1] === '.') kind = 'property';
+        } else if (language === 'lua') {
+          if (LUA_KEYWORDS.has(word)) kind = 'keyword';
+          else if (word === 'vim' || word === 'mindforge') kind = 'type';
+          else if (line[j] === '(') kind = 'function';
+          else if (i > 0 && line[i - 1] === '.') kind = 'property';
+        } else if (language === 'rust') {
+          if (RUST_KEYWORDS.has(word)) kind = 'keyword';
+          else if (line[j] === '(' || line[j] === '!') kind = 'function';
+          else if (/^[A-Z]/.test(word)) kind = 'type';
+        } else if (language === 'sql') {
+          if (SQL_KEYWORDS.has(word.toUpperCase())) kind = 'keyword';
+        } else if (language === 'json') {
+          if (word === 'true' || word === 'false' || word === 'null') kind = 'keyword';
+        }
+
+        tokens.push({ kind, value: word, colStart: i, colEnd: j });
+        i = j;
+        continue;
+      }
+
+      // Operators & punctuation
+      if (/[=+\-*/<>!&|?:]/.test(line[i])) {
+        let j = i + 1;
+        while (j < n && /[=+\-*/<>!&|?:]/.test(line[j]) && j - i < 3) j++;
+        tokens.push({ kind: 'operator', value: line.slice(i, j), colStart: i, colEnd: j });
+        i = j;
+        continue;
+      }
+
+      tokens.push({
+        kind: /[{}()[\].,;]/.test(line[i]) ? 'punctuation' : 'plain',
+        value: line[i],
+        colStart: i,
+        colEnd: i + 1,
+      });
+      i++;
+    }
+
+    result.push(tokens);
+  }
+
+  return result;
+}
+
+export function getTokenColor(kind: TokenKind, palette: ThemePalette): string {
+  const light = palette.isLight;
+  switch (kind) {
+    case 'keyword':
+      return palette.accent;
+    case 'type':
+      return light ? '#7C3AED' : '#C084FC';
+    case 'string':
+      return light ? '#15803D' : '#86EFAC';
+    case 'number':
+      return light ? '#C2410C' : '#FDBA74';
+    case 'function':
+      return palette.highlight;
+    case 'property':
+      return light ? '#0369A1' : '#7DD3FC';
+    case 'decorator':
+      return light ? '#B45309' : '#FCD34D';
+    case 'tag':
+      return light ? '#BE123C' : '#FB7185';
+    case 'tailwind':
+      return light ? '#0F766E' : '#2DD4BF';
+    case 'operator':
+      return light ? '#475569' : '#94A3B8';
+    case 'punctuation':
+      return palette.muted;
+    case 'comment':
+      return palette.muted;
+    case 'comment-wikilink':
+    case 'markdown-wikilink':
+      return palette.accent;
+    case 'markdown-heading':
+      return palette.accent;
+    default:
+      return palette.text;
+  }
+}

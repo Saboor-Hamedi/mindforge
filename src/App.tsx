@@ -4,10 +4,7 @@ import {
   Eye,
   Maximize2,
   Minimize2,
-  PanelLeft,
   Plus,
-  Settings as SettingsIcon,
-  Sparkles,
   Terminal as TerminalIcon,
   X,
 } from 'lucide-react';
@@ -16,53 +13,80 @@ import {
   AppMode,
   AppSettings,
   CaretKind,
+  CustomKeymap,
   DailyActivity,
   EditorFont,
+  FileWithPath,
+  LuaDiagnostic,
   LunaStyle,
-  Note,
   OpenTab,
+  PluginManifest,
   RightPaneTab,
   ScanResult,
+  SidebarView,
+  WorkspaceNode,
 } from './types';
-import { getThemePalette, hexWithAlpha, parseThemeKind } from './data/themes';
-import { SEED_NOTES } from './data/seedNotes';
+import { getThemePalette, hexWithAlpha, PACK_THEME_KINDS, parseThemeKind } from './data/themes';
+import { MARKETPLACE_PLUGINS } from './data/plugins';
+import { SEED_WORKSPACE } from './data/seedWorkspace';
 import { parseSoundProfile } from './utils/soundEngine';
-import { countWords, getRowCol, resolveWikilink } from './utils/wikilinks';
+import { countWords, getRowCol } from './utils/wikilinks';
+import {
+  buildNodePath,
+  collectDescendantIds,
+  duplicateNodeSubtree,
+  getAllFilesWithPaths,
+  getLanguageBadge,
+  inferLanguageFromName,
+  moveNodesToParent,
+  resolveFileWikilink,
+} from './utils/workspace';
+import { evaluateLuaConfig, serializeSettingsToLua } from './utils/luaEngine';
+import { runPythonSnippet } from './utils/pythonEngine';
 import { createInitialVimState, VimState } from './utils/vimEngine';
 import {
-  loadActiveNoteId,
+  loadActiveFileId,
   loadActivity,
   loadAiMessages,
   loadCmdHistory,
-  loadNotes,
   loadScans,
   loadSettings,
   loadTabs,
-  saveActiveNoteId,
+  loadWorkspace,
+  saveActiveFileId,
   saveActivity,
   saveAiMessages,
   saveCmdHistory,
-  saveNotes,
   saveScans,
   saveSettings,
   saveTabs,
+  saveWorkspace,
   todayKey,
 } from './utils/storage';
-import { Sidebar } from './components/Sidebar';
-import { EditorPane } from './components/EditorPane';
-import { RightPane } from './components/RightPane';
+import { ActivityRail } from './components/ActivityRail';
+import { ExplorerSidebar, MINDFORGE_DRAG_MIME } from './components/ExplorerSidebar';
+import { CodeEditor } from './components/CodeEditor';
+import { RightInspector } from './components/RightInspector';
+import { KnowledgeGraphView } from './components/KnowledgeGraphView';
+import { MarketplaceView } from './components/MarketplaceView';
 import { LunaLine } from './components/LunaLine';
 import { WelcomeDashboard } from './components/WelcomeDashboard';
 import { DocsView, HelpView, StatsView, WebScanView } from './components/SecondaryViews';
 import { TerminalDrawer } from './components/TerminalDrawer';
 import { CommandDock } from './components/CommandDock';
-import { DeleteConfirmModal, QuickPaletteModal, RenameModal, SettingsModal } from './components/Modals';
+import {
+  CreateNodeModal,
+  DeleteConfirmModal,
+  QuickPaletteModal,
+  RenameModal,
+  SettingsModal,
+} from './components/Modals';
 
 export default function App() {
-  const [notes, setNotes] = useState<Note[]>(() => loadNotes());
+  const [nodes, setNodes] = useState<WorkspaceNode[]>(() => loadWorkspace());
   const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
-  const [tabs, setTabs] = useState<OpenTab[]>(() => loadTabs(loadNotes()));
-  const [activeNoteId, setActiveNoteId] = useState<number | null>(() => loadActiveNoteId(loadTabs(loadNotes())));
+  const [tabs, setTabs] = useState<OpenTab[]>(() => loadTabs(loadWorkspace()));
+  const [activeFileId, setActiveFileId] = useState<string | null>(() => loadActiveFileId(loadTabs(loadWorkspace())));
   const [activity, setActivity] = useState<DailyActivity[]>(() => loadActivity());
   const [scans, setScans] = useState<ScanResult[]>(() => loadScans());
   const [activeScan, setActiveScan] = useState<ScanResult | null>(() => loadScans()[0] ?? null);
@@ -70,22 +94,39 @@ export default function App() {
   const [aiMessages, setAiMessages] = useState<AiMessage[]>(() => loadAiMessages());
 
   const [appMode, setAppMode] = useState<AppMode>('normal');
+  const [sidebarView, setSidebarView] = useState<SidebarView>('explorer');
   const [rightPaneOpen, setRightPaneOpen] = useState(true);
-  const [rightPaneTab, setRightPaneTab] = useState<RightPaneTab>('ai');
+  const [rightPaneTab, setRightPaneTab] = useState<RightPaneTab>('preview');
+  const [splitFileId, setSplitFileId] = useState<string | null>(null);
   const [terminalOpen, setTerminalOpen] = useState(false);
+  const [terminalOutput, setTerminalOutput] = useState<string | null>(null);
   const [commandDockOpen, setCommandDockOpen] = useState(false);
-  const [paletteModal, setPaletteModal] = useState<{ open: boolean; mode: 'notes' | 'commands' }>({
+  const [paletteModal, setPaletteModal] = useState<{ open: boolean; mode: 'files' | 'commands' }>({
     open: false,
-    mode: 'notes',
+    mode: 'files',
   });
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [renameTarget, setRenameTarget] = useState<Note | null>(null);
-  const [deleteTarget, setDeleteTarget] = useState<Note | null>(null);
+  const [createRequest, setCreateRequest] = useState<{
+    kind: 'file' | 'folder';
+    parentId: string | null;
+    parentPath: string;
+  } | null>(null);
+  const [renameTarget, setRenameTarget] = useState<WorkspaceNode | null>(null);
+  const [deleteTargets, setDeleteTargets] = useState<WorkspaceNode[]>([]);
   const [draggingFiles, setDraggingFiles] = useState(false);
+  const [savedBaselines, setSavedBaselines] = useState<Record<string, string>>(() => {
+    const initial: Record<string, string> = {};
+    for (const n of loadWorkspace()) {
+      if (n.kind === 'file') initial[n.id] = n.content ?? '';
+    }
+    return initial;
+  });
 
   const [cursor, setCursor] = useState(0);
   const [scrollPct, setScrollPct] = useState(0);
   const [vim, setVim] = useState<VimState>(() => createInitialVimState());
+  const [customKeymaps, setCustomKeymaps] = useState<CustomKeymap[]>([]);
+  const [luaDiagnostics, setLuaDiagnostics] = useState<LuaDiagnostic[]>([]);
   const [statusToast, setStatusToast] = useState<string | null>(null);
   const [scanning, setScanning] = useState(false);
   const [scanError, setScanError] = useState<string | null>(null);
@@ -96,18 +137,34 @@ export default function App() {
   const showToast = useCallback((msg: string) => {
     setStatusToast(msg);
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = window.setTimeout(() => setStatusToast(null), 2800);
+    toastTimerRef.current = window.setTimeout(() => setStatusToast(null), 3000);
   }, []);
 
-  // Persist workspace state to localStorage
-  useEffect(() => saveNotes(notes), [notes]);
+  // Persist IDE state
+  useEffect(() => saveWorkspace(nodes), [nodes]);
   useEffect(() => saveSettings(settings), [settings]);
   useEffect(() => saveTabs(tabs), [tabs]);
-  useEffect(() => saveActiveNoteId(activeNoteId), [activeNoteId]);
+  useEffect(() => saveActiveFileId(activeFileId), [activeFileId]);
   useEffect(() => saveActivity(activity), [activity]);
   useEffect(() => saveScans(scans), [scans]);
   useEffect(() => saveCmdHistory(cmdHistory), [cmdHistory]);
   useEffect(() => saveAiMessages(aiMessages), [aiMessages]);
+
+  const files = useMemo(() => getAllFilesWithPaths(nodes), [nodes]);
+  const activeFile = useMemo(() => files.find((f) => f.id === activeFileId) ?? null, [files, activeFileId]);
+  const splitFile = useMemo(() => files.find((f) => f.id === splitFileId) ?? null, [files, splitFileId]);
+  const initLuaFile = useMemo(
+    () => files.find((f) => f.path.toLowerCase().endsWith('init.lua')) ?? null,
+    [files]
+  );
+
+  // Initialize Lua keymaps & diagnostics on mount
+  useEffect(() => {
+    if (!initLuaFile) return;
+    const res = evaluateLuaConfig(initLuaFile.content);
+    setCustomKeymaps(res.keymaps);
+    setLuaDiagnostics(res.diagnostics);
+  }, []);
 
   // Track active seconds every 30s
   useEffect(() => {
@@ -116,28 +173,165 @@ export default function App() {
       const key = todayKey();
       setActivity((prev) => {
         const exists = prev.some((d) => d.date === key);
-        if (!exists) {
-          return [...prev, { date: key, activeSeconds: 30, keystrokes: 0, wordsWritten: 0, notesCreated: 0, notesEdited: 0 }];
-        }
+        if (!exists) return [...prev, { date: key, activeSeconds: 30, keystrokes: 0, wordsWritten: 0, notesCreated: 0, notesEdited: 0 }];
         return prev.map((d) => (d.date === key ? { ...d, activeSeconds: d.activeSeconds + 30 } : d));
       });
     }, 30000);
     return () => window.clearInterval(id);
   }, []);
 
+  const activePlugins = useMemo(
+    () => new Set(settings.installedPlugins.filter((id) => !settings.disabledPlugins.includes(id))),
+    [settings.installedPlugins, settings.disabledPlugins]
+  );
+
+  // Auto-save plugin: silently commit saved baselines after 2.5s idle
+  useEffect(() => {
+    if (!activePlugins.has('auto-save') || !activeFile) return;
+    const baseline = savedBaselines[activeFile.id];
+    if (baseline === activeFile.content) return;
+    const timer = window.setTimeout(() => {
+      saveWorkspace(nodes);
+      setSavedBaselines((prev) => ({ ...prev, [activeFile.id]: activeFile.content }));
+    }, 2500);
+    return () => window.clearTimeout(timer);
+  }, [activePlugins, activeFile, savedBaselines, nodes]);
+
   const palette = useMemo(
     () => getThemePalette(settings.themeKind, settings.accentOverrides),
     [settings.themeKind, settings.accentOverrides]
   );
 
-  const activeNote = useMemo(
-    () => notes.find((n) => n.id === activeNoteId) ?? null,
-    [notes, activeNoteId]
-  );
-
   const updateSettings = useCallback((patch: Partial<AppSettings>) => {
     setSettings((prev) => ({ ...prev, ...patch }));
   }, []);
+
+  const handleAdjustZoom = useCallback((deltaOrReset: number | 'reset') => {
+    setSettings((prev) => {
+      const nextZoom =
+        deltaOrReset === 'reset'
+          ? 1
+          : Math.min(2.0, Math.max(0.7, Math.round((prev.zoomLevel + deltaOrReset) * 10) / 10));
+      if (nextZoom === prev.zoomLevel) return prev;
+      return { ...prev, zoomLevel: nextZoom };
+    });
+  }, []);
+
+  const handleInstallPlugin = useCallback(
+    (plugin: PluginManifest) => {
+      setSettings((prev) => {
+        const installed = prev.installedPlugins.includes(plugin.id)
+          ? prev.installedPlugins
+          : [...prev.installedPlugins, plugin.id];
+        const disabled = prev.disabledPlugins.filter((id) => id !== plugin.id);
+        return { ...prev, installedPlugins: installed, disabledPlugins: disabled };
+      });
+      showToast(`Installed & enabled ${plugin.name}`);
+    },
+    [showToast]
+  );
+
+  const handleUninstallPlugin = useCallback(
+    (plugin: PluginManifest) => {
+      setSettings((prev) => {
+        const installed = prev.installedPlugins.filter((id) => id !== plugin.id);
+        const disabled = prev.disabledPlugins.filter((id) => id !== plugin.id);
+        const fallbackTheme =
+          plugin.id === 'tokyo-midnight-pack' && PACK_THEME_KINDS.includes(prev.themeKind)
+            ? 'ayu'
+            : prev.themeKind;
+        return {
+          ...prev,
+          themeKind: fallbackTheme,
+          installedPlugins: installed,
+          disabledPlugins: disabled,
+        };
+      });
+      showToast(`Uninstalled ${plugin.name}`);
+    },
+    [showToast]
+  );
+
+  const handleTogglePluginEnabled = useCallback(
+    (plugin: PluginManifest) => {
+      setSettings((prev) => {
+        const isDisabled = prev.disabledPlugins.includes(plugin.id);
+        const disabled = isDisabled
+          ? prev.disabledPlugins.filter((id) => id !== plugin.id)
+          : [...prev.disabledPlugins, plugin.id];
+        showToast(`${isDisabled ? 'Enabled' : 'Disabled'} ${plugin.name}`);
+        return { ...prev, disabledPlugins: disabled };
+      });
+    },
+    [showToast]
+  );
+
+  const applyLuaConfig = useCallback(
+    (sourceOverride?: string) => {
+      const luaText = sourceOverride ?? initLuaFile?.content;
+      if (!luaText) {
+        showToast('No .mindforge/init.lua found');
+        return;
+      }
+      const res = evaluateLuaConfig(luaText);
+      setCustomKeymaps(res.keymaps);
+      setLuaDiagnostics(res.diagnostics);
+      const validCatalogIds = new Set(MARKETPLACE_PLUGINS.map((p) => p.id));
+      const requestedPlugins = res.plugins.filter((id) => validCatalogIds.has(id));
+      setSettings((prev) => {
+        const mergedInstalled =
+          requestedPlugins.length > 0
+            ? Array.from(new Set([...prev.installedPlugins, ...requestedPlugins]))
+            : prev.installedPlugins;
+        const mergedDisabled =
+          requestedPlugins.length > 0
+            ? prev.disabledPlugins.filter((id) => !requestedPlugins.includes(id))
+            : prev.disabledPlugins;
+        return {
+          ...prev,
+          ...res.settingsPatch,
+          installedPlugins: mergedInstalled,
+          disabledPlugins: mergedDisabled,
+          accentOverrides: {
+            ...prev.accentOverrides,
+            ...res.accentPatch,
+          },
+          lunaline: {
+            ...prev.lunaline,
+            ...res.lunalinePatch,
+          },
+        };
+      });
+      showToast(
+        res.diagnostics.length > 0
+          ? `Applied init.lua (${res.appliedCount} directives, ${res.diagnostics.length} notice)`
+          : `Sourced init.lua (${res.appliedCount} directives · ${res.keymaps.length} keymaps${requestedPlugins.length ? ` · ${requestedPlugins.length} plugins` : ''})`
+      );
+    },
+    [initLuaFile, showToast]
+  );
+
+  const syncSettingsToLua = useCallback(() => {
+    const generated = serializeSettingsToLua(settings, customKeymaps);
+    if (initLuaFile) {
+      setNodes((prev) =>
+        prev.map((n) =>
+          n.id === initLuaFile.id ? { ...n, content: generated, updatedAt: new Date().toISOString() } : n
+        )
+      );
+      setSavedBaselines((prev) => ({ ...prev, [initLuaFile.id]: generated }));
+      showToast('Synced IDE settings & plugins to .mindforge/init.lua');
+    } else {
+      const now = new Date().toISOString();
+      const id = `file_${Date.now()}`;
+      setNodes((prev) => [
+        ...prev,
+        { id, name: 'init.lua', kind: 'file', parentId: null, language: 'lua', content: generated, createdAt: now, updatedAt: now },
+      ]);
+      setSavedBaselines((prev) => ({ ...prev, [id]: generated }));
+      showToast('Created init.lua from settings');
+    }
+  }, [settings, customKeymaps, initLuaFile, showToast]);
 
   const bumpActivity = useCallback((delta: Partial<DailyActivity>) => {
     const key = todayKey();
@@ -170,132 +364,299 @@ export default function App() {
     });
   }, []);
 
-  const openNoteById = useCallback(
-    (id: number) => {
-      const found = notes.find((n) => n.id === id);
+  const openFileById = useCallback(
+    (id: string, jumpOffset?: number) => {
+      const found = files.find((f) => f.id === id);
       if (!found) return;
       setTabs((prev) =>
-        prev.some((t) => t.noteId === id) ? prev : [...prev, { noteId: id, title: found.topic, isDirty: false }]
+        prev.some((t) => t.fileId === id)
+          ? prev
+          : [...prev, { fileId: id, title: found.name, path: found.path, isDirty: false }]
       );
-      setActiveNoteId(id);
+      setActiveFileId(id);
       setAppMode('normal');
-      setCursor(0);
+      setCursor(jumpOffset ?? 0);
       setScrollPct(0);
       setVim((v) => ({ ...createInitialVimState(), register: v.register, registerLinewise: v.registerLinewise }));
       setEditorFocusSignal((s) => s + 1);
     },
-    [notes]
+    [files]
   );
 
-  const createNote = useCallback(
-    (title?: string, initialBody?: string) => {
-      const nextId = notes.reduce((max, n) => Math.max(max, n.id), 0) + 1;
-      const topic = title?.trim() || `Untitled Note ${nextId}`;
+  // Create file or directory — supports nested paths like "src/services/api.ts"
+  const createNodeByPath = useCallback(
+    (kind: 'file' | 'folder', parentId: string | null, rawName: string, initialContent?: string) => {
+      const segments = rawName.split('/').map((s) => s.trim()).filter(Boolean);
+      if (segments.length === 0) return;
+
       const now = new Date().toISOString();
-      const newNote: Note = {
-        id: nextId,
-        topic,
-        body: initialBody ?? `# ${topic}\n\n`,
+      let currentParent = parentId;
+      const added: WorkspaceNode[] = [];
+      const working = [...nodes];
+
+      const folderSegments = kind === 'folder' ? segments : segments.slice(0, -1);
+      for (const seg of folderSegments) {
+        const existing = working.find(
+          (n) => n.kind === 'folder' && n.parentId === currentParent && n.name.toLowerCase() === seg.toLowerCase()
+        );
+        if (existing) {
+          currentParent = existing.id;
+        } else {
+          const folderNode: WorkspaceNode = {
+            id: `dir_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            name: seg,
+            kind: 'folder',
+            parentId: currentParent,
+            createdAt: now,
+            updatedAt: now,
+          };
+          working.push(folderNode);
+          added.push(folderNode);
+          currentParent = folderNode.id;
+        }
+      }
+
+      if (kind === 'folder') {
+        setNodes(working);
+        showToast(`Created directory "${rawName}"`);
+        return;
+      }
+
+      const fileName = segments[segments.length - 1];
+      const lang = inferLanguageFromName(fileName);
+      const starter =
+        initialContent ??
+        (lang === 'markdown'
+          ? `# ${fileName.replace(/\.md$/i, '')}\n\n`
+          : lang === 'python'
+          ? `# ${fileName} — Linked to [[docs/Architecture]]\n\ndef main() -> None:\n    pass\n`
+          : lang === 'typescript' || lang === 'javascript'
+          ? `// ${fileName} — Reference: [[docs/Architecture]]\n\nexport function init() {\n  return true;\n}\n`
+          : lang === 'css'
+          ? `/* ${fileName} — Tokens from [[.mindforge/init.lua]] */\n\n`
+          : lang === 'lua'
+          ? `-- ${fileName}\n`
+          : '');
+
+      const fileNode: WorkspaceNode = {
+        id: `file_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        name: fileName,
+        kind: 'file',
+        parentId: currentParent,
+        language: lang,
+        content: starter,
         createdAt: now,
         updatedAt: now,
       };
-      setNotes((prev) => [newNote, ...prev]);
-      setTabs((prev) => [...prev, { noteId: nextId, title: topic, isDirty: false }]);
-      setActiveNoteId(nextId);
+      const nextNodes = [...working, fileNode];
+      const fullPath = buildNodePath(fileNode.id, nextNodes);
+      setNodes(nextNodes);
+      setTabs((prev) => [...prev, { fileId: fileNode.id, title: fileName, path: fullPath, isDirty: false }]);
+      setActiveFileId(fileNode.id);
       setAppMode('normal');
-      setCursor(newNote.body.length);
+      setCursor(starter.length);
       setVim((v) => ({ ...createInitialVimState(), subMode: 'insert', register: v.register }));
       bumpActivity({ notesCreated: 1 });
-      showToast(`Created "${topic}"`);
+      showToast(`Created ${fullPath}`);
       setEditorFocusSignal((s) => s + 1);
-      return newNote;
     },
-    [notes, bumpActivity, showToast]
+    [nodes, bumpActivity, showToast]
   );
 
   const openWikilink = useCallback(
     (target: string) => {
-      const existing = resolveWikilink(target, notes);
-      if (existing) {
-        openNoteById(existing.id);
+      const resolved = resolveFileWikilink(target, files);
+      if (resolved) {
+        openFileById(resolved.id);
       } else {
-        createNote(target);
+        const hasExt = /\.[a-z0-9]+$/i.test(target);
+        const targetPath = hasExt ? target : target.includes('/') ? `${target}.md` : `docs/${target}.md`;
+        createNodeByPath('file', null, targetPath);
       }
     },
-    [notes, openNoteById, createNote]
+    [files, openFileById, createNodeByPath]
   );
 
   const closeTab = useCallback(
-    (noteId: number) => {
+    (fileId: string) => {
       setTabs((prev) => {
-        const idx = prev.findIndex((t) => t.noteId === noteId);
-        const next = prev.filter((t) => t.noteId !== noteId);
-        if (activeNoteId === noteId) {
-          const fallback = next[Math.max(0, idx - 1)]?.noteId ?? null;
-          setActiveNoteId(fallback);
+        const idx = prev.findIndex((t) => t.fileId === fileId);
+        const next = prev.filter((t) => t.fileId !== fileId);
+        if (activeFileId === fileId) {
+          setActiveFileId(next[Math.max(0, idx - 1)]?.fileId ?? null);
         }
         return next;
       });
     },
-    [activeNoteId]
+    [activeFileId]
   );
 
-  const handleRenameNote = useCallback(
-    (id: number, newTitle: string) => {
-      setNotes((prev) =>
-        prev.map((n) => (n.id === id ? { ...n, topic: newTitle, updatedAt: new Date().toISOString() } : n))
-      );
-      setTabs((prev) => prev.map((t) => (t.noteId === id ? { ...t, title: newTitle } : t)));
-      showToast(`Renamed to "${newTitle}"`);
+  const handleRenameNode = useCallback(
+    (id: string, newName: string) => {
+      setNodes((prev) => {
+        const next = prev.map((n) =>
+          n.id === id
+            ? {
+                ...n,
+                name: newName,
+                language: n.kind === 'file' ? inferLanguageFromName(newName) : undefined,
+                updatedAt: new Date().toISOString(),
+              }
+            : n
+        );
+        setTabs((prevTabs) =>
+          prevTabs.map((t) => {
+            const path = buildNodePath(t.fileId, next);
+            const node = next.find((x) => x.id === t.fileId);
+            return node ? { ...t, title: node.name, path } : t;
+          })
+        );
+        return next;
+      });
+      showToast(`Renamed to "${newName}"`);
     },
     [showToast]
   );
 
-  const handleDeleteNote = useCallback(
-    (id: number) => {
-      setNotes((prev) => prev.filter((n) => n.id !== id));
-      closeTab(id);
-      showToast('Note deleted');
+  const handleDeleteNodes = useCallback(
+    (ids: string[]) => {
+      const toRemove = new Set<string>();
+      for (const id of ids) {
+        for (const descId of collectDescendantIds(id, nodes)) {
+          toRemove.add(descId);
+        }
+      }
+      if (toRemove.size === 0) return;
+      setNodes((prev) => prev.filter((n) => !toRemove.has(n.id)));
+      setTabs((prev) => {
+        const next = prev.filter((t) => !toRemove.has(t.fileId));
+        if (activeFileId && toRemove.has(activeFileId)) {
+          setActiveFileId(next[0]?.fileId ?? null);
+        }
+        return next;
+      });
+      if (splitFileId && toRemove.has(splitFileId)) setSplitFileId(null);
+      showToast(
+        ids.length > 1
+          ? `Deleted ${ids.length} selected items (${toRemove.size} total nodes)`
+          : 'Deleted from workspace'
+      );
     },
-    [closeTab, showToast]
+    [nodes, activeFileId, splitFileId, showToast]
   );
 
-  const handleChangeBody = useCallback(
-    (nextBody: string, nextCursor?: number) => {
-      if (activeNoteId === null) return;
-      const prevWords = activeNote ? countWords(activeNote.body) : 0;
-      const nextWords = countWords(nextBody);
-      setNotes((prev) =>
+  const handleMoveNodes = useCallback(
+    (dragIds: string[], targetParentId: string | null) => {
+      setNodes((prev) => {
+        const next = moveNodesToParent(dragIds, targetParentId, prev);
+        if (next === prev) return prev;
+        setTabs((prevTabs) =>
+          prevTabs.map((t) => {
+            const path = buildNodePath(t.fileId, next);
+            const node = next.find((x) => x.id === t.fileId);
+            return node ? { ...t, title: node.name, path } : t;
+          })
+        );
+        const targetName = targetParentId
+          ? next.find((n) => n.id === targetParentId)?.name ?? 'folder'
+          : 'workspace root';
+        showToast(`Moved ${dragIds.length} item${dragIds.length === 1 ? '' : 's'} to ${targetName}`);
+        return next;
+      });
+    },
+    [showToast]
+  );
+
+  const handleDuplicateNodes = useCallback(
+    (nodeIds: string[]) => {
+      let latestCreated: WorkspaceNode | null = null;
+      setNodes((prev) => {
+        let working = prev;
+        for (const id of nodeIds) {
+          const res = duplicateNodeSubtree(id, working);
+          working = res.nextNodes;
+          if (res.createdRoot) latestCreated = res.createdRoot;
+        }
+        return working;
+      });
+      if (nodeIds.length === 1 && latestCreated && (latestCreated as WorkspaceNode).kind === 'file') {
+        const createdFile = latestCreated as WorkspaceNode;
+        setSavedBaselines((prev) => ({ ...prev, [createdFile.id]: createdFile.content ?? '' }));
+      }
+      showToast(`Duplicated ${nodeIds.length} item${nodeIds.length === 1 ? '' : 's'}`);
+    },
+    [showToast]
+  );
+
+  const handleChangeContent = useCallback(
+    (nextContent: string, nextCursor?: number) => {
+      if (!activeFileId) return;
+      const prevWords = activeFile ? countWords(activeFile.content) : 0;
+      const nextWords = countWords(nextContent);
+      setNodes((prev) =>
         prev.map((n) =>
-          n.id === activeNoteId ? { ...n, body: nextBody, updatedAt: new Date().toISOString() } : n
+          n.id === activeFileId ? { ...n, content: nextContent, updatedAt: new Date().toISOString() } : n
         )
       );
-      setTabs((prev) => prev.map((t) => (t.noteId === activeNoteId ? { ...t, isDirty: false } : t)));
       if (nextCursor !== undefined) setCursor(nextCursor);
-      if (nextWords > prevWords) {
-        bumpActivity({ wordsWritten: nextWords - prevWords });
-      }
+      if (nextWords > prevWords) bumpActivity({ wordsWritten: nextWords - prevWords });
     },
-    [activeNoteId, activeNote, bumpActivity]
+    [activeFileId, activeFile, bumpActivity]
   );
 
   const toggleCheckboxAtLine = useCallback(
     (lineIndex: number) => {
-      if (!activeNote) return;
-      const lines = activeNote.body.split('\n');
+      if (!activeFile) return;
+      const lines = activeFile.content.split('\n');
       const line = lines[lineIndex];
       if (line === undefined) return;
-      if (/^(\s*[-*+]\s+)\[ \]/.test(line)) {
-        lines[lineIndex] = line.replace(/^(\s*[-*+]\s+)\[ \]/, '$1[x]');
-      } else if (/^(\s*[-*+]\s+)\[[xX]\]/.test(line)) {
-        lines[lineIndex] = line.replace(/^(\s*[-*+]\s+)\[[xX]\]/, '$1[ ]');
-      } else {
-        return;
-      }
-      handleChangeBody(lines.join('\n'));
+      if (/^(\s*[-*+]\s+)\[ \]/.test(line)) lines[lineIndex] = line.replace(/^(\s*[-*+]\s+)\[ \]/, '$1[x]');
+      else if (/^(\s*[-*+]\s+)\[[xX]\]/.test(line)) lines[lineIndex] = line.replace(/^(\s*[-*+]\s+)\[[xX]\]/, '$1[ ]');
+      else return;
+      handleChangeContent(lines.join('\n'));
     },
-    [activeNote, handleChangeBody]
+    [activeFile, handleChangeContent]
   );
+
+  // Unified Python + JavaScript + Lua runner for Editor "Run" button & Embedded Terminal
+  const runActiveCodeFile = useCallback(() => {
+    setTerminalOpen(true);
+    if (!activeFile) {
+      setTerminalOutput('Open a .py, .js, or .lua file to run it.');
+      return;
+    }
+    if (activeFile.language === 'python') {
+      const result = runPythonSnippet(activeFile.content, activeFile.path);
+      const header = result.ok
+        ? `▶ python3 ${activeFile.path} (${result.elapsedMs}ms)`
+        : `✖ python3 ${activeFile.path} (${result.elapsedMs}ms)`;
+      setTerminalOutput(`${header}\n${result.output}`);
+      return;
+    }
+    if (activeFile.language === 'lua') {
+      applyLuaConfig(activeFile.content);
+      setTerminalOutput(`▶ Sourced ${activeFile.path} into live IDE configuration.`);
+      return;
+    }
+    if (activeFile.language !== 'javascript') {
+      setTerminalOutput(`Open a .py or .js file (like python/graph_indexer.py or src/utils/lexer.js) to execute it.`);
+      return;
+    }
+    const logs: string[] = [];
+    const mockConsole = {
+      log: (...args: unknown[]) => logs.push(args.map((a) => (typeof a === 'object' ? JSON.stringify(a, null, 2) : String(a))).join(' ')),
+      warn: (...args: unknown[]) => logs.push('[warn] ' + args.map(String).join(' ')),
+      error: (...args: unknown[]) => logs.push('[error] ' + args.map(String).join(' ')),
+    };
+    try {
+      const runnable = activeFile.content.replace(/\bexport\s+(default\s+)?/g, '');
+      const fn = new Function('console', runnable);
+      fn(mockConsole);
+      setTerminalOutput(`▶ node ${activeFile.path}\n${logs.length ? logs.join('\n') : '(completed with no console output)'}`);
+    } catch (err) {
+      setTerminalOutput(`✖ Runtime error in ${activeFile.path}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }, [activeFile, applyLuaConfig]);
 
   const runWebScan = useCallback(
     async (url: string, opts: { full: boolean; probeForms: boolean; note: string }) => {
@@ -306,12 +667,10 @@ export default function App() {
         const res = await fetch('/api/scan', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(opts ? { url, ...opts } : { url }),
+          body: JSON.stringify({ url, ...opts }),
         });
         const data = (await res.json()) as ScanResult & { error?: string };
-        if (!res.ok) {
-          throw new Error(data.error || 'WebScan failed');
-        }
+        if (!res.ok) throw new Error(data.error || 'WebScan failed');
         setActiveScan(data);
         setScans((prev) => [data, ...prev.slice(0, 49)]);
         showToast(`Scan complete: ${data.findings.length} finding(s)`);
@@ -326,64 +685,60 @@ export default function App() {
     [showToast]
   );
 
-  const exportActiveNoteMd = useCallback(() => {
-    if (!activeNote) {
-      showToast('No active note to export');
-      return;
-    }
-    const blob = new Blob([activeNote.body], { type: 'text/markdown;charset=utf-8' });
+  const exportActiveFile = useCallback(() => {
+    if (!activeFile) return;
+    const blob = new Blob([activeFile.content], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${activeNote.topic.replace(/[^a-z0-9-_]+/gi, '_')}.md`;
+    a.download = activeFile.name;
     a.click();
     URL.revokeObjectURL(url);
-    showToast(`Exported ${activeNote.topic}.md`);
-  }, [activeNote, showToast]);
+    showToast(`Exported ${activeFile.name}`);
+  }, [activeFile, showToast]);
 
   const exportVaultJson = useCallback(() => {
-    const payload = {
-      exportedAt: new Date().toISOString(),
-      version: '0.1.14',
-      notes,
-      scans,
-      settings,
-    };
-    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const blob = new Blob([JSON.stringify({ exportedAt: new Date().toISOString(), nodes, scans, settings }, null, 2)], {
+      type: 'application/json',
+    });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `mindforge-backup-${todayKey()}.json`;
+    a.download = `mindforge-ide-backup-${todayKey()}.json`;
     a.click();
     URL.revokeObjectURL(url);
-    showToast('Downloaded vault backup JSON');
-  }, [notes, scans, settings, showToast]);
+    showToast('Downloaded IDE workspace backup');
+  }, [nodes, scans, settings, showToast]);
 
   const importFiles = useCallback(
-    async (files: FileList | File[]) => {
-      const list = Array.from(files).filter((f) => /\.(md|markdown|txt)$/i.test(f.name));
-      if (list.length === 0) {
-        showToast('Drop .md or .txt files to import');
-        return;
+    async (fileList: FileList | File[]) => {
+      const arr = Array.from(fileList);
+      if (arr.length === 0) return;
+      const now = new Date().toISOString();
+      const created: WorkspaceNode[] = [];
+      for (const f of arr) {
+        const content = await f.text();
+        created.push({
+          id: `file_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          name: f.name,
+          kind: 'file',
+          parentId: null,
+          language: inferLanguageFromName(f.name),
+          content,
+          createdAt: now,
+          updatedAt: now,
+        });
       }
-      let nextId = notes.reduce((max, n) => Math.max(max, n.id), 0) + 1;
-      const imported: Note[] = [];
-      for (const file of list) {
-        const text = await file.text();
-        const topic = file.name.replace(/\.(md|markdown|txt)$/i, '');
-        const now = new Date().toISOString();
-        imported.push({ id: nextId++, topic, body: text, createdAt: now, updatedAt: now });
-      }
-      setNotes((prev) => [...imported, ...prev]);
-      const first = imported[0];
+      setNodes((prev) => [...prev, ...created]);
+      const first = created[0];
       if (first) {
-        setTabs((prev) => [...prev, { noteId: first.id, title: first.topic, isDirty: false }]);
-        setActiveNoteId(first.id);
+        setTabs((prev) => [...prev, { fileId: first.id, title: first.name, path: first.name, isDirty: false }]);
+        setActiveFileId(first.id);
         setAppMode('normal');
       }
-      showToast(`Imported ${imported.length} note${imported.length === 1 ? '' : 's'}`);
+      showToast(`Imported ${created.length} file${created.length === 1 ? '' : 's'}`);
     },
-    [notes, showToast]
+    [showToast]
   );
 
   // Colon command dispatcher
@@ -400,41 +755,89 @@ export default function App() {
       switch (cmd) {
         case 'w':
         case 'write':
-          saveNotes(notes);
-          showToast('Saved to local vault');
+          saveWorkspace(nodes);
+          if (activeFile) {
+            setSavedBaselines((prev) => ({ ...prev, [activeFile.id]: activeFile.content }));
+          }
+          if (activeFile?.path.toLowerCase().endsWith('init.lua')) {
+            applyLuaConfig(activeFile.content);
+          } else {
+            showToast(`Saved ${activeFile?.path ?? 'workspace'}`);
+          }
           break;
         case 'q':
         case 'quit':
           if (appMode !== 'normal') setAppMode('normal');
-          else if (activeNoteId !== null) closeTab(activeNoteId);
+          else if (activeFileId) closeTab(activeFileId);
           break;
         case 'wq':
         case 'x':
-          saveNotes(notes);
-          if (activeNoteId !== null) closeTab(activeNoteId);
-          showToast('Saved & closed tab');
+          saveWorkspace(nodes);
+          if (activeFile) {
+            setSavedBaselines((prev) => ({ ...prev, [activeFile.id]: activeFile.content }));
+          }
+          if (activeFile?.path.toLowerCase().endsWith('init.lua')) applyLuaConfig(activeFile.content);
+          if (activeFileId) closeTab(activeFileId);
           break;
         case 'new':
-          createNote(arg || undefined);
+          if (arg) createNodeByPath('file', null, arg);
+          else setCreateRequest({ kind: 'file', parentId: null, parentPath: '' });
+          break;
+        case 'mkdir':
+          if (arg) createNodeByPath('folder', null, arg);
+          else setCreateRequest({ kind: 'folder', parentId: null, parentPath: '' });
           break;
         case 'r':
         case 'rename':
-          if (!activeNote) break;
-          if (arg) handleRenameNote(activeNote.id, arg);
-          else setRenameTarget(activeNote);
+          if (!activeFile) break;
+          if (arg) handleRenameNode(activeFile.id, arg);
+          else setRenameTarget(activeFile);
           break;
         case 'd':
         case 'delete':
-          if (activeNote) setDeleteTarget(activeNote);
+          if (activeFile) setDeleteTargets([activeFile]);
           break;
-        case 'clear':
-          if (activeNote) {
-            handleChangeBody('', 0);
-            showToast('Cleared active note');
+        case 'lua':
+          if (initLuaFile) openFileById(initLuaFile.id);
+          else createNodeByPath('file', null, '.mindforge/init.lua', serializeSettingsToLua(settings, customKeymaps));
+          break;
+        case 'source':
+          applyLuaConfig();
+          break;
+        case 'plugins':
+        case 'marketplace':
+          setAppMode((m) => (m === 'marketplace' ? 'normal' : 'marketplace'));
+          break;
+        case 'run':
+          runActiveCodeFile();
+          break;
+        case 'zoom': {
+          const low = arg.toLowerCase();
+          if (low === 'in' || low === '+') {
+            handleAdjustZoom(0.1);
+            showToast('Zoomed in');
+          } else if (low === 'out' || low === '-') {
+            handleAdjustZoom(-0.1);
+            showToast('Zoomed out');
+          } else if (low === 'reset' || low === '100' || low === '100%' || !low) {
+            handleAdjustZoom('reset');
+            showToast('Zoom reset to 100%');
+          } else {
+            const pct = Number(low.replace('%', ''));
+            if (!Number.isNaN(pct) && pct >= 70 && pct <= 200) {
+              updateSettings({ zoomLevel: Math.round((pct / 100) * 10) / 10 });
+              showToast(`Zoom set to ${Math.round(pct)}%`);
+            } else {
+              showToast('Usage: :zoom in | out | reset | 70-200');
+            }
           }
           break;
+        }
+        case 'graph':
+          setAppMode((m) => (m === 'graph' ? 'normal' : 'graph'));
+          break;
         case 'export':
-          exportActiveNoteMd();
+          exportActiveFile();
           break;
         case 'backup':
           exportVaultJson();
@@ -445,89 +848,61 @@ export default function App() {
             updateSettings({ themeKind: parsed, accentOverrides: { accent: null, text: null } });
             showToast(`Theme: ${parsed}`);
           } else {
-            showToast('Unknown theme. Try: ayu, tokyonight, dracula, catppuccin, nord, gruvbox');
+            showToast('Try: ayu, tokyonight, dracula, catppuccin, nord, gruvbox, kanagawa');
           }
           break;
         }
         case 'font': {
           const low = arg.toLowerCase();
-          const font: EditorFont | null = low.includes('fira')
-            ? 'Fira Code'
-            : low.includes('victor')
-            ? 'Victor Mono'
-            : low.includes('jet')
-            ? 'JetBrains Mono'
-            : null;
-          if (font) {
-            updateSettings({ fontFamily: font });
-            showToast(`Font: ${font}`);
-          } else {
-            showToast('Fonts: jetbrains, fira, victor');
-          }
+          const font: EditorFont | null = low.includes('fira') ? 'Fira Code' : low.includes('victor') ? 'Victor Mono' : low.includes('jet') ? 'JetBrains Mono' : null;
+          if (font) { updateSettings({ fontFamily: font }); showToast(`Font: ${font}`); }
+          else showToast('Fonts: jetbrains, fira, victor');
           break;
         }
         case 'caret': {
-          const validCarets: CaretKind[] = [
-            'block', 'beam', 'underline', 'candle', 'fire', 'water', 'snow',
-            'neon', 'rainbow', 'electric', 'comet', 'matrix', 'ice', 'glitch', 'heartbeat',
-          ];
-          const c = arg.toLowerCase() as CaretKind;
-          if (validCarets.includes(c)) {
-            updateSettings({ caretKind: c });
-            showToast(`Caret: ${c}`);
-          } else {
-            showToast('Carets: fire, water, neon, electric, matrix, ice, glitch, comet, block...');
+          const valid: CaretKind[] = ['block', 'beam', 'underline', 'candle', 'fire', 'water', 'snow', 'neon', 'rainbow', 'electric', 'comet', 'matrix', 'ice', 'glitch', 'heartbeat'];
+          if (valid.includes(arg.toLowerCase() as CaretKind)) {
+            updateSettings({ caretKind: arg.toLowerCase() as CaretKind });
+            showToast(`Caret: ${arg.toLowerCase()}`);
           }
           break;
         }
         case 'luna': {
-          const styles: LunaStyle[] = ['pill', 'powerline', 'floating', 'minimal'];
-          const st = arg.toLowerCase() as LunaStyle;
-          if (styles.includes(st)) {
-            updateSettings({ lunaline: { ...settings.lunaline, style: st } });
-            showToast(`LunaLine: ${st}`);
-          } else {
-            showToast('LunaLine styles: pill, powerline, floating, minimal');
+          const valid: LunaStyle[] = ['pill', 'powerline', 'floating', 'minimal'];
+          if (valid.includes(arg.toLowerCase() as LunaStyle)) {
+            updateSettings({ lunaline: { ...settings.lunaline, style: arg.toLowerCase() as LunaStyle } });
+            showToast(`LunaLine: ${arg.toLowerCase()}`);
           }
           break;
         }
         case 'sound': {
           const sp = parseSoundProfile(arg);
-          if (sp) {
-            updateSettings({ soundProfile: sp });
-            showToast(`Sound: ${sp}`);
-          } else {
-            showToast('Sounds: off, thocky, clacky, creamy, marbly, poppy, clicky');
-          }
+          if (sp) { updateSettings({ soundProfile: sp }); showToast(`Sound: ${sp}`); }
           break;
         }
         case 'settings':
           setSettingsOpen(true);
           break;
         case 'preview':
+          setSplitFileId(null);
           setRightPaneTab('preview');
           setRightPaneOpen(true);
           break;
-        case 'nopreview':
-          setRightPaneOpen(false);
-          break;
-        case 'ai':
-          if (rightPaneOpen && rightPaneTab === 'ai') {
-            setRightPaneOpen(false);
-          } else {
-            setRightPaneTab('ai');
-            setRightPaneOpen(true);
-          }
+        case 'links':
+        case 'backlinks':
+          setSplitFileId(null);
+          setRightPaneTab('links');
+          setRightPaneOpen(true);
           break;
         case 'outline':
-        case 'ol':
+          setSplitFileId(null);
           setRightPaneTab('outline');
           setRightPaneOpen(true);
           break;
-        case 'backlinks':
-        case 'bl':
-          setRightPaneTab('backlinks');
-          setRightPaneOpen(true);
+        case 'ai':
+          setSplitFileId(null);
+          if (rightPaneOpen && rightPaneTab === 'ai') setRightPaneOpen(false);
+          else { setRightPaneTab('ai'); setRightPaneOpen(true); }
           break;
         case 'sidebar':
           updateSettings({ sidebarOpen: !settings.sidebarOpen });
@@ -536,7 +911,6 @@ export default function App() {
           setTerminalOpen((v) => !v);
           break;
         case 'doc':
-        case 'docs':
           setAppMode('doc');
           break;
         case 'help':
@@ -548,41 +922,30 @@ export default function App() {
         case 'zen':
           updateSettings({ zenMode: !settings.zenMode });
           break;
-        case 'tabs':
-          updateSettings({ showTabs: !settings.showTabs });
-          break;
-        case 'titlebar':
-          updateSettings({ showTitlebar: !settings.showTitlebar });
-          break;
         case 'live':
           updateSettings({ inlineMode: true });
           showToast('Live Inline Markdown enabled');
           break;
         case 'raw':
           updateSettings({ inlineMode: false });
-          showToast('Raw Monospace mode enabled');
+          showToast('Raw Syntax mode enabled');
           break;
         case 'noh':
           setVim((v) => ({ ...v, searchQuery: '' }));
           showToast('Cleared search');
           break;
-        case 'vim':
-          if (arg === 'off') updateSettings({ editorInputMode: 'hybrid' });
-          else updateSettings({ editorInputMode: 'vim' });
-          showToast(`Mode: ${arg === 'off' ? 'Hybrid' : 'Vim'}`);
-          break;
         case 'mode':
-          if (arg === 'hybrid' || arg === 'vim') {
+          if (arg === 'vim' || arg === 'hybrid') {
             updateSettings({ editorInputMode: arg });
-            showToast(`Editor mode: ${arg}`);
+            showToast(`Mode: ${arg}`);
           }
           break;
         case 'set':
           if (arg === 'nu' || arg === 'number') updateSettings({ showLineNumbers: true });
-          else if (arg === 'nonu' || arg === 'nonumber') updateSettings({ showLineNumbers: false });
+          else if (arg === 'nonu') updateSettings({ showLineNumbers: false });
+          else if (arg === 'rnu' || arg === 'relativenumber') updateSettings({ relativeLineNumbers: !settings.relativeLineNumbers });
           else if (arg === 'showcmd') updateSettings({ showCmdHud: true });
           else if (arg === 'noshowcmd') updateSettings({ showCmdHud: false });
-          else showToast(`Unknown option: ${arg}`);
           break;
         case 'scans':
           setAppMode('scan_history');
@@ -590,13 +953,8 @@ export default function App() {
         case 'scan': {
           const tokens = arg.split(/\s+/).filter(Boolean);
           const url = tokens.find((t) => !t.startsWith('--'));
-          if (!url) {
-            setAppMode('scan_report');
-          } else {
-            const full = tokens.includes('--full');
-            const probeForms = tokens.includes('--probe-forms');
-            void runWebScan(url, { full, probeForms, note: '' });
-          }
+          if (!url) setAppMode('scan_report');
+          else void runWebScan(url, { full: tokens.includes('--full'), probeForms: tokens.includes('--probe-forms'), note: '' });
           break;
         }
         default:
@@ -604,18 +962,23 @@ export default function App() {
       }
     },
     [
-      notes,
+      nodes,
+      activeFile,
+      activeFileId,
       appMode,
-      activeNoteId,
-      activeNote,
+      initLuaFile,
       settings,
+      customKeymaps,
       rightPaneOpen,
       rightPaneTab,
+      applyLuaConfig,
       closeTab,
-      createNote,
-      handleRenameNote,
-      handleChangeBody,
-      exportActiveNoteMd,
+      createNodeByPath,
+      handleRenameNode,
+      handleAdjustZoom,
+      runActiveCodeFile,
+      openFileById,
+      exportActiveFile,
       exportVaultJson,
       updateSettings,
       runWebScan,
@@ -623,108 +986,80 @@ export default function App() {
     ]
   );
 
-  // Global keyboard shortcuts
+  // Global IDE keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const mod = e.ctrlKey || e.metaKey;
       const key = e.key.toLowerCase();
 
-      if (mod && e.shiftKey && key === 'p') {
+      // Zoom shortcuts — preserve editor focus & open autocomplete state!
+      if (mod && (e.key === '=' || e.key === '+')) {
         e.preventDefault();
-        setPaletteModal({ open: true, mode: 'commands' });
+        handleAdjustZoom(0.1);
         return;
       }
-      if (mod && !e.shiftKey && key === 'p') {
+      if (mod && e.key === '-') {
         e.preventDefault();
-        setPaletteModal({ open: true, mode: 'notes' });
+        handleAdjustZoom(-0.1);
         return;
       }
-      if (mod && key === ',') {
+      if (mod && e.key === '0') {
         e.preventDefault();
-        setSettingsOpen((v) => !v);
+        handleAdjustZoom('reset');
         return;
       }
+
+      if (mod && e.shiftKey && key === 'p') { e.preventDefault(); setPaletteModal({ open: true, mode: 'commands' }); return; }
+      if (mod && !e.shiftKey && key === 'p') { e.preventDefault(); setPaletteModal({ open: true, mode: 'files' }); return; }
+      if (mod && e.shiftKey && key === 'f') {
+        e.preventDefault();
+        setSidebarView('search');
+        updateSettings({ sidebarOpen: true });
+        return;
+      }
+      if (mod && key === ',') { e.preventDefault(); setSettingsOpen((v) => !v); return; }
       if (mod && key === 's') {
         e.preventDefault();
-        saveNotes(notes);
-        showToast('Saved to local vault');
+        saveWorkspace(nodes);
+        if (activeFile) {
+          setSavedBaselines((prev) => ({ ...prev, [activeFile.id]: activeFile.content }));
+        }
+        if (activeFile?.path.toLowerCase().endsWith('init.lua')) applyLuaConfig(activeFile.content);
+        else showToast(`Saved ${activeFile?.path ?? 'workspace'}`);
         return;
       }
       if (mod && !e.shiftKey && key === 'n') {
         e.preventDefault();
-        createNote();
+        setCreateRequest({ kind: 'file', parentId: null, parentPath: '' });
         return;
       }
-      if (mod && key === 'b') {
-        e.preventDefault();
-        updateSettings({ sidebarOpen: !settings.sidebarOpen });
-        return;
-      }
-      if (mod && key === 'e') {
-        e.preventDefault();
-        updateSettings({ inlineMode: !settings.inlineMode });
-        showToast(settings.inlineMode ? 'Raw Monospace mode' : 'Live Inline Markdown');
-        return;
-      }
-      if (mod && e.key === '\\') {
-        e.preventDefault();
-        if (rightPaneOpen && rightPaneTab === 'preview') setRightPaneOpen(false);
-        else {
-          setRightPaneTab('preview');
-          setRightPaneOpen(true);
-        }
-        return;
-      }
+      if (mod && key === 'b') { e.preventDefault(); updateSettings({ sidebarOpen: !settings.sidebarOpen }); return; }
+      if (mod && key === 'e') { e.preventDefault(); updateSettings({ inlineMode: !settings.inlineMode }); return; }
+      if (mod && e.key === '\\') { e.preventDefault(); setRightPaneOpen((v) => !v); return; }
       if (mod && e.shiftKey && key === 'i') {
         e.preventDefault();
-        if (rightPaneOpen && rightPaneTab === 'ai') setRightPaneOpen(false);
-        else {
-          setRightPaneTab('ai');
-          setRightPaneOpen(true);
-        }
+        setSplitFileId(null);
+        setRightPaneTab('ai');
+        setRightPaneOpen(true);
         return;
       }
-      if (mod && key === 'j') {
-        e.preventDefault();
-        setTerminalOpen((v) => !v);
-        return;
-      }
-      if (mod && e.key === '.') {
-        e.preventDefault();
-        updateSettings({ zenMode: !settings.zenMode });
-        return;
-      }
-      if (mod && key === 'w') {
-        if (activeNoteId !== null) {
-          e.preventDefault();
-          closeTab(activeNoteId);
-        }
-        return;
-      }
-      if (mod && e.shiftKey && key === 'd' && activeNote) {
-        e.preventDefault();
-        setDeleteTarget(activeNote);
-        return;
-      }
+      if (mod && key === 'j') { e.preventDefault(); setTerminalOpen((v) => !v); return; }
+      if (mod && e.key === '.') { e.preventDefault(); updateSettings({ zenMode: !settings.zenMode }); return; }
+      if (mod && key === 'w' && activeFileId) { e.preventDefault(); closeTab(activeFileId); return; }
       if (mod && !e.shiftKey && key >= '1' && key <= '9') {
-        const tab = tabs[Number(key) - 1];
-        if (tab) {
+        const t = tabs[Number(key) - 1];
+        if (t) { e.preventDefault(); openFileById(t.fileId); }
+        return;
+      }
+      if (e.key === 'F1') { e.preventDefault(); setAppMode((m) => (m === 'help' ? 'normal' : 'help')); return; }
+      if (e.key === 'F2' && activeFile) {
+        const target = e.target as HTMLElement | null;
+        if (!target || target.tagName !== 'INPUT') {
           e.preventDefault();
-          openNoteById(tab.noteId);
+          setRenameTarget(activeFile);
         }
         return;
       }
-      if (e.key === 'F1') {
-        e.preventDefault();
-        setAppMode((m) => (m === 'help' ? 'normal' : 'help'));
-        return;
-      }
-      if (e.key === 'F2' && activeNote) {
-        e.preventDefault();
-        setRenameTarget(activeNote);
-        return;
-      }
-      // Open Command Dock with `:` when not typing inside an input/textarea
       if (e.key === ':' && !mod && !e.altKey) {
         const target = e.target as HTMLElement | null;
         if (!target || (target.tagName !== 'INPUT' && target.tagName !== 'TEXTAREA')) {
@@ -733,31 +1068,16 @@ export default function App() {
         }
       }
     };
-
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [
-    notes,
-    settings,
-    rightPaneOpen,
-    rightPaneTab,
-    activeNoteId,
-    activeNote,
-    tabs,
-    createNote,
-    updateSettings,
-    closeTab,
-    openNoteById,
-    showToast,
-  ]);
+  }, [nodes, settings, activeFile, activeFileId, tabs, applyLuaConfig, updateSettings, handleAdjustZoom, closeTab, openFileById, showToast]);
 
   const { row, col } = useMemo(
-    () => (activeNote ? getRowCol(activeNote.body, cursor) : { row: 1, col: 1 }),
-    [activeNote, cursor]
+    () => (activeFile ? getRowCol(activeFile.content, cursor) : { row: 1, col: 1 }),
+    [activeFile, cursor]
   );
-
-  const wordCount = useMemo(() => (activeNote ? countWords(activeNote.body) : 0), [activeNote]);
-  const charCount = activeNote ? activeNote.body.length : 0;
+  const wordCount = useMemo(() => (activeFile ? countWords(activeFile.content) : 0), [activeFile]);
+  const charCount = activeFile ? activeFile.content.length : 0;
 
   return (
     <div
@@ -768,99 +1088,100 @@ export default function App() {
         fontFamily: `"${settings.fontFamily}", monospace`,
       }}
       onDragOver={(e) => {
-        e.preventDefault();
-        setDraggingFiles(true);
-      }}
-      onDragLeave={(e) => {
-        if (e.currentTarget === e.target) setDraggingFiles(false);
-      }}
-      onDrop={(e) => {
-        e.preventDefault();
-        setDraggingFiles(false);
-        if (e.dataTransfer.files?.length) {
-          void importFiles(e.dataTransfer.files);
+        if (e.dataTransfer.types.includes(MINDFORGE_DRAG_MIME)) return;
+        if (e.dataTransfer.types.includes('Files')) {
+          e.preventDefault();
+          setDraggingFiles(true);
         }
       }}
+      onDragLeave={(e) => { if (e.currentTarget === e.target) setDraggingFiles(false); }}
+      onDrop={(e) => {
+        if (e.dataTransfer.types.includes(MINDFORGE_DRAG_MIME)) return;
+        e.preventDefault();
+        setDraggingFiles(false);
+        if (e.dataTransfer.files?.length) void importFiles(e.dataTransfer.files);
+      }}
     >
-      {/* Top Custom Titlebar */}
+      {/* Top IDE Bar — Crisp 3-Zone Layout */}
       {settings.showTitlebar && !settings.zenMode && (
         <header
-          className="flex h-9 shrink-0 items-center justify-between px-3 text-xs select-none"
+          className="flex h-10 shrink-0 items-center justify-between gap-8 px-4 text-xs select-none"
           style={{
             backgroundColor: palette.sidebarBg,
             borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.8)}`,
           }}
         >
-          <div className="flex min-w-0 items-center gap-3">
+          <span className="shrink-0 font-bold tracking-[0.18em] whitespace-nowrap" style={{ color: palette.accent }}>
+            MINDFORGE
+          </span>
+
+          <div className="hidden min-w-0 items-center gap-6 md:flex">
             <button
               type="button"
-              onClick={() => updateSettings({ sidebarOpen: !settings.sidebarOpen })}
-              title="Toggle Sidebar (Ctrl+B)"
-              className="cursor-pointer rounded p-1 transition-opacity hover:opacity-100"
-              style={{ color: settings.sidebarOpen ? palette.accent : palette.muted }}
+              onClick={() => setAppMode('normal')}
+              className="cursor-pointer whitespace-nowrap transition-opacity hover:opacity-100"
+              style={{ color: appMode === 'normal' ? palette.text : palette.muted }}
             >
-              <PanelLeft className="h-4 w-4" />
+              Editor
             </button>
-            <span className="font-bold tracking-widest" style={{ color: palette.accent }}>
-              MINDFORGE
-            </span>
-            <span style={{ color: hexWithAlpha(palette.border, 1) }}>|</span>
-            <span className="truncate text-[11px]" style={{ color: palette.text }}>
-              {appMode === 'normal'
-                ? activeNote?.topic || 'Welcome'
-                : appMode === 'stats'
-                ? 'Workspace Statistics'
-                : appMode === 'doc'
-                ? 'Documentation'
-                : appMode === 'help'
-                ? 'Shortcuts & Help'
-                : 'WebScan Security Audit'}
-            </span>
+            <button
+              type="button"
+              onClick={() => setAppMode('graph')}
+              className="cursor-pointer whitespace-nowrap transition-opacity hover:opacity-100"
+              style={{ color: appMode === 'graph' ? palette.accent : palette.muted }}
+            >
+              Graph
+            </button>
+            <button
+              type="button"
+              onClick={() => setAppMode((m) => (m === 'marketplace' ? 'normal' : 'marketplace'))}
+              className="cursor-pointer whitespace-nowrap transition-opacity hover:opacity-100"
+              style={{ color: appMode === 'marketplace' ? palette.accent : palette.muted }}
+            >
+              Plugins
+            </button>
+            <button
+              type="button"
+              onClick={() => (initLuaFile ? openFileById(initLuaFile.id) : executeCommand(':lua'))}
+              className="cursor-pointer whitespace-nowrap transition-opacity hover:opacity-100"
+              style={{ color: activeFile?.path.endsWith('init.lua') ? palette.accent : palette.muted }}
+            >
+              init.lua
+            </button>
+            <button
+              type="button"
+              onClick={() => setAppMode('doc')}
+              className="cursor-pointer whitespace-nowrap transition-opacity hover:opacity-100"
+              style={{ color: appMode === 'doc' ? palette.accent : palette.muted }}
+            >
+              Docs
+            </button>
           </div>
 
-          <div className="flex items-center gap-1">
+          <div className="flex shrink-0 items-center gap-1.5">
+            {activeFile?.language === 'markdown' && (
+              <button
+                type="button"
+                onClick={() => updateSettings({ inlineMode: !settings.inlineMode })}
+                title="Toggle Inline / Raw Markdown (Ctrl+E)"
+                className="flex cursor-pointer items-center gap-1 rounded px-2 py-1 text-[11px] whitespace-nowrap"
+                style={{
+                  backgroundColor: settings.inlineMode ? hexWithAlpha(palette.accent, 0.16) : 'transparent',
+                  color: settings.inlineMode ? palette.accent : palette.muted,
+                }}
+              >
+                <Eye className="h-3.5 w-3.5" />
+                <span>{settings.inlineMode ? 'Inline' : 'Raw'}</span>
+              </button>
+            )}
             <button
               type="button"
-              onClick={() => updateSettings({ inlineMode: !settings.inlineMode })}
-              title="Toggle Live Inline / Raw Mode (Ctrl+E)"
-              className="flex cursor-pointer items-center gap-1 rounded px-2 py-1 text-[11px]"
-              style={{
-                backgroundColor: settings.inlineMode ? hexWithAlpha(palette.accent, 0.16) : 'transparent',
-                color: settings.inlineMode ? palette.accent : palette.muted,
-              }}
-            >
-              <Eye className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">{settings.inlineMode ? 'Inline' : 'Raw'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                if (rightPaneOpen && rightPaneTab === 'preview') setRightPaneOpen(false);
-                else {
-                  setRightPaneTab('preview');
-                  setRightPaneOpen(true);
-                }
-              }}
-              title="Toggle Split Preview (Ctrl+\)"
+              onClick={() => setRightPaneOpen((v) => !v)}
+              title="Toggle Right Inspector (Ctrl+\)"
               className="cursor-pointer rounded p-1.5"
-              style={{ color: rightPaneOpen && rightPaneTab === 'preview' ? palette.accent : palette.muted }}
+              style={{ color: rightPaneOpen ? palette.accent : palette.muted }}
             >
               <Columns2 className="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                if (rightPaneOpen && rightPaneTab === 'ai') setRightPaneOpen(false);
-                else {
-                  setRightPaneTab('ai');
-                  setRightPaneOpen(true);
-                }
-              }}
-              title="Toggle AI Agent (Ctrl+Shift+I)"
-              className="cursor-pointer rounded p-1.5"
-              style={{ color: rightPaneOpen && rightPaneTab === 'ai' ? palette.accent : palette.muted }}
-            >
-              <Sparkles className="h-3.5 w-3.5" />
             </button>
             <button
               type="button"
@@ -873,17 +1194,8 @@ export default function App() {
             </button>
             <button
               type="button"
-              onClick={() => setSettingsOpen(true)}
-              title="Settings (Ctrl+,)"
-              className="cursor-pointer rounded p-1.5"
-              style={{ color: palette.muted }}
-            >
-              <SettingsIcon className="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
               onClick={() => updateSettings({ zenMode: !settings.zenMode })}
-              title="Zen Focus Mode (Ctrl+.)"
+              title="Zen Mode (Ctrl+.)"
               className="cursor-pointer rounded p-1.5"
               style={{ color: palette.muted }}
             >
@@ -893,44 +1205,72 @@ export default function App() {
         </header>
       )}
 
-      {/* Zen Exit Floating Pill */}
+      {/* Zen Mode Exit Button */}
       {settings.zenMode && (
         <button
           type="button"
           onClick={() => updateSettings({ zenMode: false })}
-          className="fixed top-3 right-4 z-40 flex cursor-pointer items-center gap-1.5 rounded-full px-3 py-1 text-[11px] opacity-60 transition-opacity hover:opacity-100"
-          style={{
-            backgroundColor: palette.surface,
-            border: `1px solid ${palette.border}`,
-            color: palette.text,
-          }}
+          className="fixed top-3 right-4 z-40 flex cursor-pointer items-center gap-1.5 rounded-full px-3 py-1 text-[11px] opacity-65 transition-opacity hover:opacity-100"
+          style={{ backgroundColor: palette.surface, border: `1px solid ${palette.border}`, color: palette.text }}
         >
           <Minimize2 className="h-3 w-3" />
-          Exit Zen (Ctrl+.)
+          Exit Zen
         </button>
       )}
 
-      {/* Main 3-Column Workspace */}
+      {/* IDE Main Body: Activity Rail + Directory Explorer + Editor Column + Right Inspector */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        <Sidebar
+        {!settings.zenMode && (
+          <ActivityRail
+            appMode={appMode}
+            sidebarOpen={settings.sidebarOpen}
+            sidebarView={sidebarView}
+            isInitLuaActive={Boolean(activeFile?.path.toLowerCase().endsWith('init.lua'))}
+            activePluginCount={activePlugins.size}
+            palette={palette}
+            onSelectExplorer={() => {
+              if (settings.sidebarOpen && sidebarView === 'explorer') updateSettings({ sidebarOpen: false });
+              else { setSidebarView('explorer'); updateSettings({ sidebarOpen: true }); }
+            }}
+            onSelectSearch={() => {
+              if (settings.sidebarOpen && sidebarView === 'search') updateSettings({ sidebarOpen: false });
+              else { setSidebarView('search'); updateSettings({ sidebarOpen: true }); }
+            }}
+            onToggleGraph={() => setAppMode((m) => (m === 'graph' ? 'normal' : 'graph'))}
+            onToggleMarketplace={() => setAppMode((m) => (m === 'marketplace' ? 'normal' : 'marketplace'))}
+            onOpenInitLua={() => (initLuaFile ? openFileById(initLuaFile.id) : executeCommand(':lua'))}
+            onSetAppMode={setAppMode}
+            onOpenSettings={() => setSettingsOpen(true)}
+          />
+        )}
+
+        <ExplorerSidebar
           open={settings.sidebarOpen && !settings.zenMode}
           width={settings.sidebarWidth}
-          notes={notes}
-          activeNoteId={activeNoteId}
-          appMode={appMode}
+          view={sidebarView}
+          nodes={nodes}
+          files={files}
+          activeFileId={activeFileId}
           palette={palette}
           fontFamily={settings.fontFamily}
-          onSelectNote={openNoteById}
-          onCreateNote={() => createNote()}
-          onRenameNote={setRenameTarget}
-          onDeleteNote={setDeleteTarget}
-          onSetAppMode={setAppMode}
-          onOpenSettings={() => setSettingsOpen(true)}
+          onSelectFile={openFileById}
+          onRequestCreate={(kind, parentId) =>
+            setCreateRequest({
+              kind,
+              parentId,
+              parentPath: parentId ? buildNodePath(parentId, nodes) : '',
+            })
+          }
+          onInlineRename={handleRenameNode}
+          onRequestDeleteNodes={setDeleteTargets}
+          onMoveNodes={handleMoveNodes}
+          onDuplicateNodes={handleDuplicateNodes}
+          onOpenInitLua={() => (initLuaFile ? openFileById(initLuaFile.id) : executeCommand(':lua'))}
+          onStatusToast={showToast}
         />
 
-        {/* Center Column */}
+        {/* Center Editor / Views Column */}
         <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
-          {/* Document Tabs Strip */}
           {settings.showTabs && !settings.zenMode && appMode === 'normal' && tabs.length > 0 && (
             <div
               className="flex h-9 shrink-0 items-center gap-0.5 overflow-x-auto px-2 select-none"
@@ -940,24 +1280,29 @@ export default function App() {
               }}
             >
               {tabs.map((tab) => {
-                const active = tab.noteId === activeNoteId;
+                const active = tab.fileId === activeFileId;
+                const badge = getLanguageBadge(inferLanguageFromName(tab.title));
                 return (
                   <div
-                    key={tab.noteId}
-                    onClick={() => openNoteById(tab.noteId)}
-                    className="group flex h-full max-w-[200px] shrink-0 cursor-pointer items-center gap-2 px-3 text-xs transition-colors"
+                    key={tab.fileId}
+                    onClick={() => openFileById(tab.fileId)}
+                    title={tab.path}
+                    className="group flex h-full max-w-[210px] shrink-0 cursor-pointer items-center gap-2 px-3 text-xs transition-colors"
                     style={{
                       color: active ? palette.text : palette.muted,
                       borderBottom: active ? `2px solid ${palette.accent}` : '2px solid transparent',
-                      backgroundColor: active ? hexWithAlpha(palette.surface, 0.5) : 'transparent',
+                      backgroundColor: active ? hexWithAlpha(palette.surface, 0.55) : 'transparent',
                     }}
                   >
+                    <span className="text-[9.5px] font-bold" style={{ color: badge.color }}>
+                      {badge.short}
+                    </span>
                     <span className="truncate">{tab.title}</span>
                     <button
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
-                        closeTab(tab.noteId);
+                        closeTab(tab.fileId);
                       }}
                       className="cursor-pointer rounded p-0.5 opacity-0 transition-opacity hover:opacity-100 group-hover:opacity-75"
                       style={{ color: palette.muted }}
@@ -969,8 +1314,8 @@ export default function App() {
               })}
               <button
                 type="button"
-                onClick={() => createNote()}
-                title="New Note (Ctrl+N)"
+                onClick={() => setCreateRequest({ kind: 'file', parentId: null, parentPath: '' })}
+                title="New File (Ctrl+N)"
                 className="ml-1 flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded opacity-70 hover:opacity-100"
                 style={{ color: palette.muted }}
               >
@@ -979,30 +1324,47 @@ export default function App() {
             </div>
           )}
 
-          {/* Active Center View */}
-          {appMode === 'stats' ? (
+          {appMode === 'marketplace' ? (
+            <MarketplaceView
+              installedPlugins={settings.installedPlugins}
+              disabledPlugins={settings.disabledPlugins}
+              palette={palette}
+              fontFamily={settings.fontFamily}
+              onInstallPlugin={handleInstallPlugin}
+              onUninstallPlugin={handleUninstallPlugin}
+              onTogglePluginEnabled={handleTogglePluginEnabled}
+              onSyncPluginsToLua={syncSettingsToLua}
+              onOpenInitLua={() => (initLuaFile ? openFileById(initLuaFile.id) : executeCommand(':lua'))}
+              onClose={() => setAppMode('normal')}
+            />
+          ) : appMode === 'graph' ? (
+            <KnowledgeGraphView
+              files={files}
+              activeFileId={activeFileId}
+              palette={palette}
+              fontFamily={settings.fontFamily}
+              onOpenFile={openFileById}
+              onClose={() => setAppMode('normal')}
+            />
+          ) : appMode === 'stats' ? (
             <StatsView
-              notes={notes}
+              files={files}
               activity={activity}
               palette={palette}
               fontFamily={settings.fontFamily}
-              onOpenNote={openNoteById}
+              onOpenFile={openFileById}
               onClose={() => setAppMode('normal')}
             />
           ) : appMode === 'doc' ? (
             <DocsView
-              notes={notes}
+              files={files}
               palette={palette}
               fontFamily={settings.fontFamily}
               onOpenWikilink={openWikilink}
               onClose={() => setAppMode('normal')}
             />
           ) : appMode === 'help' ? (
-            <HelpView
-              palette={palette}
-              fontFamily={settings.fontFamily}
-              onClose={() => setAppMode('normal')}
-            />
+            <HelpView palette={palette} fontFamily={settings.fontFamily} onClose={() => setAppMode('normal')} />
           ) : appMode === 'scan_report' || appMode === 'scan_history' ? (
             <WebScanView
               mode={appMode}
@@ -1021,96 +1383,114 @@ export default function App() {
               onSwitchMode={setAppMode}
               onClose={() => setAppMode('normal')}
             />
-          ) : activeNote ? (
-            <EditorPane
-              note={activeNote}
-              notes={notes}
+          ) : activeFile ? (
+            <CodeEditor
+              file={activeFile}
+              files={files}
               settings={settings}
+              activePlugins={activePlugins}
               palette={palette}
               cursor={cursor}
               vim={vim}
-              onChangeBody={handleChangeBody}
+              customKeymaps={customKeymaps}
+              luaDiagnostics={luaDiagnostics}
+              savedContentBaseline={savedBaselines[activeFile.id] ?? activeFile.content}
+              onChangeContent={handleChangeContent}
               onCursorChange={(c, pct) => {
                 setCursor(c);
                 setScrollPct(pct);
               }}
               onVimChange={setVim}
               onOpenWikilink={openWikilink}
+              onSplitFile={(f) => {
+                setSplitFileId(f.id);
+                setRightPaneOpen(true);
+              }}
               onOpenCommandDock={() => setCommandDockOpen(true)}
+              onDispatchCommand={executeCommand}
+              onApplyLuaConfig={() => applyLuaConfig(activeFile.content)}
+              onRunCodeFile={runActiveCodeFile}
+              onAdjustZoom={handleAdjustZoom}
               onStatusToast={showToast}
               onRecordKeystroke={() => bumpActivity({ keystrokes: 1 })}
               editorFocusSignal={editorFocusSignal}
             />
           ) : (
             <WelcomeDashboard
-              notes={notes}
+              files={files}
               palette={palette}
               fontFamily={settings.fontFamily}
-              onNewNote={() => createNote()}
-              onFindNote={() => setPaletteModal({ open: true, mode: 'notes' })}
+              onNewFile={() => setCreateRequest({ kind: 'file', parentId: null, parentPath: '' })}
+              onFindFile={() => setPaletteModal({ open: true, mode: 'files' })}
+              onOpenInitLua={() => (initLuaFile ? openFileById(initLuaFile.id) : executeCommand(':lua'))}
+              onOpenGraph={() => setAppMode('graph')}
               onToggleTerminal={() => setTerminalOpen((v) => !v)}
-              onToggleAi={() => {
-                setRightPaneTab('ai');
-                setRightPaneOpen(true);
-              }}
               onOpenDocs={() => setAppMode('doc')}
               onOpenSettings={() => setSettingsOpen(true)}
-              onToggleZen={() => updateSettings({ zenMode: !settings.zenMode })}
-              onOpenNote={openNoteById}
+              onOpenFile={openFileById}
             />
           )}
 
-          {/* Bottom Embedded Terminal Drawer */}
           <TerminalDrawer
             open={terminalOpen && !settings.zenMode}
-            notes={notes}
-            activeNote={activeNote}
+            nodes={nodes}
+            files={files}
+            activeFile={activeFile}
             palette={palette}
             fontFamily={settings.fontFamily}
+            externalOutput={terminalOutput}
+            onConsumeExternalOutput={() => setTerminalOutput(null)}
             onClose={() => setTerminalOpen(false)}
             onExecuteColonCommand={executeCommand}
+            onRunActiveCode={runActiveCodeFile}
           />
         </main>
 
-        {/* Right Pane (Preview, AI Agent, Backlinks, Outline) */}
         {!settings.zenMode && (
-          <RightPane
+          <RightInspector
             open={rightPaneOpen}
             activeTab={rightPaneTab}
+            splitFile={splitFile}
+            onClearSplit={() => setSplitFileId(null)}
             onSelectTab={setRightPaneTab}
-            onClose={() => setRightPaneOpen(false)}
-            activeNote={activeNote}
-            notes={notes}
+            onClose={() => {
+              setSplitFileId(null);
+              setRightPaneOpen(false);
+            }}
+            activeFile={activeFile}
+            files={files}
             palette={palette}
             fontFamily={settings.fontFamily}
             fontSize={settings.fontSize}
+            customKeymaps={customKeymaps}
+            luaDiagnostics={luaDiagnostics}
             aiMessages={aiMessages}
             onAiMessagesChange={setAiMessages}
             onOpenWikilink={openWikilink}
-            onOpenNoteById={openNoteById}
+            onOpenFileById={openFileById}
             onJumpToOffset={(offset) => {
               setAppMode('normal');
               setCursor(offset);
               setEditorFocusSignal((s) => s + 1);
             }}
             onToggleCheckbox={toggleCheckboxAtLine}
+            onApplyLuaConfig={() => applyLuaConfig()}
           />
         )}
       </div>
 
-      {/* Bottom LunaLine Status Bar */}
       {!settings.zenMode && (
         <LunaLine
           settings={settings}
           palette={palette}
           vimSubMode={vim.subMode}
-          activeTitle={activeNote?.topic ?? 'Untitled Note'}
+          activeTitle={activeFile?.path ?? 'Welcome'}
           wordCount={wordCount}
           charCount={charCount}
           row={row}
           col={col}
           scrollPct={scrollPct}
-          rightPaneAiOpen={rightPaneOpen && rightPaneTab === 'ai'}
+          rightPaneAiOpen={rightPaneOpen && rightPaneTab === 'ai' && !splitFile}
           statusToast={statusToast}
           onClickMode={() => {
             const next = settings.editorInputMode === 'vim' ? 'hybrid' : 'vim';
@@ -1119,17 +1499,14 @@ export default function App() {
           }}
           onOpenCommandDock={() => setCommandDockOpen(true)}
           onToggleAi={() => {
+            setSplitFileId(null);
             if (rightPaneOpen && rightPaneTab === 'ai') setRightPaneOpen(false);
-            else {
-              setRightPaneTab('ai');
-              setRightPaneOpen(true);
-            }
+            else { setRightPaneTab('ai'); setRightPaneOpen(true); }
           }}
           onToggleTerminal={() => setTerminalOpen((v) => !v)}
         />
       )}
 
-      {/* Floating Colon Command Dock */}
       <CommandDock
         open={commandDockOpen}
         history={cmdHistory}
@@ -1139,15 +1516,14 @@ export default function App() {
         onClose={() => setCommandDockOpen(false)}
       />
 
-      {/* Modals */}
       <QuickPaletteModal
         open={paletteModal.open}
         initialMode={paletteModal.mode}
-        notes={notes}
+        files={files}
         palette={palette}
         fontFamily={settings.fontFamily}
-        onSelectNote={openNoteById}
-        onCreateNoteWithTitle={(title) => createNote(title)}
+        onSelectFile={openFileById}
+        onCreateFileByPath={(path) => createNodeByPath('file', null, path)}
         onRunCommand={executeCommand}
         onClose={() => setPaletteModal((p) => ({ ...p, open: false }))}
       />
@@ -1156,50 +1532,57 @@ export default function App() {
         open={settingsOpen}
         settings={settings}
         palette={palette}
+        initLuaSource={initLuaFile?.content ?? serializeSettingsToLua(settings, customKeymaps)}
         onUpdateSettings={updateSettings}
+        onSyncSettingsToLua={syncSettingsToLua}
+        onOpenInitLua={() => (initLuaFile ? openFileById(initLuaFile.id) : executeCommand(':lua'))}
         onExportVault={exportVaultJson}
-        onImportFiles={(files) => void importFiles(files)}
+        onImportFiles={(fl) => void importFiles(fl)}
         onResetVault={() => {
-          setNotes(SEED_NOTES);
-          const first = SEED_NOTES[0];
-          setTabs(first ? [{ noteId: first.id, title: first.topic, isDirty: false }] : []);
-          setActiveNoteId(first?.id ?? null);
-          showToast('Restored starter vault');
+          setNodes(SEED_WORKSPACE);
+          const seededTabs = loadTabs(SEED_WORKSPACE);
+          setTabs(seededTabs);
+          setActiveFileId(seededTabs[0]?.fileId ?? null);
+          showToast('Restored starter IDE workspace');
         }}
         onClose={() => setSettingsOpen(false)}
       />
 
-      <RenameModal
-        note={renameTarget}
+      <CreateNodeModal
+        request={createRequest}
         palette={palette}
         fontFamily={settings.fontFamily}
-        onConfirm={handleRenameNote}
+        onConfirm={(kind, parentId, name) => createNodeByPath(kind, parentId, name)}
+        onClose={() => setCreateRequest(null)}
+      />
+
+      <RenameModal
+        node={renameTarget}
+        palette={palette}
+        fontFamily={settings.fontFamily}
+        onConfirm={handleRenameNode}
         onClose={() => setRenameTarget(null)}
       />
 
       <DeleteConfirmModal
-        note={deleteTarget}
+        nodes={deleteTargets}
         palette={palette}
         fontFamily={settings.fontFamily}
-        onConfirm={handleDeleteNote}
-        onClose={() => setDeleteTarget(null)}
+        onConfirm={handleDeleteNodes}
+        onClose={() => setDeleteTargets([])}
       />
 
-      {/* Drag & Drop Import Overlay */}
       {draggingFiles && (
         <div
           className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center backdrop-blur-xs"
           style={{ backgroundColor: hexWithAlpha(palette.bg, 0.85) }}
         >
-          <div
-            className="rounded-xl border-2 border-dashed px-10 py-8 text-center"
-            style={{ borderColor: palette.accent, color: palette.text }}
-          >
+          <div className="rounded-xl border-2 border-dashed px-10 py-8 text-center" style={{ borderColor: palette.accent, color: palette.text }}>
             <div className="text-sm font-bold" style={{ color: palette.accent }}>
-              Drop Markdown Files to Import
+              Drop Code or Markdown Files to Import
             </div>
             <div className="mt-1 text-xs" style={{ color: palette.muted }}>
-              Supports .md, .markdown, and .txt files
+              Supports TypeScript, JavaScript, Python, CSS, Lua, Markdown, and JSON
             </div>
           </div>
         </div>

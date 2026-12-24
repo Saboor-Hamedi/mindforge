@@ -1,18 +1,19 @@
 import React, { useState } from 'react';
 import { Check, Copy } from 'lucide-react';
-import { Note, ThemePalette } from '../types';
+import { FileWithPath, ThemePalette } from '../types';
 import { hexWithAlpha } from '../data/themes';
-import { resolveWikilink } from './wikilinks';
+import { resolveFileWikilink } from './workspace';
+import { getTokenColor, tokenizeDocument } from './syntaxHighlighter';
 
 interface InlineRenderOptions {
   palette: ThemePalette;
-  notes: Note[];
+  files: FileWithPath[];
   onOpenWikilink?: (target: string) => void;
-  onHoverWikilink?: (target: string | null, rect?: DOMRect) => void;
+  onHoverWikilink?: (target: string | null, rect?: DOMRect, inComment?: boolean) => void;
 }
 
 export function renderInlineTokens(text: string, opts: InlineRenderOptions): React.ReactNode[] {
-  const { palette, notes, onOpenWikilink, onHoverWikilink } = opts;
+  const { palette, files, onOpenWikilink, onHoverWikilink } = opts;
   const nodes: React.ReactNode[] = [];
   const tokenRegex =
     /(\[\[[^\[\]\n]+?\]\]|`[^`\n]+`|\*\*[^*\n]+?\*\*|__[^_\n]+?__|~~[^~\n]+?~~|\*[^*\n]+?\*|\[[^\]\n]+?\]\([^)\n]+?\))/g;
@@ -32,7 +33,7 @@ export function renderInlineTokens(text: string, opts: InlineRenderOptions): Rea
       const pipe = inner.indexOf('|');
       const target = (pipe >= 0 ? inner.slice(0, pipe) : inner).trim();
       const label = (pipe >= 0 ? inner.slice(pipe + 1) : inner).trim();
-      const exists = Boolean(resolveWikilink(target, notes));
+      const exists = Boolean(resolveFileWikilink(target, files));
       nodes.push(
         <button
           key={`w_${keyIdx++}`}
@@ -41,17 +42,17 @@ export function renderInlineTokens(text: string, opts: InlineRenderOptions): Rea
             e.stopPropagation();
             onOpenWikilink?.(target);
           }}
-          onMouseEnter={(e) => onHoverWikilink?.(target, e.currentTarget.getBoundingClientRect())}
+          onMouseEnter={(e) => onHoverWikilink?.(target, e.currentTarget.getBoundingClientRect(), false)}
           onMouseLeave={() => onHoverWikilink?.(null)}
           className="inline cursor-pointer rounded px-0.5 transition-opacity hover:opacity-85"
           style={{
             color: exists ? palette.accent : palette.muted,
             textDecoration: 'underline',
+            textDecorationStyle: exists ? 'solid' : 'dashed',
             textDecorationColor: exists ? palette.accent : hexWithAlpha(palette.muted, 0.55),
             textUnderlineOffset: '3px',
-            backgroundColor: exists ? hexWithAlpha(palette.accent, 0.09) : 'transparent',
+            backgroundColor: exists ? hexWithAlpha(palette.accent, 0.1) : 'transparent',
           }}
-          title={exists ? `Open [[${target}]]` : `Create [[${target}]]`}
         >
           [[{label}]]
         </button>
@@ -121,59 +122,30 @@ export function renderInlineTokens(text: string, opts: InlineRenderOptions): Rea
   return nodes;
 }
 
-function highlightCodeLine(line: string, palette: ThemePalette): React.ReactNode {
-  const trimmed = line.trim();
-  if (trimmed.startsWith('#') || trimmed.startsWith('//') || trimmed.startsWith('--')) {
-    return (
-      <span className="italic" style={{ color: palette.muted }}>
-        {line}
-      </span>
-    );
-  }
-  const parts = line.split(/("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\b(?:SELECT|FROM|WHERE|JOIN|LEFT|RIGHT|INNER|ORDER|BY|GROUP|LIMIT|CREATE|TABLE|INSERT|INTO|VALUES|PRIMARY|KEY|AUTOINCREMENT|NOT|NULL|TEXT|INTEGER|AS|DEFAULT|CURRENT_TIMESTAMP|fn|let|mut|pub|struct|enum|impl|match|if|else|return|const|function|async|await|import|export|true|false)\b|\b\d+\b)/g);
-  return parts.map((part, idx) => {
-    if (!part) return null;
-    if ((part.startsWith('"') && part.endsWith('"')) || (part.startsWith("'") && part.endsWith("'"))) {
-      return (
-        <span key={idx} style={{ color: palette.highlight }}>
-          {part}
-        </span>
-      );
-    }
-    if (/^\d+$/.test(part)) {
-      return (
-        <span key={idx} style={{ color: palette.accent }}>
-          {part}
-        </span>
-      );
-    }
-    if (
-      /^(SELECT|FROM|WHERE|JOIN|LEFT|RIGHT|INNER|ORDER|BY|GROUP|LIMIT|CREATE|TABLE|INSERT|INTO|VALUES|PRIMARY|KEY|AUTOINCREMENT|NOT|NULL|TEXT|INTEGER|AS|DEFAULT|CURRENT_TIMESTAMP|fn|let|mut|pub|struct|enum|impl|match|if|else|return|const|function|async|await|import|export|true|false)$/.test(
-        part
-      )
-    ) {
-      return (
-        <span key={idx} className="font-semibold" style={{ color: palette.accent }}>
-          {part}
-        </span>
-      );
-    }
-    return <span key={idx}>{part}</span>;
-  });
+function mapFenceLang(lang: string) {
+  const l = lang.toLowerCase();
+  if (l === 'ts' || l === 'tsx' || l === 'typescript') return 'typescript' as const;
+  if (l === 'js' || l === 'jsx' || l === 'javascript') return 'javascript' as const;
+  if (l === 'py' || l === 'python') return 'python' as const;
+  if (l === 'css' || l === 'tailwind') return 'css' as const;
+  if (l === 'lua') return 'lua' as const;
+  if (l === 'sql') return 'sql' as const;
+  if (l === 'rs' || l === 'rust') return 'rust' as const;
+  if (l === 'html') return 'html' as const;
+  if (l === 'json') return 'json' as const;
+  if (l === 'sh' || l === 'bash') return 'bash' as const;
+  return 'text' as const;
 }
 
-const CodeBlockCard: React.FC<{ lang: string; code: string; palette: ThemePalette }> = ({
-  lang,
-  code,
-  palette,
-}) => {
+const CodeBlockCard: React.FC<{
+  lang: string;
+  code: string;
+  palette: ThemePalette;
+  files: FileWithPath[];
+  onOpenWikilink?: (target: string) => void;
+}> = ({ lang, code, palette, files, onOpenWikilink }) => {
   const [copied, setCopied] = useState(false);
-
-  const handleCopy = () => {
-    void navigator.clipboard?.writeText(code);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1400);
-  };
+  const tokenized = tokenizeDocument(code, mapFenceLang(lang), true);
 
   return (
     <div
@@ -184,28 +156,54 @@ const CodeBlockCard: React.FC<{ lang: string; code: string; palette: ThemePalett
       }}
     >
       <div
-        className="flex items-center justify-between px-3 py-1.5 text-[11px] uppercase tracking-wider"
+        className="flex items-center justify-between px-3 py-1.5 text-[11px] tracking-wide"
         style={{
           backgroundColor: hexWithAlpha(palette.border, 0.35),
           color: palette.muted,
           borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.55)}`,
         }}
       >
-        <span>{lang || 'CODE'}</span>
+        <span>{lang || 'code'}</span>
         <button
           type="button"
-          onClick={handleCopy}
-          className="flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[11px] normal-case transition-colors hover:opacity-100"
+          onClick={() => {
+            void navigator.clipboard?.writeText(code);
+            setCopied(true);
+            setTimeout(() => setCopied(false), 1400);
+          }}
+          className="flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[11px] transition-opacity hover:opacity-100"
           style={{ color: copied ? palette.accent : palette.muted }}
         >
           {copied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
           {copied ? 'Copied' : 'Copy'}
         </button>
       </div>
-      <pre className="mf-ligatures m-0 overflow-x-auto px-3.5 py-3 text-[13px] leading-relaxed">
-        {code.split('\n').map((line, idx) => (
+      <pre className="mf-ligatures m-0 overflow-x-auto px-3.5 py-3 text-[12.5px] leading-relaxed">
+        {tokenized.map((lineTokens, idx) => (
           <div key={idx} className="min-h-[1.35em]">
-            {highlightCodeLine(line, palette)}
+            {lineTokens.map((tok, ti) =>
+              tok.kind === 'comment-wikilink' && tok.wikiTarget ? (
+                <button
+                  key={ti}
+                  type="button"
+                  onClick={() => onOpenWikilink?.(tok.wikiTarget!)}
+                  className="inline cursor-pointer underline underline-offset-2"
+                  style={{
+                    color: resolveFileWikilink(tok.wikiTarget, files) ? palette.accent : palette.muted,
+                  }}
+                >
+                  {tok.value}
+                </button>
+              ) : (
+                <span
+                  key={ti}
+                  className={tok.kind === 'comment' ? 'italic' : undefined}
+                  style={{ color: getTokenColor(tok.kind, palette) }}
+                >
+                  {tok.value}
+                </span>
+              )
+            )}
           </div>
         ))}
       </pre>
@@ -216,9 +214,9 @@ const CodeBlockCard: React.FC<{ lang: string; code: string; palette: ThemePalett
 interface MarkdownRendererProps {
   content: string;
   palette: ThemePalette;
-  notes: Note[];
+  files: FileWithPath[];
   onOpenWikilink?: (target: string) => void;
-  onHoverWikilink?: (target: string | null, rect?: DOMRect) => void;
+  onHoverWikilink?: (target: string | null, rect?: DOMRect, inComment?: boolean) => void;
   onToggleCheckbox?: (lineIndex: number) => void;
   fontSize?: number;
 }
@@ -226,7 +224,7 @@ interface MarkdownRendererProps {
 export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
   content,
   palette,
-  notes,
+  files,
   onOpenWikilink,
   onHoverWikilink,
   onToggleCheckbox,
@@ -234,7 +232,7 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
 }) => {
   const lines = content.split('\n');
   const blocks: React.ReactNode[] = [];
-  const inlineOpts: InlineRenderOptions = { palette, notes, onOpenWikilink, onHoverWikilink };
+  const inlineOpts: InlineRenderOptions = { palette, files, onOpenWikilink, onHoverWikilink };
 
   let i = 0;
   while (i < lines.length) {
@@ -246,7 +244,6 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
       continue;
     }
 
-    // Fenced code block
     if (trimmed.startsWith('```')) {
       const lang = trimmed.slice(3).trim();
       const codeLines: string[] = [];
@@ -257,11 +254,19 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
         i++;
       }
       if (i < lines.length) i++;
-      blocks.push(<CodeBlockCard key={`code_${startIdx}`} lang={lang} code={codeLines.join('\n')} palette={palette} />);
+      blocks.push(
+        <CodeBlockCard
+          key={`code_${startIdx}`}
+          lang={lang}
+          code={codeLines.join('\n')}
+          palette={palette}
+          files={files}
+          onOpenWikilink={onOpenWikilink}
+        />
+      );
       continue;
     }
 
-    // Horizontal rule
     if (/^(-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
       blocks.push(
         <hr
@@ -274,11 +279,10 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
       continue;
     }
 
-    // Heading
     const headingMatch = trimmed.match(/^(#{1,6})\s+(.+)$/);
     if (headingMatch) {
       const level = headingMatch[1].length;
-      const scale = level === 1 ? 1.5 : level === 2 ? 1.25 : level === 3 ? 1.12 : 1.03;
+      const scale = level === 1 ? 1.45 : level === 2 ? 1.2 : level === 3 ? 1.08 : 1.02;
       blocks.push(
         <div
           key={`h_${i}`}
@@ -286,7 +290,7 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
           style={{
             fontSize: `${Math.round(fontSize * scale)}px`,
             marginTop: level === 1 ? '0.2rem' : '1.15rem',
-            marginBottom: '0.5rem',
+            marginBottom: '0.45rem',
             color: level <= 2 ? palette.text : palette.accent,
             borderBottom: level === 1 ? `1px solid ${hexWithAlpha(palette.border, 0.45)}` : undefined,
             paddingBottom: level === 1 ? '0.35rem' : undefined,
@@ -299,16 +303,10 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
       continue;
     }
 
-    // Table
     if (trimmed.includes('|') && i + 1 < lines.length && /^\s*\|?[\s:-]+\|[\s|:-]*$/.test(lines[i + 1])) {
       const startIdx = i;
       const parseRow = (r: string) =>
-        r
-          .trim()
-          .replace(/^\|/, '')
-          .replace(/\|$/, '')
-          .split('|')
-          .map((cell) => cell.trim());
+        r.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((cell) => cell.trim());
       const headers = parseRow(lines[i]);
       i += 2;
       const rows: string[][] = [];
@@ -329,10 +327,7 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
                   <th
                     key={ci}
                     className="px-3 py-2 font-semibold"
-                    style={{
-                      color: palette.accent,
-                      borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.85)}`,
-                    }}
+                    style={{ color: palette.accent, borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.85)}` }}
                   >
                     {renderInlineTokens(h, inlineOpts)}
                   </th>
@@ -341,12 +336,7 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
             </thead>
             <tbody>
               {rows.map((row, ri) => (
-                <tr
-                  key={ri}
-                  style={{
-                    borderTop: ri > 0 ? `1px solid ${hexWithAlpha(palette.border, 0.45)}` : undefined,
-                  }}
-                >
+                <tr key={ri} style={{ borderTop: ri > 0 ? `1px solid ${hexWithAlpha(palette.border, 0.45)}` : undefined }}>
                   {row.map((cell, ci) => (
                     <td key={ci} className="px-3 py-1.5" style={{ color: palette.text }}>
                       {renderInlineTokens(cell, inlineOpts)}
@@ -361,7 +351,6 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
       continue;
     }
 
-    // Blockquote
     if (trimmed.startsWith('>')) {
       const startIdx = i;
       const quoteLines: string[] = [];
@@ -372,9 +361,9 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
       blocks.push(
         <blockquote
           key={`q_${startIdx}`}
-          className="my-3 rounded-r-md px-3.5 py-2.5 leading-relaxed"
+          className="my-3 rounded-md px-4 py-2.5 leading-relaxed"
           style={{
-            borderLeft: `3px solid ${palette.accent}`,
+            border: `1px solid ${hexWithAlpha(palette.border, 0.8)}`,
             backgroundColor: hexWithAlpha(palette.surface, 0.72),
             color: palette.text,
           }}
@@ -387,7 +376,6 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
       continue;
     }
 
-    // Task or bullet / ordered list
     if (/^([-*+]|\d+\.)\s+/.test(trimmed)) {
       const startIdx = i;
       const listItems: Array<{ lineIndex: number; text: string; task: boolean | null; ordered: string | null }> = [];
@@ -395,31 +383,11 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
         const t = lines[i].trim();
         const taskMatch = t.match(/^[-*+]\s+\[([ xX])\]\s+(.*)$/);
         const orderedMatch = t.match(/^(\d+\.)\s+(.*)$/);
-        if (taskMatch) {
-          listItems.push({
-            lineIndex: i,
-            text: taskMatch[2],
-            task: taskMatch[1].toLowerCase() === 'x',
-            ordered: null,
-          });
-        } else if (orderedMatch) {
-          listItems.push({
-            lineIndex: i,
-            text: orderedMatch[2],
-            task: null,
-            ordered: orderedMatch[1],
-          });
-        } else {
-          listItems.push({
-            lineIndex: i,
-            text: t.replace(/^[-*+]\s+/, ''),
-            task: null,
-            ordered: null,
-          });
-        }
+        if (taskMatch) listItems.push({ lineIndex: i, text: taskMatch[2], task: taskMatch[1].toLowerCase() === 'x', ordered: null });
+        else if (orderedMatch) listItems.push({ lineIndex: i, text: orderedMatch[2], task: null, ordered: orderedMatch[1] });
+        else listItems.push({ lineIndex: i, text: t.replace(/^[-*+]\s+/, ''), task: null, ordered: null });
         i++;
       }
-
       blocks.push(
         <ul key={`list_${startIdx}`} className="my-2 space-y-1.5 pl-1">
           {listItems.map((item) => (
@@ -442,10 +410,7 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
                   {item.ordered ?? '•'}
                 </span>
               )}
-              <span
-                className={item.task ? 'line-through opacity-65' : ''}
-                style={{ color: palette.text }}
-              >
+              <span className={item.task ? 'line-through opacity-65' : ''} style={{ color: palette.text }}>
                 {renderInlineTokens(item.text, inlineOpts)}
               </span>
             </li>
@@ -455,7 +420,6 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
       continue;
     }
 
-    // Paragraph
     const startIdx = i;
     const paraLines: string[] = [];
     while (

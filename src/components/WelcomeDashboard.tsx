@@ -1,7 +1,8 @@
 import React, { useEffect } from 'react';
 import { Upload } from 'lucide-react';
-import { Note, ThemePalette } from '../types';
+import { FileWithPath, ThemePalette } from '../types';
 import { hexWithAlpha } from '../data/themes';
+import { getLanguageBadge } from '../utils/workspace';
 
 const ASCII_BANNER = ` __  __ _           _ _____
 |  \\/  (_)_ __   __| |  ___|__  _ __ __ _  ___
@@ -11,101 +12,72 @@ const ASCII_BANNER = ` __  __ _           _ _____
                                     |___/`;
 
 interface WelcomeDashboardProps {
-  notes: Note[];
+  files: FileWithPath[];
   palette: ThemePalette;
   fontFamily: string;
-  onNewNote: () => void;
-  onFindNote: () => void;
+  onNewFile: () => void;
+  onFindFile: () => void;
+  onOpenInitLua: () => void;
+  onOpenGraph: () => void;
   onToggleTerminal: () => void;
-  onToggleAi: () => void;
   onOpenDocs: () => void;
   onOpenSettings: () => void;
-  onToggleZen: () => void;
-  onOpenNote: (id: number) => void;
+  onOpenFile: (id: string) => void;
 }
 
 export const WelcomeDashboard: React.FC<WelcomeDashboardProps> = ({
-  notes,
+  files,
   palette,
   fontFamily,
-  onNewNote,
-  onFindNote,
+  onNewFile,
+  onFindFile,
+  onOpenInitLua,
+  onOpenGraph,
   onToggleTerminal,
-  onToggleAi,
   onOpenDocs,
   onOpenSettings,
-  onToggleZen,
-  onOpenNote,
+  onOpenFile,
 }) => {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
-      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
-        return;
-      }
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return;
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       switch (e.key.toLowerCase()) {
-        case 'n':
-          e.preventDefault();
-          onNewNote();
-          break;
-        case 'f':
-          e.preventDefault();
-          onFindNote();
-          break;
-        case 't':
-          e.preventDefault();
-          onToggleTerminal();
-          break;
-        case 'a':
-          e.preventDefault();
-          onToggleAi();
-          break;
-        case 'd':
-          e.preventDefault();
-          onOpenDocs();
-          break;
-        case 's':
-          e.preventDefault();
-          onOpenSettings();
-          break;
-        case 'z':
-          e.preventDefault();
-          onToggleZen();
-          break;
+        case 'n': e.preventDefault(); onNewFile(); break;
+        case 'f': e.preventDefault(); onFindFile(); break;
+        case 'l': e.preventDefault(); onOpenInitLua(); break;
+        case 'g': e.preventDefault(); onOpenGraph(); break;
+        case 't': e.preventDefault(); onToggleTerminal(); break;
+        case 'd': e.preventDefault(); onOpenDocs(); break;
+        case 's': e.preventDefault(); onOpenSettings(); break;
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onNewNote, onFindNote, onToggleTerminal, onToggleAi, onOpenDocs, onOpenSettings, onToggleZen]);
+  }, [onNewFile, onFindFile, onOpenInitLua, onOpenGraph, onToggleTerminal, onOpenDocs, onOpenSettings]);
 
   const actions = [
-    { key: 'n', label: 'New Note', hint: 'Ctrl+N', onClick: onNewNote },
-    { key: 'f', label: 'Find Note', hint: 'Ctrl+P', onClick: onFindNote },
-    { key: 't', label: 'Embedded Terminal', hint: ':term', onClick: onToggleTerminal },
-    { key: 'a', label: 'AI Assistant', hint: 'Ctrl+Shift+I', onClick: onToggleAi },
-    { key: 'd', label: 'Documentation', hint: ':doc', onClick: onOpenDocs },
-    { key: 's', label: 'Preferences', hint: 'Ctrl+,', onClick: onOpenSettings },
-    { key: 'z', label: 'Zen Focus Mode', hint: 'Ctrl+.', onClick: onToggleZen },
+    { key: 'n', label: 'New File', hint: 'Ctrl+N', onClick: onNewFile },
+    { key: 'f', label: 'Find File or Symbol', hint: 'Ctrl+P', onClick: onFindFile },
+    { key: 'l', label: 'Edit Neovim init.lua', hint: ':lua', onClick: onOpenInitLua },
+    { key: 'g', label: 'Code ↔ Docs Graph', hint: ':graph', onClick: onOpenGraph },
+    { key: 't', label: 'Embedded Terminal', hint: 'Ctrl+J', onClick: onToggleTerminal },
+    { key: 'd', label: 'Built-in Guides', hint: ':doc', onClick: onOpenDocs },
+    { key: 's', label: 'IDE Preferences', hint: 'Ctrl+,', onClick: onOpenSettings },
   ];
 
   return (
     <div
       className="flex flex-1 flex-col items-center justify-center overflow-y-auto px-6 py-10 select-none"
-      style={{
-        backgroundColor: palette.bg,
-        fontFamily: `"${fontFamily}", monospace`,
-      }}
+      style={{ backgroundColor: palette.bg, fontFamily: `"${fontFamily}", monospace` }}
     >
-      <pre
-        className="mb-4 text-[10px] leading-tight sm:text-xs"
-        style={{ color: palette.accent }}
-      >
+      <pre className="mb-4 text-[10px] leading-tight sm:text-xs" style={{ color: palette.accent }}>
         {ASCII_BANNER}
       </pre>
 
-      <div className="mb-7 text-xs tracking-wide" style={{ color: palette.muted }}>
-        MINDFORGE &nbsp;•&nbsp; Fast, Minimalist Notes &nbsp;•&nbsp; {notes.length} notes
+      <div className="mb-7 text-xs tracking-wide tabular-nums" style={{ color: palette.muted }}>
+        MINDFORGE IDE · Code + Comment Wikilinks + Neovim Lua · {files.length} files
       </div>
 
       <div className="w-full max-w-sm space-y-1.5">
@@ -115,10 +87,7 @@ export const WelcomeDashboard: React.FC<WelcomeDashboardProps> = ({
             type="button"
             onClick={a.onClick}
             className="flex w-full cursor-pointer items-center justify-between rounded-md px-3 py-2 text-xs transition-colors"
-            style={{
-              backgroundColor: 'transparent',
-              color: palette.text,
-            }}
+            style={{ color: palette.text }}
             onMouseEnter={(e) => {
               e.currentTarget.style.backgroundColor = hexWithAlpha(palette.surface, 0.9);
             }}
@@ -132,41 +101,47 @@ export const WelcomeDashboard: React.FC<WelcomeDashboardProps> = ({
               </span>
               <span>{a.label}</span>
             </div>
-            <span className="text-[11px]" style={{ color: hexWithAlpha(palette.muted, 0.7) }}>
+            <span className="text-[11px]" style={{ color: hexWithAlpha(palette.muted, 0.72) }}>
               {a.hint}
             </span>
           </button>
         ))}
       </div>
 
-      {notes.length > 0 && (
-        <div className="mt-8 w-full max-w-sm">
-          <div className="mb-2 text-[10px] uppercase tracking-widest" style={{ color: palette.muted }}>
-            Recent Notes
+      {files.length > 0 && (
+        <div className="mt-8 w-full max-w-md">
+          <div className="mb-2 text-[11px]" style={{ color: palette.muted }}>
+            Workspace Files
           </div>
-          <div className="flex flex-wrap gap-1.5">
-            {notes.slice(0, 5).map((n) => (
-              <button
-                key={n.id}
-                type="button"
-                onClick={() => onOpenNote(n.id)}
-                className="cursor-pointer rounded px-2.5 py-1 text-[11px] transition-opacity hover:opacity-85"
-                style={{
-                  backgroundColor: palette.surface,
-                  border: `1px solid ${hexWithAlpha(palette.border, 0.75)}`,
-                  color: palette.text,
-                }}
-              >
-                {n.topic}
-              </button>
-            ))}
+          <div className="flex flex-wrap gap-2">
+            {files.slice(0, 6).map((f) => {
+              const badge = getLanguageBadge(f.language);
+              return (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => onOpenFile(f.id)}
+                  className="flex cursor-pointer items-center gap-1.5 rounded px-2.5 py-1 text-[11px] transition-opacity hover:opacity-85"
+                  style={{
+                    backgroundColor: palette.surface,
+                    border: `1px solid ${hexWithAlpha(palette.border, 0.75)}`,
+                    color: palette.text,
+                  }}
+                >
+                  <span className="text-[10px] font-bold" style={{ color: badge.color }}>
+                    {badge.short}
+                  </span>
+                  <span>{f.name}</span>
+                </button>
+              );
+            })}
           </div>
         </div>
       )}
 
       <div className="mt-8 flex items-center gap-2 text-[11px]" style={{ color: hexWithAlpha(palette.muted, 0.75) }}>
         <Upload className="h-3.5 w-3.5" />
-        <span>Drag &amp; drop Markdown (.md) files anywhere to import</span>
+        <span>Drag &amp; drop .ts, .js, .py, .css, .lua, or .md files anywhere to import</span>
       </div>
     </div>
   );

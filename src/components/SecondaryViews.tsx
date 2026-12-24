@@ -6,7 +6,7 @@ import {
   BookOpen,
   CheckCircle2,
   Clock,
-  FileText,
+  FileCode2,
   Globe,
   History,
   Keyboard,
@@ -16,41 +16,42 @@ import {
   ShieldAlert,
   Trash2,
 } from 'lucide-react';
-import { DailyActivity, Note, ScanResult, ThemePalette } from '../types';
+import { DailyActivity, FileWithPath, ScanResult, ThemePalette } from '../types';
 import { BRAIN_DOCS } from '../data/brainDocs';
 import { hexWithAlpha } from '../data/themes';
-import { countWords, extractWikilinks } from '../utils/wikilinks';
+import { countWords } from '../utils/wikilinks';
+import { extractFileWikilinks, getLanguageBadge } from '../utils/workspace';
 import { MarkdownRenderer } from '../utils/markdown';
 import { COMMAND_CATALOG } from '../utils/commands';
 
-/* ─── STATS VIEW ───────────────────────────────────────────────────────────── */
-
 export const StatsView: React.FC<{
-  notes: Note[];
+  files: FileWithPath[];
   activity: DailyActivity[];
   palette: ThemePalette;
   fontFamily: string;
-  onOpenNote: (id: number) => void;
+  onOpenFile: (id: string) => void;
   onClose: () => void;
-}> = ({ notes, activity, palette, fontFamily, onOpenNote, onClose }) => {
+}> = ({ files, activity, palette, fontFamily, onOpenFile, onClose }) => {
   const summary = useMemo(() => {
-    let totalWords = 0;
+    let totalLines = 0;
     let totalLinks = 0;
-    const ranked = notes
-      .map((n) => {
-        const words = countWords(n.body);
-        const links = extractWikilinks(n.body).length;
-        totalWords += words;
-        totalLinks += links;
-        return { note: n, words, links };
+    let commentLinks = 0;
+    const ranked = files
+      .map((f) => {
+        const lines = f.content.split('\n').length;
+        const links = extractFileWikilinks(f.content, f.language, true);
+        totalLines += lines;
+        totalLinks += links.length;
+        commentLinks += links.filter((l) => l.inComment).length;
+        return { file: f, lines, words: countWords(f.content), links: links.length };
       })
-      .sort((a, b) => b.words - a.words);
+      .sort((a, b) => b.lines - a.lines);
 
     const totalKeystrokes = activity.reduce((a, b) => a + b.keystrokes, 0);
     const totalMinutes = Math.round(activity.reduce((a, b) => a + b.activeSeconds, 0) / 60);
     const maxDayWords = Math.max(1, ...activity.map((d) => d.wordsWritten));
-    return { totalWords, totalLinks, ranked, totalKeystrokes, totalMinutes, maxDayWords };
-  }, [notes, activity]);
+    return { totalLines, totalLinks, commentLinks, ranked, totalKeystrokes, totalMinutes, maxDayWords };
+  }, [files, activity]);
 
   return (
     <div
@@ -78,9 +79,9 @@ export const StatsView: React.FC<{
 
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           {[
-            { label: 'Documents', value: notes.length, icon: <FileText className="h-4 w-4" /> },
-            { label: 'Total Words', value: summary.totalWords.toLocaleString(), icon: <BookOpen className="h-4 w-4" /> },
-            { label: 'Wikilinks', value: summary.totalLinks, icon: <Link2 className="h-4 w-4" /> },
+            { label: 'Workspace Files', value: files.length, icon: <FileCode2 className="h-4 w-4" /> },
+            { label: 'Total Lines', value: summary.totalLines.toLocaleString(), icon: <BookOpen className="h-4 w-4" /> },
+            { label: 'Comment Wikilinks', value: `${summary.commentLinks} / ${summary.totalLinks}`, icon: <Link2 className="h-4 w-4" /> },
             { label: 'Focus Time', value: `${summary.totalMinutes}m`, icon: <Clock className="h-4 w-4" /> },
           ].map((stat) => (
             <div
@@ -92,24 +93,23 @@ export const StatsView: React.FC<{
                 <span>{stat.label}</span>
                 <span style={{ color: palette.accent }}>{stat.icon}</span>
               </div>
-              <div className="text-2xl font-bold" style={{ color: palette.text }}>
+              <div className="text-2xl font-bold tabular-nums" style={{ color: palette.text }}>
                 {stat.value}
               </div>
             </div>
           ))}
         </div>
 
-        {/* 14-Day Activity Chart */}
         <div
           className="rounded-lg p-5"
           style={{ backgroundColor: palette.surface, border: `1px solid ${hexWithAlpha(palette.border, 0.85)}` }}
         >
           <div className="mb-4 flex items-center justify-between text-xs">
             <span className="font-semibold" style={{ color: palette.text }}>
-              14-Day Writing Activity
+              14-Day Coding Activity
             </span>
-            <span style={{ color: palette.muted }}>
-              {summary.totalKeystrokes.toLocaleString()} total keystrokes
+            <span className="tabular-nums" style={{ color: palette.muted }}>
+              {summary.totalKeystrokes.toLocaleString()} keystrokes
             </span>
           </div>
           <div className="grid h-36 grid-cols-14 items-end gap-1.5 pt-2">
@@ -118,15 +118,14 @@ export const StatsView: React.FC<{
               return (
                 <div key={day.date} className="flex h-full flex-col items-center justify-end gap-1.5">
                   <div
-                    title={`${day.date}: ${day.wordsWritten} words, ${day.keystrokes} keystrokes`}
-                    className="w-full rounded-t transition-all"
+                    title={`${day.date}: ${day.keystrokes} keystrokes`}
+                    className="w-full rounded-t"
                     style={{
                       height: `${day.wordsWritten > 0 ? pct : 6}%`,
-                      backgroundColor:
-                        day.wordsWritten > 0 ? palette.accent : hexWithAlpha(palette.border, 0.7),
+                      backgroundColor: day.wordsWritten > 0 ? palette.accent : hexWithAlpha(palette.border, 0.7),
                     }}
                   />
-                  <span className="text-[9px]" style={{ color: palette.muted }}>
+                  <span className="text-[9px] tabular-nums" style={{ color: palette.muted }}>
                     {day.date.slice(8)}
                   </span>
                 </div>
@@ -135,30 +134,37 @@ export const StatsView: React.FC<{
           </div>
         </div>
 
-        {/* Largest Notes */}
         <div
           className="rounded-lg p-5"
           style={{ backgroundColor: palette.surface, border: `1px solid ${hexWithAlpha(palette.border, 0.85)}` }}
         >
           <div className="mb-3 text-xs font-semibold" style={{ color: palette.text }}>
-            Documents Breakdown
+            Files Breakdown
           </div>
-          <div className="space-y-2">
-            {summary.ranked.slice(0, 10).map(({ note, words, links }) => (
-              <button
-                key={note.id}
-                type="button"
-                onClick={() => onOpenNote(note.id)}
-                className="flex w-full cursor-pointer items-center justify-between rounded px-3 py-2 text-left text-xs transition-colors hover:opacity-90"
-                style={{ backgroundColor: hexWithAlpha(palette.bg, 0.65), color: palette.text }}
-              >
-                <span className="truncate font-medium">{note.topic}</span>
-                <div className="flex shrink-0 items-center gap-4 text-[11px]" style={{ color: palette.muted }}>
-                  <span>{words} words</span>
-                  <span style={{ color: palette.accent }}>{links} links</span>
-                </div>
-              </button>
-            ))}
+          <div className="space-y-1.5">
+            {summary.ranked.map(({ file, lines, links }) => {
+              const badge = getLanguageBadge(file.language);
+              return (
+                <button
+                  key={file.id}
+                  type="button"
+                  onClick={() => onOpenFile(file.id)}
+                  className="flex w-full cursor-pointer items-center justify-between rounded px-3 py-2 text-left text-xs hover:opacity-90"
+                  style={{ backgroundColor: hexWithAlpha(palette.bg, 0.65), color: palette.text }}
+                >
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <span className="w-8 shrink-0 text-[10px] font-bold" style={{ color: badge.color }}>
+                      {badge.short}
+                    </span>
+                    <span className="truncate font-medium">{file.path}</span>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-4 text-[11px] tabular-nums" style={{ color: palette.muted }}>
+                    <span>{lines} lines</span>
+                    <span style={{ color: palette.accent }}>{links} links</span>
+                  </div>
+                </button>
+              );
+            })}
           </div>
         </div>
       </div>
@@ -166,15 +172,13 @@ export const StatsView: React.FC<{
   );
 };
 
-/* ─── BUILT-IN DOCS VIEW ───────────────────────────────────────────────────── */
-
 export const DocsView: React.FC<{
-  notes: Note[];
+  files: FileWithPath[];
   palette: ThemePalette;
   fontFamily: string;
   onOpenWikilink: (target: string) => void;
   onClose: () => void;
-}> = ({ notes, palette, fontFamily, onOpenWikilink, onClose }) => {
+}> = ({ files, palette, fontFamily, onOpenWikilink, onClose }) => {
   const [selectedId, setSelectedId] = useState(BRAIN_DOCS[0].id);
   const activeDoc = BRAIN_DOCS.find((d) => d.id === selectedId) ?? BRAIN_DOCS[0];
 
@@ -185,21 +189,13 @@ export const DocsView: React.FC<{
     >
       <div
         className="w-52 shrink-0 overflow-y-auto p-3"
-        style={{
-          backgroundColor: palette.sidebarBg,
-          borderRight: `1px solid ${hexWithAlpha(palette.border, 0.75)}`,
-        }}
+        style={{ backgroundColor: palette.sidebarBg, borderRight: `1px solid ${hexWithAlpha(palette.border, 0.75)}` }}
       >
         <div className="mb-3 flex items-center justify-between px-1">
-          <span className="text-[11px] font-bold uppercase tracking-wider" style={{ color: palette.accent }}>
-            Brain Docs
+          <span className="text-xs font-semibold" style={{ color: palette.accent }}>
+            Reference Guides
           </span>
-          <button
-            type="button"
-            onClick={onClose}
-            className="cursor-pointer text-[11px] underline"
-            style={{ color: palette.muted }}
-          >
+          <button type="button" onClick={onClose} className="cursor-pointer text-[11px] underline" style={{ color: palette.muted }}>
             Close
           </button>
         </div>
@@ -217,7 +213,6 @@ export const DocsView: React.FC<{
                   color: active ? palette.accent : palette.text,
                 }}
               >
-                <span>{doc.icon}</span>
                 <span className="truncate">{doc.title}</span>
               </button>
             );
@@ -229,7 +224,7 @@ export const DocsView: React.FC<{
           <MarkdownRenderer
             content={activeDoc.content}
             palette={palette}
-            notes={notes}
+            files={files}
             onOpenWikilink={onOpenWikilink}
             fontSize={14}
           />
@@ -239,30 +234,28 @@ export const DocsView: React.FC<{
   );
 };
 
-/* ─── HELP & SHORTCUTS VIEW ────────────────────────────────────────────────── */
-
 export const HelpView: React.FC<{
   palette: ThemePalette;
   fontFamily: string;
   onClose: () => void;
 }> = ({ palette, fontFamily, onClose }) => {
   const shortcuts = [
-    ['Ctrl + P', 'Fuzzy Note Search (Quick Finder)'],
+    ['Ctrl + P', 'Fuzzy File & Path Finder'],
     ['Ctrl + Shift + P', 'Command Palette'],
-    ['Ctrl + ,', 'Settings & Preferences Modal'],
-    ['Ctrl + N', 'Create New Note'],
-    ['Ctrl + S', 'Save Active Note'],
+    ['Ctrl + Shift + F', 'Search Across All Directories'],
+    ['Ctrl + ,', 'IDE Settings & Lua Sync'],
+    ['Ctrl + S', 'Save Active Buffer (Auto-Reloads init.lua)'],
+    ['Ctrl + N', 'Create New File'],
     ['Ctrl + W', 'Close Active Tab'],
-    ['Ctrl + B', 'Toggle Floating Sidebar'],
-    ['Ctrl + E', 'Toggle Live Inline vs Raw Markdown'],
-    ['Ctrl + \\', 'Toggle Split Live Preview'],
-    ['Ctrl + Shift + I', 'Toggle AI Knowledge Companion'],
-    ['Ctrl + J', 'Toggle Embedded Terminal Drawer'],
+    ['Ctrl + B', 'Toggle Workspace Explorer'],
+    ['Ctrl + E', 'Toggle Inline Markdown vs Raw Code'],
+    ['Ctrl + \\', 'Toggle Right Inspector Preview'],
+    ['Ctrl + J', 'Toggle Embedded Terminal & JS Runner'],
     ['Ctrl + .', 'Toggle Zen Focus Mode'],
-    ['Ctrl + Shift + X', 'Toggle Task Checkbox'],
-    ['F1', 'Open Help & Shortcuts'],
-    ['F2', 'Rename Active Note'],
-    [':', 'Open Command Dock with Autocomplete'],
+    ['gd / gf (Vim)', 'Jump to [[wikilink]] in Comment or Doc'],
+    ['K (Vim)', 'Hover Preview [[wikilink]] Under Cursor'],
+    ['Ctrl + Click', 'Jump Directly to Comment [[wikilink]]'],
+    [':', 'Open Floating Command Dock'],
   ];
 
   return (
@@ -275,7 +268,7 @@ export const HelpView: React.FC<{
           <div className="flex items-center gap-3">
             <Keyboard className="h-5 w-5" style={{ color: palette.accent }} />
             <h1 className="text-lg font-bold" style={{ color: palette.text }}>
-              Shortcuts &amp; Command Reference
+              Shortcuts &amp; Command Catalog
             </h1>
           </div>
           <button
@@ -290,12 +283,9 @@ export const HelpView: React.FC<{
         </div>
 
         <div className="grid gap-6 md:grid-cols-2">
-          <div
-            className="rounded-lg p-4"
-            style={{ backgroundColor: palette.surface, border: `1px solid ${palette.border}` }}
-          >
-            <h2 className="mb-3 text-xs font-bold uppercase tracking-wider" style={{ color: palette.accent }}>
-              Keyboard Shortcuts
+          <div className="rounded-lg p-4" style={{ backgroundColor: palette.surface, border: `1px solid ${palette.border}` }}>
+            <h2 className="mb-3 text-xs font-semibold" style={{ color: palette.accent }}>
+              Keyboard &amp; Neovim Shortcuts
             </h2>
             <div className="space-y-2 text-xs">
               {shortcuts.map(([k, desc]) => (
@@ -303,11 +293,7 @@ export const HelpView: React.FC<{
                   <span style={{ color: palette.text }}>{desc}</span>
                   <kbd
                     className="shrink-0 rounded px-2 py-0.5 text-[11px]"
-                    style={{
-                      backgroundColor: palette.bg,
-                      border: `1px solid ${palette.border}`,
-                      color: palette.highlight,
-                    }}
+                    style={{ backgroundColor: palette.bg, border: `1px solid ${palette.border}`, color: palette.highlight }}
                   >
                     {k}
                   </kbd>
@@ -316,14 +302,11 @@ export const HelpView: React.FC<{
             </div>
           </div>
 
-          <div
-            className="rounded-lg p-4"
-            style={{ backgroundColor: palette.surface, border: `1px solid ${palette.border}` }}
-          >
-            <h2 className="mb-3 text-xs font-bold uppercase tracking-wider" style={{ color: palette.accent }}>
+          <div className="rounded-lg p-4" style={{ backgroundColor: palette.surface, border: `1px solid ${palette.border}` }}>
+            <h2 className="mb-3 text-xs font-semibold" style={{ color: palette.accent }}>
               Colon Commands (:)
             </h2>
-            <div className="max-h-[420px] space-y-2 overflow-y-auto pr-1 text-xs">
+            <div className="max-h-[430px] space-y-2 overflow-y-auto pr-1 text-xs">
               {COMMAND_CATALOG.map((item) => (
                 <div key={item.cmd} className="flex items-start justify-between gap-2">
                   <code className="shrink-0 font-semibold" style={{ color: palette.highlight }}>
@@ -341,8 +324,6 @@ export const HelpView: React.FC<{
     </div>
   );
 };
-
-/* ─── WEBSCAN SECURITY SCANNER VIEW ────────────────────────────────────────── */
 
 export const WebScanView: React.FC<{
   mode: 'scan_report' | 'scan_history';
@@ -431,13 +412,10 @@ export const WebScanView: React.FC<{
           </div>
         </div>
 
-        {/* Target Input Form */}
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            if (urlInput.trim() && !scanning) {
-              onRunScan(urlInput.trim(), { full, probeForms, note: noteInput.trim() });
-            }
+            if (urlInput.trim() && !scanning) onRunScan(urlInput.trim(), { full, probeForms, note: noteInput.trim() });
           }}
           className="space-y-3 rounded-lg p-4"
           style={{ backgroundColor: palette.surface, border: `1px solid ${palette.border}` }}
@@ -448,35 +426,25 @@ export const WebScanView: React.FC<{
               onChange={(e) => setUrlInput(e.target.value)}
               placeholder="https://example.com"
               className="flex-1 rounded px-3 py-2 text-xs outline-none"
-              style={{
-                backgroundColor: palette.bg,
-                border: `1px solid ${palette.border}`,
-                color: palette.text,
-              }}
+              style={{ backgroundColor: palette.bg, border: `1px solid ${palette.border}`, color: palette.text }}
             />
             <button
               type="submit"
               disabled={scanning || !urlInput.trim()}
-              className="flex cursor-pointer items-center justify-center gap-2 rounded px-4 py-2 text-xs font-semibold transition-opacity disabled:opacity-50"
+              className="flex cursor-pointer items-center justify-center gap-2 rounded px-4 py-2 text-xs font-semibold disabled:opacity-50"
               style={{ backgroundColor: palette.accent, color: palette.bg }}
             >
               <Play className="h-3.5 w-3.5" />
               {scanning ? 'Scanning...' : 'Run Scan'}
             </button>
           </div>
-
           <div className="flex flex-wrap items-center gap-4 text-xs" style={{ color: palette.muted }}>
             <label className="flex cursor-pointer items-center gap-2">
               <input type="checkbox" checked={full} onChange={(e) => setFull(e.target.checked)} />
-              <span>--full (passive path checks)</span>
+              <span>--full (passive checks)</span>
             </label>
             <label className="flex cursor-pointer items-center gap-2">
-              <input
-                type="checkbox"
-                checked={probeForms}
-                disabled={!full}
-                onChange={(e) => setProbeForms(e.target.checked)}
-              />
+              <input type="checkbox" checked={probeForms} disabled={!full} onChange={(e) => setProbeForms(e.target.checked)} />
               <span>--probe-forms</span>
             </label>
             <input
@@ -484,11 +452,7 @@ export const WebScanView: React.FC<{
               onChange={(e) => setNoteInput(e.target.value)}
               placeholder="Optional scan label..."
               className="ml-auto w-48 rounded px-2.5 py-1 text-[11px] outline-none"
-              style={{
-                backgroundColor: palette.bg,
-                border: `1px solid ${hexWithAlpha(palette.border, 0.7)}`,
-                color: palette.text,
-              }}
+              style={{ backgroundColor: palette.bg, border: `1px solid ${hexWithAlpha(palette.border, 0.7)}`, color: palette.text }}
             />
           </div>
           {scanError && (
@@ -499,15 +463,11 @@ export const WebScanView: React.FC<{
           )}
         </form>
 
-        {/* Report or History */}
         {mode === 'scan_history' ? (
           <div className="space-y-2">
             {scans.length === 0 ? (
-              <div
-                className="rounded-lg p-8 text-center text-xs"
-                style={{ backgroundColor: palette.surface, color: palette.muted }}
-              >
-                No scans recorded yet. Run a scan above or type <code>:scan example.com</code>.
+              <div className="rounded-lg p-8 text-center text-xs" style={{ backgroundColor: palette.surface, color: palette.muted }}>
+                No scans recorded yet.
               </div>
             ) : (
               scans.map((s) => (
@@ -517,16 +477,15 @@ export const WebScanView: React.FC<{
                     onSelectScan(s);
                     onSwitchMode('scan_report');
                   }}
-                  className="flex cursor-pointer items-center justify-between rounded-lg p-3.5 text-xs transition-colors"
+                  className="flex cursor-pointer items-center justify-between rounded-lg p-3.5 text-xs"
                   style={{ backgroundColor: palette.surface, border: `1px solid ${palette.border}` }}
                 >
                   <div className="min-w-0">
                     <div className="truncate font-semibold" style={{ color: palette.accent }}>
                       {s.url}
                     </div>
-                    <div className="mt-0.5 text-[11px]" style={{ color: palette.muted }}>
-                      HTTP {s.statusCode} · {s.responseTimeMs}ms · {s.findings.length} findings ·{' '}
-                      {new Date(s.scannedAt).toLocaleString()}
+                    <div className="mt-0.5 text-[11px] tabular-nums" style={{ color: palette.muted }}>
+                      HTTP {s.statusCode} · {s.responseTimeMs}ms · {s.findings.length} findings
                     </div>
                   </div>
                   <button
@@ -553,81 +512,39 @@ export const WebScanView: React.FC<{
                 { label: 'Payload Size', value: `${(activeScan.pageSizeBytes / 1024).toFixed(1)} KB` },
                 { label: 'Findings', value: String(activeScan.findings.length) },
               ].map((m) => (
-                <div
-                  key={m.label}
-                  className="rounded-lg p-3.5"
-                  style={{ backgroundColor: palette.surface, border: `1px solid ${palette.border}` }}
-                >
-                  <div className="text-[11px]" style={{ color: palette.muted }}>
-                    {m.label}
-                  </div>
-                  <div className="mt-1 text-lg font-bold" style={{ color: palette.text }}>
-                    {m.value}
-                  </div>
+                <div key={m.label} className="rounded-lg p-3.5" style={{ backgroundColor: palette.surface, border: `1px solid ${palette.border}` }}>
+                  <div className="text-[11px]" style={{ color: palette.muted }}>{m.label}</div>
+                  <div className="mt-1 text-lg font-bold tabular-nums" style={{ color: palette.text }}>{m.value}</div>
                 </div>
               ))}
             </div>
-
             {activeScan.findings.length === 0 ? (
-              <div
-                className="flex items-center gap-3 rounded-lg p-4 text-xs"
-                style={{ backgroundColor: palette.surface, border: `1px solid ${palette.border}`, color: '#10B981' }}
-              >
+              <div className="flex items-center gap-3 rounded-lg p-4 text-xs" style={{ backgroundColor: palette.surface, border: `1px solid ${palette.border}`, color: '#10B981' }}>
                 <CheckCircle2 className="h-5 w-5" />
-                <span>No missing security headers or passive issues detected for {activeScan.url}.</span>
+                <span>No missing security headers or passive issues detected.</span>
               </div>
             ) : (
               <div className="space-y-2.5">
                 {activeScan.findings.map((f, idx) => (
-                  <div
-                    key={idx}
-                    className="rounded-lg p-4 text-xs"
-                    style={{
-                      backgroundColor: palette.surface,
-                      border: `1px solid ${hexWithAlpha(palette.border, 0.85)}`,
-                      borderLeft: `3px solid ${severityColor(f.severity)}`,
-                    }}
-                  >
+                  <div key={idx} className="rounded-lg p-4 text-xs" style={{ backgroundColor: palette.surface, border: `1px solid ${hexWithAlpha(palette.border, 0.85)}` }}>
                     <div className="mb-1 flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2 font-semibold" style={{ color: palette.text }}>
                         <ShieldAlert className="h-4 w-4" style={{ color: severityColor(f.severity) }} />
                         <span>{f.title}</span>
                       </div>
-                      <div className="flex items-center gap-2 text-[10px]">
-                        <span
-                          className="rounded px-2 py-0.5 uppercase"
-                          style={{
-                            backgroundColor: hexWithAlpha(palette.bg, 0.7),
-                            color: palette.muted,
-                          }}
-                        >
-                          {f.category}
-                        </span>
-                        <span
-                          className="rounded px-2 py-0.5 font-bold uppercase"
-                          style={{
-                            backgroundColor: hexWithAlpha(severityColor(f.severity), 0.16),
-                            color: severityColor(f.severity),
-                          }}
-                        >
-                          {f.severity}
-                        </span>
-                      </div>
+                      <span className="text-[11px] font-semibold" style={{ color: severityColor(f.severity) }}>
+                        {f.category} · {f.severity}
+                      </span>
                     </div>
-                    <p className="leading-relaxed" style={{ color: palette.muted }}>
-                      {f.description}
-                    </p>
+                    <p className="leading-relaxed" style={{ color: palette.muted }}>{f.description}</p>
                   </div>
                 ))}
               </div>
             )}
           </div>
         ) : (
-          <div
-            className="rounded-lg p-8 text-center text-xs"
-            style={{ backgroundColor: palette.surface, color: palette.muted }}
-          >
-            Enter a public HTTP/HTTPS target above to audit security headers, cookies, TLS transport, and passive disclosures.
+          <div className="rounded-lg p-8 text-center text-xs" style={{ backgroundColor: palette.surface, color: palette.muted }}>
+            Enter a public HTTP/HTTPS URL above to audit security headers, cookies, TLS, and passive disclosures.
           </div>
         )}
       </div>

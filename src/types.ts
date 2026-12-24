@@ -1,10 +1,44 @@
-export type AppMode = 'normal' | 'stats' | 'doc' | 'help' | 'scan_report' | 'scan_history';
+export type AppMode = 'normal' | 'graph' | 'marketplace' | 'stats' | 'doc' | 'help' | 'scan_report' | 'scan_history';
 
-export type RightPaneTab = 'preview' | 'ai' | 'backlinks' | 'outline';
+export type SidebarView = 'explorer' | 'search';
+
+export type RightPaneTab = 'preview' | 'links' | 'outline' | 'ai';
 
 export type EditorInputMode = 'vim' | 'hybrid';
 
 export type VimSubMode = 'normal' | 'insert' | 'visual' | 'visual_line';
+
+export type CodeLanguage =
+  | 'typescript'
+  | 'javascript'
+  | 'python'
+  | 'css'
+  | 'lua'
+  | 'markdown'
+  | 'json'
+  | 'html'
+  | 'sql'
+  | 'rust'
+  | 'bash'
+  | 'text';
+
+export interface WorkspaceNode {
+  id: string;
+  name: string;
+  kind: 'folder' | 'file';
+  parentId: string | null;
+  language?: CodeLanguage;
+  content?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface FileWithPath extends WorkspaceNode {
+  kind: 'file';
+  path: string;
+  language: CodeLanguage;
+  content: string;
+}
 
 export type ThemeKind =
   | 'cream'
@@ -25,7 +59,11 @@ export type ThemeKind =
   | 'monokai'
   | 'onedark'
   | 'ayu'
-  | 'kanagawa';
+  | 'kanagawa'
+  | 'midnight'
+  | 'palenight'
+  | 'github_dark'
+  | 'synthwave';
 
 export interface ThemePalette {
   kind: ThemeKind;
@@ -95,6 +133,82 @@ export interface LunaLineConfig {
   showAiButton: boolean;
 }
 
+export interface CustomKeymap {
+  mode: 'n' | 'i' | 'v';
+  lhs: string;
+  rhs: string;
+  desc?: string;
+}
+
+export interface LuaDiagnostic {
+  line: number;
+  severity: 'info' | 'warning' | 'error';
+  message: string;
+}
+
+export interface LuaEvalResult {
+  settingsPatch: Partial<AppSettings>;
+  lunalinePatch: Partial<LunaLineConfig>;
+  accentPatch: Partial<AccentOverrides>;
+  keymaps: CustomKeymap[];
+  plugins: string[];
+  leader: string;
+  appliedCount: number;
+  diagnostics: LuaDiagnostic[];
+}
+
+export type PluginCategory = 'Python' | 'Editor' | 'Workflow' | 'Themes' | 'Neovim';
+
+export interface PluginManifest {
+  id: string;
+  name: string;
+  publisher: string;
+  version: string;
+  category: PluginCategory;
+  description: string;
+  luaSnippet: string;
+  downloads: string;
+  rating: string;
+  effectSummary: string;
+}
+
+export interface CodeDiagnostic {
+  line: number;
+  severity: 'error' | 'warning' | 'info';
+  source: 'pyforge' | 'ruff' | 'lua';
+  message: string;
+}
+
+export type CompletionKind =
+  | 'keyword'
+  | 'function'
+  | 'class'
+  | 'method'
+  | 'module'
+  | 'variable'
+  | 'type'
+  | 'snippet'
+  | 'property'
+  | 'wikilink';
+
+export interface CompletionItem {
+  id: string;
+  label: string;
+  insertText: string;
+  kind: CompletionKind;
+  detail: string;
+  documentation?: string;
+  cursorBack?: number;
+  fileId?: string;
+}
+
+export interface OpenTab {
+  fileId: string;
+  title: string;
+  path: string;
+  isDirty: boolean;
+}
+
 export interface Note {
   id: number;
   topic: string;
@@ -103,14 +217,8 @@ export interface Note {
   updatedAt: string;
 }
 
-export interface OpenTab {
-  noteId: number;
-  title: string;
-  isDirty: boolean;
-}
-
 export interface DailyActivity {
-  date: string; // YYYY-MM-DD
+  date: string;
   activeSeconds: number;
   keystrokes: number;
   wordsWritten: number;
@@ -165,20 +273,30 @@ export interface WikiLinkMatch {
   raw: string;
   target: string;
   alias: string | null;
+  section: string | null;
   start: number;
   end: number;
+  lineIndex: number;
+  colStart: number;
+  colEnd: number;
+  inComment: boolean;
 }
 
 export interface BacklinkItem {
-  noteId: number;
-  noteTitle: string;
+  fileId: string;
+  fileName: string;
+  filePath: string;
+  language: CodeLanguage;
   snippet: string;
   lineNumber: number;
+  charOffset: number;
+  inComment: boolean;
 }
 
 export interface OutlineHeading {
   level: number;
   text: string;
+  kind: 'heading' | 'function' | 'class' | 'interface' | 'selector' | 'variable' | 'config';
   lineIndex: number;
   charOffset: number;
 }
@@ -190,6 +308,12 @@ export interface AppSettings {
   blurEffect: BlurEffect;
   fontFamily: EditorFont;
   fontSize: number;
+  zoomLevel: number;
+  tabSize: number;
+  wordWrap: boolean;
+  relativeLineNumbers: boolean;
+  highlightActiveLine: boolean;
+  wikilinksInComments: boolean;
   editorInputMode: EditorInputMode;
   inlineMode: boolean;
   showLineNumbers: boolean;
@@ -203,5 +327,8 @@ export interface AppSettings {
   caretAnimations: boolean;
   caretBlink: boolean;
   soundProfile: SoundProfile;
+  leaderKey: string;
+  installedPlugins: string[];
+  disabledPlugins: string[];
   lunaline: LunaLineConfig;
 }

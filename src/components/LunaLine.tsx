@@ -165,9 +165,24 @@ export const LunaLine: React.FC<LunaLineProps> = ({
           </div>
         )}
 
+        {Math.round((settings.zoomLevel ?? 1) * 100) !== 100 && (
+          <div
+            className="hidden px-2 py-0.5 tabular-nums sm:block"
+            style={{
+              backgroundColor: segBg,
+              border: segBorder,
+              borderRadius: segRadius,
+              color: palette.accent,
+            }}
+            title="Editor Zoom (Ctrl+= / Ctrl+- / Ctrl+0)"
+          >
+            {Math.round((settings.zoomLevel ?? 1) * 100)}%
+          </div>
+        )}
+
         {cfg.showProgress && (
           <div
-            className="hidden px-2 py-0.5 lg:block"
+            className="hidden px-2 py-0.5 tabular-nums lg:block"
             style={{
               backgroundColor: segBg,
               border: segBorder,

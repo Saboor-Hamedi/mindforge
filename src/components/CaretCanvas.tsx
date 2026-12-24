@@ -22,6 +22,7 @@ interface CaretCanvasProps {
   caretKind: CaretKind;
   animations: boolean;
   blink: boolean;
+  smoothGlide?: boolean;
   isBlockMode: boolean;
   palette: ThemePalette;
   burstTick: number;
@@ -38,6 +39,7 @@ export const CaretCanvas: React.FC<CaretCanvasProps> = ({
   caretKind,
   animations,
   blink,
+  smoothGlide = false,
   isBlockMode,
   palette,
   burstTick,
@@ -45,62 +47,108 @@ export const CaretCanvas: React.FC<CaretCanvasProps> = ({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const particlesRef = useRef<Particle[]>([]);
   const trailRef = useRef<Array<{ x: number; y: number; alpha: number }>>([]);
-  const posRef = useRef({ x, y });
+  const prevTargetRef = useRef({ x, y });
+  const renderPosRef = useRef({ x, y });
+  const lastActivityRef = useRef<number>(performance.now());
 
+  // Latest props ref so the single 60fps rAF loop never restarts on cursor movement
+  const stateRef = useRef({
+    x,
+    y,
+    lineHeight,
+    charWidth,
+    visible,
+    caretKind,
+    animations,
+    blink,
+    smoothGlide,
+    isBlockMode,
+    accent: palette.accent,
+  });
+
+  stateRef.current = {
+    x,
+    y,
+    lineHeight,
+    charWidth,
+    visible,
+    caretKind,
+    animations,
+    blink,
+    smoothGlide,
+    isBlockMode,
+    accent: palette.accent,
+  };
+
+  // Spawn particles and reset blink phase whenever caret moves or user types
   useEffect(() => {
-    const prev = posRef.current;
-    if (animations && visible && (prev.x !== x || prev.y !== y || burstTick > 0)) {
-      if (caretKind === 'comet') {
+    const prev = prevTargetRef.current;
+    const moved = Math.abs(prev.x - x) > 0.5 || Math.abs(prev.y - y) > 0.5;
+    if (moved || burstTick > 0) {
+      lastActivityRef.current = performance.now();
+    }
+
+    // If jump is huge (e.g. switching files or big scroll), snap immediately instead of flying across screen
+    if (Math.hypot(x - renderPosRef.current.x, y - renderPosRef.current.y) > 420 || !smoothGlide) {
+      renderPosRef.current = { x, y };
+    }
+
+    if (animations && visible && (moved || burstTick > 0)) {
+      if (caretKind === 'comet' && moved) {
         trailRef.current.push({ x: prev.x, y: prev.y, alpha: 0.85 });
         if (trailRef.current.length > 14) trailRef.current.shift();
       }
       const count =
-        caretKind === 'fire' || caretKind === 'candle' ? 4 :
-        caretKind === 'water' || caretKind === 'snow' || caretKind === 'ice' ? 3 :
-        caretKind === 'electric' || caretKind === 'matrix' ? 3 : 0;
+        caretKind === 'fire' || caretKind === 'candle'
+          ? 4
+          : caretKind === 'water' || caretKind === 'snow' || caretKind === 'ice'
+          ? 3
+          : caretKind === 'electric' || caretKind === 'matrix'
+          ? 3
+          : 0;
 
       for (let i = 0; i < count; i++) {
         if (caretKind === 'fire' || caretKind === 'candle') {
           particlesRef.current.push({
-            x: x + (Math.random() - 0.5) * 6,
-            y: y + lineHeight * (caretKind === 'candle' ? 0.15 : 0.75),
-            vx: (Math.random() - 0.5) * 0.7,
-            vy: -(0.7 + Math.random() * 1.4),
+            x: x + (Math.random() - 0.5) * 5,
+            y: y + lineHeight * (caretKind === 'candle' ? 0.2 : 0.72),
+            vx: (Math.random() - 0.5) * 0.65,
+            vy: -(0.65 + Math.random() * 1.25),
             life: 1,
-            maxLife: 24 + Math.random() * 18,
-            size: 1.6 + Math.random() * 2.2,
+            maxLife: 22 + Math.random() * 16,
+            size: 1.5 + Math.random() * 2,
             color: i % 2 === 0 ? '#FF8A2B' : '#FFD166',
           });
         } else if (caretKind === 'water') {
           particlesRef.current.push({
             x: x + (Math.random() - 0.5) * 6,
-            y: y + lineHeight * 0.8,
-            vx: (Math.random() - 0.5) * 1.1,
-            vy: -0.6 - Math.random() * 0.9,
+            y: y + lineHeight * 0.78,
+            vx: (Math.random() - 0.5) * 1.0,
+            vy: -0.55 - Math.random() * 0.85,
             life: 1,
-            maxLife: 26,
-            size: 2,
+            maxLife: 24,
+            size: 1.9,
             color: '#38BDF8',
           });
         } else if (caretKind === 'snow' || caretKind === 'ice') {
           particlesRef.current.push({
-            x: x + (Math.random() - 0.5) * 10,
-            y: y + Math.random() * lineHeight * 0.4,
-            vx: (Math.random() - 0.5) * 0.6,
-            vy: 0.4 + Math.random() * 0.8,
+            x: x + (Math.random() - 0.5) * 9,
+            y: y + Math.random() * lineHeight * 0.45,
+            vx: (Math.random() - 0.5) * 0.55,
+            vy: 0.35 + Math.random() * 0.75,
             life: 1,
-            maxLife: 34,
-            size: caretKind === 'ice' ? 2.4 : 1.8,
+            maxLife: 32,
+            size: caretKind === 'ice' ? 2.2 : 1.7,
             color: caretKind === 'ice' ? '#67E8F9' : '#E2E8F0',
           });
         } else if (caretKind === 'matrix') {
           particlesRef.current.push({
-            x: x + (Math.random() - 0.5) * 8,
+            x: x + (Math.random() - 0.5) * 7,
             y: y + lineHeight * 0.5,
             vx: 0,
-            vy: 0.8 + Math.random() * 1.1,
+            vy: 0.75 + Math.random() * 1.0,
             life: 1,
-            maxLife: 28,
+            maxLife: 26,
             size: 10,
             color: '#22C55E',
             glyph: MATRIX_GLYPHS[Math.floor(Math.random() * MATRIX_GLYPHS.length)],
@@ -109,11 +157,11 @@ export const CaretCanvas: React.FC<CaretCanvasProps> = ({
           particlesRef.current.push({
             x,
             y: y + lineHeight * 0.5,
-            vx: (Math.random() - 0.5) * 3.2,
-            vy: (Math.random() - 0.5) * 3.2,
+            vx: (Math.random() - 0.5) * 3.0,
+            vy: (Math.random() - 0.5) * 3.0,
             life: 1,
-            maxLife: 12,
-            size: 1.5,
+            maxLife: 11,
+            size: 1.4,
             color: '#60A5FA',
           });
         }
@@ -122,9 +170,10 @@ export const CaretCanvas: React.FC<CaretCanvasProps> = ({
         particlesRef.current.splice(0, particlesRef.current.length - 90);
       }
     }
-    posRef.current = { x, y };
-  }, [x, y, lineHeight, visible, caretKind, animations, burstTick]);
+    prevTargetRef.current = { x, y };
+  }, [x, y, lineHeight, visible, caretKind, animations, smoothGlide, burstTick]);
 
+  // Persistent single rAF loop (zero teardown overhead while typing!)
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -134,14 +183,17 @@ export const CaretCanvas: React.FC<CaretCanvasProps> = ({
     let rafId = 0;
 
     const render = (now: number) => {
+      const s = stateRef.current;
       const parent = canvas.parentElement;
       if (parent) {
         const dpr = window.devicePixelRatio || 1;
         const w = parent.clientWidth;
         const h = parent.clientHeight;
-        if (canvas.width !== Math.floor(w * dpr) || canvas.height !== Math.floor(h * dpr)) {
-          canvas.width = Math.floor(w * dpr);
-          canvas.height = Math.floor(h * dpr);
+        const targetW = Math.max(1, Math.floor(w * dpr));
+        const targetH = Math.max(1, Math.floor(h * dpr));
+        if (canvas.width !== targetW || canvas.height !== targetH) {
+          canvas.width = targetW;
+          canvas.height = targetH;
           canvas.style.width = `${w}px`;
           canvas.style.height = `${h}px`;
         }
@@ -149,48 +201,59 @@ export const CaretCanvas: React.FC<CaretCanvasProps> = ({
         ctx.clearRect(0, 0, w, h);
       }
 
-      if (visible) {
-        const t = now / 1000;
-        const blinkVisible = !blink || Math.floor(t * 1.85) % 2 === 0;
-        let color = palette.accent;
-        if (caretKind === 'rainbow') {
-          color = `hsl(${Math.round((t * 110) % 360)}, 92%, 64%)`;
-        } else if (caretKind === 'fire' || caretKind === 'candle') {
-          color = '#FF7A29';
-        } else if (caretKind === 'water') {
-          color = '#38BDF8';
-        } else if (caretKind === 'matrix') {
-          color = '#22C55E';
-        } else if (caretKind === 'ice' || caretKind === 'snow') {
-          color = '#67E8F9';
-        } else if (caretKind === 'electric') {
-          color = '#93C5FD';
+      if (s.visible) {
+        // Smooth glide interpolation (snaps cleanly within 0.35px)
+        if (s.smoothGlide) {
+          const dx = s.x - renderPosRef.current.x;
+          const dy = s.y - renderPosRef.current.y;
+          if (Math.abs(dx) < 0.35) renderPosRef.current.x = s.x;
+          else renderPosRef.current.x += dx * 0.42;
+          if (Math.abs(dy) < 0.35) renderPosRef.current.y = s.y;
+          else renderPosRef.current.y += dy * 0.42;
+        } else {
+          renderPosRef.current.x = s.x;
+          renderPosRef.current.y = s.y;
         }
 
+        const cx = renderPosRef.current.x;
+        const cy = renderPosRef.current.y;
+        const t = now / 1000;
+        const idleMs = now - lastActivityRef.current;
+        // Stay solid while actively typing/moving (first 480ms), then blink smoothly
+        const blinkVisible = !s.blink || idleMs < 480 || Math.floor((idleMs - 480) / 530) % 2 === 0;
+
+        let color = s.accent;
+        if (s.caretKind === 'rainbow') color = `hsl(${Math.round((t * 110) % 360)}, 92%, 64%)`;
+        else if (s.caretKind === 'fire' || s.caretKind === 'candle') color = '#FF7A29';
+        else if (s.caretKind === 'water') color = '#38BDF8';
+        else if (s.caretKind === 'matrix') color = '#22C55E';
+        else if (s.caretKind === 'ice' || s.caretKind === 'snow') color = '#67E8F9';
+        else if (s.caretKind === 'electric') color = '#93C5FD';
+
         // Comet trail
-        if (animations && caretKind === 'comet') {
+        if (s.animations && s.caretKind === 'comet') {
           for (let i = trailRef.current.length - 1; i >= 0; i--) {
             const tr = trailRef.current[i];
-            tr.alpha -= 0.05;
+            tr.alpha -= 0.055;
             if (tr.alpha <= 0) {
               trailRef.current.splice(i, 1);
             } else {
               ctx.save();
-              ctx.globalAlpha = tr.alpha * 0.45;
-              ctx.fillStyle = palette.accent;
-              ctx.fillRect(tr.x, tr.y + 2, 2.5, lineHeight - 4);
+              ctx.globalAlpha = tr.alpha * 0.42;
+              ctx.fillStyle = s.accent;
+              ctx.fillRect(tr.x, tr.y + 2, 2.5, Math.max(8, s.lineHeight - 4));
               ctx.restore();
             }
           }
         }
 
         // Ambient particles
-        if (animations) {
+        if (s.animations && particlesRef.current.length > 0) {
           for (let i = particlesRef.current.length - 1; i >= 0; i--) {
             const p = particlesRef.current[i];
             p.x += p.vx;
             p.y += p.vy;
-            if (caretKind === 'water') p.vy += 0.08;
+            if (s.caretKind === 'water') p.vy += 0.08;
             p.life -= 1 / p.maxLife;
             if (p.life <= 0) {
               particlesRef.current.splice(i, 1);
@@ -200,7 +263,7 @@ export const CaretCanvas: React.FC<CaretCanvasProps> = ({
             ctx.globalAlpha = Math.max(0, p.life);
             ctx.fillStyle = p.color;
             if (p.glyph) {
-              ctx.font = `10px monospace`;
+              ctx.font = '10px monospace';
               ctx.fillText(p.glyph, p.x, p.y);
             } else {
               ctx.beginPath();
@@ -211,49 +274,57 @@ export const CaretCanvas: React.FC<CaretCanvasProps> = ({
           }
         }
 
-        // Primary caret shape
-        const pulse = caretKind === 'heartbeat' ? 0.55 + 0.45 * Math.sin(t * 5.2) : 1;
-        const alpha = blinkVisible ? pulse : 0.14;
-        const drawBlock = isBlockMode || caretKind === 'block';
-        const drawUnderline = caretKind === 'underline';
+        // Primary caret shape — aligned strictly to [cy + 1, cy + lineHeight - 1]
+        const pulse = s.caretKind === 'heartbeat' ? 0.58 + 0.42 * Math.sin(t * 5.2) : 1;
+        const alpha = blinkVisible ? pulse : 0.12;
+        const drawBlock = s.isBlockMode || s.caretKind === 'block';
+        const drawUnderline = s.caretKind === 'underline';
+        const caretTop = Math.round(cy) + 2;
+        const caretH = Math.max(10, Math.round(s.lineHeight) - 4);
+        const blockW = Math.max(s.charWidth, 7);
 
         ctx.save();
         ctx.globalAlpha = alpha;
 
-        if (caretKind === 'neon' || caretKind === 'fire' || caretKind === 'electric' || caretKind === 'heartbeat') {
-          ctx.shadowBlur = 12;
+        if (
+          s.caretKind === 'neon' ||
+          s.caretKind === 'fire' ||
+          s.caretKind === 'electric' ||
+          s.caretKind === 'heartbeat'
+        ) {
+          ctx.shadowBlur = 10;
           ctx.shadowColor = color;
         }
 
-        if (caretKind === 'glitch' && animations) {
-          const jitter = Math.sin(t * 42) * 1.6;
+        if (s.caretKind === 'glitch' && s.animations) {
+          const jitter = Math.sin(t * 42) * 1.4;
           ctx.fillStyle = '#FF2A6D';
-          ctx.fillRect(x - 1.5 + jitter, y + 1, drawBlock ? charWidth : 2.5, lineHeight - 2);
+          ctx.fillRect(cx - 1.4 + jitter, caretTop, drawBlock ? blockW : 2.2, caretH);
           ctx.fillStyle = '#05D9E8';
-          ctx.fillRect(x + 1.5 - jitter, y + 1, drawBlock ? charWidth : 2.5, lineHeight - 2);
+          ctx.fillRect(cx + 1.4 - jitter, caretTop, drawBlock ? blockW : 2.2, caretH);
         }
 
         ctx.fillStyle = color;
         if (drawUnderline) {
-          ctx.fillRect(x, y + lineHeight - 3, Math.max(charWidth, 8), 2.5);
+          ctx.fillRect(cx, caretTop + caretH - 2.5, blockW, 2.5);
         } else if (drawBlock) {
-          ctx.globalAlpha = alpha * 0.42;
-          ctx.fillRect(x, y + 1, Math.max(charWidth, 8), lineHeight - 2);
+          ctx.globalAlpha = alpha * 0.36;
+          ctx.fillRect(cx, caretTop, blockW, caretH);
           ctx.globalAlpha = alpha;
           ctx.strokeStyle = color;
           ctx.lineWidth = 1.5;
-          ctx.strokeRect(x + 0.5, y + 1.5, Math.max(charWidth, 8) - 1, lineHeight - 3);
+          ctx.strokeRect(cx + 0.5, caretTop + 0.5, blockW - 1, caretH - 1);
         } else {
-          ctx.fillRect(x, y + 1, 2.4, lineHeight - 2);
+          ctx.fillRect(Math.round(cx), caretTop, 2.2, caretH);
         }
 
-        if (caretKind === 'electric' && animations && Math.random() > 0.72) {
+        if (s.caretKind === 'electric' && s.animations && Math.random() > 0.74) {
           ctx.strokeStyle = '#E0F2FE';
           ctx.lineWidth = 1;
           ctx.beginPath();
-          ctx.moveTo(x + 1, y + 2);
-          ctx.lineTo(x + (Math.random() - 0.5) * 10, y + lineHeight * 0.45);
-          ctx.lineTo(x + (Math.random() - 0.5) * 10, y + lineHeight - 2);
+          ctx.moveTo(cx + 1, caretTop + 1);
+          ctx.lineTo(cx + (Math.random() - 0.5) * 9, caretTop + caretH * 0.45);
+          ctx.lineTo(cx + (Math.random() - 0.5) * 9, caretTop + caretH - 1);
           ctx.stroke();
         }
 
@@ -265,7 +336,7 @@ export const CaretCanvas: React.FC<CaretCanvasProps> = ({
 
     rafId = window.requestAnimationFrame(render);
     return () => window.cancelAnimationFrame(rafId);
-  }, [x, y, lineHeight, charWidth, visible, caretKind, animations, blink, isBlockMode, palette.accent]);
+  }, []);
 
   return <canvas ref={canvasRef} className="pointer-events-none absolute inset-0 z-20" />;
 };

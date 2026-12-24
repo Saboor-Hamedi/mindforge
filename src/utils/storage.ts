@@ -2,33 +2,41 @@ import {
   AiMessage,
   AppSettings,
   DailyActivity,
-  Note,
   OpenTab,
   ScanResult,
+  WorkspaceNode,
 } from '../types';
-import { SEED_NOTES } from '../data/seedNotes';
+import { SEED_WORKSPACE } from '../data/seedWorkspace';
+import { DEFAULT_INSTALLED_PLUGINS } from '../data/plugins';
+import { getAllFilesWithPaths } from './workspace';
 
 const KEYS = {
-  notes: 'mindforge_notes_v1',
-  settings: 'mindforge_settings_v1',
-  tabs: 'mindforge_tabs_v1',
-  activeNoteId: 'mindforge_active_note_v1',
-  activity: 'mindforge_activity_v1',
-  scans: 'mindforge_scans_v1',
-  cmdHistory: 'mindforge_cmd_history_v1',
-  aiMessages: 'mindforge_ai_messages_v1',
+  workspace: 'mindforge_ide_workspace_v2',
+  settings: 'mindforge_ide_settings_v2',
+  tabs: 'mindforge_ide_tabs_v2',
+  activeFileId: 'mindforge_ide_active_file_v2',
+  activity: 'mindforge_ide_activity_v2',
+  scans: 'mindforge_ide_scans_v2',
+  cmdHistory: 'mindforge_ide_cmd_history_v2',
+  aiMessages: 'mindforge_ide_ai_messages_v2',
 };
 
 export const DEFAULT_SETTINGS: AppSettings = {
   themeKind: 'ayu',
   accentOverrides: {
     accent: '#F43F5E',
-    text: '#5EEAD4',
+    text: null,
   },
   opacity: 1,
   blurEffect: 'none',
   fontFamily: 'JetBrains Mono',
-  fontSize: 15,
+  fontSize: 14,
+  zoomLevel: 1,
+  tabSize: 4,
+  wordWrap: false,
+  relativeLineNumbers: false,
+  highlightActiveLine: true,
+  wikilinksInComments: true,
   editorInputMode: 'vim',
   inlineMode: true,
   showLineNumbers: true,
@@ -36,12 +44,15 @@ export const DEFAULT_SETTINGS: AppSettings = {
   showTitlebar: true,
   showTabs: true,
   sidebarOpen: true,
-  sidebarWidth: 256,
+  sidebarWidth: 274,
   zenMode: false,
   caretKind: 'neon',
   caretAnimations: true,
   caretBlink: true,
   soundProfile: 'off',
+  leaderKey: ' ',
+  installedPlugins: DEFAULT_INSTALLED_PLUGINS,
+  disabledPlugins: [],
   lunaline: {
     enabled: true,
     style: 'pill',
@@ -72,20 +83,18 @@ function safeWrite(key: string, value: unknown): void {
   try {
     window.localStorage.setItem(key, JSON.stringify(value));
   } catch {
-    // Ignore storage quota errors
+    // Ignore storage quota issues
   }
 }
 
-export function loadNotes(): Note[] {
-  const stored = safeRead<Note[] | null>(KEYS.notes, null);
-  if (Array.isArray(stored) && stored.length > 0) {
-    return stored;
-  }
-  return SEED_NOTES;
+export function loadWorkspace(): WorkspaceNode[] {
+  const stored = safeRead<WorkspaceNode[] | null>(KEYS.workspace, null);
+  if (Array.isArray(stored) && stored.length > 0) return stored;
+  return SEED_WORKSPACE;
 }
 
-export function saveNotes(notes: Note[]): void {
-  safeWrite(KEYS.notes, notes);
+export function saveWorkspace(nodes: WorkspaceNode[]): void {
+  safeWrite(KEYS.workspace, nodes);
 }
 
 export function loadSettings(): AppSettings {
@@ -94,6 +103,14 @@ export function loadSettings(): AppSettings {
   return {
     ...DEFAULT_SETTINGS,
     ...stored,
+    zoomLevel:
+      typeof stored.zoomLevel === 'number' && stored.zoomLevel >= 0.7 && stored.zoomLevel <= 2.0
+        ? stored.zoomLevel
+        : 1,
+    installedPlugins: Array.isArray(stored.installedPlugins)
+      ? stored.installedPlugins
+      : DEFAULT_INSTALLED_PLUGINS,
+    disabledPlugins: Array.isArray(stored.disabledPlugins) ? stored.disabledPlugins : [],
     accentOverrides: {
       ...DEFAULT_SETTINGS.accentOverrides,
       ...(stored.accentOverrides ?? {}),
@@ -109,51 +126,48 @@ export function saveSettings(settings: AppSettings): void {
   safeWrite(KEYS.settings, settings);
 }
 
-export function loadTabs(notes: Note[]): OpenTab[] {
+export function loadTabs(nodes: WorkspaceNode[]): OpenTab[] {
+  const files = getAllFilesWithPaths(nodes);
+  const byId = new Map(files.map((f) => [f.id, f]));
   const stored = safeRead<OpenTab[] | null>(KEYS.tabs, null);
   if (Array.isArray(stored)) {
-    const validIds = new Set(notes.map((n) => n.id));
     return stored
-      .filter((t) => validIds.has(t.noteId))
+      .filter((t) => byId.has(t.fileId))
       .map((t) => {
-        const note = notes.find((n) => n.id === t.noteId);
-        return { ...t, title: note ? note.topic : t.title, isDirty: false };
+        const f = byId.get(t.fileId)!;
+        return { fileId: f.id, title: f.name, path: f.path, isDirty: false };
       });
   }
-  const first = notes[0];
-  return first ? [{ noteId: first.id, title: first.topic, isDirty: false }] : [];
+  const defaults = ['file_workspace_tsx', 'file_init_lua', 'file_python_indexer', 'file_doc_arch']
+    .map((id) => byId.get(id))
+    .filter((f): f is NonNullable<typeof f> => Boolean(f));
+  const initial = defaults.length > 0 ? defaults : files.slice(0, 2);
+  return initial.map((f) => ({ fileId: f.id, title: f.name, path: f.path, isDirty: false }));
 }
 
 export function saveTabs(tabs: OpenTab[]): void {
   safeWrite(KEYS.tabs, tabs);
 }
 
-export function loadActiveNoteId(tabs: OpenTab[]): number | null {
-  const stored = safeRead<number | null>(KEYS.activeNoteId, undefined as unknown as null);
+export function loadActiveFileId(tabs: OpenTab[]): string | null {
+  const stored = safeRead<string | null>(KEYS.activeFileId, undefined as unknown as null);
   if (stored === null) return null;
-  if (typeof stored === 'number' && tabs.some((t) => t.noteId === stored)) {
-    return stored;
-  }
-  return tabs[0]?.noteId ?? null;
+  if (typeof stored === 'string' && tabs.some((t) => t.fileId === stored)) return stored;
+  return tabs[0]?.fileId ?? null;
 }
 
-export function saveActiveNoteId(id: number | null): void {
-  safeWrite(KEYS.activeNoteId, id);
+export function saveActiveFileId(id: string | null): void {
+  safeWrite(KEYS.activeFileId, id);
 }
 
 export function todayKey(): string {
   const d = new Date();
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
 export function loadActivity(): DailyActivity[] {
   const stored = safeRead<DailyActivity[] | null>(KEYS.activity, null);
   if (Array.isArray(stored) && stored.length > 0) return stored;
-
-  // Seed lightweight baseline activity for the last 14 days so stats are immediately informative
   const list: DailyActivity[] = [];
   const today = new Date();
   for (let i = 13; i >= 0; i--) {
@@ -163,9 +177,9 @@ export function loadActivity(): DailyActivity[] {
     const active = i === 0 || i % 2 === 0 || i === 3 || i === 5;
     list.push({
       date: key,
-      activeSeconds: active ? (i === 0 ? 420 : 900 + ((i * 317) % 1800)) : 0,
-      keystrokes: active ? (i === 0 ? 140 : 420 + ((i * 211) % 1400)) : 0,
-      wordsWritten: active ? (i === 0 ? 32 : 85 + ((i * 97) % 340)) : 0,
+      activeSeconds: active ? (i === 0 ? 540 : 900 + ((i * 317) % 1800)) : 0,
+      keystrokes: active ? (i === 0 ? 185 : 420 + ((i * 211) % 1400)) : 0,
+      wordsWritten: active ? (i === 0 ? 48 : 85 + ((i * 97) % 340)) : 0,
       notesCreated: i === 0 ? 0 : i % 4 === 0 ? 1 : 0,
       notesEdited: active ? 1 + (i % 3) : 0,
     });

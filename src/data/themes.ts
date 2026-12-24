@@ -243,9 +243,53 @@ const RAW_THEMES: Record<ThemeKind, RawThemeDef> = {
     muted: [156, 153, 140],
     highlight: [210, 126, 153],
   },
+  midnight: {
+    kind: 'midnight',
+    name: 'midnight',
+    displayName: 'Midnight Slate',
+    isLight: false,
+    bg: [11, 15, 25],
+    text: [226, 232, 240],
+    accent: [56, 189, 248],
+    muted: [130, 146, 170],
+    highlight: [52, 211, 153],
+  },
+  palenight: {
+    kind: 'palenight',
+    name: 'palenight',
+    displayName: 'Palenight',
+    isLight: false,
+    bg: [41, 45, 62],
+    text: [214, 222, 235],
+    accent: [199, 146, 234],
+    muted: [138, 147, 178],
+    highlight: [130, 170, 255],
+  },
+  github_dark: {
+    kind: 'github_dark',
+    name: 'github_dark',
+    displayName: 'GitHub Dark',
+    isLight: false,
+    bg: [13, 17, 23],
+    text: [230, 237, 243],
+    accent: [88, 166, 255],
+    muted: [139, 148, 158],
+    highlight: [63, 185, 80],
+  },
+  synthwave: {
+    kind: 'synthwave',
+    name: 'synthwave',
+    displayName: 'Synthwave 84',
+    isLight: false,
+    bg: [36, 27, 47],
+    text: [244, 238, 255],
+    accent: [255, 126, 219],
+    muted: [158, 143, 184],
+    highlight: [54, 249, 246],
+  },
 };
 
-export const ALL_THEME_KINDS: ThemeKind[] = [
+export const CORE_THEME_KINDS: ThemeKind[] = [
   'ayu',
   'shell',
   'tokyonight',
@@ -266,6 +310,15 @@ export const ALL_THEME_KINDS: ThemeKind[] = [
   'latte',
   'white',
 ];
+
+export const PACK_THEME_KINDS: ThemeKind[] = [
+  'midnight',
+  'palenight',
+  'github_dark',
+  'synthwave',
+];
+
+export const ALL_THEME_KINDS: ThemeKind[] = [...CORE_THEME_KINDS, ...PACK_THEME_KINDS];
 
 export const PALETTE_SWATCHES: Array<{ hex: string; name: string }> = [
   { hex: '#2AA198', name: 'Solarized Cyan' },
@@ -353,6 +406,13 @@ export function parseThemeKind(input: string): ThemeKind | null {
     ayu: 'ayu',
     ayudark: 'ayu',
     kanagawa: 'kanagawa',
+    midnight: 'midnight',
+    midnightslate: 'midnight',
+    palenight: 'palenight',
+    githubdark: 'github_dark',
+    github: 'github_dark',
+    synthwave: 'synthwave',
+    synthwave84: 'synthwave',
   };
   return map[norm] ?? null;
 }
