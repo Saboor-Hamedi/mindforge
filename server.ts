@@ -1056,7 +1056,52 @@ async function startServer() {
           const tblRes = await client.query<{ table_name: string }>(
             `SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' ORDER BY table_name LIMIT 200`
           );
-          const tables: Array<{ name: string; columns: Array<{ name: string; type: string }> }> = [];
+          const pkRes = await client.query<{ table_name: string; column_name: string }>(
+            `SELECT kcu.table_name, kcu.column_name
+             FROM information_schema.table_constraints tc
+             JOIN information_schema.key_column_usage kcu
+               ON tc.constraint_name = kcu.constraint_name AND tc.table_schema = kcu.table_schema
+             WHERE tc.constraint_type = 'PRIMARY KEY' AND tc.table_schema = 'public'`
+          ).catch(() => ({ rows: [] as Array<{ table_name: string; column_name: string }> }));
+          const fkRes = await client.query<{
+            from_table: string;
+            from_column: string;
+            to_table: string;
+            to_column: string;
+            constraint_name: string;
+          }>(
+            `SELECT kcu.table_name AS from_table,
+                    kcu.column_name AS from_column,
+                    ccu.table_name AS to_table,
+                    ccu.column_name AS to_column,
+                    tc.constraint_name
+             FROM information_schema.table_constraints tc
+             JOIN information_schema.key_column_usage kcu
+               ON tc.constraint_name = kcu.constraint_name AND tc.table_schema = kcu.table_schema
+             JOIN information_schema.constraint_column_usage ccu
+               ON ccu.constraint_name = tc.constraint_name AND ccu.table_schema = tc.table_schema
+             WHERE tc.constraint_type = 'FOREIGN KEY' AND tc.table_schema = 'public'`
+          ).catch(() => ({ rows: [] as Array<{ from_table: string; from_column: string; to_table: string; to_column: string; constraint_name: string }> }));
+          const pkSet = new Set(pkRes.rows.map((r) => `${r.table_name}.${r.column_name}`.toLowerCase()));
+          const fkMap = new Map<string, Array<{ fromTable: string; fromColumn: string; toTable: string; toColumn: string; constraintName?: string }>>();
+          const fkColSet = new Set<string>();
+          for (const fk of fkRes.rows) {
+            fkColSet.add(`${fk.from_table}.${fk.from_column}`.toLowerCase());
+            const list = fkMap.get(fk.from_table) ?? [];
+            list.push({
+              fromTable: fk.from_table,
+              fromColumn: fk.from_column,
+              toTable: fk.to_table,
+              toColumn: fk.to_column,
+              constraintName: fk.constraint_name,
+            });
+            fkMap.set(fk.from_table, list);
+          }
+          const tables: Array<{
+            name: string;
+            columns: Array<{ name: string; type: string; isPrimaryKey?: boolean; isForeignKey?: boolean }>;
+            foreignKeys: Array<{ fromTable: string; fromColumn: string; toTable: string; toColumn: string; constraintName?: string }>;
+          }> = [];
           for (const row of tblRes.rows.slice(0, 40)) {
             const colRes = await client.query<{ column_name: string; data_type: string }>(
               `SELECT column_name, data_type FROM information_schema.columns WHERE table_schema = 'public' AND table_name = $1 ORDER BY ordinal_position`,
@@ -1064,7 +1109,13 @@ async function startServer() {
             );
             tables.push({
               name: row.table_name,
-              columns: colRes.rows.map((c) => ({ name: c.column_name, type: c.data_type.toUpperCase() })),
+              columns: colRes.rows.map((c) => ({
+                name: c.column_name,
+                type: c.data_type.toUpperCase(),
+                isPrimaryKey: pkSet.has(`${row.table_name}.${c.column_name}`.toLowerCase()),
+                isForeignKey: fkColSet.has(`${row.table_name}.${c.column_name}`.toLowerCase()),
+              })),
+              foreignKeys: fkMap.get(row.table_name) ?? [],
             });
           }
           const latencyMs = Date.now() - started;
@@ -1102,13 +1153,52 @@ async function startServer() {
           const [tblRows] = await connection.query('SHOW TABLES');
           const tblArr = Array.isArray(tblRows) ? (tblRows as Array<Record<string, string>>) : [];
           const tableNames = tblArr.map((r) => Object.values(r)[0]).filter(Boolean);
-          const tables: Array<{ name: string; columns: Array<{ name: string; type: string }> }> = [];
+          const fkMap = new Map<string, Array<{ fromTable: string; fromColumn: string; toTable: string; toColumn: string; constraintName?: string }>>();
+          const fkColSet = new Set<string>();
+          if (conn.database) {
+            try {
+              const [fkRows] = await connection.query(
+                `SELECT TABLE_NAME AS from_table, COLUMN_NAME AS from_column, REFERENCED_TABLE_NAME AS to_table, REFERENCED_COLUMN_NAME AS to_column, CONSTRAINT_NAME AS constraint_name
+                 FROM information_schema.KEY_COLUMN_USAGE
+                 WHERE TABLE_SCHEMA = ? AND REFERENCED_TABLE_NAME IS NOT NULL`,
+                [conn.database]
+              );
+              const fkArr = Array.isArray(fkRows)
+                ? (fkRows as Array<{ from_table: string; from_column: string; to_table: string; to_column: string; constraint_name: string }>)
+                : [];
+              for (const fk of fkArr) {
+                fkColSet.add(`${fk.from_table}.${fk.from_column}`.toLowerCase());
+                const list = fkMap.get(fk.from_table) ?? [];
+                list.push({
+                  fromTable: fk.from_table,
+                  fromColumn: fk.from_column,
+                  toTable: fk.to_table,
+                  toColumn: fk.to_column,
+                  constraintName: fk.constraint_name,
+                });
+                fkMap.set(fk.from_table, list);
+              }
+            } catch {
+              // ignore if information_schema restricted
+            }
+          }
+          const tables: Array<{
+            name: string;
+            columns: Array<{ name: string; type: string; isPrimaryKey?: boolean; isForeignKey?: boolean }>;
+            foreignKeys: Array<{ fromTable: string; fromColumn: string; toTable: string; toColumn: string; constraintName?: string }>;
+          }> = [];
           for (const tName of tableNames.slice(0, 40)) {
             const [colRows] = await connection.query(`DESCRIBE \`${tName.replace(/`/g, '``')}\``);
-            const colArr = Array.isArray(colRows) ? (colRows as Array<{ Field: string; Type: string }>) : [];
+            const colArr = Array.isArray(colRows) ? (colRows as Array<{ Field: string; Type: string; Key?: string }>) : [];
             tables.push({
               name: tName,
-              columns: colArr.map((c) => ({ name: c.Field, type: String(c.Type).toUpperCase() })),
+              columns: colArr.map((c) => ({
+                name: c.Field,
+                type: String(c.Type).toUpperCase(),
+                isPrimaryKey: c.Key === 'PRI',
+                isForeignKey: fkColSet.has(`${tName}.${c.Field}`.toLowerCase()),
+              })),
+              foreignKeys: fkMap.get(tName) ?? [],
             });
           }
           const latencyMs = Date.now() - started;
@@ -1145,13 +1235,32 @@ async function startServer() {
             .prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name`)
             .all() as Array<{ name: string }>;
           const tables = tblRows.slice(0, 40).map((t) => {
-            const cols = db.prepare(`PRAGMA table_info("${t.name.replace(/"/g, '""')}")`).all() as Array<{
+            const safeName = t.name.replace(/"/g, '""');
+            const cols = db.prepare(`PRAGMA table_info("${safeName}")`).all() as Array<{
               name: string;
               type: string;
+              pk?: number;
             }>;
+            const fks = db.prepare(`PRAGMA foreign_key_list("${safeName}")`).all() as Array<{
+              table: string;
+              from: string;
+              to: string;
+            }>;
+            const fkColSet = new Set(fks.map((fk) => fk.from.toLowerCase()));
             return {
               name: t.name,
-              columns: cols.map((c) => ({ name: c.name, type: (c.type || 'ANY').toUpperCase() })),
+              columns: cols.map((c) => ({
+                name: c.name,
+                type: (c.type || 'ANY').toUpperCase(),
+                isPrimaryKey: Number(c.pk) > 0,
+                isForeignKey: fkColSet.has(c.name.toLowerCase()),
+              })),
+              foreignKeys: fks.map((fk) => ({
+                fromTable: t.name,
+                fromColumn: fk.from,
+                toTable: fk.table,
+                toColumn: fk.to,
+              })),
             };
           });
           const latencyMs = Date.now() - started;

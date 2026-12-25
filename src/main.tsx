@@ -23,3 +23,14 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
     </AppErrorBoundary>
   </React.StrictMode>
 );
+
+// Smoothly dismiss the instant HTML boot loader right after React paints its first frame
+requestAnimationFrame(() => {
+  requestAnimationFrame(() => {
+    const loader = document.getElementById('mf-boot-loader');
+    if (loader) {
+      loader.classList.add('mf-boot-hidden');
+      window.setTimeout(() => loader.remove(), 260);
+    }
+  });
+});

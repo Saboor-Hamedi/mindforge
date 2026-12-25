@@ -4,6 +4,7 @@ import {
   Database,
   FilePlus2,
   Loader2,
+  Network,
   Play,
   RefreshCw,
   Settings,
@@ -28,6 +29,7 @@ interface DatabaseExplorerPanelProps {
   onUpdateConnection: (id: string, patch: Partial<DatabaseConnection>) => void;
   onRunQuery: (sql: string, label?: string) => void;
   onCreateSqlEditor?: (fileName: string, content: string) => void;
+  onOpenSchemaDiagram?: (conn: DatabaseConnection) => void;
   onOpenDatabaseSettings: () => void;
   onStatusToast: (msg: string) => void;
 }
@@ -40,6 +42,7 @@ export const DatabaseExplorerPanel: React.FC<DatabaseExplorerPanelProps> = ({
   onUpdateConnection,
   onRunQuery,
   onCreateSqlEditor,
+  onOpenSchemaDiagram,
   onOpenDatabaseSettings,
   onStatusToast,
 }) => {
@@ -117,6 +120,20 @@ export const DatabaseExplorerPanel: React.FC<DatabaseExplorerPanelProps> = ({
           <span>{disconnected || !activeConn ? 'Databases' : SQL_DIALECT_META[activeConn.dialect].label}</span>
         </div>
         <div className="flex items-center gap-1">
+          {!disconnected && activeConn && onOpenSchemaDiagram && (
+            <button
+              type="button"
+              onClick={() => onOpenSchemaDiagram(activeConn)}
+              data-tooltip="View database structure (ER diagram)"
+              className="flex h-6 w-6 cursor-pointer items-center justify-center rounded opacity-80 transition-opacity hover:opacity-100"
+              style={{
+                backgroundColor: hexWithAlpha(palette.accent, 0.12),
+                color: palette.accent,
+              }}
+            >
+              <Network className="h-3.5 w-3.5" />
+            </button>
+          )}
           {!disconnected && activeConn && onCreateSqlEditor && (
             <button
               type="button"
@@ -245,8 +262,21 @@ export const DatabaseExplorerPanel: React.FC<DatabaseExplorerPanelProps> = ({
 
                 {/* Tables Tree */}
                 <div className="space-y-0.5 px-0.5">
-                  <div className="px-1.5 py-1 text-[10px] font-semibold tracking-wider uppercase" style={{ color: palette.muted }}>
-                    Tables ({tables.length})
+                  <div className="flex items-center justify-between px-1.5 py-1">
+                    <span className="text-[10px] font-semibold tracking-wider uppercase" style={{ color: palette.muted }}>
+                      Tables ({tables.length})
+                    </span>
+                    {onOpenSchemaDiagram && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenSchemaDiagram(activeConn)}
+                        className="flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[9.5px] font-medium transition-colors hover:bg-white/5"
+                        style={{ color: meta.color }}
+                      >
+                        <Network className="h-2.5 w-2.5" />
+                        <span>ER Map</span>
+                      </button>
+                    )}
                   </div>
                   {tables.length === 0 ? (
                     <div className="px-2 py-2 text-[10.5px] italic" style={{ color: palette.muted }}>

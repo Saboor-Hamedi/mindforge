@@ -1,49 +1,120 @@
-# MINDFORGE IDE
+<div align="center">
 
-A modal Neovim-powered IDE and knowledge workbench built from the ground up with multi-language syntax highlighting, live Lua configuration (`.mindforge/init.lua`), comment wikilinks with floating hover previews, nested directory workspaces, and an interactive Code ↔ Docs Knowledge Graph.
+<img src="assets/icon.png" width="84" alt="MindForge IDE Logo" />
 
-## Core Capabilities
+# MindForge IDE
 
-- **Multi-Language Syntax Engine**: Dedicated tokenizers for **TypeScript / TSX**, **JavaScript / JSX**, **Python**, **CSS & Tailwind CSS** (`@apply`, `@theme`, `@layer`, and utility class highlighting), **Lua**, **Markdown**, plus JSON, HTML, SQL, Rust, and Bash.
-- **Comment Wikilinks & Live Previews**:
-  - Write `[[target]]` or `[[target|alias]]` inside any code comment (`//`, `/* */`, `#`, `"""..."""`, `--`, `<!-- -->`) or Markdown document.
-  - **Hover** over any comment wikilink—or press `K` in Neovim Normal mode—to open a live floating preview card showing rendered Markdown or syntax-highlighted source code with one-click **Open**, **Split**, or **Create** actions.
-  - **Jump** directly to linked files with `Ctrl/Cmd + Click`, Neovim `gd` / `gf`, or the quick Comment Links bar beneath the editor.
-  - **Fuzzy `[[` Autocomplete** triggers automatically inside code comments and Markdown files.
-- **Live Editable Neovim Lua (`.mindforge/init.lua`)**:
-  - Edit `.mindforge/init.lua` directly inside the IDE to configure `vim.g.theme`, `vim.g.accent`, `vim.g.caret`, `vim.g.sound`, `vim.g.lunaline`, `vim.g.comment_wikilinks`, `vim.opt.number`, `vim.opt.relativenumber`, `vim.opt.tabstop`, `vim.opt.fontsize`, `mindforge.setup({ ... })`, and custom Normal-mode `<leader>` bindings via `vim.keymap.set('n', '<leader>...', ':cmd')`.
-  - Apply live with `Ctrl+S`, `:w`, `:source`, or the inline **Apply init.lua** bar; changes in the visual Settings modal can also be written back to `init.lua`.
-- **Unique IDE Workspace Architecture**:
-  - **Activity Rail** & **Nested Directory Explorer**: Create, rename, and delete folders and source files, drag-and-drop local files to import, or run global cross-file search.
-  - **Code ↔ Docs Knowledge Graph**: Visualize every connection across source comments (solid links) and Markdown docs (dashed links) with clickable navigation.
-  - **Adaptive Right Inspector & Split Viewer**: Context-aware preview (rendered Markdown, live Lua runtime diagnostics, or Comment Wikilinks preview deck), bi-directional Backlinks & Outgoing links, multi-language Symbol Outline, AI Code Assistant, and side-by-side Split File Viewer.
-  - **Embedded IDE Terminal & JS Runner**: Built-in commands (`tree`, `ls`, `cat`, `touch`, `mkdir`, `grep`, `run` sandboxed JS execution, `source`, `theme`, `scan`, `wc`, `clear`).
-  - **19 Color Themes, 15 Animated Physics Carets, 7 Mechanical Switch Sound Profiles, & LunaLine Status Bar**.
+**A blazing-fast, minimal desktop IDE built for Python, SQL, and Neovim.**
 
-## Key Shortcuts
+Powered by **Tauri v2**, **Rust**, and **React + TypeScript** — zero bloat, instant startup, real database connections, and full Lua-driven Neovim parity.
 
-| Shortcut | Action |
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Built with Tauri](https://img.shields.io/badge/Tauri-v2-24C8D8?logo=tauri&logoColor=white)](https://tauri.app)
+[![Rust](https://img.shields.io/badge/Rust-1.92%2B-orange?logo=rust&logoColor=white)](https://www.rust-lang.org)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.8-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org)
+[![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
+
+[Features](#-features) · [Quick Start](#-quick-start) · [Keyboard Shortcuts](#-keyboard-shortcuts) · [Contributing](CONTRIBUTING.md)
+
+</div>
+
+---
+
+## Why MindForge?
+
+Most editors force you to choose between **heavy Electron suites** bloated with extensions you never use, or **spending hours stitching together terminal configs** just to run Python scripts and inspect PostgreSQL tables.
+
+MindForge gives you a single, native-speed workbench tailored specifically for **Python**, **SQL (PostgreSQL, MariaDB, MySQL, SQLite)**, and **Neovim**.
+
+<p align="center">
+  <img src="images/editor.png" alt="MindForge IDE Editor" width="100%" />
+</p>
+
+## ✨ Features
+
+| Area | What You Get |
 | --- | --- |
-| `Ctrl+P` | Fuzzy Quick Open (files & commands) |
-| `Ctrl+S` | Save file (hot-reloads `.mindforge/init.lua` when open) |
-| `:` (Normal mode) | Open floating Command Dock (`:lua`, `:source`, `:mkdir`, `:graph`, `:set rnu`, `:w`, `:q`) |
-| `gd` / `gf` (Normal mode) | Jump to comment or Markdown wikilink under cursor |
-| `K` (Normal mode) | Open floating preview for wikilink under cursor |
-| `Ctrl/Cmd + Click` | Jump directly to a `[[wikilink]]` inside comments or docs |
-| `` Ctrl+` `` | Toggle Embedded Terminal |
-| `Ctrl+B` / `Ctrl+Shift+P` | Toggle Explorer / Right Inspector |
-| `Ctrl+,` | Open IDE Settings & Neovim Lua Inspector |
+| **🐍 Python Studio** | Real **Conda / Anaconda / venv** detection & instant switching, smart variable/import/symbol autocomplete, one-key run (`F5`), step debugger (`Shift+F5`), and learner-friendly error hints. |
+| **🗄️ SQL Workbench** | Live connections for **PostgreSQL**, **MariaDB**, **MySQL**, and **SQLite**. Run queries with `Ctrl+Enter`, browse live schemas in the sidebar, and explore table relationships with the built-in **interactive ER diagram**. |
+| **⚡ Neovim Engine** | Authentic modal editing (`viw`, `vaw`, `cw`, `d^`, `%`, `J`, `D/C/Y`, registers, visual mode) configured directly via `.mindforge/init.lua` and `vim.keymap.set`. |
+| **🧭 Interactive Breadcrumbs** | Click any folder, file, or symbol in the top path bar. Navigate smoothly with `↑` / `↓` / `←` / `→`, press `Enter` to open files or jump straight to functions and classes. |
+| **🖥️ Native Terminal** | Embedded resizable terminal with session tabs, Git Bash support on Windows, and live `conda activate` integration. |
+| **🧩 Clean & Lightweight** | Tauri v2 + Rust backend, instant subtle boot loader, zero native context-menu clutter, non-intrusive global error bell dropdown, and customizable themes & physics carets. |
 
-## Development
+## 🚀 Quick Start
+
+### Prerequisites
+
+- **Node.js** 18+
+- **Rust** 1.92+ (installed via [rustup](https://rustup.rs))
+- **Tauri v2 system prerequisites** ([official guide](https://tauri.app/start/prerequisites/))
+
+### Run in Development
 
 ```bash
+git clone https://github.com/saboorhamedi/mindforge.git
+cd mindforge
 npm install
 npm run dev
 ```
 
-Build for production:
+### Build for Production
 
 ```bash
-npm run build
-npm start
+npm run build        # Build frontend bundle
+npm run tauri:build  # Package native desktop app (Windows / macOS / Linux)
 ```
+
+### Generate App Icons
+
+Place your source icon at `assets/icon.png` and run:
+
+```bash
+npm run make:icons
+```
+
+This generates `.ico`, `.icns`, Linux PNGs, iOS, and Android icons inside `src-tauri/icons/`.
+
+## ⌨️ Keyboard Shortcuts
+
+| Shortcut | Action |
+| --- | --- |
+| `Ctrl+P` / `Ctrl+Shift+P` | Toggle Command Palette / Quick Open |
+| `F5` | Run active Python or SQL file |
+| `Shift+F5` | Start Python step debugger |
+| `Ctrl+Enter` | Execute selected SQL query or statement at cursor |
+| `Ctrl+R` | Refresh active database schema (without leaving DB panel) |
+| `Ctrl+S` | Save file (hot-reloads `init.lua` & `settings.json`) |
+| `Ctrl+F` | Find & replace in file |
+| `Ctrl+B` | Toggle sidebar explorer |
+| `` Ctrl+` `` | Toggle embedded terminal |
+| `Ctrl+,` | Open Settings Studio |
+| `:` (Normal mode) | Open Neovim Command Dock |
+
+## 🗂️ Project Structure
+
+```text
+mindforge/
+├── src/
+│   ├── components/     # Core editor, tab bar, terminal, docs hub, modals
+│   ├── features/
+│   │   ├── editor/     # Interactive breadcrumb bar & dropdowns
+│   │   ├── errors/     # Non-intrusive global error bell & boundary
+│   │   ├── learn/      # Beginner-friendly hints & practice snippets
+│   │   ├── nvim/       # Neovim Lua scaffold & config helpers
+│   │   ├── python/     # Conda / venv environment picker
+│   │   └── sql/        # Database explorer, query parser & ER diagram
+│   ├── hooks/          # Modular state & workflow hooks
+│   └── utils/          # Vim engine, syntax highlighter, LSP & SQL engine
+├── src-tauri/          # Rust / Tauri v2 native desktop shell
+├── server.ts           # Local dev/DB bridge (PostgreSQL, MariaDB, MySQL, SQLite)
+└── assets/             # App icon & branding assets
+```
+
+## 🤝 Contributing
+
+Contributions of all sizes are welcome! Check out [CONTRIBUTING.md](CONTRIBUTING.md) to get started, or open an issue for bugs and feature ideas.
+
+## 📄 License
+
+Distributed under the [MIT License](LICENSE).

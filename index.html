@@ -13,15 +13,98 @@
     <title>MINDFORGE</title>
     <meta
       name="description"
-      content="Local-first developer knowledge system with live inline Markdown, bi-directional wikilinks, modal Vim engine, animated physics carets, built-in docs, and web security scanner."
+      content="Fast, minimal local-first IDE built with Tauri, Rust, and TypeScript for Python, SQL (PostgreSQL, MariaDB, SQLite), and Neovim workflows."
     />
-    <meta property="og:title" content="MINDFORGE" />
+    <meta property="og:title" content="MINDFORGE IDE" />
     <meta
       property="og:description"
-      content="Local-first developer knowledge system with live inline Markdown, bi-directional wikilinks, modal Vim engine, animated physics carets, built-in docs, and web security scanner."
+      content="Fast, minimal local-first IDE built with Tauri, Rust, and TypeScript for Python, SQL (PostgreSQL, MariaDB, SQLite), and Neovim workflows."
     />
+    <style>
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        background: #0d1117;
+        color: #e6edf3;
+        font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+      }
+      #mf-boot-loader {
+        position: fixed;
+        inset: 0;
+        z-index: 9999;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 14px;
+        background: #0d1117;
+        transition: opacity 220ms ease, visibility 220ms ease;
+      }
+      #mf-boot-loader.mf-boot-hidden {
+        opacity: 0;
+        visibility: hidden;
+        pointer-events: none;
+      }
+      .mf-boot-mark {
+        width: 40px;
+        height: 40px;
+        border-radius: 11px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: rgba(56, 189, 248, 0.1);
+        border: 1px solid rgba(56, 189, 248, 0.28);
+        animation: mf-boot-pulse 1.8s ease-in-out infinite;
+      }
+      .mf-boot-mark img {
+        width: 24px;
+        height: 24px;
+        border-radius: 6px;
+        object-fit: contain;
+      }
+      .mf-boot-track {
+        width: 148px;
+        height: 2px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.08);
+        overflow: hidden;
+        position: relative;
+      }
+      .mf-boot-bar {
+        position: absolute;
+        inset: 0;
+        width: 42%;
+        border-radius: 999px;
+        background: linear-gradient(90deg, transparent, #38bdf8, transparent);
+        animation: mf-boot-slide 1.15s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+      }
+      .mf-boot-label {
+        font-size: 11.5px;
+        font-weight: 500;
+        letter-spacing: 0.02em;
+        color: rgba(230, 237, 243, 0.58);
+      }
+      @keyframes mf-boot-pulse {
+        0%, 100% { transform: scale(1); opacity: 0.88; }
+        50% { transform: scale(1.04); opacity: 1; }
+      }
+      @keyframes mf-boot-slide {
+        0% { transform: translateX(-110%); }
+        100% { transform: translateX(260%); }
+      }
+    </style>
   </head>
   <body>
+    <div id="mf-boot-loader" role="status" aria-label="Loading MindForge IDE">
+      <div class="mf-boot-mark">
+        <img src="/icon.png" alt="MF" />
+      </div>
+      <div class="mf-boot-track">
+        <div class="mf-boot-bar"></div>
+      </div>
+      <div class="mf-boot-label">Loading workspace…</div>
+    </div>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

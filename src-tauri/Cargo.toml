@@ -1,6 +1,6 @@
 [package]
 name = "mindforge-ide"
-version = "0.1.14"
+version = "1.2.1"
 description = "MF IDE — Native Tauri v2 + TypeScript + Tailwind Desktop IDE"
 authors = ["MF IDE"]
 edition = "2021"

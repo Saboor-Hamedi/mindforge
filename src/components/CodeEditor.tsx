@@ -60,6 +60,7 @@ import {
 } from '../utils/codeFolding';
 import { FileSnapshot } from '../utils/fileHistory';
 import { getIdentifierAtOffset, SymbolLocation } from '../utils/symbolNav';
+import { EditorBreadcrumbBar } from '../features/editor/EditorBreadcrumbBar';
 
 interface CodeEditorProps {
   file: FileWithPath;
@@ -76,6 +77,7 @@ interface CodeEditorProps {
   onCursorChange: (nextCursor: number, scrollPct: number) => void;
   onVimChange: (nextVim: VimState) => void;
   onOpenWikilink: (target: string) => void;
+  onOpenFileById?: (fileId: string) => void;
   onSplitFile: (file: FileWithPath) => void;
   onOpenCommandDock: () => void;
   onDispatchCommand: (cmd: string) => void;
@@ -729,6 +731,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   onCursorChange,
   onVimChange,
   onOpenWikilink,
+  onOpenFileById,
   onSplitFile,
   onOpenCommandDock,
   onDispatchCommand,
@@ -2509,132 +2512,22 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
         MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM
       </span>
 
-      {/* Slim Clickable Symbol Breadcrumb Strip */}
-      <div
-        className="relative z-20 flex h-7 shrink-0 items-center justify-between gap-2 px-3.5 text-[11px] select-none"
-        style={{
-          backgroundColor: palette.bg,
-          borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
-          fontFamily: "'Plus Jakarta Sans', system-ui, sans-serif",
-        }}
-      >
-        <div className="mf-no-scrollbar flex min-w-0 items-center gap-1 overflow-x-auto whitespace-nowrap">
-          {file.path.split('/').map((seg, idx, arr) => {
-            const isLast = idx === arr.length - 1;
-            return (
-              <React.Fragment key={`${seg}_${idx}`}>
-                {idx > 0 && (
-                  <ChevronRight className="h-3 w-3 shrink-0 opacity-45" style={{ color: palette.muted }} />
-                )}
-                <span
-                  className={isLast ? 'font-medium' : 'opacity-70'}
-                  style={{ color: isLast ? palette.text : palette.muted }}
-                >
-                  {seg}
-                </span>
-              </React.Fragment>
-            );
-          })}
-
-          {activeBreadcrumbChain.map((sym) => (
-            <React.Fragment key={`${sym.line}_${sym.name}`}>
-              <ChevronRight className="h-3 w-3 shrink-0 opacity-45" style={{ color: palette.muted }} />
-              <button
-                type="button"
-                onClick={() => setSymbolMenuOpen((v) => !v)}
-                className="inline-flex cursor-pointer items-center gap-1 rounded px-1 py-0.5 font-mono text-[11px] transition-colors hover:bg-white/5"
-                style={{ color: palette.accent }}
-              >
-                <span className="text-[9.5px] opacity-70">
-                  {sym.kind === 'class' ? 'C' : sym.kind === 'fn' ? 'ƒ' : sym.kind === 'table' ? 'T' : sym.kind === 'heading' ? '#' : 'τ'}
-                </span>
-                <span>{sym.name}</span>
-              </button>
-            </React.Fragment>
-          ))}
-
-          {activeBreadcrumbChain.length === 0 && breadcrumbSymbols.length > 0 && (
-            <>
-              <ChevronRight className="h-3 w-3 shrink-0 opacity-45" style={{ color: palette.muted }} />
-              <button
-                type="button"
-                onClick={() => setSymbolMenuOpen((v) => !v)}
-                className="inline-flex cursor-pointer items-center gap-1 rounded px-1 py-0.5 text-[10.5px] opacity-70 transition-opacity hover:opacity-100"
-                style={{ color: palette.muted }}
-              >
-                <span>{breadcrumbSymbols.length} symbols</span>
-                <ChevronDown className="h-2.5 w-2.5" />
-              </button>
-            </>
-          )}
-        </div>
-
-        <div className="flex shrink-0 items-center gap-2 font-mono text-[10px] tabular-nums" style={{ color: palette.muted }}>
-          {!settings.wordWrap && foldProjection.visibleLines.length > VIRTUALIZE_THRESHOLD && (
-            <span title="Virtualized viewport active for high-FPS scrolling">
-              {foldProjection.visibleLines.length.toLocaleString()}L · Virtual
-            </span>
-          )}
-          <button
-            type="button"
-            onClick={() => {
-              setSearchOpen((v) => !v);
-            }}
-            data-tooltip="Find in file"
-            data-shortcut="Ctrl+F"
-            className="flex cursor-pointer items-center gap-1 rounded px-1 py-0.5 opacity-70 transition-opacity hover:opacity-100"
-            style={{ color: searchOpen ? palette.accent : palette.muted }}
-          >
-            <Search className="h-3 w-3" />
-          </button>
-        </div>
-
-        {/* Clickable Symbol Jump Dropdown */}
-        {symbolMenuOpen && breadcrumbSymbols.length > 0 && (
-          <div
-            ref={symbolMenuRef}
-            className="mf-tooltip-pop absolute top-full left-4 z-40 mt-1 max-h-64 w-72 overflow-y-auto rounded-xl py-1.5 shadow-2xl backdrop-blur-md"
-            style={{
-              backgroundColor: hexWithAlpha(palette.sidebarBg, 0.96),
-              border: `1px solid ${hexWithAlpha(palette.border, 0.7)}`,
-            }}
-          >
-            <div className="px-3 pb-1 text-[10px] font-medium" style={{ color: palette.muted }}>
-              Jump to symbol ({breadcrumbSymbols.length})
-            </div>
-            {breadcrumbSymbols.map((sym) => {
-              const isCurrent = activeBreadcrumbChain[activeBreadcrumbChain.length - 1]?.line === sym.line;
-              return (
-                <button
-                  key={`drop_${sym.line}_${sym.name}`}
-                  type="button"
-                  onClick={() => {
-                    jumpToLine(sym.line);
-                    setSymbolMenuOpen(false);
-                    textareaRef.current?.focus({ preventScroll: true });
-                  }}
-                  className="flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-1 text-left font-mono text-[11px] transition-colors hover:bg-white/5"
-                  style={{
-                    color: isCurrent ? palette.accent : palette.text,
-                    backgroundColor: isCurrent ? hexWithAlpha(palette.accent, 0.12) : 'transparent',
-                    paddingLeft: `${12 + Math.min(24, sym.indent * 3)}px`,
-                  }}
-                >
-                  <span className="flex min-w-0 items-center gap-1.5 truncate">
-                    <span className="w-3 shrink-0 text-[10px] font-bold" style={{ color: palette.accent }}>
-                      {sym.kind === 'class' ? 'C' : sym.kind === 'fn' ? 'ƒ' : sym.kind === 'table' ? 'T' : sym.kind === 'heading' ? '#' : 'τ'}
-                    </span>
-                    <span className="truncate">{sym.name}</span>
-                  </span>
-                  <span className="shrink-0 text-[10px] tabular-nums" style={{ color: palette.muted }}>
-                    :{sym.line + 1}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        )}
-      </div>
+      {/* Interactive Breadcrumb Strip & Keyboard-Navigable Dropdown */}
+      <EditorBreadcrumbBar
+        file={file}
+        files={files}
+        activeBreadcrumbChain={activeBreadcrumbChain}
+        breadcrumbSymbols={breadcrumbSymbols}
+        palette={palette}
+        searchOpen={searchOpen}
+        lineCount={foldProjection.visibleLines.length}
+        virtualized={!settings.wordWrap && foldProjection.visibleLines.length > VIRTUALIZE_THRESHOLD}
+        onToggleSearch={() => setSearchOpen((v) => !v)}
+        onJumpToLine={jumpToLine}
+        onOpenFileById={onOpenFileById}
+        onOpenWikilink={onOpenWikilink}
+        onFocusEditor={() => textareaRef.current?.focus({ preventScroll: true })}
+      />
 
       {/* Whisper-quiet floating contextual action dock (fades softly until hovered) */}
       {hasFloatingActions && (

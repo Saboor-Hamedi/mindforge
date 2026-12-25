@@ -199,10 +199,10 @@ export const DocsHubView: React.FC<DocsHubViewProps> = ({
     >
       {/* Top Documentation Bar */}
       <div
-        className="flex shrink-0 items-center justify-between gap-6 px-6 py-3"
+        className="flex shrink-0 items-center justify-between gap-4 px-5 py-2.5"
         style={{
           backgroundColor: palette.sidebarBg,
-          borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.78)}`,
+          borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.5)}`,
         }}
       >
         <div className="flex items-center gap-4">
@@ -264,10 +264,10 @@ export const DocsHubView: React.FC<DocsHubViewProps> = ({
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {/* Column 1: Left Docs Navigation */}
         <aside
-          className="w-64 shrink-0 overflow-y-auto px-4 py-5"
+          className="w-56 shrink-0 overflow-y-auto px-3 py-4"
           style={{
             backgroundColor: palette.sidebarBg,
-            borderRight: `1px solid ${hexWithAlpha(palette.border, 0.7)}`,
+            borderRight: `1px solid ${hexWithAlpha(palette.border, 0.5)}`,
           }}
         >
           <div
@@ -306,7 +306,7 @@ export const DocsHubView: React.FC<DocsHubViewProps> = ({
                         key={page.id}
                         type="button"
                         onClick={() => setActivePageId(page.id)}
-                        className="flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-[13px] transition-colors"
+                        className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-[12px] transition-colors"
                         style={{
                           backgroundColor: active ? hexWithAlpha(palette.accent, 0.14) : 'transparent',
                           color: active ? palette.accent : palette.text,
@@ -327,26 +327,26 @@ export const DocsHubView: React.FC<DocsHubViewProps> = ({
         </aside>
 
         {/* Column 2: Main Editorial Reading Canvas */}
-        <article className="flex-1 overflow-y-auto px-8 py-8 lg:px-14">
-          <div className="mx-auto max-w-[68ch] pb-20">
+        <article className="flex-1 overflow-y-auto px-6 py-6 lg:px-10">
+          <div className="mx-auto max-w-[66ch] pb-16">
             {/* Clean Unboxed Header Metadata */}
-            <div className="mb-2 flex items-center gap-2 text-xs" style={{ color: palette.muted }}>
+            <div className="mb-1.5 flex items-center gap-1.5 text-[11px]" style={{ color: palette.muted }}>
               <span style={{ color: palette.accent }}>{activePage.group}</span>
               <span aria-hidden="true">·</span>
               <span>{activePage.readMinutes} min read</span>
             </div>
 
             <h1
-              className="text-2xl font-bold tracking-tight sm:text-3xl"
+              className="text-lg font-semibold tracking-tight sm:text-xl"
               style={{ color: palette.text, textWrap: 'balance' }}
             >
               {activePage.title}
             </h1>
-            <p className="mt-3 text-[15px] leading-relaxed" style={{ color: palette.muted }}>
+            <p className="mt-2 text-[13px] leading-relaxed" style={{ color: palette.muted }}>
               {activePage.subtitle}
             </p>
 
-            <div className="my-7 h-px" style={{ backgroundColor: hexWithAlpha(palette.border, 0.7) }} />
+            <div className="my-5 h-px" style={{ backgroundColor: hexWithAlpha(palette.border, 0.5) }} />
 
             {/* Complete Settings Reference Interactive Table */}
             {activePage.id === 'settings-reference' ? (
@@ -457,7 +457,7 @@ export const DocsHubView: React.FC<DocsHubViewProps> = ({
                 </div>
 
                 <div>
-                  <h2 className="mb-3 text-base font-semibold" style={{ color: palette.text }}>
+                  <h2 className="mb-2.5 text-[13.5px] font-semibold" style={{ color: palette.text }}>
                     Keyboard Shortcuts
                   </h2>
                   <div
@@ -503,7 +503,7 @@ export const DocsHubView: React.FC<DocsHubViewProps> = ({
                 </div>
 
                 <div>
-                  <h2 className="mb-3 text-base font-semibold" style={{ color: palette.text }}>
+                  <h2 className="mb-2.5 text-[13.5px] font-semibold" style={{ color: palette.text }}>
                     Colon Commands (Click any command to run)
                   </h2>
                   <div
@@ -550,18 +550,18 @@ export const DocsHubView: React.FC<DocsHubViewProps> = ({
               </div>
             ) : (
               /* Structured Editorial Sections + Interactive Actionable Code Cards */
-              <div className="space-y-10">
+              <div className="space-y-7">
                 {activePage.sections.map((sec) => (
-                  <section key={sec.id} id={sec.id} className="space-y-4">
-                    <h2 className="text-lg font-semibold tracking-tight" style={{ color: palette.text }}>
+                  <section key={sec.id} id={sec.id} className="space-y-2.5">
+                    <h2 className="text-[14px] font-semibold tracking-tight" style={{ color: palette.text }}>
                       {sec.heading}
                     </h2>
-                    <p className="text-[14.5px] leading-[1.7]" style={{ color: hexWithAlpha(palette.text, 0.86) }}>
+                    <p className="text-[12.5px] leading-[1.65]" style={{ color: hexWithAlpha(palette.text, 0.86) }}>
                       {sec.body}
                     </p>
 
                     {sec.bullets && sec.bullets.length > 0 && (
-                      <ul className="space-y-2.5 pl-4 text-[14px] leading-relaxed" style={{ color: palette.muted }}>
+                      <ul className="space-y-1.5 pl-4 text-[12.5px] leading-relaxed" style={{ color: palette.muted }}>
                         {sec.bullets.map((b, idx) => (
                           <li key={idx} className="list-disc pl-1">
                             <span style={{ color: hexWithAlpha(palette.text, 0.88) }}>{b}</span>
@@ -625,7 +625,7 @@ export const DocsHubView: React.FC<DocsHubViewProps> = ({
                           </div>
                         </div>
                         <pre
-                          className="overflow-x-auto p-4 font-mono text-[12.5px] leading-relaxed"
+                          className="overflow-x-auto p-3.5 font-mono text-[11.5px] leading-relaxed"
                           style={{ color: palette.text }}
                         >
                           {sec.example.code}

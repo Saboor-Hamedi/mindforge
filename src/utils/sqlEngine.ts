@@ -1,9 +1,19 @@
 import { CodeDiagnostic, CompletionItem, DatabaseConnection, SqlDialect } from '../types';
 
+export interface SqlForeignKey {
+  fromTable: string;
+  fromColumn: string;
+  toTable: string;
+  toColumn: string;
+  constraintName?: string;
+  inferred?: boolean;
+}
+
 export interface SqlTableSchema {
   name: string;
-  columns: Array<{ name: string; type: string }>;
+  columns: Array<{ name: string; type: string; isPrimaryKey?: boolean; isForeignKey?: boolean }>;
   rows: Array<Record<string, string | number | boolean | null>>;
+  foreignKeys?: SqlForeignKey[];
 }
 
 export interface SqlResultSet {
@@ -101,12 +111,13 @@ function createInitialDatabase(): Record<string, SqlTableSchema> {
     users: {
       name: 'users',
       columns: [
-        { name: 'id', type: 'INTEGER' },
+        { name: 'id', type: 'INTEGER', isPrimaryKey: true },
         { name: 'username', type: 'VARCHAR(64)' },
         { name: 'role', type: 'VARCHAR(32)' },
         { name: 'region', type: 'VARCHAR(32)' },
         { name: 'active', type: 'BOOLEAN' },
       ],
+      foreignKeys: [],
       rows: [
         { id: 1, username: 'ada_lovelace', role: 'architect', region: 'eu-west', active: true },
         { id: 2, username: 'linus_t', role: 'maintainer', region: 'us-west', active: true },
@@ -118,11 +129,14 @@ function createInitialDatabase(): Record<string, SqlTableSchema> {
     projects: {
       name: 'projects',
       columns: [
-        { name: 'id', type: 'INTEGER' },
+        { name: 'id', type: 'INTEGER', isPrimaryKey: true },
         { name: 'name', type: 'VARCHAR(80)' },
-        { name: 'owner_id', type: 'INTEGER' },
+        { name: 'owner_id', type: 'INTEGER', isForeignKey: true },
         { name: 'language', type: 'VARCHAR(32)' },
         { name: 'stars', type: 'INTEGER' },
+      ],
+      foreignKeys: [
+        { fromTable: 'projects', fromColumn: 'owner_id', toTable: 'users', toColumn: 'id' },
       ],
       rows: [
         { id: 101, name: 'mindforge-core', owner_id: 1, language: 'python', stars: 4820 },
@@ -136,11 +150,14 @@ function createInitialDatabase(): Record<string, SqlTableSchema> {
     deployments: {
       name: 'deployments',
       columns: [
-        { name: 'id', type: 'INTEGER' },
-        { name: 'project_id', type: 'INTEGER' },
+        { name: 'id', type: 'INTEGER', isPrimaryKey: true },
+        { name: 'project_id', type: 'INTEGER', isForeignKey: true },
         { name: 'env', type: 'VARCHAR(24)' },
         { name: 'latency_ms', type: 'REAL' },
         { name: 'status', type: 'VARCHAR(24)' },
+      ],
+      foreignKeys: [
+        { fromTable: 'deployments', fromColumn: 'project_id', toTable: 'projects', toColumn: 'id' },
       ],
       rows: [
         { id: 1, project_id: 101, env: 'production', latency_ms: 14.2, status: 'healthy' },
@@ -174,17 +191,29 @@ export function getSqlSchemaTables(connId = 'default'): SqlTableSchema[] {
 
 export function setLiveSqlSchemaTables(
   connId: string,
-  tables: Array<{ name: string; columns: Array<{ name: string; type: string }> }>
+  tables: Array<{
+    name: string;
+    columns: Array<{ name: string; type: string; isPrimaryKey?: boolean; isForeignKey?: boolean }>;
+    foreignKeys?: SqlForeignKey[];
+  }>
 ): void {
   liveSchemaCache.set(
     connId || 'default',
-    tables.map((t) => ({ name: t.name, columns: t.columns, rows: [] }))
+    tables.map((t) => ({ name: t.name, columns: t.columns, foreignKeys: t.foreignKeys, rows: [] }))
   );
 }
 
 export async function testLiveDatabaseConnection(
   conn: DatabaseConnection
-): Promise<DatabaseTestResult & { tables?: Array<{ name: string; columns: Array<{ name: string; type: string }> }> }> {
+): Promise<
+  DatabaseTestResult & {
+    tables?: Array<{
+      name: string;
+      columns: Array<{ name: string; type: string; isPrimaryKey?: boolean; isForeignKey?: boolean }>;
+      foreignKeys?: SqlForeignKey[];
+    }>;
+  }
+> {
   const meta = SQL_DIALECT_META[conn.dialect];
   if (conn.dialect !== 'sqlite' && !conn.host.trim()) {
     return {
@@ -214,7 +243,11 @@ export async function testLiveDatabaseConnection(
       ok?: boolean;
       latencyMs?: number;
       banner?: string | null;
-      tables?: Array<{ name: string; columns: Array<{ name: string; type: string }> }>;
+      tables?: Array<{
+        name: string;
+        columns: Array<{ name: string; type: string; isPrimaryKey?: boolean; isForeignKey?: boolean }>;
+        foreignKeys?: SqlForeignKey[];
+      }>;
       tableCount?: number;
       message?: string;
     };
