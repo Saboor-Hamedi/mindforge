@@ -60,6 +60,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   const [mode, setMode] = useState<PaletteMode>(initialMode);
   const [query, setQuery] = useState('');
   const [selectedIdx, setSelectedIdx] = useState(0);
+  const menuRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
 
@@ -71,6 +72,18 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     const raf = window.requestAnimationFrame(() => inputRef.current?.focus());
     return () => window.cancelAnimationFrame(raf);
   }, [open, initialMode]);
+
+  // Dismiss menu cleanly on outside click without blocking the editor with a dark modal overlay
+  useEffect(() => {
+    if (!open) return;
+    const onOutside = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        onClose();
+      }
+    };
+    window.addEventListener('mousedown', onOutside, true);
+    return () => window.removeEventListener('mousedown', onOutside, true);
+  }, [open, onClose]);
 
   const kbByCmd = useMemo(() => buildShortcutMap(keybindings), [keybindings]);
 
@@ -180,106 +193,122 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     }
   };
 
+  const isBottomCmdline = effectiveMode === 'colon';
+
+  const inputRow = (
+    <div
+      className="flex items-center gap-2.5 px-4 py-2.5"
+      style={{
+        borderBottom: isBottomCmdline ? undefined : `1px solid ${hexWithAlpha(palette.border, 0.45)}`,
+        borderTop: isBottomCmdline ? `1px solid ${hexWithAlpha(palette.accent, 0.45)}` : undefined,
+        backgroundColor: isBottomCmdline ? hexWithAlpha(palette.sidebarBg, 0.96) : 'transparent',
+      }}
+    >
+      {effectiveMode === 'commands' ? (
+        <span className="shrink-0 font-mono text-sm font-semibold" style={{ color: palette.accent }}>
+          &gt;
+        </span>
+      ) : effectiveMode === 'colon' ? (
+        <span className="shrink-0 font-mono text-sm font-bold" style={{ color: palette.accent }}>
+          :
+        </span>
+      ) : effectiveMode === 'symbols' ? (
+        <AtSign className="h-4 w-4 shrink-0" style={{ color: palette.accent }} />
+      ) : effectiveMode === 'line' ? (
+        <Hash className="h-4 w-4 shrink-0" style={{ color: palette.accent }} />
+      ) : (
+        <Search className="h-4 w-4 shrink-0 opacity-75" style={{ color: palette.accent }} />
+      )}
+
+      <input
+        ref={inputRef}
+        value={query}
+        onChange={(e) => handleInputChange(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Backspace' && !query && mode !== 'files') {
+            e.preventDefault();
+            setMode('files');
+            return;
+          }
+          if (e.key === 'Escape') {
+            e.preventDefault();
+            e.stopPropagation();
+            onClose();
+          } else if (e.key === 'ArrowDown' || (e.ctrlKey && e.key.toLowerCase() === 'j')) {
+            e.preventDefault();
+            if (items.length) setSelectedIdx((i) => (i + 1) % items.length);
+          } else if (e.key === 'ArrowUp' || (e.ctrlKey && e.key.toLowerCase() === 'k')) {
+            e.preventDefault();
+            if (items.length) setSelectedIdx((i) => (i - 1 + items.length) % items.length);
+          } else if (e.key === 'Tab') {
+            e.preventDefault();
+            const chosen = items[selectedIdx];
+            if (effectiveMode === 'colon' && chosen?.fillValue) {
+              setQuery(`${chosen.fillValue} `);
+            } else {
+              const order: PaletteMode[] = ['files', 'commands', 'colon', 'symbols', 'line'];
+              switchMode(order[(order.indexOf(mode) + 1) % order.length]);
+            }
+          } else if (e.key === 'Enter') {
+            e.preventDefault();
+            handleEnter();
+          }
+        }}
+        placeholder={
+          effectiveMode === 'commands'
+            ? 'Search commands & settings...'
+            : effectiveMode === 'colon'
+              ? 'Neovim command (w, q, theme, db, run, term)...'
+              : effectiveMode === 'symbols'
+                ? `Jump to symbol in ${activeFile?.name ?? 'active file'}...`
+                : effectiveMode === 'line'
+                  ? `Go to line (1–${activeFile ? activeFile.content.split('\n').length : 1})...`
+                  : 'Search files...'
+        }
+        className="flex-1 bg-transparent text-[13px] outline-none"
+        style={{
+          color: palette.text,
+          fontFamily: isBottomCmdline ? `"${fontFamily}", monospace` : undefined,
+        }}
+      />
+
+      {query && (
+        <button
+          type="button"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => {
+            setQuery('');
+            inputRef.current?.focus();
+          }}
+          className="cursor-pointer rounded p-1 opacity-55 hover:opacity-100"
+          style={{ color: palette.muted }}
+        >
+          <X className="h-3.5 w-3.5" />
+        </button>
+      )}
+    </div>
+  );
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-[3px]"
-      onMouseDown={onClose}
-      style={{ fontFamily: '"Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif' }}
+      ref={menuRef}
+      role="dialog"
+      aria-label="Command Palette"
+      data-no-drag="true"
+      data-dropdown="true"
+      className={`mf-tooltip-pop fixed left-1/2 z-[999] flex w-[92%] max-w-xl -translate-x-1/2 flex-col overflow-hidden rounded-xl shadow-2xl ${
+        isBottomCmdline ? 'bottom-9' : 'top-11'
+      }`}
+      style={{
+        backgroundColor: palette.surface,
+        border: `1px solid ${hexWithAlpha(palette.border, 0.72)}`,
+        boxShadow: `0 18px 48px -8px ${hexWithAlpha('#000000', 0.58)}`,
+        fontFamily: '"Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif',
+      }}
+      onMouseDown={(e) => e.stopPropagation()}
     >
-      <div
-        className="mf-tooltip-pop -mt-10 w-full max-w-xl overflow-hidden rounded-2xl shadow-2xl"
-        style={{
-          backgroundColor: palette.surface,
-          border: `1px solid ${hexWithAlpha(palette.border, 0.7)}`,
-          boxShadow: `0 28px 72px rgba(0, 0, 0, 0.55)`,
-        }}
-        onMouseDown={(e) => e.stopPropagation()}
-      >
-        {/* Clean Single Input Row */}
-        <div
-          className="flex items-center gap-2.5 px-4 py-3"
-          style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.45)}` }}
-        >
-          {effectiveMode === 'commands' ? (
-            <span className="shrink-0 font-mono text-sm font-semibold" style={{ color: palette.accent }}>
-              &gt;
-            </span>
-          ) : effectiveMode === 'colon' ? (
-            <span className="shrink-0 font-mono text-sm font-semibold" style={{ color: palette.accent }}>
-              :
-            </span>
-          ) : effectiveMode === 'symbols' ? (
-            <AtSign className="h-4 w-4 shrink-0" style={{ color: palette.accent }} />
-          ) : effectiveMode === 'line' ? (
-            <Hash className="h-4 w-4 shrink-0" style={{ color: palette.accent }} />
-          ) : (
-            <Search className="h-4 w-4 shrink-0 opacity-75" style={{ color: palette.accent }} />
-          )}
-
-          <input
-            ref={inputRef}
-            value={query}
-            onChange={(e) => handleInputChange(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Backspace' && !query && mode !== 'files') {
-                e.preventDefault();
-                setMode('files');
-                return;
-              }
-              if (e.key === 'Escape') {
-                e.preventDefault();
-                e.stopPropagation();
-                onClose();
-              } else if (e.key === 'ArrowDown' || (e.ctrlKey && e.key.toLowerCase() === 'j')) {
-                e.preventDefault();
-                if (items.length) setSelectedIdx((i) => (i + 1) % items.length);
-              } else if (e.key === 'ArrowUp' || (e.ctrlKey && e.key.toLowerCase() === 'k')) {
-                e.preventDefault();
-                if (items.length) setSelectedIdx((i) => (i - 1 + items.length) % items.length);
-              } else if (e.key === 'Tab') {
-                e.preventDefault();
-                const chosen = items[selectedIdx];
-                if (effectiveMode === 'colon' && chosen?.fillValue) {
-                  setQuery(`${chosen.fillValue} `);
-                } else {
-                  const order: PaletteMode[] = ['files', 'commands', 'colon', 'symbols', 'line'];
-                  switchMode(order[(order.indexOf(mode) + 1) % order.length]);
-                }
-              } else if (e.key === 'Enter') {
-                e.preventDefault();
-                handleEnter();
-              }
-            }}
-            placeholder={
-              effectiveMode === 'commands'
-                ? 'Search commands & settings...'
-                : effectiveMode === 'colon'
-                  ? 'Run Neovim command (w, q, theme, db, run)...'
-                  : effectiveMode === 'symbols'
-                    ? `Jump to symbol in ${activeFile?.name ?? 'active file'}...`
-                    : effectiveMode === 'line'
-                      ? `Go to line (1–${activeFile ? activeFile.content.split('\n').length : 1})...`
-                      : 'Search files...'
-            }
-            className="flex-1 bg-transparent text-[13px] outline-none"
-            style={{ color: palette.text }}
-          />
-
-          {query && (
-            <button
-              type="button"
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => {
-                setQuery('');
-                inputRef.current?.focus();
-              }}
-              className="cursor-pointer rounded p-1 opacity-55 hover:opacity-100"
-              style={{ color: palette.muted }}
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          )}
-        </div>
+      {/* Top Input Row (for Files / Commands / Symbols / Line) */}
+      {!isBottomCmdline && inputRow}
 
         {/* Minimal Mode Switcher Strip */}
         <div
@@ -418,25 +447,28 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           </div>
         )}
 
-        {/* Quiet Footer */}
-        <div
-          className="flex items-center justify-between px-4 py-2 text-[10.5px]"
-          style={{
-            backgroundColor: hexWithAlpha(palette.bg, 0.5),
-            borderTop: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
-            color: hexWithAlpha(palette.muted, 0.8),
-          }}
-        >
-          <div className="flex items-center gap-3">
-            <span>↑↓ Navigate</span>
-            <span className="inline-flex items-center gap-1">
-              <CornerDownLeft className="h-3 w-3" /> Select
-            </span>
-            <span>Tab Mode</span>
+        {/* Bottom Neovim Command Line Input (smart menu appears ABOVE it!) */}
+        {isBottomCmdline ? (
+          inputRow
+        ) : (
+          <div
+            className="flex items-center justify-between px-4 py-2 text-[10.5px]"
+            style={{
+              backgroundColor: hexWithAlpha(palette.bg, 0.5),
+              borderTop: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
+              color: hexWithAlpha(palette.muted, 0.8),
+            }}
+          >
+            <div className="flex items-center gap-3">
+              <span>↑↓ Navigate</span>
+              <span className="inline-flex items-center gap-1">
+                <CornerDownLeft className="h-3 w-3" /> Select
+              </span>
+              <span>Tab Mode</span>
+            </div>
+            <span>Esc Close</span>
           </div>
-          <span>Esc Close</span>
-        </div>
+        )}
       </div>
-    </div>
   );
 };

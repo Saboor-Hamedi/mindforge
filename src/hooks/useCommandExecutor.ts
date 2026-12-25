@@ -19,7 +19,12 @@ import { serializeSettingsToLua } from '../utils/luaEngine';
 import { serializeSettingsToVsCodeJson } from '../utils/vscodeImport';
 import { formatPythonCode } from '../utils/pythonEngine';
 import { formatSqlCode } from '../utils/sqlEngine';
-import { saveWorkspace } from '../utils/storage';
+import { saveSettings, saveWorkspace } from '../utils/storage';
+import {
+  buildDefaultSettingsReferenceJson,
+  DEFAULT_SETTINGS_PATH,
+  isProtectedReferencePath,
+} from '../features/settings/defaultSettingsRef';
 import { fsPickFolder, fsWriteTextFile, joinDiskPath } from '../utils/tauriBridge';
 import { VimState } from '../utils/vimEngine';
 import { NVIM_CONFIG_FILES } from '../features/nvim/nvimConfigScaffold';
@@ -204,6 +209,20 @@ export function useCommandExecutor({
         case 'json':
           if (settingsJsonFile) openFileById(settingsJsonFile.id);
           else createNodeByPath('file', null, '.mindforge/settings.json', serializeSettingsToVsCodeJson(settings));
+          break;
+        case 'defaults':
+        case 'default-settings': {
+          const existing = files.find((f) => isProtectedReferencePath(f.path));
+          if (existing) openFileById(existing.id);
+          else createNodeByPath('file', null, DEFAULT_SETTINGS_PATH, buildDefaultSettingsReferenceJson());
+          break;
+        }
+        case 'reload':
+        case 'refresh':
+          saveWorkspace(nodes);
+          saveSettings(settings);
+          showToast('Reloading MF IDE…');
+          window.setTimeout(() => window.location.reload(), 80);
           break;
         case 'update':
         case 'updates':

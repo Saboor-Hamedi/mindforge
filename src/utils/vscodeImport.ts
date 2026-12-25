@@ -443,8 +443,11 @@ export const DEFAULT_KEYBINDINGS: IdeKeybinding[] = [
   { id: 'commandPalette', label: 'Command Palette', category: 'Navigation', keys: 'ctrl+shift+p', vscodeCommand: 'workbench.action.showCommands' },
   { id: 'globalSearch', label: 'Search Across Workspace', category: 'Navigation', keys: 'ctrl+shift+f', vscodeCommand: 'workbench.action.findInFiles' },
   { id: 'saveFile', label: 'Save Active File', category: 'Files', keys: 'ctrl+s', vscodeCommand: 'workbench.action.files.save' },
-  { id: 'newFile', label: 'New File', category: 'Files', keys: 'ctrl+n', vscodeCommand: 'workbench.action.files.newUntitledFile' },
+  { id: 'newFile', label: 'New File (in Selected Folder / Root)', category: 'Files', keys: 'ctrl+n', vscodeCommand: 'workbench.action.files.newUntitledFile' },
+  { id: 'newFolder', label: 'New Folder (in Selected Folder / Root)', category: 'Files', keys: 'ctrl+shift+n', vscodeCommand: 'explorer.newFolder' },
   { id: 'closeTab', label: 'Close Active Tab', category: 'Files', keys: 'ctrl+w', vscodeCommand: 'workbench.action.closeActiveEditor' },
+  { id: 'nextTab', label: 'Switch to Next Tab', category: 'Navigation', keys: 'ctrl+tab', vscodeCommand: 'workbench.action.nextEditor' },
+  { id: 'prevTab', label: 'Switch to Previous Tab', category: 'Navigation', keys: 'ctrl+shift+tab', vscodeCommand: 'workbench.action.previousEditor' },
   { id: 'openSettings', label: 'Open Settings', category: 'View', keys: 'ctrl+,', vscodeCommand: 'workbench.action.openSettings' },
   { id: 'toggleSidebar', label: 'Toggle Sidebar', category: 'View', keys: 'ctrl+b', vscodeCommand: 'workbench.action.toggleSidebarVisibility' },
   { id: 'toggleInspector', label: 'Toggle Right Inspector', category: 'View', keys: 'ctrl+\\', vscodeCommand: 'workbench.action.toggleAuxiliaryBar' },
@@ -452,6 +455,11 @@ export const DEFAULT_KEYBINDINGS: IdeKeybinding[] = [
   { id: 'toggleZen', label: 'Toggle Zen Focus Mode', category: 'View', keys: 'ctrl+shift+z', vscodeCommand: 'workbench.action.toggleZenMode' },
   { id: 'openMarketplace', label: 'Open Plugin Marketplace', category: 'Tools', keys: 'ctrl+shift+x', vscodeCommand: 'workbench.view.extensions' },
   { id: 'toggleInlineMd', label: 'Toggle Live Markdown', category: 'Editor', keys: 'ctrl+e', vscodeCommand: 'markdown.showPreview' },
+  { id: 'findInFile', label: 'Find in File', category: 'Editor', keys: 'ctrl+f', vscodeCommand: 'actions.find' },
+  { id: 'replaceInFile', label: 'Find & Replace in File', category: 'Editor', keys: 'ctrl+h', vscodeCommand: 'editor.action.startFindReplaceAction' },
+  { id: 'findNext', label: 'Find Next Match', category: 'Editor', keys: 'f3', vscodeCommand: 'editor.action.nextMatchFindAction' },
+  { id: 'findPrev', label: 'Find Previous Match', category: 'Editor', keys: 'shift+f3', vscodeCommand: 'editor.action.previousMatchFindAction' },
+  { id: 'closeFindBar', label: 'Close Find / Replace Bar', category: 'Editor', keys: 'escape', vscodeCommand: 'closeFindWidget' },
   { id: 'formatCode', label: 'Format Python / SQL File', category: 'Editor', keys: 'alt+shift+f', vscodeCommand: 'editor.action.formatDocument' },
   { id: 'runCode', label: 'Run Active Python / JS / SQL', category: 'Tools', keys: 'ctrl+enter', vscodeCommand: 'python.execInTerminal' },
   { id: 'zoomIn', label: 'Zoom In Editor', category: 'View', keys: 'ctrl+=', vscodeCommand: 'workbench.action.zoomIn' },
@@ -461,7 +469,7 @@ export const DEFAULT_KEYBINDINGS: IdeKeybinding[] = [
   { id: 'goToDefinition', label: 'Go to Definition', category: 'Navigation', keys: 'f12', vscodeCommand: 'editor.action.revealDefinition' },
   { id: 'findReferences', label: 'Find All References', category: 'Navigation', keys: 'shift+f12', vscodeCommand: 'editor.action.goToReferences' },
   { id: 'navigateBack', label: 'Navigate Back', category: 'Navigation', keys: 'alt+arrowleft', vscodeCommand: 'workbench.action.navigateBack' },
-  { id: 'newWindow', label: 'Open New Window', category: 'View', keys: 'ctrl+shift+n', vscodeCommand: 'workbench.action.newWindow' },
+  { id: 'newWindow', label: 'Open New Window', category: 'View', keys: 'ctrl+alt+n', vscodeCommand: 'workbench.action.newWindow' },
 ];
 
 export function normalizeKeyCombo(raw: string): string {
@@ -741,7 +749,11 @@ export function importVsCodeSettingsJson(
   }
 
   if (typeof parsed['editor.renderLineHighlight'] === 'string') {
-    patch.highlightActiveLine = parsed['editor.renderLineHighlight'] !== 'none';
+    const v = parsed['editor.renderLineHighlight'].trim().toLowerCase();
+    patch.highlightActiveLine = v !== 'none' && v !== 'off' && v !== 'false';
+    mark('editor.renderLineHighlight');
+  } else if (typeof parsed['editor.renderLineHighlight'] === 'boolean') {
+    patch.highlightActiveLine = parsed['editor.renderLineHighlight'];
     mark('editor.renderLineHighlight');
   }
 

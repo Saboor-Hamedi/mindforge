@@ -10,6 +10,7 @@ interface PythonEnvPickerModalProps {
   activeEnv: PythonEnvInfo | null;
   palette: ThemePalette;
   onSelectEnv: (env: PythonEnvInfo | null) => void;
+  onRunTerminalCommand?: (cmd: string) => void;
   onClose: () => void;
 }
 
@@ -25,6 +26,7 @@ export const PythonEnvPickerModal: React.FC<PythonEnvPickerModalProps> = ({
   activeEnv,
   palette,
   onSelectEnv,
+  onRunTerminalCommand,
   onClose,
 }) => {
   const [envs, setEnvs] = useState<PythonEnvInfo[]>([]);
@@ -175,26 +177,54 @@ export const PythonEnvPickerModal: React.FC<PythonEnvPickerModalProps> = ({
         </div>
 
         <div
-          className="flex items-center justify-between px-3.5 py-2 text-[10.5px]"
+          className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 text-[10.5px]"
           style={{
             borderTop: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
             color: palette.muted,
           }}
         >
           <span>{envs.length} environment{envs.length === 1 ? '' : 's'} detected</span>
-          {activeEnv && (
-            <button
-              type="button"
-              onClick={() => {
-                onSelectEnv(null);
-                onClose();
-              }}
-              className="cursor-pointer rounded px-2 py-0.5 hover:bg-white/5"
-              style={{ color: palette.accent }}
-            >
-              Reset to system default
-            </button>
-          )}
+          <div className="flex items-center gap-1.5">
+            {onRunTerminalCommand && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onRunTerminalCommand('python -m venv .venv');
+                    onClose();
+                  }}
+                  className="cursor-pointer rounded px-2 py-0.5 font-medium hover:bg-white/5"
+                  style={{ color: palette.text }}
+                >
+                  + Create .venv
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onRunTerminalCommand('pip install -r requirements.txt');
+                    onClose();
+                  }}
+                  className="cursor-pointer rounded px-2 py-0.5 font-medium hover:bg-white/5"
+                  style={{ color: palette.text }}
+                >
+                  Install requirements.txt
+                </button>
+              </>
+            )}
+            {activeEnv && (
+              <button
+                type="button"
+                onClick={() => {
+                  onSelectEnv(null);
+                  onClose();
+                }}
+                className="cursor-pointer rounded px-2 py-0.5 hover:bg-white/5"
+                style={{ color: palette.accent }}
+              >
+                Reset
+              </button>
+            )}
+          </div>
         </div>
       </div>
     </div>

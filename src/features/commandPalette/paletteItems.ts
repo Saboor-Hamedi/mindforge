@@ -57,13 +57,11 @@ const SHORTCUT_LOOKUP: Record<string, string> = {
 };
 
 const EXTRA_COMMANDS = [
-  { cmd: 'sql postgres', usage: 'SQL: Switch Dialect to PostgreSQL', description: 'Set active SQL engine & linter to PostgreSQL', category: 'SQL' },
-  { cmd: 'sql mariadb', usage: 'SQL: Switch Dialect to MariaDB', description: 'Set active SQL engine & linter to MariaDB', category: 'SQL' },
-  { cmd: 'sql mysql', usage: 'SQL: Switch Dialect to MySQL', description: 'Set active SQL engine & linter to MySQL', category: 'SQL' },
-  { cmd: 'sql sqlite', usage: 'SQL: Switch Dialect to SQLite', description: 'Set active SQL engine & linter to SQLite', category: 'SQL' },
-  { cmd: 'db', usage: 'Databases: Manage Connections (PG / MariaDB / MySQL / SQLite)', description: 'Configure database profiles, schemas & read-only guard', category: 'SQL' },
-  { cmd: 'keys', usage: 'Preferences: Open Keyboard Shortcuts', description: 'Edit custom IDE shortcuts with duplicate detection', category: 'Settings' },
-  { cmd: 'vscode', usage: 'Preferences: Import VS Code Settings / Keys', description: 'Paste or upload VS Code settings.json & keybindings.json', category: 'Settings' },
+  { cmd: 'settings-json', usage: 'Preferences: Open User Settings (settings.json)', description: 'Edit your personal workspace & editor settings JSON', category: 'Settings' },
+  { cmd: 'defaults', usage: 'Preferences: Open Default Settings (Read-Only)', description: 'View all default settings and Lua equivalents', category: 'Settings' },
+  { cmd: 'reload', usage: 'Window: Reload App', description: 'Safely refresh the IDE without losing files or settings', category: 'Window' },
+  { cmd: 'db', usage: 'Databases: Manage Connections (PG / MariaDB / SQLite)', description: 'Configure database profiles, schemas & read-only guard', category: 'SQL' },
+  { cmd: 'keys', usage: 'Preferences: Open Keyboard Shortcuts', description: 'Customize IDE shortcuts including Ctrl+Tab', category: 'Settings' },
 ];
 
 export function buildShortcutMap(keybindings: IdeKeybinding[]): Map<string, string> {

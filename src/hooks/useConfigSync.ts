@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import {
   AppSettings,
   CustomKeymap,
@@ -112,16 +112,57 @@ export function useConfigSync({
     [setSettings, showToast]
   );
 
+  // Track boolean directives previously set by init.lua so commenting them out (-- vim.opt.number = true) reverts them to false
+  const prevLuaBoolKeysRef = useRef<Partial<Record<'showLineNumbers' | 'relativeLineNumbers' | 'wordWrap' | 'highlightActiveLine' | 'showCmdHud', boolean>> | null>(null);
+
+  // Seed initial Lua bool keys once on mount from existing init.lua so the very first comment-out works immediately
+  useEffect(() => {
+    if (prevLuaBoolKeysRef.current !== null || !initLuaFile?.content) return;
+    const initial = evaluateLuaConfig(initLuaFile.content).settingsPatch;
+    prevLuaBoolKeysRef.current = {
+      ...(typeof initial.showLineNumbers === 'boolean' ? { showLineNumbers: initial.showLineNumbers } : {}),
+      ...(typeof initial.relativeLineNumbers === 'boolean' ? { relativeLineNumbers: initial.relativeLineNumbers } : {}),
+      ...(typeof initial.wordWrap === 'boolean' ? { wordWrap: initial.wordWrap } : {}),
+      ...(typeof initial.highlightActiveLine === 'boolean' ? { highlightActiveLine: initial.highlightActiveLine } : {}),
+      ...(typeof initial.showCmdHud === 'boolean' ? { showCmdHud: initial.showCmdHud } : {}),
+    };
+  }, [initLuaFile?.content]);
+
   const applyLuaConfig = useCallback(
-    (sourceOverride?: string) => {
+    (sourceOverride?: string, silent = false) => {
       const luaText = sourceOverride ?? initLuaFile?.content;
       if (!luaText) {
-        showToast('No .mindforge/init.lua found');
+        if (!silent) showToast('No .mindforge/init.lua found');
         return;
       }
       const res = evaluateLuaConfig(luaText);
       setCustomKeymaps(res.keymaps);
       setLuaDiagnostics(res.diagnostics);
+
+      // If a boolean vim.opt.* (like vim.opt.number = true) was previously active in init.lua
+      // and the user commented it out or removed it, revert it to false (Neovim default).
+      const mergedPatch: Partial<AppSettings> = { ...res.settingsPatch };
+      const trackedBools = [
+        'showLineNumbers',
+        'relativeLineNumbers',
+        'wordWrap',
+        'highlightActiveLine',
+        'showCmdHud',
+      ] as const;
+      const prevTracked = prevLuaBoolKeysRef.current ?? {};
+      for (const k of trackedBools) {
+        if (prevTracked[k] === true && res.settingsPatch[k] === undefined) {
+          mergedPatch[k] = false;
+        }
+      }
+      const nextTracked: typeof prevLuaBoolKeysRef.current = {};
+      for (const k of trackedBools) {
+        if (typeof res.settingsPatch[k] === 'boolean') {
+          nextTracked[k] = res.settingsPatch[k];
+        }
+      }
+      prevLuaBoolKeysRef.current = nextTracked;
+
       const validCatalogIds = new Set(MARKETPLACE_PLUGINS.map((p) => p.id));
       const requestedPlugins = res.plugins
         .map(normalizePluginId)
@@ -137,7 +178,7 @@ export function useConfigSync({
             : prev.disabledPlugins;
         return {
           ...prev,
-          ...res.settingsPatch,
+          ...mergedPatch,
           installedPlugins: mergedInstalled,
           disabledPlugins: mergedDisabled,
           accentOverrides: {
@@ -150,13 +191,15 @@ export function useConfigSync({
           },
         };
       });
-      showToast(
-        res.diagnostics.length > 0
-          ? `Applied init.lua (${res.appliedCount} directives, ${res.diagnostics.length} notice)`
-          : `Sourced init.lua (${res.appliedCount} directives · ${res.keymaps.length} keymaps${
-              requestedPlugins.length ? ` · ${requestedPlugins.length} plugins` : ''
-            })`
-      );
+      if (!silent) {
+        showToast(
+          res.diagnostics.length > 0
+            ? `Applied init.lua (${res.appliedCount} directives, ${res.diagnostics.length} notice)`
+            : `Sourced init.lua (${res.appliedCount} directives · ${res.keymaps.length} keymaps${
+                requestedPlugins.length ? ` · ${requestedPlugins.length} plugins` : ''
+              })`
+        );
+      }
     },
     [initLuaFile, setCustomKeymaps, setLuaDiagnostics, setSettings, showToast]
   );
@@ -193,15 +236,15 @@ export function useConfigSync({
   }, [settings, customKeymaps, initLuaFile, setNodes, setSavedBaselines, showToast]);
 
   const applySettingsJsonConfig = useCallback(
-    (sourceOverride?: string) => {
+    (sourceOverride?: string, silent = false) => {
       const jsonText = sourceOverride ?? settingsJsonFile?.content;
       if (!jsonText) {
-        showToast('No .mindforge/settings.json found');
+        if (!silent) showToast('No .mindforge/settings.json found');
         return;
       }
       const res = importVsCodeSettingsJson(jsonText, settings);
       if (!res.ok) {
-        showToast(res.error ?? 'Invalid settings.json syntax');
+        if (!silent) showToast(res.error ?? 'Invalid settings.json syntax');
         return;
       }
       setSettings((prev) => {
@@ -219,16 +262,38 @@ export function useConfigSync({
           disabledPlugins: Array.from(disabledSet),
         };
       });
-      const compatNote =
-        res.unsupportedKeys.length > 0
-          ? ` · ${res.unsupportedKeys.length} VS Code compat key${res.unsupportedKeys.length === 1 ? '' : 's'} preserved`
-          : '';
-      showToast(
-        `Applied settings.json (${res.appliedKeys.length} setting${res.appliedKeys.length === 1 ? '' : 's'}${compatNote})`
-      );
+      if (!silent) {
+        const compatNote =
+          res.unsupportedKeys.length > 0
+            ? ` · ${res.unsupportedKeys.length} VS Code compat key${res.unsupportedKeys.length === 1 ? '' : 's'} preserved`
+            : '';
+        showToast(
+          `Applied settings.json (${res.appliedKeys.length} setting${res.appliedKeys.length === 1 ? '' : 's'}${compatNote})`
+        );
+      }
     },
     [settingsJsonFile, settings, setSettings, showToast]
   );
+
+  // Instant live hot-reload when editing .mindforge/settings.json or .mindforge/init.lua (no close needed)
+  const lastJsonContentRef = useRef<string | undefined>(settingsJsonFile?.content);
+  const lastLuaContentRef = useRef<string | undefined>(initLuaFile?.content);
+
+  useEffect(() => {
+    const content = settingsJsonFile?.content;
+    if (!content || content === lastJsonContentRef.current) return;
+    lastJsonContentRef.current = content;
+    const timer = window.setTimeout(() => applySettingsJsonConfig(content, true), 320);
+    return () => window.clearTimeout(timer);
+  }, [settingsJsonFile?.content, applySettingsJsonConfig]);
+
+  useEffect(() => {
+    const content = initLuaFile?.content;
+    if (!content || content === lastLuaContentRef.current) return;
+    lastLuaContentRef.current = content;
+    const timer = window.setTimeout(() => applyLuaConfig(content, true), 320);
+    return () => window.clearTimeout(timer);
+  }, [initLuaFile?.content, applyLuaConfig]);
 
   const syncSettingsToJson = useCallback(() => {
     const generated = serializeSettingsToVsCodeJson(settings);

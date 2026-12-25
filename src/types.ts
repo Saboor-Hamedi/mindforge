@@ -98,6 +98,7 @@ export type KeybindingActionId =
   | 'globalSearch'
   | 'saveFile'
   | 'newFile'
+  | 'newFolder'
   | 'closeTab'
   | 'openSettings'
   | 'toggleSidebar'
@@ -115,6 +116,13 @@ export type KeybindingActionId =
   | 'goToDefinition'
   | 'findReferences'
   | 'navigateBack'
+  | 'nextTab'
+  | 'prevTab'
+  | 'findInFile'
+  | 'replaceInFile'
+  | 'findNext'
+  | 'findPrev'
+  | 'closeFindBar'
   | 'newWindow';
 
 export interface IdeKeybinding {

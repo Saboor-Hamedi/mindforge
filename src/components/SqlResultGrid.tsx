@@ -23,6 +23,7 @@ import {
   saveSqlHistory,
   SqlHistoryItem,
 } from '../features/sql/sqlHistory';
+import { SqlRowInspectorModal } from '../features/sql/SqlRowInspectorModal';
 
 interface SqlResultGridProps {
   resultSets: SqlResultSet[];
@@ -65,6 +66,7 @@ export const SqlResultGrid: React.FC<SqlResultGridProps> = ({
   const [leftTab, setLeftTab] = useState<'schema' | 'history'>('schema');
   const [history, setHistory] = useState<SqlHistoryItem[]>(() => loadSqlHistory(activeDatabase?.id || 'default'));
   const [selectedCell, setSelectedCell] = useState<{ col: string; value: string } | null>(null);
+  const [inspectingRow, setInspectingRow] = useState<Record<string, unknown> | null>(null);
   const [copiedKind, setCopiedKind] = useState<'csv' | 'json' | 'md' | null>(null);
 
   const connKey = activeDatabase?.id || 'default';
@@ -515,9 +517,11 @@ export const SqlResultGrid: React.FC<SqlResultGridProps> = ({
                     }}
                   >
                     <td
-                      className="px-2.5 py-1 text-right text-[10px] select-none"
+                      onClick={() => setInspectingRow(row)}
+                      title="Click to inspect & generate UPDATE/INSERT SQL for this row"
+                      className="cursor-pointer px-2.5 py-1 text-right text-[10px] select-none hover:underline"
                       style={{
-                        color: palette.muted,
+                        color: palette.accent,
                         borderRight: `1px solid ${hexWithAlpha(palette.border, 0.25)}`,
                       }}
                     >
@@ -597,6 +601,22 @@ export const SqlResultGrid: React.FC<SqlResultGridProps> = ({
               </button>
             </div>
           </div>
+        )}
+        {inspectingRow && currentSet && (
+          <SqlRowInspectorModal
+            tableName={
+              currentSet.statement.match(/\bFROM\s+[`"]?([A-Za-z_][\w.]*)[`"]?/i)?.[1] ??
+              currentSet.title.replace(/\.sql$/i, '')
+            }
+            columns={currentSet.columns}
+            row={inspectingRow}
+            palette={palette}
+            onRunSql={(sql) => {
+              onRunQuickQuery(sql);
+              onToast('Executed row statement');
+            }}
+            onClose={() => setInspectingRow(null)}
+          />
         )}
       </div>
     </div>

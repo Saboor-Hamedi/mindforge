@@ -182,19 +182,10 @@ export const BreadcrumbBar: React.FC<BreadcrumbBarProps> = ({
                 type="button"
                 onClick={() => toggleFolder(dirForSeg, idx)}
                 data-tooltip={isLast ? 'Browse files' : `Browse ${dirForSeg || 'root'}`}
-                className="inline-flex cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-0.5 transition-colors"
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-0.5 transition-colors hover:bg-white/5"
                 style={{
-                  backgroundColor: isOpen
-                    ? hexWithAlpha(palette.accent, 0.16)
-                    : isLast
-                      ? hexWithAlpha(palette.surface, 0.55)
-                      : 'transparent',
-                  color: isOpen ? palette.accent : isLast ? palette.text : hexWithAlpha(palette.muted, 0.85),
-                  border: isOpen
-                    ? `1px solid ${hexWithAlpha(palette.accent, 0.35)}`
-                    : isLast
-                      ? `1px solid ${hexWithAlpha(palette.border, 0.32)}`
-                      : '1px solid transparent',
+                  backgroundColor: isOpen ? hexWithAlpha(palette.accent, 0.14) : 'transparent',
+                  color: isOpen ? palette.accent : isLast ? palette.text : hexWithAlpha(palette.muted, 0.82),
                 }}
               >
                 {isLast ? (

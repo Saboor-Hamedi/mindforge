@@ -61,6 +61,7 @@ import {
 import { FileSnapshot } from '../utils/fileHistory';
 import { getIdentifierAtOffset, SymbolLocation } from '../utils/symbolNav';
 import { BreadcrumbBar } from '../features/breadcrumb';
+import { EditorFindBar } from '../features/editor/EditorFindBar';
 import { isProtectedReferencePath } from '../features/settings/defaultSettingsRef';
 
 interface CodeEditorProps {
@@ -496,7 +497,7 @@ const MemoizedCodeLine = React.memo<CodeLineRowProps>(
           />
         )}
 
-        {/* Seamless Full-Width Active Line Highlight (flows cleanly across gutter boundary) */}
+        {/* Seamless Full-Width Active Line Highlight (controlled by editor.renderLineHighlight / vim.opt.cursorline) */}
         {!selFullLine && !isDebugLine && isActive && highlightActiveLine && (
           <span
             aria-hidden="true"
@@ -788,7 +789,33 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   const [autocomplete, setAutocomplete] = useState<AutocompleteState | null>(null);
   const [autocompleteScrollRev, setAutocompleteScrollRev] = useState(0);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [searchFocusSignal, setSearchFocusSignal] = useState(0);
   const [searchInput, setSearchInput] = useState('');
+
+  // Listen for global Find / Replace / Close shortcuts (customizable in Settings → Keyboard Shortcuts)
+  useEffect(() => {
+    const onGlobalFind = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ replace?: boolean }>).detail;
+      const ta = textareaRef.current;
+      if (ta && ta.selectionEnd > ta.selectionStart && ta.selectionEnd - ta.selectionStart < 80) {
+        const selText = ta.value.slice(ta.selectionStart, ta.selectionEnd);
+        if (selText && !selText.includes('\n')) setSearchInput(selText);
+      }
+      setSearchOpen(true);
+      if (detail?.replace) setReplaceOpen(true);
+      setSearchFocusSignal((n) => n + 1);
+    };
+    const onCloseFind = () => {
+      setSearchOpen(false);
+      textareaRef.current?.focus({ preventScroll: true });
+    };
+    window.addEventListener('mindforge:find-in-file', onGlobalFind);
+    window.addEventListener('mindforge:close-find-bar', onCloseFind);
+    return () => {
+      window.removeEventListener('mindforge:find-in-file', onGlobalFind);
+      window.removeEventListener('mindforge:close-find-bar', onCloseFind);
+    };
+  }, []);
   const [replaceOpen, setReplaceOpen] = useState(false);
   const [replaceInput, setReplaceInput] = useState('');
   const [searchCaseSensitive, setSearchCaseSensitive] = useState(false);
@@ -1618,21 +1645,6 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       e.stopPropagation();
       if (e.key === '0') onAdjustZoom('reset');
       else onAdjustZoom(e.key === '-' ? -0.1 : 0.1);
-      return;
-    }
-
-    // Ctrl/Cmd + F (Find) and Ctrl/Cmd + H (Find & Replace)
-    if (mod && !e.altKey && (e.key.toLowerCase() === 'f' || e.key.toLowerCase() === 'h')) {
-      e.preventDefault();
-      e.stopPropagation();
-      const ta = e.currentTarget;
-      const selText =
-        ta.selectionEnd > ta.selectionStart && ta.selectionEnd - ta.selectionStart < 80
-          ? ta.value.slice(ta.selectionStart, ta.selectionEnd)
-          : '';
-      if (selText && !selText.includes('\n')) setSearchInput(selText);
-      setSearchOpen(true);
-      if (e.key.toLowerCase() === 'h') setReplaceOpen(true);
       return;
     }
 
@@ -2805,162 +2817,33 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
         };
 
         return (
-          <div
-            className="mf-tooltip-pop absolute top-[4.5rem] right-5 z-30 flex w-[356px] flex-col gap-1.5 rounded-xl p-2.5 shadow-2xl backdrop-blur-md"
-            style={{
-              backgroundColor: hexWithAlpha(palette.sidebarBg, 0.96),
-              border: `1px solid ${hexWithAlpha(regexError ? '#F43F5E' : palette.border, 0.72)}`,
+          <EditorFindBar
+            palette={palette}
+            keybindings={settings.keybindings}
+            searchInput={searchInput}
+            onSearchChange={setSearchInput}
+            replaceOpen={replaceOpen}
+            onToggleReplace={() => setReplaceOpen((v) => !v)}
+            replaceInput={replaceInput}
+            onReplaceChange={setReplaceInput}
+            caseSensitive={searchCaseSensitive}
+            onToggleCase={() => setSearchCaseSensitive((v) => !v)}
+            wholeWord={searchWholeWord}
+            onToggleWholeWord={() => setSearchWholeWord((v) => !v)}
+            regex={searchRegex}
+            onToggleRegex={() => setSearchRegex((v) => !v)}
+            matchCount={matches.length}
+            activeMatchIdx={activeMatchIdx}
+            regexError={regexError}
+            focusSignal={searchFocusSignal}
+            onJumpMatch={jumpToMatch}
+            onReplaceCurrent={replaceCurrent}
+            onReplaceAll={replaceAllMatches}
+            onClose={() => {
+              setSearchOpen(false);
+              textareaRef.current?.focus({ preventScroll: true });
             }}
-          >
-            <div className="flex items-center gap-1.5">
-              <Search className="h-3.5 w-3.5 shrink-0" style={{ color: palette.accent }} />
-              <input
-                autoFocus
-                value={searchInput}
-                onChange={(e) => setSearchInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    jumpToMatch(e.shiftKey ? -1 : 1);
-                  } else if (e.key === 'Escape') {
-                    e.preventDefault();
-                    setSearchOpen(false);
-                    textareaRef.current?.focus({ preventScroll: true });
-                  }
-                }}
-                placeholder="Find in file..."
-                className="min-w-0 flex-1 bg-transparent text-xs outline-none"
-                style={{ color: palette.text }}
-              />
-              {needle && (
-                <span
-                  className="shrink-0 font-mono text-[10px] tabular-nums"
-                  style={{ color: regexError || matches.length === 0 ? '#FB7185' : palette.muted }}
-                  title={regexError ?? undefined}
-                >
-                  {regexError ? 'err' : matches.length > 0 ? `${activeMatchIdx + 1}/${matches.length}` : '0'}
-                </span>
-              )}
-              <button
-                type="button"
-                onClick={() => setSearchCaseSensitive((v) => !v)}
-                data-tooltip="Match case"
-                className="cursor-pointer rounded px-1 py-0.5 font-mono text-[10px] font-semibold transition-colors"
-                style={{
-                  backgroundColor: searchCaseSensitive ? hexWithAlpha(palette.accent, 0.2) : 'transparent',
-                  color: searchCaseSensitive ? palette.accent : palette.muted,
-                }}
-              >
-                Aa
-              </button>
-              <button
-                type="button"
-                onClick={() => setSearchWholeWord((v) => !v)}
-                data-tooltip="Whole word"
-                className="cursor-pointer rounded px-1 py-0.5 font-mono text-[10px] font-semibold transition-colors"
-                style={{
-                  backgroundColor: searchWholeWord ? hexWithAlpha(palette.accent, 0.2) : 'transparent',
-                  color: searchWholeWord ? palette.accent : palette.muted,
-                }}
-              >
-                \b
-              </button>
-              <button
-                type="button"
-                onClick={() => setSearchRegex((v) => !v)}
-                data-tooltip="Regular expression"
-                className="cursor-pointer rounded px-1 py-0.5 font-mono text-[10px] font-semibold transition-colors"
-                style={{
-                  backgroundColor: searchRegex ? hexWithAlpha(palette.accent, 0.2) : 'transparent',
-                  color: searchRegex ? palette.accent : palette.muted,
-                }}
-              >
-                .*
-              </button>
-              <button
-                type="button"
-                onClick={() => jumpToMatch(-1)}
-                data-tooltip="Previous match (Shift+Enter)"
-                className="cursor-pointer rounded p-0.5 opacity-75 hover:opacity-100"
-                style={{ color: palette.muted }}
-              >
-                <ChevronUp className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => jumpToMatch(1)}
-                data-tooltip="Next match (Enter)"
-                className="cursor-pointer rounded p-0.5 opacity-75 hover:opacity-100"
-                style={{ color: palette.muted }}
-              >
-                <ChevronDown className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setReplaceOpen((v) => !v)}
-                data-tooltip="Toggle replace"
-                className="cursor-pointer rounded p-0.5 transition-colors"
-                style={{ color: replaceOpen ? palette.accent : palette.muted }}
-              >
-                <Replace className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setSearchOpen(false);
-                  textareaRef.current?.focus({ preventScroll: true });
-                }}
-                className="cursor-pointer rounded p-0.5 opacity-70 hover:opacity-100"
-                style={{ color: palette.muted }}
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            </div>
-
-            {replaceOpen && (
-              <div
-                className="flex items-center gap-1.5 pt-1.5"
-                style={{ borderTop: `1px solid ${hexWithAlpha(palette.border, 0.35)}` }}
-              >
-                <Replace className="h-3.5 w-3.5 shrink-0 opacity-60" style={{ color: palette.muted }} />
-                <input
-                  value={replaceInput}
-                  onChange={(e) => setReplaceInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      replaceCurrent();
-                    } else if (e.key === 'Escape') {
-                      e.preventDefault();
-                      setSearchOpen(false);
-                      textareaRef.current?.focus({ preventScroll: true });
-                    }
-                  }}
-                  placeholder="Replace with..."
-                  className="min-w-0 flex-1 bg-transparent text-xs outline-none"
-                  style={{ color: palette.text }}
-                />
-                <button
-                  type="button"
-                  onClick={replaceCurrent}
-                  disabled={matches.length === 0}
-                  className="cursor-pointer rounded px-1.5 py-0.5 text-[10.5px] font-medium whitespace-nowrap transition-opacity disabled:opacity-35"
-                  style={{ backgroundColor: hexWithAlpha(palette.surface, 0.9), color: palette.text }}
-                >
-                  Replace
-                </button>
-                <button
-                  type="button"
-                  onClick={replaceAllMatches}
-                  disabled={matches.length === 0}
-                  className="cursor-pointer rounded px-1.5 py-0.5 text-[10.5px] font-semibold whitespace-nowrap transition-opacity disabled:opacity-35"
-                  style={{ backgroundColor: palette.accent, color: palette.bg }}
-                >
-                  All
-                </button>
-              </div>
-            )}
-          </div>
+          />
         );
       })()}
 
@@ -2987,7 +2870,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
             style={{
               width: `${gutterWidth}px`,
               backgroundColor: 'transparent',
-              borderRight: `1px solid ${hexWithAlpha(palette.border, 0.22)}`,
+              borderRight: `1px solid ${hexWithAlpha(palette.border, 0.18)}`,
               fontSize: `${Math.max(10, effectiveFontSize - 1.5)}px`,
               lineHeight: `${lineHeight}px`,
             }}
@@ -3042,30 +2925,6 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
                                 : hexWithAlpha(palette.muted, 0.5),
                     }}
                   >
-                    {/* Consistent active-line left indicator across ALL lines (including lines 1 & 2) */}
-                    <span
-                      aria-hidden="true"
-                      className="absolute top-0 bottom-0 left-0 w-[2px] transition-colors"
-                      style={{
-                        backgroundColor: isDebugLine
-                          ? '#F59E0B'
-                          : isActive
-                            ? palette.accent
-                            : 'transparent',
-                      }}
-                    />
-
-                    {/* Git diff indicator neatly on the right edge of the gutter (between line number & code) */}
-                    {diffKind && (
-                      <span
-                        aria-hidden="true"
-                        className="absolute top-0.5 right-0 bottom-0.5 w-[2px] rounded-l"
-                        style={{
-                          backgroundColor: diffKind === 'added' ? '#10B981' : '#38BDF8',
-                        }}
-                      />
-                    )}
-
                     {/* Python Breakpoint Lane */}
                     {isPythonFile && onToggleBreakpoint && (
                       <button

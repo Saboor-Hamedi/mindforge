@@ -20,7 +20,7 @@ import { DatabaseConnection, FileWithPath, SqlDialect, ThemePalette } from '../t
 import { hexWithAlpha } from '../data/themes';
 import { SQL_DIALECT_META, SqlResultSet } from '../utils/sqlEngine';
 import { SqlResultGrid } from './SqlResultGrid';
-import { extractMissingPythonPackage, getPlainEnglishErrorHint } from '../features/learn/errorHints';
+import { TerminalOutputEntry } from '../features/terminal/TerminalOutputEntry';
 
 export interface TerminalEntry {
   id: string;
@@ -599,85 +599,20 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
                   <span style={{ color: palette.accent }}>sql SELECT 1;</span>.
                 </div>
               ) : (
-                visibleEntries.map((entry) => {
-                  const hint = entry.kind === 'error' ? getPlainEnglishErrorHint(entry.text) : null;
-                  const missingPkg = entry.kind === 'error' ? extractMissingPythonPackage(entry.text) : null;
-                  return (
-                  <div
+                visibleEntries.map((entry) => (
+                  <TerminalOutputEntry
                     key={entry.id}
-                    className="group mb-1.5 space-y-1"
-                  >
-                    <div
-                      className="flex items-start justify-between gap-2 whitespace-pre-wrap break-words"
-                      style={{
-                        color:
-                          entry.kind === 'error'
-                            ? '#FB7185'
-                            : entry.kind === 'command'
-                              ? palette.accent
-                              : entry.kind === 'info'
-                                ? palette.muted
-                                : palette.text,
-                      }}
-                    >
-                      <div className="min-w-0 flex-1">
-                        {entry.text.split('\n').map((line, i) => (
-                          <div key={i}>
-                            {renderClickableTerminalLine(line, onJumpToFileLine, palette.accent)}
-                          </div>
-                        ))}
-                      </div>
-                      {entry.kind === 'error' && onAskMentorAboutError && (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onAskMentorAboutError(entry.text);
-                          }}
-                          className="mt-0.5 inline-flex shrink-0 cursor-pointer items-center gap-1 rounded px-2 py-0.5 font-sans text-[10.5px] font-medium transition-opacity hover:opacity-100"
-                          style={{
-                            backgroundColor: hexWithAlpha(palette.accent, 0.16),
-                            color: palette.accent,
-                          }}
-                          title="Ask Engineering Mentor to diagnose this error"
-                        >
-                          <Sparkles className="h-3 w-3" />
-                          <span>Ask Mentor</span>
-                        </button>
-                      )}
-                    </div>
-                    {hint && (
-                      <div
-                        className="flex flex-wrap items-center justify-between gap-2 rounded-md px-2.5 py-1.5 font-sans text-[11px]"
-                        style={{
-                          backgroundColor: hexWithAlpha('#F59E0B', 0.1),
-                          border: `1px solid ${hexWithAlpha('#F59E0B', 0.28)}`,
-                          color: palette.text,
-                        }}
-                      >
-                        <span className="min-w-0 flex-1">{hint}</span>
-                        {missingPkg && (
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onExecuteCommand(`pip install ${missingPkg}`);
-                              onToast(`Installing ${missingPkg}…`);
-                            }}
-                            className="shrink-0 cursor-pointer rounded px-2 py-0.5 font-mono text-[10.5px] font-semibold transition-opacity hover:opacity-100"
-                            style={{
-                              backgroundColor: hexWithAlpha(palette.accent, 0.2),
-                              color: palette.accent,
-                            }}
-                          >
-                            pip install {missingPkg}
-                          </button>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                  );
-                })
+                    entry={entry}
+                    palette={palette}
+                    renderClickableLine={(line) =>
+                      renderClickableTerminalLine(line, onJumpToFileLine, palette.accent)
+                    }
+                    onJumpToFileLine={onJumpToFileLine}
+                    onAskMentorAboutError={onAskMentorAboutError}
+                    onExecuteCommand={onExecuteCommand}
+                    onToast={onToast}
+                  />
+                ))
               )}
             </div>
 

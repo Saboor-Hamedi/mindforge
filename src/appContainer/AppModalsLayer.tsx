@@ -30,6 +30,7 @@ import {
 } from '../features/commandPalette';
 import { GlobalTooltipLayer } from '../components/IdeTooltip';
 import { PythonEnvPickerModal } from '../features/python/PythonEnvPickerModal';
+import { NvimCmdlinePopup } from '../features/nvim/NvimCmdlinePopup';
 
 const UpdateWizardModal = React.lazy(() =>
   import('../components/UpdateWizardModal').then((m) => ({ default: m.UpdateWizardModal }))
@@ -79,6 +80,7 @@ export interface AppModalsLayerProps {
   handleRenameNode: (nodeId: string, nextName: string) => void;
   handleDeleteNodes: (targetIds: string[]) => void;
   runQuickSql: (sql: string, label?: string) => Promise<void> | void;
+  onRunTerminalCommand?: (cmd: string) => void;
   setAppMode: React.Dispatch<React.SetStateAction<AppMode>>;
   showToast: (msg: string) => void;
 }
@@ -115,15 +117,26 @@ export const AppModalsLayer: React.FC<AppModalsLayerProps> = ({
   handleRenameNode,
   handleDeleteNodes,
   runQuickSql,
+  onRunTerminalCommand,
   setAppMode,
   showToast,
 }) => {
   return (
     <>
-      {/* Single Unified Command Palette (Files, Commands >, Neovim :, Symbols @, Line #) */}
+      {/* Dedicated Neovim Bottom Command Line Popup (Shift + :) */}
+      <NvimCmdlinePopup
+        open={commandDockOpen}
+        history={cmdHistory}
+        palette={palette}
+        fontFamily={settings.fontFamily}
+        onExecute={executeCommand}
+        onClose={() => setCommandDockOpen(false)}
+      />
+
+      {/* Top Floating Command Palette (Ctrl+P Files, Ctrl+Shift+P Commands >, @ Symbols, # Line) */}
       <CommandPalette
-        open={commandDockOpen || paletteModal.open}
-        initialMode={commandDockOpen ? 'colon' : paletteModal.mode}
+        open={paletteModal.open}
+        initialMode={paletteModal.mode}
         files={visibleFiles}
         activeFile={activeFile}
         history={cmdHistory}
@@ -133,10 +146,7 @@ export const AppModalsLayer: React.FC<AppModalsLayerProps> = ({
         onSelectFile={openFileById}
         onCreateFileByPath={(path) => createNodeByPath('file', null, path)}
         onRunCommand={executeCommand}
-        onClose={() => {
-          setCommandDockOpen(false);
-          setPaletteModal((p) => ({ ...p, open: false }));
-        }}
+        onClose={() => setPaletteModal((p) => ({ ...p, open: false }))}
       />
 
       <CreateNodeModal
@@ -193,6 +203,7 @@ export const AppModalsLayer: React.FC<AppModalsLayerProps> = ({
             // ignore
           }
         }}
+        onRunTerminalCommand={onRunTerminalCommand}
         onClose={() => setPythonEnvPickerOpen(false)}
       />
 

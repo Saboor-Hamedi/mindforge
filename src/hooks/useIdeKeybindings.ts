@@ -132,8 +132,16 @@ export function useIdeKeybindings({
       const matchedAction = pressedCombo ? comboToAction.get(pressedCombo) : undefined;
 
       if (matchedAction) {
-        e.preventDefault();
-        switch (matchedAction) {
+        // Only intercept closeFindBar (default Escape) when the Find bar is actually open
+        if (matchedAction === 'closeFindBar') {
+          if (document.querySelector('[data-mindforge-find-bar="true"]')) {
+            e.preventDefault();
+            window.dispatchEvent(new CustomEvent('mindforge:close-find-bar'));
+            return;
+          }
+        } else {
+          e.preventDefault();
+          switch (matchedAction) {
           case 'quickOpen':
             setPaletteModal((prev) =>
               prev.open && prev.mode === 'files'
@@ -168,17 +176,47 @@ export function useIdeKeybindings({
                 void fsWriteTextFile(joinDiskPath(workspaceRootPath, splitFile.path), splitFile.content);
               }
             }
-            if (activeFile?.path.toLowerCase().endsWith('init.lua')) applyLuaConfig(activeFile.content);
-            else if (activeFile?.path.toLowerCase().endsWith('settings.json')) applySettingsJsonConfig(activeFile.content);
-            else
+            let appliedConfig = false;
+            const checkAndApply = (f: typeof activeFile) => {
+              if (!f) return;
+              const lower = f.path.toLowerCase();
+              if (lower.endsWith('init.lua')) {
+                applyLuaConfig(f.content);
+                appliedConfig = true;
+              } else if (lower.endsWith('settings.json') && !lower.endsWith('defaultsettings.json')) {
+                applySettingsJsonConfig(f.content);
+                appliedConfig = true;
+              }
+            };
+            checkAndApply(activeFile);
+            if (splitFile && splitFile.id !== activeFile?.id) checkAndApply(splitFile);
+            if (!appliedConfig) {
               showToast(
                 activeFile && workspaceRootPath && !activeFile.path.startsWith('.mindforge/')
                   ? `Saved to disk: ${joinDiskPath(workspaceRootPath, activeFile.path)}`
                   : `Saved ${activeFile?.path ?? 'workspace'}`
               );
+            }
             return;
           case 'newFile':
-            setCreateRequest({ kind: 'file', parentId: null, parentPath: '' });
+            setAppMode('normal');
+            setSidebarView('explorer');
+            updateSettings({ sidebarOpen: true });
+            window.requestAnimationFrame(() => {
+              window.dispatchEvent(
+                new CustomEvent('mindforge:explorer-inline-create', { detail: { kind: 'file' } })
+              );
+            });
+            return;
+          case 'newFolder':
+            setAppMode('normal');
+            setSidebarView('explorer');
+            updateSettings({ sidebarOpen: true });
+            window.requestAnimationFrame(() => {
+              window.dispatchEvent(
+                new CustomEvent('mindforge:explorer-inline-create', { detail: { kind: 'folder' } })
+              );
+            });
             return;
           case 'closeTab':
             if (appMode !== 'normal') {
@@ -245,7 +283,48 @@ export function useIdeKeybindings({
           case 'navigateBack':
             handleNavigateBack();
             return;
+          case 'nextTab':
+            if (tabs.length > 1) {
+              const curIdx = tabs.findIndex((t) => t.fileId === activeFileId);
+              const nextIdx = (curIdx + 1) % tabs.length;
+              openFileById(tabs[nextIdx].fileId);
+            }
+            return;
+          case 'prevTab':
+            if (tabs.length > 1) {
+              const curIdx = tabs.findIndex((t) => t.fileId === activeFileId);
+              const prevIdx = (curIdx - 1 + tabs.length) % tabs.length;
+              openFileById(tabs[prevIdx].fileId);
+            }
+            return;
+          case 'findInFile':
+            window.dispatchEvent(new CustomEvent('mindforge:find-in-file', { detail: { replace: false } }));
+            return;
+          case 'replaceInFile':
+            window.dispatchEvent(new CustomEvent('mindforge:find-in-file', { detail: { replace: true } }));
+            return;
+          case 'findNext':
+            if (document.querySelector('[data-mindforge-find-bar="true"]')) {
+              window.dispatchEvent(new CustomEvent('mindforge:find-step', { detail: { dir: 1 } }));
+            }
+            return;
+          case 'findPrev':
+            if (document.querySelector('[data-mindforge-find-bar="true"]')) {
+              window.dispatchEvent(new CustomEvent('mindforge:find-step', { detail: { dir: -1 } }));
+            }
+            return;
         }
+        }
+      }
+
+      // Default Ctrl+Tab / Ctrl+Shift+Tab fallback for workspaces whose saved keybindings predate nextTab/prevTab
+      if (mod && !e.altKey && e.key === 'Tab' && tabs.length > 1) {
+        e.preventDefault();
+        const curIdx = tabs.findIndex((t) => t.fileId === activeFileId);
+        const delta = e.shiftKey ? -1 : 1;
+        const nextIdx = (curIdx + delta + tabs.length) % tabs.length;
+        openFileById(tabs[nextIdx].fileId);
+        return;
       }
 
       // Prevent browser/WebView2 page reload on Ctrl+R (which kicks users back to the Files tab).
@@ -258,6 +337,15 @@ export function useIdeKeybindings({
           window.dispatchEvent(new CustomEvent('mindforge:db-refresh'));
           return;
         }
+      }
+
+      // Ctrl+Shift+G -> open Git / Source Control panel (blocks WebView2 browser find-previous)
+      if (mod && e.shiftKey && !e.altKey && key === 'g') {
+        e.preventDefault();
+        setAppMode('normal');
+        setSidebarView('git');
+        updateSettings({ sidebarOpen: true });
+        return;
       }
 
       if (mod && !e.shiftKey && key === 'g') {

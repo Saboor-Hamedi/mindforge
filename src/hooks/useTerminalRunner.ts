@@ -97,6 +97,7 @@ export function useTerminalRunner({
           filePath !== '<repl>' &&
           !filePath.startsWith('.mindforge/');
         const diskPath = isDiskScript ? joinDiskPath(workspaceRootPath!, filePath) : null;
+        const runStartMs = performance.now();
         const realRes = await runRealPythonScript({
           pythonPath: activePythonEnv?.path ?? null,
           scriptPath: diskPath,
@@ -104,13 +105,14 @@ export function useTerminalRunner({
           cwd: workspaceRootPath ?? null,
         });
         if (realRes) {
+          const elapsedMs = Math.max(1, Math.round(performance.now() - runStartMs));
           const envTag = activePythonEnv
             ? `${activePythonEnv.kind}:${activePythonEnv.name}`
             : 'python';
           const body = [realRes.stdout.trimEnd(), realRes.stderr.trimEnd()].filter(Boolean).join('\n');
           const header = realRes.ok
-            ? `▶ ${envTag} ${filePath} (exit 0)`
-            : `✖ ${envTag} ${filePath} (exit ${realRes.exitCode})`;
+            ? `▶ ${envTag} ${filePath} · ${elapsedMs}ms · exit 0`
+            : `✖ ${envTag} ${filePath} · ${elapsedMs}ms · exit ${realRes.exitCode}`;
           appendTerminalEntry(body ? `${header}\n${body}` : header, realRes.ok ? 'output' : 'error');
           return;
         }

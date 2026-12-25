@@ -20,6 +20,7 @@ import {
   GitBranch,
   HardDrive,
   LocateFixed,
+  Lock,
   MoreHorizontal,
   RefreshCw,
   Replace,
@@ -39,6 +40,7 @@ import {
   getLanguageBadge,
   inferLanguageFromName,
 } from '../utils/workspace';
+import { isProtectedReferencePath } from '../features/settings/defaultSettingsRef';
 import {
   countExcludedNodes,
   filterVisibleFiles,
@@ -217,11 +219,31 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
 
   useEffect(() => {
     if (inlineCreate) {
-      requestAnimationFrame(() => {
-        createInputRef.current?.focus();
-      });
+      const focusInput = () => createInputRef.current?.focus();
+      requestAnimationFrame(focusInput);
+      const timer = window.setTimeout(focusInput, 40);
+      return () => window.clearTimeout(timer);
     }
   }, [inlineCreate]);
+
+  // Listen for global Ctrl+N (New File) and Ctrl+Shift+N (New Folder) to create inline in selected folder or root
+  useEffect(() => {
+    const onGlobalInlineCreate = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ kind?: 'file' | 'folder'; parentId?: string | null }>).detail;
+      const kind = detail?.kind === 'folder' ? 'folder' : 'file';
+      const targetParent = detail?.parentId !== undefined ? detail.parentId : focusedFolderId;
+      if (targetParent) {
+        setExpanded((p) => ({ ...p, [targetParent]: true }));
+      }
+      setRenamingId(null);
+      setCreateDraft('');
+      setContextMenu(null);
+      setBodyContextMenu(null);
+      setInlineCreate({ kind, parentId: targetParent });
+    };
+    window.addEventListener('mindforge:explorer-inline-create', onGlobalInlineCreate);
+    return () => window.removeEventListener('mindforge:explorer-inline-create', onGlobalInlineCreate);
+  }, [focusedFolderId]);
 
   useEffect(() => {
     if (!contextMenu && !bodyContextMenu) return;
@@ -872,7 +894,20 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
                   )}
                 </div>
 
-                {!isRenaming && (
+                {!isRenaming && (() => {
+                  const isProtectedRef = !isFolder && isProtectedReferencePath(buildNodePath(node.id, nodes));
+                  if (isProtectedRef) {
+                    return (
+                      <span
+                        className="ml-1 flex shrink-0 items-center opacity-55"
+                        data-tooltip="Read-only reference file"
+                        style={{ color: palette.muted }}
+                      >
+                        <Lock className="h-3 w-3" />
+                      </span>
+                    );
+                  }
+                  return (
                   <div className="ml-1 flex shrink-0 items-center gap-0.5">
                     {isFolder && !isOpen && childCount > 0 && (
                       <span
@@ -942,7 +977,8 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
                       </button>
                     </div>
                   </div>
-                )}
+                  );
+                })()}
               </div>
 
               {isFolder && isOpen && (

@@ -1,0 +1,304 @@
+/**
+ * @file src/features/nvim/NvimCmdlinePopup.tsx
+ * @description Dedicated Neovim bottom command-line popup (`Shift + :` in Normal mode).
+ * Anchors a sleek monospace `: ` input bar at the bottom above LunaLine with a smart
+ * autocomplete & command-doc popup rising directly above it — completely separate from
+ * the top CommandPalette.
+ * @calledBy src/appContainer/AppModalsLayer.tsx
+ * @collaborators
+ *  - src/utils/commands.ts (COMMAND_CATALOG, findCommandDoc, getCommandSuggestions)
+ *  - src/data/themes.ts (hexWithAlpha)
+ */
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Clock, CornerDownLeft, Terminal } from 'lucide-react';
+import { ThemePalette } from '../../types';
+import { hexWithAlpha } from '../../data/themes';
+import { findCommandDoc, getCommandSuggestions } from '../../utils/commands';
+
+export interface NvimCmdlinePopupProps {
+  open: boolean;
+  history: string[];
+  palette: ThemePalette;
+  fontFamily: string;
+  onExecute: (command: string) => void;
+  onClose: () => void;
+}
+
+export const NvimCmdlinePopup: React.FC<NvimCmdlinePopupProps> = ({
+  open,
+  history,
+  palette,
+  fontFamily,
+  onExecute,
+  onClose,
+}) => {
+  const [input, setInput] = useState('');
+  const [selectedIdx, setSelectedIdx] = useState(0);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
+
+  const suggestions = useMemo(() => getCommandSuggestions(input, history).slice(0, 12), [input, history]);
+
+  const activeDoc = useMemo(() => {
+    const typed = findCommandDoc(input);
+    if (typed) return typed;
+    return suggestions[selectedIdx] ?? suggestions[0] ?? null;
+  }, [input, suggestions, selectedIdx]);
+
+  // Inline ghost-text completion (like Neovim wildmenu / fish shell)
+  const ghostSuffix = useMemo(() => {
+    const clean = input.replace(/^:/, '');
+    if (!clean || clean.includes(' ')) return '';
+    const top = suggestions[selectedIdx] ?? suggestions[0];
+    if (!top) return '';
+    const candidate = top.value;
+    if (candidate.toLowerCase().startsWith(clean.toLowerCase()) && candidate.length > clean.length) {
+      return candidate.slice(clean.length);
+    }
+    return '';
+  }, [input, suggestions, selectedIdx]);
+
+  useEffect(() => {
+    if (!open) return;
+    setInput('');
+    setSelectedIdx(0);
+    const raf = window.requestAnimationFrame(() => inputRef.current?.focus());
+    return () => window.cancelAnimationFrame(raf);
+  }, [open]);
+
+  useEffect(() => {
+    setSelectedIdx(0);
+  }, [input]);
+
+  useEffect(() => {
+    if (!open || !listRef.current) return;
+    const item = listRef.current.children[selectedIdx] as HTMLElement | undefined;
+    item?.scrollIntoView({ block: 'nearest' });
+  }, [open, selectedIdx]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (rootRef.current && !rootRef.current.contains(e.target as Node)) onClose();
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('mousedown', onDown, true);
+    window.addEventListener('keydown', onKey, true);
+    return () => {
+      window.removeEventListener('mousedown', onDown, true);
+      window.removeEventListener('keydown', onKey, true);
+    };
+  }, [open, onClose]);
+
+  if (!open) return null;
+
+  const submit = (val: string) => {
+    const clean = val.replace(/^:/, '').trim();
+    if (clean) onExecute(`:${clean}`);
+    onClose();
+  };
+
+  const handleEnter = () => {
+    const clean = input.replace(/^:/, '').trim();
+    const chosen = suggestions[selectedIdx];
+    if (!clean) {
+      if (chosen) submit(chosen.value);
+      return;
+    }
+    if (findCommandDoc(clean) || clean.includes(' ')) {
+      submit(clean);
+      return;
+    }
+    if (chosen) {
+      const needsArg = /\[|<|\(/.test(chosen.usage) && !chosen.fromHistory;
+      if (needsArg && chosen.value !== clean) {
+        setInput(`${chosen.value} `);
+        inputRef.current?.focus();
+      } else {
+        submit(chosen.value);
+      }
+      return;
+    }
+    submit(clean);
+  };
+
+  return (
+    <div
+      ref={rootRef}
+      data-no-drag="true"
+      data-dropdown="true"
+      className="fixed bottom-9 left-1/2 z-[999] flex w-[90%] max-w-md -translate-x-1/2 flex-col gap-1.5 sm:max-w-lg"
+      style={{ fontFamily: `"${fontFamily}", monospace` }}
+    >
+      {/* Smart Floating Popup Menu Rising ABOVE the Bottom : Input */}
+      {suggestions.length > 0 && (
+        <div
+          className="mf-tooltip-pop overflow-hidden rounded-xl shadow-2xl backdrop-blur-md"
+          style={{
+            backgroundColor: hexWithAlpha(palette.surface, 0.97),
+            border: `1px solid ${hexWithAlpha(palette.border, 0.65)}`,
+            boxShadow: `0 18px 46px -10px ${hexWithAlpha('#000000', 0.62)}`,
+          }}
+        >
+          <div ref={listRef} className="mf-no-scrollbar max-h-44 overflow-y-auto p-1">
+            {suggestions.map((s, idx) => {
+              const active = idx === selectedIdx;
+              return (
+                <button
+                  key={`${s.value}_${idx}`}
+                  type="button"
+                  onMouseEnter={() => setSelectedIdx(idx)}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    const needsArg = /\[|<|\(/.test(s.usage) && !s.fromHistory;
+                    if (needsArg) {
+                      setInput(`${s.value} `);
+                      inputRef.current?.focus();
+                    } else {
+                      submit(s.value);
+                    }
+                  }}
+                  className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors"
+                  style={{
+                    backgroundColor: active ? hexWithAlpha(palette.accent, 0.14) : 'transparent',
+                    borderLeft: `2px solid ${active ? palette.accent : 'transparent'}`,
+                  }}
+                >
+                  <span className="flex min-w-0 items-center gap-2">
+                    {s.fromHistory ? (
+                      <Clock className="h-3 w-3 shrink-0 opacity-60" style={{ color: palette.muted }} />
+                    ) : (
+                      <Terminal className="h-3 w-3 shrink-0" style={{ color: palette.accent }} />
+                    )}
+                    <span className="truncate font-semibold" style={{ color: active ? palette.accent : palette.text }}>
+                      :{s.usage}
+                    </span>
+                  </span>
+                  <span
+                    className="truncate font-sans text-[11px]"
+                    style={{ color: palette.muted }}
+                  >
+                    {s.description}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Compact 1-Line Contextual Command Hint */}
+          {activeDoc && (
+            <div
+              className="flex items-center justify-between gap-2 px-3 py-1.5 font-sans text-[10.5px]"
+              style={{
+                backgroundColor: hexWithAlpha(palette.bg, 0.45),
+                borderTop: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
+                color: palette.muted,
+              }}
+            >
+              <span className="truncate">{activeDoc.details}</span>
+              {activeDoc.examples?.[0] && (
+                <button
+                  type="button"
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    submit(activeDoc.examples[0]);
+                  }}
+                  className="shrink-0 cursor-pointer rounded px-1.5 py-0.5 font-mono text-[10px] hover:bg-white/5"
+                  style={{ color: palette.accent }}
+                >
+                  {activeDoc.examples[0]}
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Sculpted Neovim Bottom Command Line Prompt */}
+      <div
+        className="flex items-center gap-2 rounded-xl px-3 py-1.5 shadow-2xl backdrop-blur-md"
+        style={{
+          backgroundColor: hexWithAlpha(palette.sidebarBg, 0.98),
+          border: `1px solid ${hexWithAlpha(palette.accent, 0.55)}`,
+          boxShadow: `0 14px 36px ${hexWithAlpha('#000000', 0.55)}`,
+        }}
+      >
+        <span className="text-sm font-bold select-none" style={{ color: palette.accent }}>
+          :
+        </span>
+        <div className="relative flex min-w-0 flex-1 items-center">
+          {/* Inline ghost-text completion preview */}
+          {ghostSuffix && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 flex items-center overflow-hidden whitespace-pre text-xs"
+            >
+              <span className="invisible">{input}</span>
+              <span style={{ color: hexWithAlpha(palette.muted, 0.45) }}>{ghostSuffix}</span>
+            </div>
+          )}
+          <input
+            ref={inputRef}
+            autoFocus
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.preventDefault();
+                e.stopPropagation();
+                onClose();
+              } else if (
+                e.key === 'ArrowDown' ||
+                (e.ctrlKey && (e.key.toLowerCase() === 'j' || e.key.toLowerCase() === 'n'))
+              ) {
+                e.preventDefault();
+                if (suggestions.length) setSelectedIdx((i) => (i + 1) % suggestions.length);
+              } else if (
+                e.key === 'ArrowUp' ||
+                (e.ctrlKey && (e.key.toLowerCase() === 'k' || e.key.toLowerCase() === 'p'))
+              ) {
+                e.preventDefault();
+                if (suggestions.length) setSelectedIdx((i) => (i - 1 + suggestions.length) % suggestions.length);
+              } else if (e.key === 'Tab' || (e.key === 'ArrowRight' && ghostSuffix && e.currentTarget.selectionStart === input.length)) {
+                e.preventDefault();
+                const chosen = suggestions[selectedIdx];
+                if (chosen) {
+                  const needsArg = /\[|<|\(/.test(chosen.usage) && !chosen.fromHistory;
+                  setInput(needsArg ? `${chosen.value} ` : chosen.value);
+                }
+              } else if (e.key === 'Enter') {
+                e.preventDefault();
+                handleEnter();
+              }
+            }}
+            placeholder="w · q · reload · defaults · theme · db · run · set rnu..."
+            className="relative z-10 min-w-0 flex-1 bg-transparent text-xs outline-none"
+            style={{ color: palette.text }}
+          />
+        </div>
+        <button
+          type="button"
+          onMouseDown={(e) => {
+            e.preventDefault();
+            handleEnter();
+          }}
+          className="flex cursor-pointer items-center gap-1 rounded-md px-2 py-0.5 font-sans text-[10.5px] font-medium"
+          style={{
+            backgroundColor: hexWithAlpha(palette.accent, 0.16),
+            color: palette.accent,
+          }}
+        >
+          <CornerDownLeft className="h-3 w-3" />
+          <span>Run</span>
+        </button>
+      </div>
+    </div>
+  );
+};

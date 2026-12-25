@@ -1805,6 +1805,11 @@ export function AppContainer() {
         handleRenameNode,
         handleDeleteNodes,
         runQuickSql,
+        onRunTerminalCommand: (cmd: string) => {
+          setTerminalOpen(true);
+          setTerminalTab('console');
+          void handleTerminalCommand(cmd);
+        },
         setAppMode,
         showToast,
       }}

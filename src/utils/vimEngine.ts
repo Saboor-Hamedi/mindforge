@@ -1,4 +1,9 @@
 import { CustomKeymap, VimSubMode } from '../types';
+import {
+  createInitialMarkMacroState,
+  firstNonBlankOnLine,
+  isLowerAlphaRegister,
+} from '../features/nvim/vimMarksAndMacros';
 
 export interface VimSnapshot {
   text: string;
@@ -15,6 +20,11 @@ export interface VimState {
   redoStack: VimSnapshot[];
   searchQuery: string;
   lastHudKey: string;
+  marks?: Record<string, number>;
+  lastJumpCursor?: number | null;
+  recordingMacro?: string | null;
+  macros?: Record<string, string[]>;
+  lastMacroReg?: string | null;
 }
 
 export function createInitialVimState(): VimState {
@@ -28,6 +38,7 @@ export function createInitialVimState(): VimState {
     redoStack: [],
     searchQuery: '',
     lastHudKey: '',
+    ...createInitialMarkMacroState(),
   };
 }
 
@@ -317,6 +328,109 @@ export function handleVimKey(
       ...noOp({ ...vim, pending: '', lastHudKey: 'K' }, cursor, true),
       previewWikilinkUnderCursor: true,
     };
+  }
+
+  // Neovim Marks (m<a-z>, '<a-z>, `<a-z>, '') & Macros (q<a-z>, @<a-z>, @@) in Normal mode
+  if (vim.subMode === 'normal') {
+    if (vim.pending === 'm') {
+      if (isLowerAlphaRegister(key)) {
+        const nextMarks = { ...(vim.marks ?? {}), [key]: cursor };
+        return {
+          ...noOp({ ...vim, pending: '', marks: nextMarks, lastHudKey: `m${key}` }, cursor, true),
+          statusMessage: `Mark '${key}' set`,
+        };
+      }
+      return noOp({ ...vim, pending: '', lastHudKey: hud }, cursor, true);
+    }
+    if (vim.pending === "'" || vim.pending === '`') {
+      if (key === vim.pending && typeof vim.lastJumpCursor === 'number') {
+        const target =
+          vim.pending === "'"
+            ? firstNonBlankOnLine(text, vim.lastJumpCursor)
+            : Math.max(0, Math.min(vim.lastJumpCursor, Math.max(0, text.length - 1)));
+        return {
+          ...noOp({ ...vim, pending: '', lastJumpCursor: cursor, lastHudKey: `${vim.pending}${key}` }, target, true),
+          statusMessage: 'Jumped to previous position',
+        };
+      }
+      const markPos = vim.marks?.[key];
+      if (typeof markPos === 'number') {
+        const target =
+          vim.pending === "'"
+            ? firstNonBlankOnLine(text, markPos)
+            : Math.max(0, Math.min(markPos, Math.max(0, text.length - 1)));
+        return {
+          ...noOp({ ...vim, pending: '', lastJumpCursor: cursor, lastHudKey: `${vim.pending}${key}` }, target, true),
+          statusMessage: `Jumped to mark '${key}'`,
+        };
+      }
+      return {
+        ...noOp({ ...vim, pending: '', lastHudKey: hud }, cursor, true),
+        statusMessage: `Mark '${key}' not set`,
+      };
+    }
+    if (vim.pending === 'q') {
+      if (isLowerAlphaRegister(key)) {
+        const nextMacros = { ...(vim.macros ?? {}), [key]: [] };
+        return {
+          ...noOp({ ...vim, pending: '', recordingMacro: key, macros: nextMacros, lastHudKey: `rec @${key}` }, cursor, true),
+          statusMessage: `Recording macro @${key}`,
+        };
+      }
+      return noOp({ ...vim, pending: '', lastHudKey: hud }, cursor, true);
+    }
+    if (vim.pending === '@') {
+      const reg = key === '@' ? vim.lastMacroReg : key;
+      const seq = reg ? vim.macros?.[reg] : undefined;
+      if (!reg || !seq || seq.length === 0) {
+        return {
+          ...noOp({ ...vim, pending: '', lastHudKey: hud }, cursor, true),
+          statusMessage: reg ? `Macro @${reg} is empty` : 'No previous macro',
+        };
+      }
+      let curText = text;
+      let curPos = cursor;
+      let curVim: VimState = { ...vim, pending: '', lastMacroReg: reg, recordingMacro: null };
+      for (const stepKey of seq.slice(0, 64)) {
+        const step = handleVimKey(stepKey, false, curText, curPos, curVim, customKeymaps, leaderKey);
+        curText = step.text;
+        curPos = step.cursor;
+        curVim = step.vim;
+      }
+      return {
+        handled: true,
+        text: curText,
+        cursor: curPos,
+        selectionStart: curPos,
+        selectionEnd: curPos,
+        vim: { ...curVim, lastHudKey: `@${reg}` },
+        statusMessage: `Replayed macro @${reg}`,
+      };
+    }
+    if (!vim.pending) {
+      if (key === 'm' || key === "'" || key === '`' || key === '@') {
+        return noOp({ ...vim, pending: key, lastHudKey: key }, cursor, true);
+      }
+      if (key === 'q') {
+        if (vim.recordingMacro) {
+          const doneReg = vim.recordingMacro;
+          return {
+            ...noOp({ ...vim, pending: '', recordingMacro: null, lastMacroReg: doneReg, lastHudKey: `saved @${doneReg}` }, cursor, true),
+            statusMessage: `Recorded macro @${doneReg}`,
+          };
+        }
+        return noOp({ ...vim, pending: 'q', lastHudKey: 'q' }, cursor, true);
+      }
+    }
+    // Capture keystrokes while recording a macro (excluding q stop)
+    if (vim.recordingMacro && key.length === 1 && key !== 'q') {
+      const reg = vim.recordingMacro;
+      const nextMacros = {
+        ...(vim.macros ?? {}),
+        [reg]: [...(vim.macros?.[reg] ?? []), key],
+      };
+      vim = { ...vim, macros: nextMacros };
+    }
   }
 
   // Visual / Visual-Line operations
