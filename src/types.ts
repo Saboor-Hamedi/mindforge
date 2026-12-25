@@ -414,6 +414,7 @@ export interface OutlineHeading {
 
 export interface AppSettings {
   themeKind: ThemeKind;
+  customThemeId?: string | null;
   accentOverrides: AccentOverrides;
   opacity: number;
   blurEffect: BlurEffect;

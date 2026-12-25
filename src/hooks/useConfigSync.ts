@@ -9,11 +9,18 @@ import {
 } from '../types';
 import { MARKETPLACE_PLUGINS, normalizePluginId } from '../data/plugins';
 import { PACK_THEME_KINDS } from '../data/themes';
-import { evaluateLuaConfig, serializeSettingsToLua } from '../utils/luaEngine';
+import { serializeSettingsToLua } from '../utils/luaEngine';
 import {
   importVsCodeSettingsJson,
   serializeSettingsToVsCodeJson,
 } from '../utils/vscodeImport';
+import {
+  TrackedLuaBoolMap,
+  extractTrackedLuaBools,
+  filterSettingsJsonPatchForMode,
+  resolveLuaPatchWithReverts,
+  resolveModeSwitch,
+} from '../features/config/modeConfigController';
 
 interface UseConfigSyncOptions {
   nodes: WorkspaceNode[];
@@ -42,11 +49,56 @@ export function useConfigSync({
   setSavedBaselines,
   showToast,
 }: UseConfigSyncOptions) {
+  // Track boolean directives previously set by init.lua so commenting them out reverts them cleanly
+  const prevLuaBoolKeysRef = useRef<TrackedLuaBoolMap | null>(null);
+
+  // Seed initial Lua bool keys once on mount from existing init.lua
+  useEffect(() => {
+    if (prevLuaBoolKeysRef.current !== null || !initLuaFile?.content) return;
+    const initial = resolveLuaPatchWithReverts(initLuaFile.content, null);
+    prevLuaBoolKeysRef.current = extractTrackedLuaBools(initial.patch);
+  }, [initLuaFile?.content]);
+
+  // Single atomic mode-switch handler delegated to modeConfigController.ts
   const updateSettings = useCallback(
     (patch: Partial<AppSettings>) => {
-      setSettings((prev) => ({ ...prev, ...patch }));
+      if (patch.editorInputMode && patch.editorInputMode !== settings.editorInputMode) {
+        const res = resolveModeSwitch({
+          nextMode: patch.editorInputMode,
+          currentSettings: settings,
+          initLuaContent: initLuaFile?.content,
+          settingsJsonContent: settingsJsonFile?.content,
+        });
+        if (res.keymaps) setCustomKeymaps(res.keymaps);
+        if (res.diagnostics) setLuaDiagnostics(res.diagnostics);
+        if (res.nextTrackedBools) prevLuaBoolKeysRef.current = res.nextTrackedBools;
+        setSettings((prev) => ({
+          ...prev,
+          ...res.settingsPatch,
+          ...patch,
+          ...(patch.themeKind && patch.customThemeId === undefined ? { customThemeId: null } : {}),
+          accentOverrides: { ...prev.accentOverrides, ...(res.accentPatch ?? {}) },
+          lunaline: { ...prev.lunaline, ...(res.lunalinePatch ?? {}) },
+        }));
+        showToast(res.toastMessage);
+        return;
+      }
+      setSettings((prev) => ({
+        ...prev,
+        ...patch,
+        // Switching to a built-in theme clears any active Open VSX custom theme override
+        ...(patch.themeKind && patch.customThemeId === undefined ? { customThemeId: null } : {}),
+      }));
     },
-    [setSettings]
+    [
+      settings,
+      initLuaFile?.content,
+      settingsJsonFile?.content,
+      setCustomKeymaps,
+      setLuaDiagnostics,
+      setSettings,
+      showToast,
+    ]
   );
 
   const handleAdjustZoom = useCallback(
@@ -112,22 +164,6 @@ export function useConfigSync({
     [setSettings, showToast]
   );
 
-  // Track boolean directives previously set by init.lua so commenting them out (-- vim.opt.number = true) reverts them to false
-  const prevLuaBoolKeysRef = useRef<Partial<Record<'showLineNumbers' | 'relativeLineNumbers' | 'wordWrap' | 'highlightActiveLine' | 'showCmdHud', boolean>> | null>(null);
-
-  // Seed initial Lua bool keys once on mount from existing init.lua so the very first comment-out works immediately
-  useEffect(() => {
-    if (prevLuaBoolKeysRef.current !== null || !initLuaFile?.content) return;
-    const initial = evaluateLuaConfig(initLuaFile.content).settingsPatch;
-    prevLuaBoolKeysRef.current = {
-      ...(typeof initial.showLineNumbers === 'boolean' ? { showLineNumbers: initial.showLineNumbers } : {}),
-      ...(typeof initial.relativeLineNumbers === 'boolean' ? { relativeLineNumbers: initial.relativeLineNumbers } : {}),
-      ...(typeof initial.wordWrap === 'boolean' ? { wordWrap: initial.wordWrap } : {}),
-      ...(typeof initial.highlightActiveLine === 'boolean' ? { highlightActiveLine: initial.highlightActiveLine } : {}),
-      ...(typeof initial.showCmdHud === 'boolean' ? { showCmdHud: initial.showCmdHud } : {}),
-    };
-  }, [initLuaFile?.content]);
-
   const applyLuaConfig = useCallback(
     (sourceOverride?: string, silent = false) => {
       const luaText = sourceOverride ?? initLuaFile?.content;
@@ -135,33 +171,10 @@ export function useConfigSync({
         if (!silent) showToast('No .mindforge/init.lua found');
         return;
       }
-      const res = evaluateLuaConfig(luaText);
+      const res = resolveLuaPatchWithReverts(luaText, prevLuaBoolKeysRef.current);
+      prevLuaBoolKeysRef.current = res.nextTracked;
       setCustomKeymaps(res.keymaps);
       setLuaDiagnostics(res.diagnostics);
-
-      // If a boolean vim.opt.* (like vim.opt.number = true) was previously active in init.lua
-      // and the user commented it out or removed it, revert it to false (Neovim default).
-      const mergedPatch: Partial<AppSettings> = { ...res.settingsPatch };
-      const trackedBools = [
-        'showLineNumbers',
-        'relativeLineNumbers',
-        'wordWrap',
-        'highlightActiveLine',
-        'showCmdHud',
-      ] as const;
-      const prevTracked = prevLuaBoolKeysRef.current ?? {};
-      for (const k of trackedBools) {
-        if (prevTracked[k] === true && res.settingsPatch[k] === undefined) {
-          mergedPatch[k] = false;
-        }
-      }
-      const nextTracked: typeof prevLuaBoolKeysRef.current = {};
-      for (const k of trackedBools) {
-        if (typeof res.settingsPatch[k] === 'boolean') {
-          nextTracked[k] = res.settingsPatch[k];
-        }
-      }
-      prevLuaBoolKeysRef.current = nextTracked;
 
       const validCatalogIds = new Set(MARKETPLACE_PLUGINS.map((p) => p.id));
       const requestedPlugins = res.plugins
@@ -178,7 +191,8 @@ export function useConfigSync({
             : prev.disabledPlugins;
         return {
           ...prev,
-          ...mergedPatch,
+          ...res.patch,
+          ...(res.patch.themeKind ? { customThemeId: null } : {}),
           installedPlugins: mergedInstalled,
           disabledPlugins: mergedDisabled,
           accentOverrides: {
@@ -255,9 +269,16 @@ export function useConfigSync({
           disabledSet.delete(id);
         });
         res.pluginDisables.forEach((id) => disabledSet.add(id));
+
+        // In Neovim (vim) mode, settings.json owns Themes & shared UI but NEVER overwrites
+        // Neovim-owned editor options (enforced by modeConfigController).
+        const nextMode = res.patch.editorInputMode ?? prev.editorInputMode;
+        const filteredPatch = filterSettingsJsonPatchForMode(res.patch, nextMode);
+
         return {
           ...prev,
-          ...res.patch,
+          ...filteredPatch,
+          ...(filteredPatch.themeKind ? { customThemeId: null } : {}),
           installedPlugins: Array.from(installedSet),
           disabledPlugins: Array.from(disabledSet),
         };
@@ -275,7 +296,7 @@ export function useConfigSync({
     [settingsJsonFile, settings, setSettings, showToast]
   );
 
-  // Instant live hot-reload when editing .mindforge/settings.json or .mindforge/init.lua (no close needed)
+  // Instant live hot-reload respecting clean mode ownership from modeConfigController
   const lastJsonContentRef = useRef<string | undefined>(settingsJsonFile?.content);
   const lastLuaContentRef = useRef<string | undefined>(initLuaFile?.content);
 
@@ -291,9 +312,10 @@ export function useConfigSync({
     const content = initLuaFile?.content;
     if (!content || content === lastLuaContentRef.current) return;
     lastLuaContentRef.current = content;
+    if (settings.editorInputMode !== 'vim') return;
     const timer = window.setTimeout(() => applyLuaConfig(content, true), 320);
     return () => window.clearTimeout(timer);
-  }, [initLuaFile?.content, applyLuaConfig]);
+  }, [initLuaFile?.content, settings.editorInputMode, applyLuaConfig]);
 
   const syncSettingsToJson = useCallback(() => {
     const generated = serializeSettingsToVsCodeJson(settings);

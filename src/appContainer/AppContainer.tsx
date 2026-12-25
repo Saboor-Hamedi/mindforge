@@ -468,8 +468,8 @@ export function AppContainer() {
   }, [activePlugins, activeFile, savedBaselines, nodes]);
 
   const palette = useMemo(
-    () => getThemePalette(settings.themeKind, settings.accentOverrides),
-    [settings.themeKind, settings.accentOverrides]
+    () => getThemePalette(settings.themeKind, settings.accentOverrides, settings.customThemeId),
+    [settings.themeKind, settings.accentOverrides, settings.customThemeId]
   );
 
   const {

@@ -190,11 +190,14 @@ export const StudioMainSurface: React.FC<StudioMainSurfaceProps> = ({
         <MarketplaceView
           installedPlugins={settings.installedPlugins}
           disabledPlugins={settings.disabledPlugins}
+          activeCustomThemeId={settings.customThemeId}
           palette={palette}
           fontFamily={settings.fontFamily}
           onInstallPlugin={handleInstallPlugin}
           onUninstallPlugin={handleUninstallPlugin}
           onTogglePluginEnabled={handleTogglePluginEnabled}
+          onApplyCustomTheme={(themeId) => updateSettings({ customThemeId: themeId })}
+          onStatusToast={showToast}
           onSyncPluginsToLua={syncSettingsToLua}
           onOpenInitLua={() => (initLuaFile ? openFileById(initLuaFile.id) : executeCommand(':lua'))}
           onClose={() => setAppMode('normal')}

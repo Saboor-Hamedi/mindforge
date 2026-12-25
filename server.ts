@@ -777,6 +777,25 @@ async function startServer() {
     }
   });
 
+  // Strictly whitelisted proxy for Open VSX Registry API & .vsix downloads (free theme marketplace)
+  app.get('/api/openvsx/proxy', async (req, res) => {
+    try {
+      const target = String(req.query.url ?? '').trim();
+      const parsed = new URL(target);
+      if (parsed.protocol !== 'https:' || parsed.hostname !== 'open-vsx.org') {
+        res.status(400).json({ error: 'Only https://open-vsx.org URLs are permitted.' });
+        return;
+      }
+      const upstream = await fetchWithTimeout(parsed.toString(), 20000);
+      const contentType = upstream.headers.get('content-type') || 'application/octet-stream';
+      const buf = Buffer.from(await upstream.arrayBuffer());
+      res.status(upstream.status).type(contentType).send(buf);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Open VSX proxy request failed';
+      res.status(502).json({ error: message });
+    }
+  });
+
   app.post('/api/scan', async (req, res) => {
     try {
       const { url, full, probeForms, delayMs, timeoutSecs, note } = req.body ?? {};

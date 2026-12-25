@@ -279,3 +279,73 @@ describe('Project, Tauri v2 & Release Pipeline Integrity', () => {
     assert.equal(tauriConf.app.windows[0]?.decorations, false);
   });
 });
+
+describe('Mode Config Controller & Open VSX Theme Adapter', () => {
+  it('enforces Hybrid (settings.json) vs Neovim (init.lua) ownership and comment-out reverts', async () => {
+    const {
+      filterSettingsJsonPatchForMode,
+      resolveLuaPatchWithReverts,
+      resolveModeSwitch,
+    } = await import('../src/features/config/modeConfigController.ts');
+    const { DEFAULT_SETTINGS } = await import('../src/utils/storage.ts');
+
+    // In Neovim mode, settings.json must NOT overwrite showLineNumbers, but still updates themeKind
+    const filtered = filterSettingsJsonPatchForMode(
+      { showLineNumbers: true, themeKind: 'dracula', fontSize: 15 },
+      'vim'
+    );
+    assert.equal(filtered.showLineNumbers, undefined);
+    assert.equal(filtered.themeKind, 'dracula');
+    assert.equal(filtered.fontSize, 15);
+
+    // Commenting out `-- vim.opt.number = true` in init.lua reverts showLineNumbers to false
+    const activeLua = resolveLuaPatchWithReverts('vim.opt.number = true\nvim.opt.relativenumber = true', null);
+    assert.equal(activeLua.patch.showLineNumbers, true);
+    const commentedLua = resolveLuaPatchWithReverts('-- vim.opt.number = true\nvim.opt.relativenumber = true', activeLua.nextTracked);
+    assert.equal(commentedLua.patch.showLineNumbers, false);
+    assert.equal(commentedLua.patch.relativeLineNumbers, true);
+
+    // Atomic mode switch to Hybrid applies settings.json lineNumbers cleanly
+    const switched = resolveModeSwitch({
+      nextMode: 'hybrid',
+      currentSettings: DEFAULT_SETTINGS,
+      settingsJsonContent: JSON.stringify({ 'editor.lineNumbers': 'off', 'workbench.colorTheme': 'dracula' }),
+    });
+    assert.equal(switched.settingsPatch.editorInputMode, 'hybrid');
+    assert.equal(switched.settingsPatch.showLineNumbers, false);
+    assert.equal(switched.settingsPatch.themeKind, 'dracula');
+  });
+
+  it('converts VS Code theme JSON with include inheritance and 8-digit hex colors', async () => {
+    const {
+      convertVsCodeThemeJson,
+      resolveVsCodeThemeWithIncludes,
+    } = await import('../src/features/marketplace/openVsxThemes.ts');
+
+    const zipEntries = new Map<string, string>([
+      [
+        'extension/themes/base.json',
+        JSON.stringify({
+          colors: {
+            'editor.background': '#1a1b26ff',
+            'sideBar.background': '#16161e',
+            'editor.foreground': '#c0caf5',
+          },
+          tokenColors: [{ scope: 'keyword', settings: { foreground: '#bb9af7' } }],
+        }),
+      ],
+      [
+        'extension/themes/night.json',
+        `// Child theme extending base\n{ "include": "./base.json", "colors": { "focusBorder": "#7aa2f7" } }`,
+      ],
+    ]);
+
+    const merged = resolveVsCodeThemeWithIncludes('extension/themes/night.json', zipEntries);
+    const palette = convertVsCodeThemeJson(merged, 'Tokyo Night Custom', 'vs-dark');
+    assert.equal(palette.bg, '#1A1B26');
+    assert.equal(palette.sidebarBg, '#16161E');
+    assert.equal(palette.text, '#C0CAF5');
+    assert.equal(palette.accent, '#7AA2F7');
+    assert.equal(palette.isLight, false);
+  });
+});

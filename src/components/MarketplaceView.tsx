@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   BadgeCheck,
@@ -15,24 +15,29 @@ import {
 import { PluginCategory, PluginManifest, ThemePalette } from '../types';
 import { MARKETPLACE_PLUGINS } from '../data/plugins';
 import { hexWithAlpha } from '../data/themes';
+import { OpenVsxThemesPanel } from '../features/marketplace/OpenVsxThemesPanel';
 
 interface MarketplaceViewProps {
   installedPlugins: string[];
   disabledPlugins: string[];
+  activeCustomThemeId?: string | null;
   palette: ThemePalette;
   fontFamily: string;
   onInstallPlugin: (plugin: PluginManifest) => void;
   onUninstallPlugin: (plugin: PluginManifest) => void;
   onTogglePluginEnabled: (plugin: PluginManifest) => void;
+  onApplyCustomTheme?: (themeId: string | null) => void;
+  onStatusToast?: (msg: string) => void;
   onSyncPluginsToLua: () => void;
   onOpenInitLua: () => void;
   onClose: () => void;
 }
 
-type FilterTab = 'All' | 'Installed' | 'Microsoft' | PluginCategory;
+type FilterTab = 'All' | 'Open VSX Themes' | 'Installed' | 'Microsoft' | PluginCategory;
 
 const FILTER_TABS: FilterTab[] = [
   'All',
+  'Open VSX Themes',
   'Installed',
   'Microsoft',
   'Python',
@@ -60,10 +65,13 @@ function getPluginMonogram(plugin: PluginManifest): { text: string; bg: string; 
 export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
   installedPlugins,
   disabledPlugins,
+  activeCustomThemeId,
   palette,
   onInstallPlugin,
   onUninstallPlugin,
   onTogglePluginEnabled,
+  onApplyCustomTheme,
+  onStatusToast,
   onSyncPluginsToLua,
   onOpenInitLua,
   onClose,
@@ -73,6 +81,21 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
   const [selectedId, setSelectedId] = useState<string>(MARKETPLACE_PLUGINS[0].id);
   const [installingId, setInstallingId] = useState<string | null>(null);
   const [copiedLua, setCopiedLua] = useState(false);
+  const [openVsxInstalledCount, setOpenVsxInstalledCount] = useState(0);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Press "/" anywhere in Marketplace to focus the search bar instantly
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey) return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      e.preventDefault();
+      searchInputRef.current?.focus();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   const installedSet = useMemo(() => new Set(installedPlugins), [installedPlugins]);
   const disabledSet = useMemo(() => new Set(disabledPlugins), [disabledPlugins]);
@@ -214,7 +237,9 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                   color: active ? palette.accent : palette.muted,
                 }}
               >
-                {tab}
+                {tab === 'Open VSX Themes' && openVsxInstalledCount > 0
+                  ? `${tab} (${openVsxInstalledCount})`
+                  : tab}
               </button>
             );
           })}
@@ -229,9 +254,14 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
         >
           <Search className="h-3.5 w-3.5 shrink-0" style={{ color: palette.muted }} />
           <input
+            ref={searchInputRef}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search Microsoft, Python, SQL, Ruff, Neovim..."
+            placeholder={
+              filter === 'Open VSX Themes'
+                ? 'Search Tokyo Night, Catppuccin, Dracula, Gruvbox...'
+                : 'Search Microsoft, Python, SQL, Ruff, Neovim...'
+            }
             className="w-full bg-transparent text-xs outline-none"
             style={{ color: palette.text }}
           />
@@ -243,7 +273,17 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
         </div>
       </div>
 
-      {/* Master-Detail Split Body */}
+      {/* Live Open VSX Themes Registry OR Curated Master-Detail Extensions */}
+      {filter === 'Open VSX Themes' ? (
+        <OpenVsxThemesPanel
+          query={query}
+          palette={palette}
+          activeCustomThemeId={activeCustomThemeId}
+          onApplyCustomTheme={(themeId) => onApplyCustomTheme?.(themeId)}
+          onStatusToast={onStatusToast}
+          onInstalledCountChange={setOpenVsxInstalledCount}
+        />
+      ) : (
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {/* Left List of Extensions */}
         <div
@@ -489,6 +529,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
           </div>
         </div>
       </div>
+      )}
     </div>
   );
 };

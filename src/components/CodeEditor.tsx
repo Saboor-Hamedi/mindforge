@@ -1502,11 +1502,27 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   }, [onAdjustZoom]);
 
   const scheduleHidePopover = () => {
-    if (popoverHideTimer.current) window.clearTimeout(popoverHideTimer.current);
+    // Do NOT reset an already-running hide timer while moving the mouse off a wikilink
+    if (popoverHideTimer.current) return;
     popoverHideTimer.current = window.setTimeout(() => {
+      popoverHideTimer.current = null;
       setPopover((prev) => (prev?.pinned ? prev : null));
-    }, 240);
+    }, 140);
   };
+
+  // Close wikilink hover popover and stale wikilink autocomplete whenever cursor moves away or file changes
+  useEffect(() => {
+    setPopover((prev) => (prev ? null : prev));
+    setAutocomplete((prev) => {
+      if (!prev || prev.mode !== 'wikilink') return prev;
+      const before = file.content.slice(0, Math.max(0, Math.min(cursor, file.content.length)));
+      const lastNl = before.lastIndexOf('\n');
+      const lastOpen = before.lastIndexOf('[[');
+      const lastClose = before.lastIndexOf(']]');
+      const stillInside = lastOpen === prev.triggerOffset && lastOpen > lastClose && lastOpen > lastNl;
+      return stillInside ? prev : null;
+    });
+  }, [cursor, file.id]);
 
   const cancelHidePopover = () => {
     if (popoverHideTimer.current) {

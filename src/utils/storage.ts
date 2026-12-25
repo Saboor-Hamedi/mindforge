@@ -47,6 +47,7 @@ const KEYS = {
 
 export const DEFAULT_SETTINGS: AppSettings = {
   themeKind: 'ayu',
+  customThemeId: null,
   accentOverrides: {
     accent: '#F43F5E',
     text: null,

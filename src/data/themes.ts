@@ -1,4 +1,5 @@
 import { AccentOverrides, ThemeKind, ThemePalette } from '../types';
+import { getInstalledOpenVsxThemeById } from '../features/marketplace/openVsxThemes';
 
 interface RawThemeDef {
   kind: ThemeKind;
@@ -473,7 +474,24 @@ export function getThemeMetadata(kind: ThemeKind): {
   };
 }
 
-export function getThemePalette(kind: ThemeKind, overrides?: AccentOverrides): ThemePalette {
+export function getThemePalette(
+  kind: ThemeKind,
+  overrides?: AccentOverrides,
+  customThemeId?: string | null
+): ThemePalette {
+  if (customThemeId) {
+    const installed = getInstalledOpenVsxThemeById(customThemeId);
+    if (installed) {
+      const p = installed.palette;
+      return {
+        ...p,
+        text: overrides?.text || p.text,
+        accent: overrides?.accent || p.accent,
+        highlight: overrides?.accent || p.highlight,
+      };
+    }
+  }
+
   const def = RAW_THEMES[kind] ?? RAW_THEMES.ayu;
 
   const surface = def.surface
