@@ -1,5 +1,10 @@
 # MF IDE Release Notes
 
+## v1.2.4 (2026-12-25)
+
+### Highlights
+- feat: OS-aware live updater, Release Notes tab (brain/changelog.md), consistent gutter borders, and read-only defaultSettings.json
+
 ## v1.2.3 (2026-12-25)
 
 ### Highlights
