@@ -173,7 +173,7 @@ export const AppWorkbenchLayout: React.FC<AppWorkbenchLayoutProps> = ({
       )}
 
       {/* Main Studio Row: Explorer Sidebar + Primary Surface + Optional Companion Drawer */}
-      <div className={`flex min-h-0 flex-1 overflow-hidden ${zenMode ? '' : 'gap-2 px-2 pb-1'}`}>
+      <div className={`flex min-h-0 flex-1 overflow-hidden ${zenMode ? '' : 'gap-2 px-2 pt-2 pb-1.5'}`}>
         <ExplorerSidebar
           {...explorerProps}
           dbPanelNode={<DatabaseExplorerPanel {...dbPanelProps} />}

@@ -1,21 +1,47 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+/**
+ * @file src/components/MarketplaceView.tsx
+ * @description Clean, uncrowded VS Code-style Extensions & Open VSX Theme Marketplace.
+ * Zero top category tabs and zero double headers:
+ *  - Left rail: single search bar (`@installed`, `@themes`, `@builtin`, or any query)
+ *    with collapsible `INSTALLED` and `MARKETPLACE` sections + 50/page infinite scroll.
+ *  - Right pane: spacious VS Code detail view with 1-click Install & Apply, Apply,
+ *    Uninstall, theme variants, and live Python + SQL code preview.
+ * @calledBy src/components/StudioMainSurface.tsx
+ * @collaborators
+ *  - src/data/plugins.ts (MARKETPLACE_PLUGINS)
+ *  - src/features/marketplace/openVsxThemes.ts
+ *  - src/data/themes.ts (hexWithAlpha)
+ */
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   BadgeCheck,
   Check,
+  ChevronDown,
+  ChevronRight,
   Copy,
   Download,
-  FileCode2,
+  ExternalLink,
+  Loader2,
   Power,
   RefreshCw,
   Search,
+  Star,
   Trash2,
   X,
 } from 'lucide-react';
-import { PluginCategory, PluginManifest, ThemePalette } from '../types';
+import { PluginManifest, ThemePalette } from '../types';
 import { MARKETPLACE_PLUGINS } from '../data/plugins';
 import { hexWithAlpha } from '../data/themes';
-import { OpenVsxThemesPanel } from '../features/marketplace/OpenVsxThemesPanel';
+import {
+  InstalledOpenVsxTheme,
+  OpenVsxThemeExtension,
+  clearOpenVsxSearchCache,
+  installOpenVsxThemeExtension,
+  loadInstalledOpenVsxThemes,
+  removeInstalledOpenVsxExtension,
+  searchOpenVsxThemes,
+} from '../features/marketplace/openVsxThemes';
 
 interface MarketplaceViewProps {
   installedPlugins: string[];
@@ -33,20 +59,17 @@ interface MarketplaceViewProps {
   onClose: () => void;
 }
 
-type FilterTab = 'All' | 'Open VSX Themes' | 'Installed' | 'Microsoft' | PluginCategory;
+type SelectedItem =
+  | { kind: 'plugin'; id: string }
+  | { kind: 'theme'; ext: OpenVsxThemeExtension };
 
-const FILTER_TABS: FilterTab[] = [
-  'All',
-  'Open VSX Themes',
-  'Installed',
-  'Microsoft',
-  'Python',
-  'SQL',
-  'Neovim',
-  'Editor',
-  'Workflow',
-  'Themes',
-];
+const PAGE_SIZE = 50;
+
+function formatDownloads(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
+  return String(n);
+}
 
 function getPluginMonogram(plugin: PluginManifest): { text: string; bg: string; fg: string } {
   if (plugin.id === 'mindforge.gitignore') return { text: 'GI', bg: '#EA580C', fg: '#FFF7ED' };
@@ -58,7 +81,6 @@ function getPluginMonogram(plugin: PluginManifest): { text: string; bg: string; 
   if (plugin.id.startsWith('vscode.')) return { text: 'MS', bg: '#0284C7', fg: '#F0F9FF' };
   if (plugin.publisher === 'Neovim') return { text: 'Nv', bg: '#059669', fg: '#ECFDF5' };
   if (plugin.publisher === 'folke') return { text: 'Fk', bg: '#4F46E5', fg: '#EEF2FF' };
-  if (plugin.publisher === 'MINDFORGE') return { text: 'MF', bg: '#E11D48', fg: '#FFF1F2' };
   return { text: plugin.name.slice(0, 2).toUpperCase(), bg: '#334155', fg: '#F8FAFC' };
 }
 
@@ -72,19 +94,55 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
   onTogglePluginEnabled,
   onApplyCustomTheme,
   onStatusToast,
-  onSyncPluginsToLua,
-  onOpenInitLua,
   onClose,
 }) => {
   const [query, setQuery] = useState('');
-  const [filter, setFilter] = useState<FilterTab>('All');
-  const [selectedId, setSelectedId] = useState<string>(MARKETPLACE_PLUGINS[0].id);
+  const [installedOpen, setInstalledOpen] = useState(true);
+  const [marketplaceOpen, setMarketplaceOpen] = useState(true);
+  const [selected, setSelected] = useState<SelectedItem | null>({
+    kind: 'plugin',
+    id: MARKETPLACE_PLUGINS[0].id,
+  });
+
+  // Live Open VSX themes state (50/page infinite scroll)
+  const [vsxResults, setVsxResults] = useState<OpenVsxThemeExtension[]>([]);
+  const [vsxTotal, setVsxTotal] = useState(0);
+  const [vsxOffset, setVsxOffset] = useState(0);
+  const [vsxHasMore, setVsxHasMore] = useState(false);
+  const [vsxLoading, setVsxLoading] = useState(false);
+  const [vsxLoadingMore, setVsxLoadingMore] = useState(false);
+  const [vsxError, setVsxError] = useState<string | null>(null);
+  const [installedThemes, setInstalledThemes] = useState<InstalledOpenVsxTheme[]>(() =>
+    loadInstalledOpenVsxThemes()
+  );
   const [installingId, setInstallingId] = useState<string | null>(null);
   const [copiedLua, setCopiedLua] = useState(false);
-  const [openVsxInstalledCount, setOpenVsxInstalledCount] = useState(0);
-  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const [refreshTick, setRefreshTick] = useState(0);
 
-  // Press "/" anywhere in Marketplace to focus the search bar instantly
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const railScrollRef = useRef<HTMLDivElement | null>(null);
+  const sentinelRef = useRef<HTMLDivElement | null>(null);
+
+  const installedSet = useMemo(() => new Set(installedPlugins), [installedPlugins]);
+  const disabledSet = useMemo(() => new Set(disabledPlugins), [disabledPlugins]);
+
+  // Parse VS Code-style search directives (@installed, @themes, @builtin)
+  const { cleanQuery, onlyInstalled, onlyBuiltin } = useMemo(() => {
+    const raw = query.trim();
+    const tokens = raw.split(/\s+/).filter(Boolean);
+    const flags = new Set(tokens.filter((t) => t.startsWith('@')).map((t) => t.toLowerCase()));
+    const text = tokens.filter((t) => !t.startsWith('@')).join(' ');
+    return {
+      cleanQuery: text,
+      onlyInstalled: flags.has('@installed'),
+      onlyBuiltin: flags.has('@builtin'),
+    };
+  }, [query]);
+
+  const activeQueryRef = useRef(cleanQuery);
+  activeQueryRef.current = cleanQuery;
+
+  // Press "/" to focus search instantly
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -97,17 +155,121 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  const installedSet = useMemo(() => new Set(installedPlugins), [installedPlugins]);
-  const disabledSet = useMemo(() => new Set(disabledPlugins), [disabledPlugins]);
-
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return MARKETPLACE_PLUGINS.filter((p) => {
-      if (filter === 'Installed' && !installedSet.has(p.id)) return false;
-      if (filter === 'Microsoft' && p.publisher !== 'Microsoft') return false;
-      if (filter !== 'All' && filter !== 'Installed' && filter !== 'Microsoft' && p.category !== filter) {
-        return false;
+  // Fetch Open VSX themes (first 50)
+  useEffect(() => {
+    if (onlyInstalled || onlyBuiltin) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      setVsxLoading(true);
+      setVsxError(null);
+      try {
+        const page = await searchOpenVsxThemes(cleanQuery, PAGE_SIZE, 0, controller.signal, 'downloadCount');
+        if (controller.signal.aborted) return;
+        setVsxResults(page.extensions);
+        setVsxTotal(page.totalSize);
+        setVsxOffset(page.offset);
+        setVsxHasMore(page.hasMore);
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        if (!controller.signal.aborted) {
+          setVsxError(err instanceof Error ? err.message : 'Unable to reach Open VSX');
+        }
+      } finally {
+        if (!controller.signal.aborted) setVsxLoading(false);
       }
+    }, cleanQuery ? 220 : 0);
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [cleanQuery, onlyInstalled, onlyBuiltin, refreshTick]);
+
+  const loadNextVsxPage = useCallback(async () => {
+    if (onlyInstalled || onlyBuiltin || vsxLoading || vsxLoadingMore || !vsxHasMore) return;
+    const snap = activeQueryRef.current;
+    setVsxLoadingMore(true);
+    try {
+      const page = await searchOpenVsxThemes(snap, PAGE_SIZE, vsxOffset, undefined, 'downloadCount');
+      if (snap !== activeQueryRef.current) return;
+      setVsxResults((prev) => {
+        const seen = new Set(prev.map((p) => p.id));
+        const merged = [...prev];
+        for (const ext of page.extensions) {
+          if (!seen.has(ext.id)) {
+            seen.add(ext.id);
+            merged.push(ext);
+          }
+        }
+        return merged;
+      });
+      setVsxTotal(page.totalSize);
+      setVsxOffset(page.offset);
+      setVsxHasMore(page.hasMore);
+    } catch {
+      // ignore transient pagination error
+    } finally {
+      setVsxLoadingMore(false);
+    }
+  }, [onlyInstalled, onlyBuiltin, vsxLoading, vsxLoadingMore, vsxHasMore, vsxOffset]);
+
+  useEffect(() => {
+    const sentinel = sentinelRef.current;
+    const root = railScrollRef.current;
+    if (!sentinel || !vsxHasMore || onlyInstalled || onlyBuiltin || !marketplaceOpen) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) void loadNextVsxPage();
+      },
+      { root, rootMargin: '220px' }
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [vsxHasMore, onlyInstalled, onlyBuiltin, marketplaceOpen, loadNextVsxPage]);
+
+  const installedThemesByExt = useMemo(() => {
+    const map = new Map<string, InstalledOpenVsxTheme[]>();
+    for (const t of installedThemes) {
+      const arr = map.get(t.extensionId) ?? [];
+      arr.push(t);
+      map.set(t.extensionId, arr);
+    }
+    return map;
+  }, [installedThemes]);
+
+  const installedThemeExts = useMemo<OpenVsxThemeExtension[]>(() => {
+    const q = cleanQuery.toLowerCase();
+    const out: OpenVsxThemeExtension[] = [];
+    for (const [extId, list] of installedThemesByExt.entries()) {
+      const first = list[0];
+      if (!first) continue;
+      if (
+        q &&
+        !first.extensionName.toLowerCase().includes(q) &&
+        !first.publisher.toLowerCase().includes(q) &&
+        !list.some((t) => t.label.toLowerCase().includes(q))
+      ) {
+        continue;
+      }
+      out.push({
+        id: extId,
+        namespace: first.publisher,
+        name: extId.split('.')[1] ?? first.extensionName,
+        displayName: first.extensionName,
+        description: `${list.length} color theme${list.length === 1 ? '' : 's'} installed`,
+        version: 'installed',
+        downloadCount: 0,
+        averageRating: null,
+        iconUrl: null,
+        downloadUrl: null,
+        homepage: `https://open-vsx.org/extension/${first.publisher}/${extId.split('.')[1] ?? ''}`,
+      });
+    }
+    return out;
+  }, [installedThemesByExt, cleanQuery]);
+
+  const matchingBuiltinPlugins = useMemo(() => {
+    const q = cleanQuery.toLowerCase();
+    return MARKETPLACE_PLUGINS.filter((p) => {
       if (!q) return true;
       return (
         p.name.toLowerCase().includes(q) ||
@@ -117,259 +279,220 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
         p.category.toLowerCase().includes(q)
       );
     });
-  }, [query, filter, installedSet]);
+  }, [cleanQuery]);
 
-  const selectedPlugin =
-    filtered.find((p) => p.id === selectedId) ??
-    MARKETPLACE_PLUGINS.find((p) => p.id === selectedId) ??
-    MARKETPLACE_PLUGINS[0];
+  const installedBuiltin = useMemo(
+    () => matchingBuiltinPlugins.filter((p) => installedSet.has(p.id)),
+    [matchingBuiltinPlugins, installedSet]
+  );
+  const availableBuiltin = useMemo(
+    () => matchingBuiltinPlugins.filter((p) => !installedSet.has(p.id)),
+    [matchingBuiltinPlugins, installedSet]
+  );
 
-  const activeCount = installedPlugins.filter((id) => !disabledSet.has(id)).length;
-
-  const triggerInstall = (plugin: PluginManifest) => {
-    setInstallingId(plugin.id);
-    window.setTimeout(() => {
-      onInstallPlugin(plugin);
+  const handleInstallVsx = async (ext: OpenVsxThemeExtension) => {
+    setInstallingId(ext.id);
+    try {
+      const added = await installOpenVsxThemeExtension(ext);
+      setInstalledThemes(loadInstalledOpenVsxThemes());
+      if (added[0]) {
+        onApplyCustomTheme?.(added[0].id);
+        onStatusToast?.(`Installed ${ext.displayName} · Applied "${added[0].label}"`);
+      }
+    } catch (err) {
+      onStatusToast?.(err instanceof Error ? err.message : `Failed to install ${ext.displayName}`);
+    } finally {
       setInstallingId(null);
-    }, 160);
+    }
   };
 
-  const selInstalled = installedSet.has(selectedPlugin.id);
-  const selDisabled = disabledSet.has(selectedPlugin.id);
-  const selInstalling = installingId === selectedPlugin.id;
-  const selMono = getPluginMonogram(selectedPlugin);
-  const isVerifiedPublisher =
-    selectedPlugin.publisher === 'Microsoft' ||
-    selectedPlugin.publisher === 'GitHub' ||
-    selectedPlugin.publisher === 'Astral Software' ||
-    selectedPlugin.publisher === 'Matheus Teixeira' ||
-    selectedPlugin.publisher === 'Neovim' ||
-    selectedPlugin.publisher === 'folke' ||
-    selectedPlugin.publisher === 'MINDFORGE';
+  const handleUninstallVsx = (extId: string, displayName: string) => {
+    const wasActive = installedThemes.some((t) => t.extensionId === extId && t.id === activeCustomThemeId);
+    const next = removeInstalledOpenVsxExtension(extId);
+    setInstalledThemes(next);
+    if (wasActive) onApplyCustomTheme?.(null);
+    onStatusToast?.(`Uninstalled ${displayName}`);
+  };
+
+  const installedCount = installedBuiltin.length + installedThemeExts.length;
+  const selectedPlugin =
+    selected?.kind === 'plugin'
+      ? MARKETPLACE_PLUGINS.find((p) => p.id === selected.id) ?? MARKETPLACE_PLUGINS[0]
+      : null;
+  const selectedThemeExt = selected?.kind === 'theme' ? selected.ext : null;
+  const selectedThemeVariants = selectedThemeExt
+    ? (installedThemesByExt.get(selectedThemeExt.id) ?? [])
+    : [];
+  const selectedThemeActive = selectedThemeVariants.some((t) => t.id === activeCustomThemeId);
+  const previewVariant =
+    selectedThemeVariants.find((t) => t.id === activeCustomThemeId) ?? selectedThemeVariants[0] ?? null;
 
   return (
     <div
-      className="flex min-h-0 flex-1 flex-col overflow-hidden"
+      className="flex min-h-0 flex-1 overflow-hidden rounded-xl"
       style={{
         backgroundColor: palette.bg,
         color: palette.text,
+        border: `1px solid ${hexWithAlpha(palette.border, 0.3)}`,
         fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
       }}
     >
-      {/* Top Marketplace Header */}
-      <div
-        className="flex shrink-0 flex-wrap items-center justify-between gap-4 px-6 py-3"
+      {/* ── LEFT VS CODE EXTENSIONS SIDEBAR (ZERO TABS) ── */}
+      <aside
+        className="flex w-72 shrink-0 flex-col overflow-hidden md:w-80"
         style={{
           backgroundColor: palette.sidebarBg,
-          borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.78)}`,
+          borderRight: `1px solid ${hexWithAlpha(palette.border, 0.32)}`,
         }}
       >
-        <div className="flex items-center gap-4">
+        {/* Minimal Sidebar Header */}
+        <div className="flex shrink-0 items-center justify-between px-3.5 pt-3.5 pb-2">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onClose}
+              title="Back to Editor (Esc)"
+              className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md opacity-70 transition-opacity hover:bg-white/5 hover:opacity-100"
+              style={{ color: palette.text }}
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+            </button>
+            <span className="text-[11px] font-semibold uppercase tracking-wider" style={{ color: palette.muted }}>
+              Extensions
+            </span>
+          </div>
           <button
             type="button"
-            onClick={onClose}
-            className="flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium whitespace-nowrap"
+            onClick={() => {
+              clearOpenVsxSearchCache();
+              setRefreshTick((n) => n + 1);
+            }}
+            title="Refresh Marketplace"
+            className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md opacity-65 transition-opacity hover:bg-white/5 hover:opacity-100"
+            style={{ color: palette.muted }}
+          >
+            <RefreshCw className={`h-3 w-3 ${vsxLoading ? 'animate-spin' : ''}`} />
+          </button>
+        </div>
+
+        {/* Single VS Code Search Input */}
+        <div className="px-3 pb-2.5">
+          <div
+            className="flex items-center gap-2 rounded-md px-2.5 py-1.5"
             style={{
-              backgroundColor: palette.surface,
-              border: `1px solid ${hexWithAlpha(palette.border, 0.85)}`,
-              color: palette.text,
+              backgroundColor: hexWithAlpha(palette.bg, 0.78),
+              border: `1px solid ${hexWithAlpha(palette.border, 0.45)}`,
             }}
           >
-            <ArrowLeft className="h-3.5 w-3.5" />
-            Editor
-          </button>
-          <div className="flex items-center gap-2.5 text-xs">
-            <h1 className="text-sm font-semibold tracking-tight" style={{ color: palette.text }}>
-              Extensions
-            </h1>
-            <span aria-hidden="true" style={{ color: palette.muted }}>·</span>
-            <span className="tabular-nums" style={{ color: palette.muted }}>
-              {activeCount} active of {MARKETPLACE_PLUGINS.length}
-            </span>
+            <Search className="h-3.5 w-3.5 shrink-0 opacity-55" style={{ color: palette.muted }} />
+            <input
+              ref={searchInputRef}
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search Extensions & Themes"
+              className="min-w-0 flex-1 bg-transparent text-[11.5px] outline-none"
+              style={{ color: palette.text }}
+            />
+            {query && (
+              <button
+                type="button"
+                onClick={() => setQuery('')}
+                className="cursor-pointer opacity-60 hover:opacity-100"
+                style={{ color: palette.muted }}
+              >
+                <X className="h-3 w-3" />
+              </button>
+            )}
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        {/* Scrollable Sections: INSTALLED + MARKETPLACE */}
+        <div ref={railScrollRef} className="mf-no-scrollbar min-h-0 flex-1 overflow-y-auto">
+          {/* INSTALLED SECTION */}
           <button
             type="button"
-            onClick={onSyncPluginsToLua}
-            className="flex cursor-pointer items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap"
+            onClick={() => setInstalledOpen((v) => !v)}
+            className="flex w-full cursor-pointer items-center justify-between px-3 py-1.5 text-[10.5px] font-semibold uppercase tracking-wider hover:bg-white/5"
             style={{
-              backgroundColor: palette.accent,
-              color: palette.bg,
+              color: palette.muted,
+              borderTop: `1px solid ${hexWithAlpha(palette.border, 0.25)}`,
             }}
           >
-            <RefreshCw className="h-3.5 w-3.5" />
-            Sync to init.lua
+            <span className="flex items-center gap-1">
+              {installedOpen ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+              Installed
+            </span>
+            <span className="font-mono text-[10px] tabular-nums opacity-75">{installedCount}</span>
           </button>
-          <button
-            type="button"
-            onClick={onOpenInitLua}
-            className="flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium whitespace-nowrap"
-            style={{
-              backgroundColor: palette.surface,
-              border: `1px solid ${hexWithAlpha(palette.border, 0.85)}`,
-              color: palette.text,
-            }}
-          >
-            <FileCode2 className="h-3.5 w-3.5" style={{ color: palette.highlight }} />
-            init.lua
-          </button>
-        </div>
-      </div>
 
-      {/* Filter Bar */}
-      <div
-        className="flex shrink-0 flex-wrap items-center justify-between gap-3 px-6 py-2.5"
-        style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.65)}` }}
-      >
-        <div className="flex flex-wrap items-center gap-1">
-          {FILTER_TABS.map((tab) => {
-            const active = filter === tab;
-            return (
-              <button
-                key={tab}
-                type="button"
-                onClick={() => setFilter(tab)}
-                className="cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors"
-                style={{
-                  backgroundColor: active ? hexWithAlpha(palette.accent, 0.16) : 'transparent',
-                  color: active ? palette.accent : palette.muted,
-                }}
-              >
-                {tab === 'Open VSX Themes' && openVsxInstalledCount > 0
-                  ? `${tab} (${openVsxInstalledCount})`
-                  : tab}
-              </button>
-            );
-          })}
-        </div>
-
-        <div
-          className="flex w-72 items-center gap-2 rounded-md px-2.5 py-1.5"
-          style={{
-            backgroundColor: palette.surface,
-            border: `1px solid ${hexWithAlpha(palette.border, 0.85)}`,
-          }}
-        >
-          <Search className="h-3.5 w-3.5 shrink-0" style={{ color: palette.muted }} />
-          <input
-            ref={searchInputRef}
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder={
-              filter === 'Open VSX Themes'
-                ? 'Search Tokyo Night, Catppuccin, Dracula, Gruvbox...'
-                : 'Search Microsoft, Python, SQL, Ruff, Neovim...'
-            }
-            className="w-full bg-transparent text-xs outline-none"
-            style={{ color: palette.text }}
-          />
-          {query && (
-            <button type="button" onClick={() => setQuery('')} className="cursor-pointer opacity-70">
-              <X className="h-3.5 w-3.5" style={{ color: palette.muted }} />
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* Live Open VSX Themes Registry OR Curated Master-Detail Extensions */}
-      {filter === 'Open VSX Themes' ? (
-        <OpenVsxThemesPanel
-          query={query}
-          palette={palette}
-          activeCustomThemeId={activeCustomThemeId}
-          onApplyCustomTheme={(themeId) => onApplyCustomTheme?.(themeId)}
-          onStatusToast={onStatusToast}
-          onInstalledCountChange={setOpenVsxInstalledCount}
-        />
-      ) : (
-      <div className="flex min-h-0 flex-1 overflow-hidden">
-        {/* Left List of Extensions */}
-        <div
-          className="w-80 shrink-0 overflow-y-auto md:w-96"
-          style={{
-            backgroundColor: palette.sidebarBg,
-            borderRight: `1px solid ${hexWithAlpha(palette.border, 0.72)}`,
-          }}
-        >
-          {filtered.length === 0 ? (
-            <div className="px-6 py-12 text-center text-xs" style={{ color: palette.muted }}>
-              No extensions match &ldquo;{query}&rdquo;.
-            </div>
-          ) : (
-            <div className="divide-y" style={{ borderColor: hexWithAlpha(palette.border, 0.45) }}>
-              {filtered.map((plugin) => {
-                const isSelected = plugin.id === selectedPlugin.id;
-                const isInstalled = installedSet.has(plugin.id);
-                const isDisabled = disabledSet.has(plugin.id);
-                const mono = getPluginMonogram(plugin);
-
+          {installedOpen && (
+            <div className="pb-1">
+              {installedThemeExts.map((ext) => {
+                const isSel = selected?.kind === 'theme' && selected.ext.id === ext.id;
+                const list = installedThemesByExt.get(ext.id) ?? [];
+                const isAct = list.some((t) => t.id === activeCustomThemeId);
                 return (
                   <div
-                    key={plugin.id}
-                    role="button"
-                    tabIndex={0}
-                    onClick={() => setSelectedId(plugin.id)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        setSelectedId(plugin.id);
-                      }
-                    }}
-                    className="flex cursor-pointer items-start gap-3 px-4 py-3 text-left transition-colors"
+                    key={`inst_theme_${ext.id}`}
+                    onClick={() => setSelected({ kind: 'theme', ext })}
+                    className="flex cursor-pointer items-center gap-2.5 px-3 py-2 transition-colors hover:bg-white/5"
                     style={{
-                      backgroundColor: isSelected ? hexWithAlpha(palette.accent, 0.12) : 'transparent',
-                      borderColor: hexWithAlpha(palette.border, 0.45),
+                      backgroundColor: isSel ? hexWithAlpha(palette.accent, 0.14) : 'transparent',
                     }}
                   >
                     <div
-                      className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg font-mono text-xs font-bold"
+                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded font-mono text-[10px] font-bold"
+                      style={{
+                        backgroundColor: list[0]?.palette.bg ?? palette.surface,
+                        color: list[0]?.palette.accent ?? palette.accent,
+                        border: `1px solid ${hexWithAlpha(palette.border, 0.5)}`,
+                      }}
+                    >
+                      {ext.displayName.slice(0, 2).toUpperCase()}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span className="truncate text-[12px] font-medium" style={{ color: palette.text }}>
+                          {ext.displayName}
+                        </span>
+                        {isAct && (
+                          <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400" title="Active theme" />
+                        )}
+                      </div>
+                      <div className="truncate text-[10.5px]" style={{ color: palette.muted }}>
+                        {ext.namespace} · Theme
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+
+              {installedBuiltin.map((plugin) => {
+                const isSel = selected?.kind === 'plugin' && selected.id === plugin.id;
+                const mono = getPluginMonogram(plugin);
+                const disabled = disabledSet.has(plugin.id);
+                return (
+                  <div
+                    key={plugin.id}
+                    onClick={() => setSelected({ kind: 'plugin', id: plugin.id })}
+                    className="flex cursor-pointer items-center gap-2.5 px-3 py-2 transition-colors hover:bg-white/5"
+                    style={{
+                      backgroundColor: isSel ? hexWithAlpha(palette.accent, 0.14) : 'transparent',
+                      opacity: disabled ? 0.55 : 1,
+                    }}
+                  >
+                    <div
+                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded font-mono text-[10px] font-bold"
                       style={{ backgroundColor: mono.bg, color: mono.fg }}
                     >
                       {mono.text}
                     </div>
-
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="truncate text-[13px] font-semibold" style={{ color: palette.text }}>
-                          {plugin.name}
-                        </span>
-                        {isInstalled ? (
-                          <span
-                            className="shrink-0 text-[10.5px] font-medium"
-                            style={{ color: isDisabled ? palette.muted : '#10B981' }}
-                          >
-                            {isDisabled ? 'Disabled' : 'Installed'}
-                          </span>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              triggerInstall(plugin);
-                            }}
-                            className="shrink-0 cursor-pointer rounded px-2 py-0.5 text-[10.5px] font-semibold whitespace-nowrap"
-                            style={{
-                              backgroundColor: palette.accent,
-                              color: palette.bg,
-                            }}
-                          >
-                            Install
-                          </button>
-                        )}
+                      <div className="truncate text-[12px] font-medium" style={{ color: palette.text }}>
+                        {plugin.name}
                       </div>
-
-                      <p className="mt-0.5 truncate text-[11.5px]" style={{ color: palette.muted }}>
-                        {plugin.effectSummary}
-                      </p>
-
-                      <div className="mt-1 flex items-center gap-1.5 text-[10.5px]" style={{ color: palette.muted }}>
-                        <span>{plugin.publisher}</span>
-                        <span aria-hidden="true">·</span>
-                        <span className="tabular-nums">{plugin.downloads}</span>
-                        <span aria-hidden="true">·</span>
-                        <span>{plugin.category}</span>
+                      <div className="truncate text-[10.5px]" style={{ color: palette.muted }}>
+                        {plugin.publisher}
                       </div>
                     </div>
                   </div>
@@ -377,159 +500,502 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
               })}
             </div>
           )}
-        </div>
 
-        {/* Right Rich Extension Inspector */}
-        <div className="flex-1 overflow-y-auto px-8 py-8 lg:px-12">
-          <div className="mx-auto max-w-2xl space-y-7">
-            {/* Extension Header */}
-            <div className="flex flex-wrap items-start gap-5">
-              <div
-                className="flex h-16 w-16 shrink-0 items-center justify-center rounded-xl font-mono text-xl font-bold"
-                style={{ backgroundColor: selMono.bg, color: selMono.fg }}
+          {/* MARKETPLACE SECTION */}
+          {!onlyInstalled && (
+            <>
+              <button
+                type="button"
+                onClick={() => setMarketplaceOpen((v) => !v)}
+                className="flex w-full cursor-pointer items-center justify-between px-3 py-1.5 text-[10.5px] font-semibold uppercase tracking-wider hover:bg-white/5"
+                style={{
+                  color: palette.muted,
+                  borderTop: `1px solid ${hexWithAlpha(palette.border, 0.25)}`,
+                }}
               >
-                {selMono.text}
-              </div>
+                <span className="flex items-center gap-1">
+                  {marketplaceOpen ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+                  Marketplace
+                </span>
+                {vsxTotal > 0 && !onlyBuiltin && (
+                  <span className="font-mono text-[10px] tabular-nums opacity-75">
+                    {vsxTotal.toLocaleString()}
+                  </span>
+                )}
+              </button>
 
+              {marketplaceOpen && (
+                <div>
+                  {/* Uninstalled Built-in Extensions */}
+                  {availableBuiltin.map((plugin) => {
+                    const isSel = selected?.kind === 'plugin' && selected.id === plugin.id;
+                    const mono = getPluginMonogram(plugin);
+                    return (
+                      <div
+                        key={plugin.id}
+                        onClick={() => setSelected({ kind: 'plugin', id: plugin.id })}
+                        className="flex cursor-pointer items-center gap-2.5 px-3 py-2 transition-colors hover:bg-white/5"
+                        style={{
+                          backgroundColor: isSel ? hexWithAlpha(palette.accent, 0.14) : 'transparent',
+                        }}
+                      >
+                        <div
+                          className="flex h-7 w-7 shrink-0 items-center justify-center rounded font-mono text-[10px] font-bold"
+                          style={{ backgroundColor: mono.bg, color: mono.fg }}
+                        >
+                          {mono.text}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-[12px] font-medium" style={{ color: palette.text }}>
+                            {plugin.name}
+                          </div>
+                          <div className="flex items-center justify-between gap-2 text-[10.5px]" style={{ color: palette.muted }}>
+                            <span className="truncate">{plugin.publisher}</span>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onInstallPlugin(plugin);
+                              }}
+                              className="shrink-0 cursor-pointer rounded px-1.5 py-0.5 text-[10px] font-semibold"
+                              style={{ backgroundColor: palette.accent, color: palette.bg }}
+                            >
+                              Install
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+
+                  {/* Live Open VSX Themes (50 per page, infinite scroll) */}
+                  {!onlyBuiltin && (
+                    <>
+                      {vsxError && (
+                        <div className="m-2.5 rounded-md bg-rose-500/10 px-2.5 py-2 text-[11px] text-rose-300">
+                          {vsxError}
+                        </div>
+                      )}
+                      {vsxLoading && vsxResults.length === 0 ? (
+                        <div className="flex items-center justify-center gap-2 py-6 text-[11px]" style={{ color: palette.muted }}>
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" style={{ color: palette.accent }} />
+                          Loading themes…
+                        </div>
+                      ) : (
+                        vsxResults.map((ext) => {
+                          const isSel = selected?.kind === 'theme' && selected.ext.id === ext.id;
+                          const isInst = installedThemesByExt.has(ext.id);
+                          const isBusy = installingId === ext.id;
+                          return (
+                            <div
+                              key={ext.id}
+                              onClick={() => setSelected({ kind: 'theme', ext })}
+                              className="flex cursor-pointer items-center gap-2.5 px-3 py-2 transition-colors hover:bg-white/5"
+                              style={{
+                                backgroundColor: isSel ? hexWithAlpha(palette.accent, 0.14) : 'transparent',
+                              }}
+                            >
+                              {ext.iconUrl ? (
+                                <img
+                                  src={ext.iconUrl}
+                                  alt=""
+                                  loading="lazy"
+                                  className="h-7 w-7 shrink-0 rounded object-cover"
+                                  style={{ backgroundColor: hexWithAlpha(palette.bg, 0.5) }}
+                                />
+                              ) : (
+                                <div
+                                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded font-mono text-[10px] font-bold"
+                                  style={{ backgroundColor: hexWithAlpha(palette.accent, 0.14), color: palette.accent }}
+                                >
+                                  {ext.displayName.slice(0, 2).toUpperCase()}
+                                </div>
+                              )}
+                              <div className="min-w-0 flex-1">
+                                <div className="truncate text-[12px] font-medium" style={{ color: palette.text }}>
+                                  {ext.displayName}
+                                </div>
+                                <div className="flex items-center justify-between gap-2 text-[10.5px]" style={{ color: palette.muted }}>
+                                  <span className="truncate">
+                                    {ext.namespace}
+                                    {ext.downloadCount > 0 ? ` · ${formatDownloads(ext.downloadCount)}` : ''}
+                                  </span>
+                                  {isInst ? (
+                                    <Check className="h-3 w-3 shrink-0" style={{ color: '#34D399' }} />
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      disabled={isBusy}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setSelected({ kind: 'theme', ext });
+                                        void handleInstallVsx(ext);
+                                      }}
+                                      className="shrink-0 cursor-pointer rounded px-1.5 py-0.5 text-[10px] font-semibold disabled:opacity-50"
+                                      style={{ backgroundColor: palette.accent, color: palette.bg }}
+                                    >
+                                      {isBusy ? '…' : 'Install'}
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })
+                      )}
+
+                      <div ref={sentinelRef} className="flex items-center justify-center py-3 text-[11px]">
+                        {vsxLoadingMore ? (
+                          <span className="flex items-center gap-1.5" style={{ color: palette.muted }}>
+                            <Loader2 className="h-3 w-3 animate-spin" style={{ color: palette.accent }} />
+                            Loading more…
+                          </span>
+                        ) : vsxHasMore ? (
+                          <button
+                            type="button"
+                            onClick={() => void loadNextVsxPage()}
+                            className="cursor-pointer rounded px-2 py-0.5 hover:bg-white/5"
+                            style={{ color: palette.accent }}
+                          >
+                            Load more ({vsxResults.length} / {vsxTotal.toLocaleString()})
+                          </button>
+                        ) : null}
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      </aside>
+
+      {/* ── RIGHT SPACIOUS VS CODE DETAIL PANE ── */}
+      <main className="mf-no-scrollbar min-w-0 flex-1 overflow-y-auto px-8 py-9 sm:px-11">
+        {selectedThemeExt ? (
+          <div className="mx-auto max-w-2xl space-y-6">
+            <div
+              className="flex flex-wrap items-start gap-5 pb-6"
+              style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.28)}` }}
+            >
+              {selectedThemeExt.iconUrl ? (
+                <img
+                  src={selectedThemeExt.iconUrl}
+                  alt=""
+                  className="h-14 w-14 shrink-0 rounded-xl object-cover"
+                  style={{ backgroundColor: hexWithAlpha(palette.surface, 0.7) }}
+                />
+              ) : (
+                <div
+                  className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl font-mono text-lg font-bold"
+                  style={{ backgroundColor: hexWithAlpha(palette.accent, 0.16), color: palette.accent }}
+                >
+                  {selectedThemeExt.displayName.slice(0, 2).toUpperCase()}
+                </div>
+              )}
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2.5">
-                  <h2 className="text-xl font-bold tracking-tight" style={{ color: palette.text }}>
-                    {selectedPlugin.name}
+                  <h2 className="text-lg font-semibold tracking-tight" style={{ color: palette.text }}>
+                    {selectedThemeExt.displayName}
                   </h2>
-                  <span className="font-mono text-xs tabular-nums" style={{ color: palette.muted }}>
-                    v{selectedPlugin.version}
+                  <span className="font-mono text-[11px]" style={{ color: palette.muted }}>
+                    {selectedThemeExt.version === 'installed' ? 'cached' : `v${selectedThemeExt.version}`}
                   </span>
+                  {selectedThemeActive && (
+                    <span
+                      className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[10.5px] font-semibold"
+                      style={{ backgroundColor: hexWithAlpha('#34D399', 0.16), color: '#34D399' }}
+                    >
+                      <Check className="h-3 w-3" />
+                      Active
+                    </span>
+                  )}
                 </div>
 
                 <div className="mt-1 flex flex-wrap items-center gap-2 text-xs" style={{ color: palette.muted }}>
-                  <span className="inline-flex items-center gap-1 font-medium" style={{ color: palette.text }}>
-                    {isVerifiedPublisher && <BadgeCheck className="h-3.5 w-3.5 text-sky-400" />}
-                    {selectedPlugin.publisher}
-                  </span>
-                  <span aria-hidden="true">·</span>
-                  <code className="font-mono text-[11px]">{selectedPlugin.id}</code>
-                  <span aria-hidden="true">·</span>
-                  <span className="tabular-nums">{selectedPlugin.downloads} installs</span>
-                  <span aria-hidden="true">·</span>
-                  <span className="tabular-nums">★ {selectedPlugin.rating}</span>
+                  <span>{selectedThemeExt.namespace}</span>
+                  {selectedThemeExt.downloadCount > 0 && (
+                    <>
+                      <span>·</span>
+                      <span>{formatDownloads(selectedThemeExt.downloadCount)} downloads</span>
+                    </>
+                  )}
+                  {selectedThemeExt.averageRating !== null && selectedThemeExt.averageRating > 0 && (
+                    <>
+                      <span>·</span>
+                      <span className="inline-flex items-center gap-1 text-amber-400">
+                        <Star className="h-3 w-3 fill-amber-400" />
+                        {selectedThemeExt.averageRating.toFixed(1)}
+                      </span>
+                    </>
+                  )}
+                  {selectedThemeExt.homepage && (
+                    <>
+                      <span>·</span>
+                      <a
+                        href={selectedThemeExt.homepage}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 hover:underline"
+                        style={{ color: palette.accent }}
+                      >
+                        Open VSX <ExternalLink className="h-3 w-3" />
+                      </a>
+                    </>
+                  )}
                 </div>
 
-                {/* Primary Actions */}
+                <p className="mt-2.5 text-xs leading-relaxed" style={{ color: hexWithAlpha(palette.text, 0.82) }}>
+                  {selectedThemeExt.description}
+                </p>
+
                 <div className="mt-4 flex flex-wrap items-center gap-2">
-                  {!selInstalled ? (
-                    <button
-                      type="button"
-                      disabled={selInstalling}
-                      onClick={() => triggerInstall(selectedPlugin)}
-                      className="flex cursor-pointer items-center gap-1.5 rounded-md px-4 py-2 text-xs font-semibold whitespace-nowrap transition-opacity hover:opacity-90"
-                      style={{ backgroundColor: palette.accent, color: palette.bg }}
-                    >
-                      <Download className="h-3.5 w-3.5" />
-                      {selInstalling ? 'Installing...' : 'Install Extension'}
-                    </button>
-                  ) : (
+                  {selectedThemeVariants.length > 0 ? (
                     <>
+                      {!selectedThemeActive && selectedThemeVariants[0] && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onApplyCustomTheme?.(selectedThemeVariants[0].id);
+                            onStatusToast?.(`Applied theme: ${selectedThemeVariants[0].label}`);
+                          }}
+                          className="flex h-8 cursor-pointer items-center gap-1.5 rounded-md px-3.5 text-xs font-semibold"
+                          style={{ backgroundColor: palette.accent, color: palette.bg }}
+                        >
+                          <Check className="h-3.5 w-3.5" />
+                          Apply Theme
+                        </button>
+                      )}
+                      {activeCustomThemeId && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onApplyCustomTheme?.(null);
+                            onStatusToast?.('Restored built-in theme');
+                          }}
+                          className="h-8 cursor-pointer rounded-md px-3 text-xs font-medium hover:bg-white/5"
+                          style={{ border: `1px solid ${hexWithAlpha(palette.border, 0.5)}`, color: palette.text }}
+                        >
+                          Use Built-in Theme
+                        </button>
+                      )}
                       <button
                         type="button"
-                        onClick={() => onTogglePluginEnabled(selectedPlugin)}
-                        className="flex cursor-pointer items-center gap-1.5 rounded-md px-3.5 py-2 text-xs font-medium whitespace-nowrap"
-                        style={{
-                          backgroundColor: palette.surface,
-                          border: `1px solid ${palette.border}`,
-                          color: palette.text,
-                        }}
-                      >
-                        <Power className="h-3.5 w-3.5" style={{ color: selDisabled ? '#10B981' : palette.muted }} />
-                        {selDisabled ? 'Enable' : 'Disable'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onUninstallPlugin(selectedPlugin)}
-                        className="flex cursor-pointer items-center gap-1.5 rounded-md px-3.5 py-2 text-xs font-medium text-rose-400 whitespace-nowrap"
-                        style={{
-                          backgroundColor: hexWithAlpha('#F43F5E', 0.1),
-                          border: `1px solid ${hexWithAlpha('#F43F5E', 0.35)}`,
-                        }}
+                        onClick={() => handleUninstallVsx(selectedThemeExt.id, selectedThemeExt.displayName)}
+                        className="flex h-8 cursor-pointer items-center gap-1.5 rounded-md px-3 text-xs font-medium hover:bg-rose-500/15"
+                        style={{ color: '#FB7185', border: `1px solid ${hexWithAlpha('#FB7185', 0.35)}` }}
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                         Uninstall
                       </button>
-                      <span
-                        className="ml-2 inline-flex items-center gap-1 text-xs font-medium"
-                        style={{ color: selDisabled ? palette.muted : '#10B981' }}
-                      >
-                        <Check className="h-3.5 w-3.5" />
-                        {selDisabled ? 'Installed (Disabled)' : 'Active in IDE'}
-                      </span>
                     </>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={installingId === selectedThemeExt.id}
+                      onClick={() => void handleInstallVsx(selectedThemeExt)}
+                      className="flex h-8 cursor-pointer items-center gap-1.5 rounded-md px-4 text-xs font-semibold disabled:opacity-50"
+                      style={{ backgroundColor: palette.accent, color: palette.bg }}
+                    >
+                      {installingId === selectedThemeExt.id ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Download className="h-3.5 w-3.5" />
+                      )}
+                      {installingId === selectedThemeExt.id ? 'Installing…' : 'Install & Apply'}
+                    </button>
                   )}
                 </div>
               </div>
             </div>
 
-            <div className="h-px" style={{ backgroundColor: hexWithAlpha(palette.border, 0.65) }} />
+            {selectedThemeVariants.length > 0 && previewVariant && (
+              <div className="space-y-4">
+                <div className="flex flex-wrap gap-2">
+                  {selectedThemeVariants.map((t) => {
+                    const active = t.id === activeCustomThemeId;
+                    return (
+                      <button
+                        key={t.id}
+                        type="button"
+                        onClick={() => {
+                          onApplyCustomTheme?.(t.id);
+                          onStatusToast?.(`Applied theme: ${t.label}`);
+                        }}
+                        className="flex cursor-pointer items-center gap-2 rounded-lg px-3 py-1.5 text-xs"
+                        style={{
+                          backgroundColor: active
+                            ? hexWithAlpha(palette.accent, 0.16)
+                            : hexWithAlpha(palette.surface, 0.65),
+                          border: `1px solid ${active ? palette.accent : hexWithAlpha(palette.border, 0.45)}`,
+                          color: active ? palette.accent : palette.text,
+                        }}
+                      >
+                        <span className="flex items-center gap-0.5">
+                          {[t.palette.bg, t.palette.sidebarBg, t.palette.accent, t.palette.text].map((hex, i) => (
+                            <span key={i} className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: hex }} />
+                          ))}
+                        </span>
+                        <span>{t.label}</span>
+                        {active && <Check className="h-3 w-3" />}
+                      </button>
+                    );
+                  })}
+                </div>
 
-            {/* Overview */}
-            <div className="space-y-2.5">
-              <h3 className="text-xs font-semibold tracking-wide" style={{ color: palette.muted }}>
-                Overview
-              </h3>
-              <p className="text-[14px] leading-relaxed" style={{ color: palette.text }}>
-                {selectedPlugin.description}
-              </p>
-            </div>
-
-            {/* Live Integration Capability */}
-            <div
-              className="rounded-lg p-4"
-              style={{
-                backgroundColor: palette.sidebarBg,
-                border: `1px solid ${hexWithAlpha(palette.border, 0.8)}`,
-              }}
-            >
-              <div className="text-xs font-semibold" style={{ color: palette.accent }}>
-                Runtime Integration
-              </div>
-              <p className="mt-1.5 text-xs leading-relaxed" style={{ color: palette.text }}>
-                {selectedPlugin.effectSummary}. Changes take effect immediately in open editor tabs without reloading the workspace.
-              </p>
-            </div>
-
-            {/* Declarative init.lua Spec */}
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <h3 className="text-xs font-semibold" style={{ color: palette.muted }}>
-                  Declarative .mindforge/init.lua Spec
-                </h3>
-                <button
-                  type="button"
-                  onClick={() => {
-                    void navigator.clipboard?.writeText(selectedPlugin.luaSnippet);
-                    setCopiedLua(true);
-                    window.setTimeout(() => setCopiedLua(false), 1500);
+                <div
+                  className="overflow-hidden rounded-xl"
+                  style={{
+                    backgroundColor: previewVariant.palette.bg,
+                    border: `1px solid ${previewVariant.palette.border}`,
                   }}
-                  className="flex cursor-pointer items-center gap-1 text-xs font-medium"
-                  style={{ color: copiedLua ? '#10B981' : palette.muted }}
                 >
-                  {copiedLua ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-                  {copiedLua ? 'Copied' : 'Copy Lua'}
-                </button>
+                  <div
+                    className="flex items-center justify-between px-3.5 py-2 font-mono text-[11px]"
+                    style={{
+                      backgroundColor: previewVariant.palette.sidebarBg,
+                      borderBottom: `1px solid ${previewVariant.palette.border}`,
+                      color: previewVariant.palette.muted,
+                    }}
+                  >
+                    <span>analytics.py — {previewVariant.label}</span>
+                    <span>{previewVariant.palette.isLight ? 'Light' : 'Dark'}</span>
+                  </div>
+                  <pre className="m-0 overflow-x-auto p-4 font-mono text-xs leading-relaxed">
+                    <span style={{ color: previewVariant.palette.muted }}># Python + SQL preview{'\n'}</span>
+                    <span style={{ color: previewVariant.palette.accent }}>def </span>
+                    <span style={{ color: previewVariant.palette.highlight }}>fetch_top_users</span>
+                    <span style={{ color: previewVariant.palette.text }}>(conn, limit=25):{'\n'}</span>
+                    <span style={{ color: previewVariant.palette.text }}>{'    '}query = </span>
+                    <span style={{ color: previewVariant.palette.highlight }}>&quot;SELECT id, email FROM users LIMIT %s;&quot;</span>
+                    <span style={{ color: previewVariant.palette.text }}>{'\n    '}</span>
+                    <span style={{ color: previewVariant.palette.accent }}>return </span>
+                    <span style={{ color: previewVariant.palette.text }}>conn.execute(query, (limit,)).fetchall()</span>
+                  </pre>
+                </div>
               </div>
-              <pre
-                className="overflow-x-auto rounded-lg p-3.5 font-mono text-xs"
-                style={{
-                  backgroundColor: palette.sidebarBg,
-                  border: `1px solid ${hexWithAlpha(palette.border, 0.8)}`,
-                  color: palette.highlight,
-                }}
-              >
-                {selectedPlugin.luaSnippet}
-              </pre>
-            </div>
+            )}
           </div>
-        </div>
-      </div>
-      )}
+        ) : selectedPlugin ? (
+          (() => {
+            const mono = getPluginMonogram(selectedPlugin);
+            const isInst = installedSet.has(selectedPlugin.id);
+            const isDis = disabledSet.has(selectedPlugin.id);
+            return (
+              <div className="mx-auto max-w-2xl space-y-6">
+                <div
+                  className="flex flex-wrap items-start gap-5 pb-6"
+                  style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.28)}` }}
+                >
+                  <div
+                    className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl font-mono text-base font-bold"
+                    style={{ backgroundColor: mono.bg, color: mono.fg }}
+                  >
+                    {mono.text}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="text-lg font-semibold tracking-tight" style={{ color: palette.text }}>
+                        {selectedPlugin.name}
+                      </h2>
+                      <span className="font-mono text-[11px]" style={{ color: palette.muted }}>
+                        v{selectedPlugin.version}
+                      </span>
+                    </div>
+                    <div className="mt-1 flex items-center gap-1.5 text-xs" style={{ color: palette.muted }}>
+                      <BadgeCheck className="h-3.5 w-3.5" style={{ color: palette.accent }} />
+                      <span>{selectedPlugin.publisher}</span>
+                      <span>·</span>
+                      <span>{selectedPlugin.category}</span>
+                    </div>
+                    <p className="mt-2.5 text-xs leading-relaxed" style={{ color: hexWithAlpha(palette.text, 0.82) }}>
+                      {selectedPlugin.description}
+                    </p>
+                    <div className="mt-4 flex flex-wrap items-center gap-2">
+                      {!isInst ? (
+                        <button
+                          type="button"
+                          onClick={() => onInstallPlugin(selectedPlugin)}
+                          className="flex h-8 cursor-pointer items-center gap-1.5 rounded-md px-4 text-xs font-semibold"
+                          style={{ backgroundColor: palette.accent, color: palette.bg }}
+                        >
+                          <Download className="h-3.5 w-3.5" />
+                          Install
+                        </button>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => onTogglePluginEnabled(selectedPlugin)}
+                            className="flex h-8 cursor-pointer items-center gap-1.5 rounded-md px-3 text-xs font-medium hover:bg-white/5"
+                            style={{ border: `1px solid ${hexWithAlpha(palette.border, 0.5)}`, color: palette.text }}
+                          >
+                            <Power className="h-3.5 w-3.5" />
+                            {isDis ? 'Enable' : 'Disable'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onUninstallPlugin(selectedPlugin)}
+                            className="flex h-8 cursor-pointer items-center gap-1.5 rounded-md px-3 text-xs font-medium hover:bg-rose-500/15"
+                            style={{ color: '#FB7185', border: `1px solid ${hexWithAlpha('#FB7185', 0.35)}` }}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            Uninstall
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {selectedPlugin.effectSummary && (
+                  <div className="space-y-1.5">
+                    <div className="text-[11px] font-semibold uppercase tracking-wider" style={{ color: palette.muted }}>
+                      What it enables
+                    </div>
+                    <p className="text-xs leading-relaxed" style={{ color: hexWithAlpha(palette.text, 0.85) }}>
+                      {selectedPlugin.effectSummary}
+                    </p>
+                  </div>
+                )}
+
+                {selectedPlugin.luaSnippet && (
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-semibold uppercase tracking-wider" style={{ color: palette.muted }}>
+                        init.lua Snippet
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void navigator.clipboard?.writeText(selectedPlugin.luaSnippet);
+                          setCopiedLua(true);
+                          window.setTimeout(() => setCopiedLua(false), 1400);
+                        }}
+                        className="flex cursor-pointer items-center gap-1 rounded px-2 py-0.5 text-[11px] hover:bg-white/5"
+                        style={{ color: palette.muted }}
+                      >
+                        {copiedLua ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                        {copiedLua ? 'Copied' : 'Copy'}
+                      </button>
+                    </div>
+                    <pre
+                      className="overflow-x-auto rounded-lg p-3.5 font-mono text-xs"
+                      style={{
+                        backgroundColor: palette.sidebarBg,
+                        border: `1px solid ${hexWithAlpha(palette.border, 0.4)}`,
+                        color: palette.highlight,
+                      }}
+                    >
+                      {selectedPlugin.luaSnippet}
+                    </pre>
+                  </div>
+                )}
+              </div>
+            );
+          })()
+        ) : null}
+      </main>
     </div>
   );
 };

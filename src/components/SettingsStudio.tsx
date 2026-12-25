@@ -720,10 +720,11 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
 
   return (
     <div
-      className="flex min-h-0 flex-1 overflow-hidden"
+      className="flex min-h-0 flex-1 overflow-hidden rounded-xl"
       style={{
         backgroundColor: palette.bg,
         color: palette.text,
+        border: `1px solid ${hexWithAlpha(palette.border, 0.3)}`,
         fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
       }}
     >
@@ -784,8 +785,8 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
         }}
       >
         <div className="flex flex-col">
-          {/* Embedded Quiet Search */}
-          <div className="px-3 pt-3.5 pb-2">
+          {/* Embedded Quiet Search with top breathing room */}
+          <div className="px-3 pt-5 pb-2.5">
             <div
               className="flex items-center gap-2 rounded-md px-2.5 py-1.5"
               style={{
@@ -912,7 +913,7 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
           aria-label="Close Settings"
           data-tooltip="Close Preferences"
           data-shortcut="Esc"
-          className="absolute top-4 right-5 z-10 flex h-7 w-7 cursor-pointer items-center justify-center rounded-md opacity-60 transition-opacity hover:opacity-100"
+          className="absolute top-6 right-5 z-10 flex h-7 w-7 cursor-pointer items-center justify-center rounded-md opacity-60 transition-opacity hover:opacity-100"
           style={{
             backgroundColor: hexWithAlpha(palette.surface, 0.5),
             color: palette.text,
@@ -921,7 +922,7 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
           <X className="h-3.5 w-3.5" />
         </button>
 
-        <div className="mf-no-scrollbar flex-1 overflow-y-auto px-8 py-8 sm:px-11">
+        <div className="mf-no-scrollbar flex-1 overflow-y-auto px-8 pt-10 pb-8 sm:px-11">
           <div className="mx-auto max-w-2xl pb-16">
             {/* LIVE SEARCH RESULTS STAGE */}
             {quickSearch.trim() ? (

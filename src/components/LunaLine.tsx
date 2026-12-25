@@ -104,6 +104,7 @@ export const LunaLine: React.FC<LunaLineProps> = React.memo(
         className="flex h-7 shrink-0 items-center justify-between gap-4 px-3.5 text-[11px] select-none"
         style={{
           backgroundColor: 'transparent',
+          borderTop: `1px solid ${hexWithAlpha(palette.border, 0.22)}`,
           fontFamily: `"${settings.fontFamily}", monospace`,
           color: palette.muted,
         }}

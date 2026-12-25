@@ -493,9 +493,7 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = ({
                       : 'transform 160ms cubic-bezier(0.2, 0, 0, 1), background-color 120ms ease',
                     boxShadow: isBeingDragged
                       ? `0 6px 18px rgba(0, 0, 0, 0.35), inset 0 0 0 1px ${hexWithAlpha(palette.accent, 0.6)}`
-                      : active
-                        ? `inset 0 0 0 1px ${hexWithAlpha(palette.border, 0.28)}`
-                        : 'none',
+                      : 'none',
                   }}
                 >
 
@@ -519,8 +517,8 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = ({
                       e.stopPropagation();
                       onCloseTab(tab.fileId);
                     }}
-                    className={`flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded transition-all hover:opacity-100 ${
-                      active ? 'opacity-70' : 'opacity-0 group-hover:opacity-65'
+                    className={`flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded transition-all hover:bg-white/10 hover:opacity-100 ${
+                      active ? 'opacity-55 group-hover:opacity-90' : 'opacity-0 group-hover:opacity-65'
                     }`}
                     style={{
                       color: active ? palette.text : palette.muted,
