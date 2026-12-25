@@ -14,7 +14,6 @@
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowLeft,
   BadgeCheck,
   Check,
   ChevronDown,
@@ -33,20 +32,26 @@ import {
 import { PluginManifest, ThemePalette } from '../types';
 import { MARKETPLACE_PLUGINS } from '../data/plugins';
 import { hexWithAlpha } from '../data/themes';
+import { WorkbenchSplitView } from './WorkbenchSplitView';
 import {
   InstalledOpenVsxTheme,
+  OpenVsxExtensionDetails,
   OpenVsxThemeExtension,
   clearOpenVsxSearchCache,
+  fetchOpenVsxExtensionDetails,
   installOpenVsxThemeExtension,
   loadInstalledOpenVsxThemes,
   removeInstalledOpenVsxExtension,
   searchOpenVsxThemes,
 } from '../features/marketplace/openVsxThemes';
+import { MarkdownRenderer } from '../utils/markdown';
 
 interface MarketplaceViewProps {
   installedPlugins: string[];
   disabledPlugins: string[];
   activeCustomThemeId?: string | null;
+  sidebarWidth?: number;
+  onResizeSidebarWidth?: (nextWidth: number) => void;
   palette: ThemePalette;
   fontFamily: string;
   onInstallPlugin: (plugin: PluginManifest) => void;
@@ -88,6 +93,8 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
   installedPlugins,
   disabledPlugins,
   activeCustomThemeId,
+  sidebarWidth = 248,
+  onResizeSidebarWidth,
   palette,
   onInstallPlugin,
   onUninstallPlugin,
@@ -118,6 +125,8 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
   const [installingId, setInstallingId] = useState<string | null>(null);
   const [copiedLua, setCopiedLua] = useState(false);
   const [refreshTick, setRefreshTick] = useState(0);
+  const [extDetails, setExtDetails] = useState<OpenVsxExtensionDetails | null>(null);
+  const [extDetailsLoading, setExtDetailsLoading] = useState(false);
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const railScrollRef = useRef<HTMLDivElement | null>(null);
@@ -142,9 +151,17 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
   const activeQueryRef = useRef(cleanQuery);
   activeQueryRef.current = cleanQuery;
 
-  // Press "/" to focus search instantly
+  // Press "/" to focus search, "Esc" to clear search or return to editor
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (query) {
+          setQuery('');
+        } else {
+          onClose();
+        }
+        return;
+      }
       if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey) return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA') return;
@@ -153,7 +170,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, []);
+  }, [query, onClose]);
 
   // Fetch Open VSX themes (first 50)
   useEffect(() => {
@@ -320,6 +337,29 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
       ? MARKETPLACE_PLUGINS.find((p) => p.id === selected.id) ?? MARKETPLACE_PLUGINS[0]
       : null;
   const selectedThemeExt = selected?.kind === 'theme' ? selected.ext : null;
+
+  // Fetch full Open VSX metadata + README when a theme extension is selected
+  useEffect(() => {
+    if (!selectedThemeExt) {
+      setExtDetails(null);
+      setExtDetailsLoading(false);
+      return;
+    }
+    const controller = new AbortController();
+    setExtDetails(null);
+    setExtDetailsLoading(true);
+    void fetchOpenVsxExtensionDetails(selectedThemeExt.namespace, selectedThemeExt.name, controller.signal)
+      .then((details) => {
+        if (!controller.signal.aborted) setExtDetails(details);
+      })
+      .catch(() => {
+        // fallback to summary description from search results
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setExtDetailsLoading(false);
+      });
+    return () => controller.abort();
+  }, [selectedThemeExt?.id]);
   const selectedThemeVariants = selectedThemeExt
     ? (installedThemesByExt.get(selectedThemeExt.id) ?? [])
     : [];
@@ -327,87 +367,85 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
   const previewVariant =
     selectedThemeVariants.find((t) => t.id === activeCustomThemeId) ?? selectedThemeVariants[0] ?? null;
 
+  const activeBreadcrumb = selectedThemeExt
+    ? selectedThemeExt.displayName
+    : selectedPlugin
+      ? selectedPlugin.name
+      : 'Browse';
+
   return (
-    <div
-      className="flex min-h-0 flex-1 overflow-hidden rounded-xl"
-      style={{
-        backgroundColor: palette.bg,
-        color: palette.text,
-        border: `1px solid ${hexWithAlpha(palette.border, 0.3)}`,
-        fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
-      }}
-    >
-      {/* ── LEFT VS CODE EXTENSIONS SIDEBAR (ZERO TABS) ── */}
-      <aside
-        className="flex w-72 shrink-0 flex-col overflow-hidden md:w-80"
-        style={{
-          backgroundColor: palette.sidebarBg,
-          borderRight: `1px solid ${hexWithAlpha(palette.border, 0.32)}`,
-        }}
-      >
-        {/* Minimal Sidebar Header */}
-        <div className="flex shrink-0 items-center justify-between px-3.5 pt-3.5 pb-2">
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={onClose}
-              title="Back to Editor (Esc)"
-              className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md opacity-70 transition-opacity hover:bg-white/5 hover:opacity-100"
-              style={{ color: palette.text }}
-            >
-              <ArrowLeft className="h-3.5 w-3.5" />
-            </button>
-            <span className="text-[11px] font-semibold uppercase tracking-wider" style={{ color: palette.muted }}>
-              Extensions
-            </span>
-          </div>
+    <WorkbenchSplitView
+      sidebarWidth={sidebarWidth}
+      onResizeSidebarWidth={onResizeSidebarWidth}
+      sidebarTitle="Extensions"
+      activeBreadcrumb={activeBreadcrumb}
+      palette={palette}
+      onClose={onClose}
+      sidebarHeaderActions={
+        <button
+          type="button"
+          onClick={() => {
+            clearOpenVsxSearchCache();
+            setRefreshTick((n) => n + 1);
+          }}
+          data-tooltip="Refresh Marketplace"
+          className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md opacity-65 transition-opacity hover:bg-white/5 hover:opacity-100"
+          style={{ color: palette.muted }}
+        >
+          <RefreshCw className={`h-3 w-3 ${vsxLoading ? 'animate-spin' : ''}`} />
+        </button>
+      }
+      topBarActions={
+        activeCustomThemeId ? (
           <button
             type="button"
             onClick={() => {
-              clearOpenVsxSearchCache();
-              setRefreshTick((n) => n + 1);
+              onApplyCustomTheme?.(null);
+              onStatusToast?.('Restored built-in theme');
             }}
-            title="Refresh Marketplace"
-            className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md opacity-65 transition-opacity hover:bg-white/5 hover:opacity-100"
+            className="flex h-6 cursor-pointer items-center gap-1 rounded px-2 text-[10.5px] opacity-75 transition-opacity hover:bg-white/5 hover:opacity-100"
             style={{ color: palette.muted }}
           >
-            <RefreshCw className={`h-3 w-3 ${vsxLoading ? 'animate-spin' : ''}`} />
+            <span>Use Built-in Theme</span>
           </button>
-        </div>
-
-        {/* Single VS Code Search Input */}
-        <div className="px-3 pb-2.5">
-          <div
-            className="flex items-center gap-2 rounded-md px-2.5 py-1.5"
-            style={{
-              backgroundColor: hexWithAlpha(palette.bg, 0.78),
-              border: `1px solid ${hexWithAlpha(palette.border, 0.45)}`,
-            }}
-          >
-            <Search className="h-3.5 w-3.5 shrink-0 opacity-55" style={{ color: palette.muted }} />
-            <input
-              ref={searchInputRef}
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search Extensions & Themes"
-              className="min-w-0 flex-1 bg-transparent text-[11.5px] outline-none"
-              style={{ color: palette.text }}
-            />
-            {query && (
-              <button
-                type="button"
-                onClick={() => setQuery('')}
-                className="cursor-pointer opacity-60 hover:opacity-100"
-                style={{ color: palette.muted }}
-              >
-                <X className="h-3 w-3" />
-              </button>
-            )}
+        ) : null
+      }
+      contentClassName="mf-no-scrollbar min-h-0 flex-1 overflow-y-auto px-8 py-7 sm:px-11"
+      sidebarBody={
+        <>
+          {/* Compact VS Code Search Input */}
+          <div className="px-2 pt-2 pb-1.5">
+            <div
+              className="flex items-center gap-1.5 rounded-md px-2 py-1"
+              style={{
+                backgroundColor: hexWithAlpha(palette.bg, 0.72),
+                border: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
+              }}
+            >
+              <Search className="h-3.5 w-3.5 shrink-0 opacity-50" style={{ color: palette.muted }} />
+              <input
+                ref={searchInputRef}
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Search Extensions & Themes"
+                className="min-w-0 flex-1 bg-transparent text-[11.5px] outline-none"
+                style={{ color: palette.text }}
+              />
+              {query && (
+                <button
+                  type="button"
+                  onClick={() => setQuery('')}
+                  className="cursor-pointer opacity-60 hover:opacity-100"
+                  style={{ color: palette.muted }}
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              )}
+            </div>
           </div>
-        </div>
 
-        {/* Scrollable Sections: INSTALLED + MARKETPLACE */}
-        <div ref={railScrollRef} className="mf-no-scrollbar min-h-0 flex-1 overflow-y-auto">
+          {/* Scrollable Sections: INSTALLED + MARKETPLACE */}
+          <div ref={railScrollRef} className="mf-no-scrollbar min-h-0 flex-1 overflow-y-auto">
           {/* INSTALLED SECTION */}
           <button
             type="button"
@@ -667,11 +705,10 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
               )}
             </>
           )}
-        </div>
-      </aside>
-
-      {/* ── RIGHT SPACIOUS VS CODE DETAIL PANE ── */}
-      <main className="mf-no-scrollbar min-w-0 flex-1 overflow-y-auto px-8 py-9 sm:px-11">
+          </div>
+        </>
+      }
+    >
         {selectedThemeExt ? (
           <div className="mx-auto max-w-2xl space-y-6">
             <div
@@ -713,11 +750,28 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                 </div>
 
                 <div className="mt-1 flex flex-wrap items-center gap-2 text-xs" style={{ color: palette.muted }}>
-                  <span>{selectedThemeExt.namespace}</span>
+                  <span className="inline-flex items-center gap-1">
+                    {selectedThemeExt.namespace}
+                    {extDetails?.verified && (
+                      <BadgeCheck className="h-3.5 w-3.5" style={{ color: palette.accent }} />
+                    )}
+                  </span>
                   {selectedThemeExt.downloadCount > 0 && (
                     <>
                       <span>·</span>
                       <span>{formatDownloads(selectedThemeExt.downloadCount)} downloads</span>
+                    </>
+                  )}
+                  {extDetails?.license && (
+                    <>
+                      <span>·</span>
+                      <span>{extDetails.license}</span>
+                    </>
+                  )}
+                  {extDetails?.timestamp && (
+                    <>
+                      <span>·</span>
+                      <span>Updated {new Date(extDetails.timestamp).toLocaleDateString()}</span>
                     </>
                   )}
                   {selectedThemeExt.averageRating !== null && selectedThemeExt.averageRating > 0 && (
@@ -729,25 +783,43 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                       </span>
                     </>
                   )}
-                  {selectedThemeExt.homepage && (
+                  {(extDetails?.repository || selectedThemeExt.homepage) && (
                     <>
                       <span>·</span>
                       <a
-                        href={selectedThemeExt.homepage}
+                        href={extDetails?.repository || selectedThemeExt.homepage || '#'}
                         target="_blank"
                         rel="noreferrer"
                         className="inline-flex items-center gap-1 hover:underline"
                         style={{ color: palette.accent }}
                       >
-                        Open VSX <ExternalLink className="h-3 w-3" />
+                        {extDetails?.repository ? 'Repository' : 'Open VSX'} <ExternalLink className="h-3 w-3" />
                       </a>
                     </>
                   )}
                 </div>
 
-                <p className="mt-2.5 text-xs leading-relaxed" style={{ color: hexWithAlpha(palette.text, 0.82) }}>
-                  {selectedThemeExt.description}
+                <p className="mt-2.5 text-xs leading-relaxed" style={{ color: hexWithAlpha(palette.text, 0.85) }}>
+                  {extDetails?.description || selectedThemeExt.description}
                 </p>
+
+                {extDetails && extDetails.tags.length > 0 && (
+                  <div className="mt-2.5 flex flex-wrap gap-1">
+                    {extDetails.tags.slice(0, 8).map((tag) => (
+                      <span
+                        key={tag}
+                        className="rounded px-1.5 py-0.5 font-mono text-[10px]"
+                        style={{
+                          backgroundColor: hexWithAlpha(palette.surface, 0.75),
+                          border: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
+                          color: palette.muted,
+                        }}
+                      >
+                        {tag}
+                      </span>
+                    ))}
+                  </div>
+                )}
 
                 <div className="mt-4 flex flex-wrap items-center gap-2">
                   {selectedThemeVariants.length > 0 ? (
@@ -875,6 +947,33 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                 </div>
               </div>
             )}
+
+            {/* Rich Open VSX README / Overview */}
+            <div
+              className="space-y-3 pt-4"
+              style={{ borderTop: `1px solid ${hexWithAlpha(palette.border, 0.25)}` }}
+            >
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-semibold tracking-wider uppercase" style={{ color: palette.muted }}>
+                  Overview
+                </span>
+                {extDetailsLoading && (
+                  <span className="flex items-center gap-1.5 text-[11px]" style={{ color: palette.muted }}>
+                    <Loader2 className="h-3 w-3 animate-spin" style={{ color: palette.accent }} />
+                    Loading README…
+                  </span>
+                )}
+              </div>
+              {extDetails?.readme ? (
+                <div className="text-xs leading-relaxed">
+                  <MarkdownRenderer content={extDetails.readme} files={[]} palette={palette} />
+                </div>
+              ) : !extDetailsLoading ? (
+                <p className="text-xs leading-relaxed" style={{ color: hexWithAlpha(palette.muted, 0.85) }}>
+                  {extDetails?.description || selectedThemeExt.description}
+                </p>
+              ) : null}
+            </div>
           </div>
         ) : selectedPlugin ? (
           (() => {
@@ -995,7 +1094,6 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
             );
           })()
         ) : null}
-      </main>
-    </div>
+    </WorkbenchSplitView>
   );
 };

@@ -954,6 +954,45 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   const blackFormatterActive = activePlugins.has('ms-python.black-formatter');
   const sqlToolsActive = activePlugins.has('mtxr.sqltools') || isSqlFile;
 
+  const liveVimCursorRef = useRef<number>(cursor);
+  const liveVimStateRef = useRef<VimState>(vim);
+  const vimRepeatFlushRafRef = useRef<number | null>(null);
+  const pendingVimFlushRef = useRef<{ cursor: number; vim: VimState; pct: number } | null>(null);
+
+  // Keep synchronous Vim refs locked to committed props when no repeat flush is pending
+  if (pendingVimFlushRef.current === null) {
+    liveVimCursorRef.current = cursor;
+    liveVimStateRef.current = vim;
+  }
+
+  useEffect(() => {
+    return () => {
+      if (vimRepeatFlushRafRef.current !== null) {
+        window.cancelAnimationFrame(vimRepeatFlushRafRef.current);
+      }
+    };
+  }, []);
+
+  const flushPendingVimMotion = () => {
+    if (vimRepeatFlushRafRef.current !== null) {
+      window.cancelAnimationFrame(vimRepeatFlushRafRef.current);
+      vimRepeatFlushRafRef.current = null;
+    }
+    const pending = pendingVimFlushRef.current;
+    if (!pending) return;
+    pendingVimFlushRef.current = null;
+    onVimChange(pending.vim);
+    onCursorChange(pending.cursor, pending.pct);
+  };
+
+  useEffect(() => {
+    const onWindowKeyUp = () => {
+      if (pendingVimFlushRef.current) flushPendingVimMotion();
+    };
+    window.addEventListener('keyup', onWindowKeyUp);
+    return () => window.removeEventListener('keyup', onWindowKeyUp);
+  });
+
   useEffect(() => {
     const el = containerRef.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
@@ -1618,8 +1657,29 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       ta.scrollLeft,
       ta.scrollTop
     );
-    caretCoordsRef.current = { x: fast.x, y: fast.y };
-    caretRef.current?.setPosition(fast.x, fast.y, true);
+    const scrollOffY = Math.min(lineHeight * 3, Math.floor(ta.clientHeight * 0.25));
+    let nextTop = ta.scrollTop;
+    if (fast.contentY < ta.scrollTop + scrollOffY) {
+      nextTop = Math.max(0, fast.contentY - scrollOffY);
+    } else if (fast.contentY + lineHeight > ta.scrollTop + ta.clientHeight - scrollOffY) {
+      nextTop = Math.max(0, fast.contentY + lineHeight + scrollOffY - ta.clientHeight);
+    }
+    let nextLeft = ta.scrollLeft;
+    const marginX = Math.max(36, charWidth * 4);
+    if (fast.contentX < ta.scrollLeft + marginX) {
+      nextLeft = Math.max(0, fast.contentX - marginX);
+    } else if (fast.contentX + charWidth > ta.scrollLeft + ta.clientWidth - marginX) {
+      nextLeft = Math.max(0, fast.contentX + charWidth + marginX - ta.clientWidth);
+    }
+    if (Math.abs(nextTop - ta.scrollTop) > 0.5 || Math.abs(nextLeft - ta.scrollLeft) > 0.5) {
+      ta.scrollTop = nextTop;
+      ta.scrollLeft = nextLeft;
+      applyScrollTransform(nextTop, nextLeft);
+    }
+    const viewX = fast.contentX - ta.scrollLeft;
+    const viewY = fast.contentY - ta.scrollTop;
+    caretCoordsRef.current = { x: viewX, y: viewY };
+    caretRef.current?.setPosition(viewX, viewY, true);
   };
 
   const acceptCompletion = (item: CompletionItem) => {
@@ -2205,13 +2265,13 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
 
     // Modal Neovim engine
     if (settings.editorInputMode === 'vim') {
-      if (vim.subMode !== 'insert' || e.key === 'Escape') {
+      if (liveVimStateRef.current.subMode !== 'insert' || e.key === 'Escape') {
         const res = handleVimKey(
           e.key,
           mod,
           file.content,
-          cursor,
-          vim,
+          liveVimCursorRef.current,
+          liveVimStateRef.current,
           customKeymaps,
           settings.leaderKey
         );
@@ -2221,6 +2281,8 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
           if (mouseSelection) {
             setMouseSelection(null);
           }
+          liveVimCursorRef.current = res.cursor;
+          liveVimStateRef.current = res.vim;
           pendingProgrammaticCursorRef.current = res.cursor;
           // Sync native textarea selection in visual mode so copy/onSelect stay exact
           if (
@@ -2236,18 +2298,54 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
             suppressNextSelectOffsetRef.current = vPos;
             ta.setSelectionRange(vPos, vPos);
           }
-          // Instant 0ms GPU caret snap using view coordinates BEFORE React schedules a render
+          // Instant 0ms GPU caret snap + smooth 1-line auto-scroll BEFORE React renders
           if (res.text === file.content) {
             const snapOffset = realOffsetToViewOffset(res.cursor, lines, foldProjection);
             snapCaretImmediately(foldProjection.viewText, snapOffset, ta);
           } else {
             snapCaretImmediately(res.text, res.cursor, ta);
           }
-          onVimChange(res.vim);
-          if (res.text !== file.content) {
-            onChangeContent(res.text, res.cursor);
+          const isPureRepeatMotion =
+            e.repeat &&
+            res.text === file.content &&
+            res.vim.subMode === 'normal' &&
+            !res.openCommandDock &&
+            !res.openSearchPrompt &&
+            !res.dispatchCommand &&
+            !res.jumpWikilinkUnderCursor &&
+            !res.previewWikilinkUnderCursor;
+
+          if (isPureRepeatMotion) {
+            // Coalesce parent React updates per animation frame so held j/k glides 1 line per tick at 60Hz
+            pendingVimFlushRef.current = {
+              cursor: res.cursor,
+              vim: res.vim,
+              pct: Math.round((res.cursor / Math.max(1, file.content.length)) * 100),
+            };
+            if (vimRepeatFlushRafRef.current === null) {
+              vimRepeatFlushRafRef.current = window.requestAnimationFrame(() => {
+                vimRepeatFlushRafRef.current = null;
+                const pending = pendingVimFlushRef.current;
+                if (!pending) return;
+                pendingVimFlushRef.current = null;
+                React.startTransition(() => {
+                  onVimChange(pending.vim);
+                  onCursorChange(pending.cursor, pending.pct);
+                });
+              });
+            }
           } else {
-            onCursorChange(res.cursor, Math.round((res.cursor / Math.max(1, file.content.length)) * 100));
+            pendingVimFlushRef.current = null;
+            if (vimRepeatFlushRafRef.current !== null) {
+              window.cancelAnimationFrame(vimRepeatFlushRafRef.current);
+              vimRepeatFlushRafRef.current = null;
+            }
+            onVimChange(res.vim);
+            if (res.text !== file.content) {
+              onChangeContent(res.text, res.cursor);
+            } else {
+              onCursorChange(res.cursor, Math.round((res.cursor / Math.max(1, file.content.length)) * 100));
+            }
           }
           if (res.openCommandDock) onOpenCommandDock();
           if (res.openSearchPrompt) {
@@ -3266,16 +3364,22 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
                 );
                 realCursor = viewOffsetToRealOffset(nextViewCursor, nextFullLines, nextProj);
               }
-              onChangeContent(nextFullText, realCursor);
+              const isDeleteKey =
+                lastKeyEventRef.current.key === 'Backspace' ||
+                lastKeyEventRef.current.key === 'Delete';
+              if (isDeleteKey && lastKeyEventRef.current.repeat) {
+                React.startTransition(() => {
+                  onChangeContent(nextFullText, realCursor);
+                });
+              } else {
+                onChangeContent(nextFullText, realCursor);
+              }
               // Keep key-repeat and Backspace/Delete silky-smooth at 60–120Hz:
               // never block the paint frame with synchronous full-workspace completion scans.
               if (acDebounceRef.current !== null) {
                 window.clearTimeout(acDebounceRef.current);
                 acDebounceRef.current = null;
               }
-              const isDeleteKey =
-                lastKeyEventRef.current.key === 'Backspace' ||
-                lastKeyEventRef.current.key === 'Delete';
               const prevCh = nextFullText[Math.max(0, realCursor - 1)] ?? '';
               const isWhitespaceEdit = !prevCh || /\s/.test(prevCh);
 

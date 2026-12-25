@@ -9,9 +9,9 @@ import {
   EyeOff,
   FileCode2,
   HardDrive,
+  KeyRound,
   Keyboard,
   Minus,
-  Package,
   Palette,
   Plus,
   RefreshCw,
@@ -37,14 +37,9 @@ import {
   WorkspaceNode,
 } from '../types';
 import { DatabaseSettingsPanel } from './DatabaseSettingsPanel';
-import {
-  CORE_THEME_KINDS,
-  getThemeMetadata,
-  getThemePalette,
-  hexWithAlpha,
-  PACK_THEME_KINDS,
-  PALETTE_SWATCHES,
-} from '../data/themes';
+import { WorkbenchSplitView } from './WorkbenchSplitView';
+import { AgentProviderSettings } from '../features/agent/AgentProviderSettings';
+import { hexWithAlpha } from '../data/themes';
 import { SOUND_PROFILES, soundEngine } from '../utils/soundEngine';
 import {
   countExcludedNodes,
@@ -65,6 +60,7 @@ export type SettingsSection =
   | 'appearance'
   | 'editor'
   | 'databases'
+  | 'agent'
   | 'exclusions'
   | 'keybindings'
   | 'vscode'
@@ -74,13 +70,14 @@ export type SettingsSection =
   | 'lunaline'
   | 'workspace';
 
-type StudioTab = 'look' | 'editor' | 'databases' | 'keys' | 'exclusions' | 'sync';
+type StudioTab = 'look' | 'editor' | 'databases' | 'agent' | 'keys' | 'exclusions' | 'sync';
 
 function mapSectionToTab(s?: SettingsSection): StudioTab {
   if (!s) return 'look';
   if (s === 'appearance' || s === 'carets' || s === 'sounds' || s === 'lunaline') return 'look';
   if (s === 'editor') return 'editor';
   if (s === 'databases') return 'databases';
+  if (s === 'agent') return 'agent';
   if (s === 'keybindings') return 'keys';
   if (s === 'exclusions') return 'exclusions';
   return 'sync';
@@ -106,6 +103,8 @@ const CARET_PRESETS: Array<{ id: CaretKind; label: string; color?: string }> = [
 interface SettingsStudioProps {
   settings: AppSettings;
   palette: ThemePalette;
+  sidebarWidth?: number;
+  onResizeSidebarWidth?: (nextWidth: number) => void;
   initLuaSource: string;
   allNodes?: WorkspaceNode[];
   appDataIndex?: AppDataIndexSnapshot | null;
@@ -285,6 +284,8 @@ const Stepper: React.FC<{
 export const SettingsStudio: React.FC<SettingsStudioProps> = ({
   settings,
   palette,
+  sidebarWidth = 248,
+  onResizeSidebarWidth,
   allNodes = [],
   appDataIndex = null,
   initialSection,
@@ -449,30 +450,11 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
     setCustomExcludeDraft('');
   };
 
-  const packActive =
-    settings.installedPlugins.includes('folke.tokyonight-pack') &&
-    !settings.disabledPlugins.includes('folke.tokyonight-pack');
-
-  const [themeToneFilter, setThemeToneFilter] = useState<'all' | 'dark' | 'light'>('all');
-
-  const availableThemes = useMemo(
-    () => (packActive ? [...CORE_THEME_KINDS, ...PACK_THEME_KINDS] : CORE_THEME_KINDS),
-    [packActive]
-  );
-
-  const filteredThemes = useMemo(() => {
-    if (themeToneFilter === 'all') return availableThemes;
-    return availableThemes.filter((kind) => {
-      const p = getThemePalette(kind);
-      return themeToneFilter === 'dark' ? !p.isLight : p.isLight;
-    });
-  }, [availableThemes, themeToneFilter]);
-
   const navItems: Array<{ id: StudioTab; label: string; subtitle: string; icon: React.ReactNode }> = [
     {
       id: 'look',
       label: 'Appearance',
-      subtitle: 'Color themes, accent, caret physics, audio, and status bar',
+      subtitle: 'Caret physics, keystroke audio, and status bar (install themes from Extensions)',
       icon: <Palette className="h-3.5 w-3.5" />,
     },
     {
@@ -486,6 +468,12 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
       label: 'Databases',
       subtitle: 'PostgreSQL, MariaDB, MySQL, and SQLite connections, URIs, and schemas',
       icon: <Database className="h-3.5 w-3.5" />,
+    },
+    {
+      id: 'agent',
+      label: 'AI Agent',
+      subtitle: 'Gemini, AI Studio, OpenAI, DeepSeek & OpenCode keys saved in app.json',
+      icon: <KeyRound className="h-3.5 w-3.5" />,
     },
     {
       id: 'keys',
@@ -534,15 +522,26 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
     };
     const items: QuickItem[] = [
       {
-        id: 'theme',
-        label: `Color Theme (${getThemePalette(settings.themeKind).displayName})`,
-        sectionLabel: 'Appearance',
-        keywords: 'theme color palette dark light accent tokyonight dracula ayu nord gruvbox',
+        id: 'agent-key',
+        label: 'AI Agent Providers & API Keys',
+        sectionLabel: 'AI Agent',
+        keywords: 'agent ai key api gemini ai studio openai deepseek opencode secret token mentor app.json',
         onAction: () => {
-          setTab('look');
+          setTab('agent');
           setQuickSearch('');
         },
-        actionText: 'Jump',
+        actionText: 'Configure',
+      },
+      {
+        id: 'themes-marketplace',
+        label: 'Install Color Themes (Marketplace)',
+        sectionLabel: 'Extensions',
+        keywords: 'theme color palette dark light marketplace extensions',
+        onAction: () => {
+          setQuickSearch('');
+          onOpenMarketplace();
+        },
+        actionText: 'Marketplace',
       },
       {
         id: 'caret',
@@ -710,8 +709,6 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
     );
   }, [quickSearch, settings, onUpdateSettings, onOpenSettingsJson, onOpenInitLua, onOpenUpdateWizard]);
 
-  const effectivePreviewSize = Math.max(11, Math.min(18, Math.round(settings.fontSize * settings.zoomLevel)));
-
   const subtleBtnStyle: React.CSSProperties = {
     backgroundColor: hexWithAlpha(palette.surface, 0.7),
     border: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
@@ -719,15 +716,7 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
   };
 
   return (
-    <div
-      className="flex min-h-0 flex-1 overflow-hidden rounded-xl"
-      style={{
-        backgroundColor: palette.bg,
-        color: palette.text,
-        border: `1px solid ${hexWithAlpha(palette.border, 0.3)}`,
-        fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
-      }}
-    >
+    <>
       {/* Hidden File Inputs */}
       <input
         ref={fileRef}
@@ -776,116 +765,116 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
         }}
       />
 
-      {/* ── LEFT RECESSED NAVIGATION RAIL ── */}
-      <aside
-        className="flex w-52 shrink-0 flex-col justify-between select-none sm:w-56"
-        style={{
-          backgroundColor: palette.sidebarBg,
-          borderRight: `1px solid ${hexWithAlpha(palette.border, 0.32)}`,
-        }}
-      >
-        <div className="flex flex-col">
-          {/* Embedded Quiet Search with top breathing room */}
-          <div className="px-3 pt-5 pb-2.5">
-            <div
-              className="flex items-center gap-2 rounded-md px-2.5 py-1.5"
-              style={{
-                backgroundColor: hexWithAlpha(palette.bg, 0.72),
-                border: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
-              }}
+      <WorkbenchSplitView
+        sidebarWidth={sidebarWidth}
+        onResizeSidebarWidth={onResizeSidebarWidth}
+        sidebarTitle="Settings"
+        activeBreadcrumb={quickSearch.trim() ? `Search "${quickSearch.trim()}"` : activeNav.label}
+        palette={palette}
+        onClose={onClose}
+        topBarActions={
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={onOpenSettingsJson}
+              className="flex h-6 cursor-pointer items-center gap-1 rounded px-2 font-mono text-[10.5px] opacity-75 transition-opacity hover:bg-white/5 hover:opacity-100"
+              style={{ color: palette.text }}
             >
-              <Search className="h-3.5 w-3.5 shrink-0 opacity-50" style={{ color: palette.muted }} />
-              <input
-                ref={searchRef}
-                value={quickSearch}
-                onChange={(e) => setQuickSearch(e.target.value)}
-                placeholder="Search preferences..."
-                className="w-full bg-transparent text-[11.5px] outline-none"
-                style={{ color: palette.text }}
-              />
-              {quickSearch && (
-                <button
-                  type="button"
-                  onClick={() => setQuickSearch('')}
-                  className="cursor-pointer opacity-60 hover:opacity-100"
-                  style={{ color: palette.muted }}
-                >
-                  <X className="h-3 w-3" />
-                </button>
-              )}
-            </div>
+              <Braces className="h-3 w-3" style={{ color: palette.accent }} />
+              <span>settings.json</span>
+            </button>
+            <button
+              type="button"
+              onClick={onOpenInitLua}
+              className="flex h-6 cursor-pointer items-center gap-1 rounded px-2 font-mono text-[10.5px] opacity-75 transition-opacity hover:bg-white/5 hover:opacity-100"
+              style={{ color: palette.text }}
+            >
+              <FileCode2 className="h-3 w-3" style={{ color: palette.highlight }} />
+              <span>init.lua</span>
+            </button>
           </div>
+        }
+        sidebarBody={
+          <div className="flex min-h-0 flex-1 flex-col">
+            {/* Compact Search matching Explorer filter style */}
+            <div className="px-2 pt-2 pb-1.5">
+              <div
+                className="flex items-center gap-1.5 rounded-md px-2 py-1"
+                style={{
+                  backgroundColor: hexWithAlpha(palette.bg, 0.72),
+                  border: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
+                }}
+              >
+                <Search className="h-3.5 w-3.5 shrink-0 opacity-50" style={{ color: palette.muted }} />
+                <input
+                  ref={searchRef}
+                  value={quickSearch}
+                  onChange={(e) => setQuickSearch(e.target.value)}
+                  placeholder="Search settings..."
+                  className="w-full bg-transparent text-[11.5px] outline-none"
+                  style={{ color: palette.text }}
+                />
+                {quickSearch && (
+                  <button
+                    type="button"
+                    onClick={() => setQuickSearch('')}
+                    className="cursor-pointer opacity-60 hover:opacity-100"
+                    style={{ color: palette.muted }}
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                )}
+              </div>
+            </div>
 
-          {/* Minimal Vertical Section Rail */}
-          <nav className="mt-1 space-y-0.5 px-2">
-            {navItems.map((item) => {
-              const active = !quickSearch.trim() && tab === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => {
-                    setQuickSearch('');
-                    setTab(item.id);
-                  }}
-                  className="relative flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-[12px] font-medium transition-colors"
-                  style={{
-                    backgroundColor: active ? hexWithAlpha(palette.surface, 0.72) : 'transparent',
-                    color: active ? palette.text : palette.muted,
-                  }}
-                >
-                  {active && (
-                    <span
-                      className="absolute top-1.5 bottom-1.5 left-0 w-[2px] rounded-r-full"
-                      style={{ backgroundColor: palette.accent }}
-                    />
-                  )}
-                  <span style={{ color: active ? palette.accent : palette.muted, opacity: active ? 1 : 0.7 }}>
-                    {item.icon}
-                  </span>
-                  <span className="truncate">{item.label}</span>
-                  {item.id === 'exclusions' && (settings.excludePatterns ?? []).length > 0 && (
-                    <span
-                      className="ml-auto font-mono text-[10px] tabular-nums opacity-60"
-                      style={{ color: palette.muted }}
-                    >
-                      {(settings.excludePatterns ?? []).length}
+            {/* Minimal Vertical Section Rail */}
+            <nav className="mf-no-scrollbar mt-0.5 flex-1 space-y-0.5 overflow-y-auto px-1.5 pb-2">
+              {navItems.map((item) => {
+                const active = !quickSearch.trim() && tab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      setQuickSearch('');
+                      setTab(item.id);
+                    }}
+                    className="relative flex w-full cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[12px] font-medium transition-colors hover:bg-white/5"
+                    style={{
+                      backgroundColor: active ? hexWithAlpha(palette.surface, 0.78) : 'transparent',
+                      color: active ? palette.text : palette.muted,
+                    }}
+                  >
+                    {active && (
+                      <span
+                        className="absolute top-1.5 bottom-1.5 left-0 w-[2px] rounded-r-full"
+                        style={{ backgroundColor: palette.accent }}
+                      />
+                    )}
+                    <span style={{ color: active ? palette.accent : palette.muted, opacity: active ? 1 : 0.75 }}>
+                      {item.icon}
                     </span>
-                  )}
-                </button>
-              );
-            })}
-          </nav>
-        </div>
-
-        {/* Bottom Direct Config Links */}
-        <div
-          className="space-y-0.5 px-2 py-2.5"
-          style={{ borderTop: `1px solid ${hexWithAlpha(palette.border, 0.25)}` }}
-        >
-          <button
-            type="button"
-            onClick={onOpenSettingsJson}
-            className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-[11.5px] opacity-80 transition-opacity hover:opacity-100"
-            style={{ color: palette.text }}
-          >
-            <Braces className="h-3.5 w-3.5 shrink-0" style={{ color: palette.accent }} />
-            <span className="font-mono">settings.json</span>
-          </button>
-          <button
-            type="button"
-            onClick={onOpenInitLua}
-            className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-[11.5px] opacity-80 transition-opacity hover:opacity-100"
-            style={{ color: palette.text }}
-          >
-            <FileCode2 className="h-3.5 w-3.5 shrink-0" style={{ color: palette.highlight }} />
-            <span className="font-mono">init.lua</span>
-          </button>
-          <div className="flex items-center gap-1 pt-1">
+                    <span className="truncate">{item.label}</span>
+                    {item.id === 'exclusions' && (settings.excludePatterns ?? []).length > 0 && (
+                      <span
+                        className="ml-auto font-mono text-[10px] tabular-nums opacity-60"
+                        style={{ color: palette.muted }}
+                      >
+                        {(settings.excludePatterns ?? []).length}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
+          </div>
+        }
+        sidebarFooter={
+          <div className="flex items-center gap-1 px-2 py-2">
             <button
               type="button"
               onClick={onOpenSettingsDocs}
-              className="flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-md py-1.5 text-[11px] opacity-70 transition-opacity hover:opacity-100"
+              className="flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-md py-1.5 text-[11px] opacity-70 transition-opacity hover:bg-white/5 hover:opacity-100"
               style={{ color: palette.muted }}
             >
               <BookOpen className="h-3 w-3" />
@@ -894,35 +883,16 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
             <button
               type="button"
               onClick={onOpenUpdateWizard}
-              className="flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-md py-1.5 text-[11px] opacity-70 transition-opacity hover:opacity-100"
+              className="flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-md py-1.5 text-[11px] opacity-70 transition-opacity hover:bg-white/5 hover:opacity-100"
               style={{ color: palette.muted }}
             >
               <Sparkles className="h-3 w-3" />
               <span>Updates</span>
             </button>
           </div>
-        </div>
-      </aside>
-
-      {/* ── RIGHT AIRY PREFERENCES STAGE ── */}
-      <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
-        {/* Subtle Floating Close Control */}
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Close Settings"
-          data-tooltip="Close Preferences"
-          data-shortcut="Esc"
-          className="absolute top-6 right-5 z-10 flex h-7 w-7 cursor-pointer items-center justify-center rounded-md opacity-60 transition-opacity hover:opacity-100"
-          style={{
-            backgroundColor: hexWithAlpha(palette.surface, 0.5),
-            color: palette.text,
-          }}
-        >
-          <X className="h-3.5 w-3.5" />
-        </button>
-
-        <div className="mf-no-scrollbar flex-1 overflow-y-auto px-8 pt-10 pb-8 sm:px-11">
+        }
+        contentClassName="mf-no-scrollbar min-h-0 flex-1 overflow-y-auto px-8 py-7 sm:px-11"
+      >
           <div className="mx-auto max-w-2xl pb-16">
             {/* LIVE SEARCH RESULTS STAGE */}
             {quickSearch.trim() ? (
@@ -996,349 +966,6 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
                 {/* ── SECTION 1: APPEARANCE ── */}
                 {tab === 'look' && (
                   <div>
-                    {/* Sleek Integrated 2-Line Live Editor Preview */}
-                    <div
-                      className="mt-5 overflow-hidden rounded-lg"
-                      style={{
-                        backgroundColor: palette.sidebarBg,
-                        border: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
-                      }}
-                    >
-                      <div
-                        className="px-4 py-3 font-mono leading-relaxed"
-                        style={{
-                          backgroundColor: palette.bg,
-                          fontFamily: `"${settings.fontFamily}", monospace`,
-                          fontSize: `${effectivePreviewSize}px`,
-                        }}
-                      >
-                        {[
-                          {
-                            num: 1,
-                            content: (
-                              <>
-                                <span style={{ color: palette.muted }}># </span>
-                                <span style={{ color: palette.accent, textDecoration: 'underline' }}>
-                                  [[.mindforge/settings.json]]
-                                </span>
-                              </>
-                            ),
-                          },
-                          {
-                            num: 2,
-                            active: true,
-                            content: (
-                              <>
-                                <span style={{ color: '#C084FC' }}>def</span>{' '}
-                                <span style={{ color: '#60A5FA' }}>forge</span>(items:{' '}
-                                <span style={{ color: '#2DD4BF' }}>list</span>):{' '}
-                                <span style={{ color: '#C084FC' }}>return</span>{' '}
-                                <span style={{ color: '#38BDF8' }}>len</span>(items)
-                                <span
-                                  className="ml-0.5 inline-block align-middle"
-                                  style={{
-                                    width: settings.caretKind === 'block' ? '0.6em' : '2px',
-                                    height: '1.15em',
-                                    backgroundColor: palette.accent,
-                                    opacity: settings.caretKind === 'block' ? 0.5 : 1,
-                                  }}
-                                />
-                              </>
-                            ),
-                          },
-                        ].map((ln) => (
-                          <div
-                            key={ln.num}
-                            className="flex items-center rounded-xs px-1.5"
-                            style={{
-                              backgroundColor:
-                                ln.active && settings.highlightActiveLine
-                                  ? hexWithAlpha(palette.surface, 0.5)
-                                  : 'transparent',
-                            }}
-                          >
-                            {settings.showLineNumbers && (
-                              <span
-                                className="mr-3.5 w-4 shrink-0 text-right text-[11px] tabular-nums select-none"
-                                style={{
-                                  color: ln.active ? palette.accent : hexWithAlpha(palette.muted, 0.45),
-                                }}
-                              >
-                                {ln.num}
-                              </span>
-                            )}
-                            <span className="whitespace-pre">{ln.content}</span>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-
-                    {/* Studio Theme Gallery */}
-                    <div
-                      className="py-5"
-                      style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.24)}` }}
-                    >
-                      <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2">
-                        <div>
-                          <div className="text-[13px] font-semibold" style={{ color: palette.text }}>
-                            Color theme
-                          </div>
-                          <div className="mt-0.5 text-[11px]" style={{ color: palette.muted }}>
-                            Calibrated surfaces, hairline depth, and syntax harmony
-                          </div>
-                        </div>
-
-                        <div className="flex items-center gap-2">
-                          <div
-                            className="flex items-center gap-0.5 rounded-lg p-0.5"
-                            style={{
-                              backgroundColor: palette.sidebarBg,
-                              border: `1px solid ${hexWithAlpha(palette.border, 0.45)}`,
-                            }}
-                          >
-                            {(
-                              [
-                                { id: 'all' as const, label: 'All' },
-                                { id: 'dark' as const, label: 'Dark' },
-                                { id: 'light' as const, label: 'Light' },
-                              ]
-                            ).map((tab) => (
-                              <button
-                                key={tab.id}
-                                type="button"
-                                onClick={() => setThemeToneFilter(tab.id)}
-                                className="cursor-pointer rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors"
-                                style={{
-                                  backgroundColor: themeToneFilter === tab.id ? palette.surface : 'transparent',
-                                  color: themeToneFilter === tab.id ? palette.text : palette.muted,
-                                }}
-                              >
-                                {tab.label}
-                              </button>
-                            ))}
-                          </div>
-
-                          {!packActive && (
-                            <button
-                              type="button"
-                              onClick={onOpenMarketplace}
-                              className="flex cursor-pointer items-center gap-1 text-[11px] font-medium opacity-80 transition-opacity hover:opacity-100"
-                              style={{ color: palette.accent }}
-                            >
-                              <Package className="h-3 w-3" />
-                              <span>More packs</span>
-                            </button>
-                          )}
-                        </div>
-                      </div>
-
-                      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-                        {filteredThemes.map((kind) => {
-                          const p = getThemePalette(kind);
-                          const meta = getThemeMetadata(kind);
-                          const active = settings.themeKind === kind;
-                          return (
-                            <button
-                              key={kind}
-                              type="button"
-                              onClick={() =>
-                                onUpdateSettings({
-                                  themeKind: kind,
-                                  accentOverrides: { accent: null, text: null },
-                                })
-                              }
-                              className="group flex cursor-pointer flex-col overflow-hidden rounded-xl text-left transition-all duration-150 hover:-translate-y-0.5"
-                              style={{
-                                backgroundColor: p.surface,
-                                border: `1px solid ${active ? p.accent : hexWithAlpha(p.border, 0.72)}`,
-                                boxShadow: active
-                                  ? `0 0 0 1px ${hexWithAlpha(p.accent, 0.4)}, 0 10px 24px -12px ${hexWithAlpha('#000000', 0.55)}`
-                                  : `0 4px 14px -10px ${hexWithAlpha('#000000', 0.45)}`,
-                              }}
-                            >
-                              {/* Miniature IDE Window Chrome + Live Syntax Preview */}
-                              <div
-                                className="w-full overflow-hidden"
-                                style={{
-                                  backgroundColor: p.bg,
-                                  borderBottom: `1px solid ${hexWithAlpha(p.border, 0.55)}`,
-                                }}
-                              >
-                                {/* Mini Titlebar */}
-                                <div
-                                  className="flex h-5 items-center justify-between px-2"
-                                  style={{
-                                    backgroundColor: p.sidebarBg,
-                                    borderBottom: `1px solid ${hexWithAlpha(p.border, 0.4)}`,
-                                  }}
-                                >
-                                  <div className="flex items-center gap-1">
-                                    <span className="h-1.5 w-1.5 rounded-full opacity-45" style={{ backgroundColor: p.muted }} />
-                                    <span className="h-1.5 w-1.5 rounded-full opacity-45" style={{ backgroundColor: p.muted }} />
-                                    <span className="h-1.5 w-1.5 rounded-full opacity-45" style={{ backgroundColor: p.muted }} />
-                                  </div>
-                                  <span
-                                    className="font-mono text-[8.5px] opacity-75"
-                                    style={{ color: p.muted }}
-                                  >
-                                    main.py
-                                  </span>
-                                  <span
-                                    className="h-1 w-3 rounded-full"
-                                    style={{ backgroundColor: p.accent }}
-                                  />
-                                </div>
-
-                                {/* Mini Sidebar + Realistic Syntax Code Viewport */}
-                                <div className="flex h-[68px] w-full">
-                                  <div
-                                    className="flex w-8 shrink-0 flex-col gap-1.5 px-1.5 py-2"
-                                    style={{
-                                      backgroundColor: p.sidebarBg,
-                                      borderRight: `1px solid ${hexWithAlpha(p.border, 0.35)}`,
-                                    }}
-                                  >
-                                    <div
-                                      className="h-1 w-full rounded-full"
-                                      style={{ backgroundColor: hexWithAlpha(p.accent, 0.85) }}
-                                    />
-                                    <div
-                                      className="h-1 w-4/5 rounded-full opacity-45"
-                                      style={{ backgroundColor: p.muted }}
-                                    />
-                                    <div
-                                      className="h-1 w-3/5 rounded-full opacity-35"
-                                      style={{ backgroundColor: p.muted }}
-                                    />
-                                    <div
-                                      className="h-1 w-4/5 rounded-full opacity-30"
-                                      style={{ backgroundColor: p.muted }}
-                                    />
-                                  </div>
-
-                                  <div className="min-w-0 flex-1 overflow-hidden px-2.5 py-2 font-mono text-[9.5px] leading-[1.45]">
-                                    <div className="truncate">
-                                      <span style={{ color: p.highlight }}>def</span>{' '}
-                                      <span style={{ color: p.accent }}>solve</span>
-                                      <span style={{ color: p.muted }}>(</span>
-                                      <span style={{ color: p.text }}>data</span>
-                                      <span style={{ color: p.muted }}>):</span>
-                                    </div>
-                                    <div className="truncate pl-2">
-                                      <span style={{ color: p.highlight }}>return</span>{' '}
-                                      <span style={{ color: meta.syntaxString }}>&quot;ready&quot;</span>
-                                    </div>
-                                    <div className="truncate pl-2 opacity-65" style={{ color: p.muted }}>
-                                      # {p.isLight ? 'light' : 'dark'} studio
-                                    </div>
-                                  </div>
-                                </div>
-                              </div>
-
-                              {/* Clean Card Footer: Title, Subtitle & Palette Harmony Dots */}
-                              <div className="flex items-center justify-between gap-2 px-3 py-2.5">
-                                <div className="min-w-0 flex-1">
-                                  <div className="flex items-center gap-1.5">
-                                    <span
-                                      className="truncate text-[12px] font-semibold"
-                                      style={{ color: p.text }}
-                                    >
-                                      {p.displayName}
-                                    </span>
-                                    {active && (
-                                      <Check
-                                        className="h-3.5 w-3.5 shrink-0"
-                                        style={{ color: p.accent }}
-                                      />
-                                    )}
-                                  </div>
-                                  <div
-                                    className="mt-0.5 truncate text-[10.5px]"
-                                    style={{ color: p.muted }}
-                                  >
-                                    {meta.tagline}
-                                  </div>
-                                </div>
-
-                                <div className="flex shrink-0 items-center gap-1">
-                                  <span
-                                    className="h-2.5 w-2.5 rounded-full"
-                                    style={{
-                                      backgroundColor: p.accent,
-                                      boxShadow: `0 0 0 1px ${hexWithAlpha(p.border, 0.7)}`,
-                                    }}
-                                  />
-                                  <span
-                                    className="h-2.5 w-2.5 rounded-full"
-                                    style={{
-                                      backgroundColor: p.highlight,
-                                      boxShadow: `0 0 0 1px ${hexWithAlpha(p.border, 0.7)}`,
-                                    }}
-                                  />
-                                  <span
-                                    className="h-2.5 w-2.5 rounded-full"
-                                    style={{
-                                      backgroundColor: meta.syntaxString,
-                                      boxShadow: `0 0 0 1px ${hexWithAlpha(p.border, 0.7)}`,
-                                    }}
-                                  />
-                                </div>
-                              </div>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-
-                    {/* Accent Swatches Row */}
-                    <PrefRow
-                      label="Accent color"
-                      hint="Overrides highlight and active indicators"
-                      border={palette.border}
-                      text={palette.text}
-                      muted={palette.muted}
-                    >
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        {PALETTE_SWATCHES.map((s) => {
-                          const selected = settings.accentOverrides.accent === s.hex;
-                          return (
-                            <button
-                              key={s.hex}
-                              type="button"
-                              data-tooltip={s.name}
-                              onClick={() =>
-                                onUpdateSettings({
-                                  accentOverrides: { ...settings.accentOverrides, accent: s.hex },
-                                })
-                              }
-                              className="flex h-5 w-5 cursor-pointer items-center justify-center rounded-full transition-transform hover:scale-110"
-                              style={{
-                                backgroundColor: s.hex,
-                                boxShadow: selected
-                                  ? `0 0 0 2px ${palette.bg}, 0 0 0 3.5px ${s.hex}`
-                                  : 'none',
-                              }}
-                            >
-                              {selected && <Check className="h-2.5 w-2.5 text-white" />}
-                            </button>
-                          );
-                        })}
-                        {settings.accentOverrides.accent && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onUpdateSettings({ accentOverrides: { accent: null, text: null } })
-                            }
-                            data-tooltip="Reset accent"
-                            className="ml-1 cursor-pointer p-1 opacity-65 hover:opacity-100"
-                            style={{ color: palette.muted }}
-                          >
-                            <RotateCcw className="h-3 w-3" />
-                          </button>
-                        )}
-                      </div>
-                    </PrefRow>
-
                     {/* Caret Presets */}
                     <div
                       className="py-4"
@@ -2130,6 +1757,11 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
                   />
                 )}
 
+                {/* ── SECTION: AI AGENT ── */}
+                {tab === 'agent' && (
+                  <AgentProviderSettings palette={palette} onStatusToast={onStatusToast} />
+                )}
+
                 {/* ── SECTION 5: CONFIG & SYNC ── */}
                 {tab === 'sync' && (
                   <div>
@@ -2495,8 +2127,7 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
               </>
             )}
           </div>
-        </div>
-      </main>
-    </div>
+      </WorkbenchSplitView>
+    </>
   );
 };

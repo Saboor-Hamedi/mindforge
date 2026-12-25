@@ -38,8 +38,8 @@ export const StudioMenuDropdown: React.FC<StudioMenuDropdownProps> = ({
 }) => {
   const menuRef = useRef<HTMLDivElement | null>(null);
   const [coords, setCoords] = useState<{ top: number; left: number }>({ top: 44, left: 0 });
-  const [activeIdx, setActiveIdx] = useState(0);
-  const widthPx = 232;
+  const [activeIdx, setActiveIdx] = useState(-1);
+  const widthPx = 264;
 
   useLayoutEffect(() => {
     if (!open) return;
@@ -57,7 +57,7 @@ export const StudioMenuDropdown: React.FC<StudioMenuDropdownProps> = ({
 
   useEffect(() => {
     if (!open) return;
-    setActiveIdx(0);
+    setActiveIdx(-1);
     const onDown = (e: MouseEvent) => {
       const target = e.target as Node;
       if (menuRef.current?.contains(target) || anchorRef.current?.contains(target)) return;
@@ -71,12 +71,12 @@ export const StudioMenuDropdown: React.FC<StudioMenuDropdownProps> = ({
       } else if (e.key === 'ArrowDown') {
         e.preventDefault();
         e.stopPropagation();
-        setActiveIdx((i) => (i + 1) % items.length);
+        setActiveIdx((i) => (i < 0 ? 0 : (i + 1) % items.length));
       } else if (e.key === 'ArrowUp') {
         e.preventDefault();
         e.stopPropagation();
-        setActiveIdx((i) => (i - 1 + items.length) % items.length);
-      } else if (e.key === 'Enter') {
+        setActiveIdx((i) => (i <= 0 ? items.length - 1 : i - 1));
+      } else if (e.key === 'Enter' && activeIdx >= 0) {
         e.preventDefault();
         e.stopPropagation();
         const chosen = items[activeIdx];
@@ -105,6 +105,7 @@ export const StudioMenuDropdown: React.FC<StudioMenuDropdownProps> = ({
       data-no-drag="true"
       data-dropdown="true"
       onMouseDown={(e) => e.stopPropagation()}
+      onMouseLeave={() => setActiveIdx(-1)}
       className="mf-tooltip-pop fixed z-[999] overflow-hidden rounded-xl py-1.5 text-xs shadow-2xl"
       style={{
         top: coords.top,
@@ -149,10 +150,10 @@ export const StudioMenuDropdown: React.FC<StudioMenuDropdownProps> = ({
                     item.onClick();
                     onClose();
                   }}
-                  className="mx-1 flex w-[calc(100%-8px)] cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors"
+                  className="mx-1 flex w-[calc(100%-8px)] cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-white/10"
                   style={{
-                    backgroundColor: active ? hexWithAlpha(palette.accent, 0.14) : 'transparent',
-                    color: active ? palette.text : hexWithAlpha(palette.text, 0.88),
+                    backgroundColor: active ? hexWithAlpha(palette.accent, 0.18) : undefined,
+                    color: active ? palette.text : hexWithAlpha(palette.text, 0.9),
                   }}
                 >
                   <span className="flex min-w-0 items-center gap-2.5">
@@ -160,12 +161,16 @@ export const StudioMenuDropdown: React.FC<StudioMenuDropdownProps> = ({
                     <span className="truncate">{item.label}</span>
                   </span>
                   {item.shortcut && (
-                    <span
-                      className="shrink-0 font-mono text-[10px]"
-                      style={{ color: hexWithAlpha(palette.muted, 0.75) }}
+                    <kbd
+                      className="shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px]"
+                      style={{
+                        backgroundColor: hexWithAlpha(palette.bg, 0.65),
+                        border: `1px solid ${hexWithAlpha(palette.border, 0.4)}`,
+                        color: active ? palette.text : hexWithAlpha(palette.muted, 0.85),
+                      }}
                     >
                       {item.shortcut}
-                    </span>
+                    </kbd>
                   )}
                 </button>
               );

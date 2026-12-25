@@ -130,6 +130,8 @@ export const AppWorkbenchLayout: React.FC<AppWorkbenchLayoutProps> = ({
   }, [rightPaneWidth]);
 
   const hasRightCompanion = !zenMode && Boolean(debugPaneProps || rightInspectorProps);
+  const usesDedicatedSidebar =
+    studioSurfaceProps.appMode === 'settings' || studioSurfaceProps.appMode === 'marketplace';
 
   return (
     <div
@@ -176,6 +178,7 @@ export const AppWorkbenchLayout: React.FC<AppWorkbenchLayoutProps> = ({
       <div className={`flex min-h-0 flex-1 overflow-hidden ${zenMode ? '' : 'gap-2 px-2 pt-2 pb-1.5'}`}>
         <ExplorerSidebar
           {...explorerProps}
+          open={usesDedicatedSidebar ? false : explorerProps.open}
           dbPanelNode={<DatabaseExplorerPanel {...dbPanelProps} />}
           gitPanelNode={<GitPanel {...gitPanelProps} />}
           testsPanelNode={<TestRunnerPanel {...testsPanelProps} />}
@@ -193,7 +196,11 @@ export const AppWorkbenchLayout: React.FC<AppWorkbenchLayoutProps> = ({
           }}
         />
 
-        <StudioMainSurface {...studioSurfaceProps}>
+        <StudioMainSurface
+          {...studioSurfaceProps}
+          sidebarWidth={explorerProps.width}
+          onResizeSidebarWidth={explorerProps.onResizeWidth}
+        >
           <AppEditorPane {...editorPaneProps} />
           {terminalOpen && !zenMode && <InteractiveTerminal {...terminalProps} />}
         </StudioMainSurface>

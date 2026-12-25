@@ -8,8 +8,10 @@ import {
   Code2,
   Copy,
   Eye,
+  EyeOff,
   FileCode2,
   FolderKanban,
+  KeyRound,
   Link2,
   ListTree,
   Loader2,
@@ -32,6 +34,15 @@ import {
   ThemePalette,
 } from '../types';
 import { buildAgentIdeKnowledgeContext } from '../utils/appDataIndex';
+import {
+  AGENT_PROVIDERS,
+  AgentConfigState,
+  AgentProviderId,
+  fetchAgentConfigFromAppData,
+  getProviderMeta,
+  loadCachedAgentConfig,
+  saveAgentConfigToAppData,
+} from '../features/agent/agentConfig';
 import { hexWithAlpha } from '../data/themes';
 import { MarkdownRenderer } from '../utils/markdown';
 import {
@@ -114,6 +125,24 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
   const [mentionPickerOpen, setMentionPickerOpen] = useState(false);
   const [mentionFilter, setMentionFilter] = useState('');
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
+  const [agentKeyOpen, setAgentKeyOpen] = useState(false);
+  const [agentConfig, setAgentConfig] = useState<AgentConfigState>(() => loadCachedAgentConfig());
+  const [showAgentKey, setShowAgentKey] = useState(false);
+
+  useEffect(() => {
+    if (activeTab !== 'ai') return;
+    let alive = true;
+    void fetchAgentConfigFromAppData().then(({ config }) => {
+      if (alive) setAgentConfig(config);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [activeTab]);
+
+  const activeProviderMeta = getProviderMeta(agentConfig.activeProvider);
+  const activeProviderEntry = agentConfig.providers[agentConfig.activeProvider];
+  const hasAgentKey = Boolean(activeProviderEntry?.apiKey?.trim());
 
   const chatEndRef = useRef<HTMLDivElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
@@ -206,6 +235,9 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
 
     const payload = {
       prompt: trimmed,
+      provider: agentConfig.activeProvider,
+      model: activeProviderEntry?.model || activeProviderMeta.defaultModel,
+      baseUrl: activeProviderEntry?.baseUrl || activeProviderMeta.defaultBaseUrl,
       messages: nextHistory.map((m) => ({ role: m.role, content: m.content })),
       projectFiles: accessibleFiles.map((f) => ({
         path: f.path,
@@ -224,10 +256,16 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
     };
 
     let accumulated = '';
+    const savedApiKey = (activeProviderEntry?.apiKey || '').trim();
+    const requestHeaders: Record<string, string> = {
+      'Content-Type': 'application/json',
+      'X-Agent-Provider': agentConfig.activeProvider,
+    };
+    if (savedApiKey) requestHeaders['X-Agent-Api-Key'] = savedApiKey;
     try {
       const res = await fetch('/api/ai/stream', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: requestHeaders,
         body: JSON.stringify(payload),
         signal: controller.signal,
       });
@@ -241,7 +279,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
         }
         const fallbackRes = await fetch('/api/ai', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: requestHeaders,
           body: JSON.stringify(payload),
           signal: controller.signal,
         });
@@ -843,22 +881,131 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
               )}
             </div>
 
-            {aiMessages.length > 0 && (
+            <div className="flex shrink-0 items-center gap-1.5">
               <button
                 type="button"
-                onClick={() => {
-                  onAiMessagesChange([]);
-                  setError(null);
+                onClick={() => setAgentKeyOpen((v) => !v)}
+                data-tooltip={`Configure ${activeProviderMeta.label} key (saved in app.json)`}
+                className="flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[11px] transition-opacity hover:bg-white/5 hover:opacity-100"
+                style={{
+                  color: hasAgentKey ? '#34D399' : palette.accent,
+                  opacity: agentKeyOpen ? 1 : 0.9,
                 }}
-                data-tooltip="New conversation"
-                className="flex shrink-0 cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[11px] opacity-75 transition-opacity hover:opacity-100"
-                style={{ color: palette.muted }}
               >
-                <Trash2 className="h-3 w-3" />
-                <span>Clear</span>
+                <KeyRound className="h-3 w-3" />
+                <span>{activeProviderMeta.shortLabel}</span>
               </button>
-            )}
+
+              {aiMessages.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onAiMessagesChange([]);
+                    setError(null);
+                  }}
+                  data-tooltip="New conversation"
+                  className="flex shrink-0 cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[11px] opacity-75 transition-opacity hover:opacity-100"
+                  style={{ color: palette.muted }}
+                >
+                  <Trash2 className="h-3 w-3" />
+                  <span>Clear</span>
+                </button>
+              )}
+            </div>
           </div>
+
+          {agentKeyOpen && (
+            <div
+              className="shrink-0 space-y-2 px-4 py-2.5 text-[11px]"
+              style={{
+                backgroundColor: hexWithAlpha(palette.surface, 0.45),
+                borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.5)}`,
+              }}
+            >
+              <div className="flex flex-wrap gap-1">
+                {AGENT_PROVIDERS.map((p) => {
+                  const sel = agentConfig.activeProvider === p.id;
+                  const configured = Boolean(agentConfig.providers[p.id]?.apiKey?.trim());
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => {
+                        const next: AgentConfigState = { ...agentConfig, activeProvider: p.id as AgentProviderId };
+                        setAgentConfig(next);
+                        void saveAgentConfigToAppData(next);
+                      }}
+                      className="flex cursor-pointer items-center gap-1 rounded px-2 py-0.5 text-[10.5px] font-medium"
+                      style={{
+                        backgroundColor: sel ? hexWithAlpha(palette.accent, 0.16) : hexWithAlpha(palette.bg, 0.55),
+                        color: sel ? palette.text : palette.muted,
+                        border: `1px solid ${sel ? hexWithAlpha(palette.accent, 0.7) : hexWithAlpha(palette.border, 0.4)}`,
+                      }}
+                    >
+                      <span
+                        className="h-1.5 w-1.5 rounded-full"
+                        style={{ backgroundColor: configured ? '#34D399' : hexWithAlpha(palette.muted, 0.4) }}
+                      />
+                      <span>{p.shortLabel}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="flex items-center gap-1.5">
+                <input
+                  type={showAgentKey ? 'text' : 'password'}
+                  value={activeProviderEntry?.apiKey ?? ''}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setAgentConfig((prev) => ({
+                      ...prev,
+                      providers: {
+                        ...prev.providers,
+                        [prev.activeProvider]: {
+                          ...prev.providers[prev.activeProvider],
+                          apiKey: val,
+                        },
+                      },
+                    }));
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      void saveAgentConfigToAppData(agentConfig);
+                      setAgentKeyOpen(false);
+                      setError(null);
+                    }
+                  }}
+                  placeholder={`${activeProviderMeta.label} API key (${activeProviderMeta.keyPlaceholder})`}
+                  className="min-w-0 flex-1 rounded px-2 py-1 font-mono text-[11px] outline-none"
+                  style={{
+                    backgroundColor: palette.bg,
+                    color: palette.text,
+                    border: `1px solid ${hexWithAlpha(palette.border, 0.55)}`,
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowAgentKey((v) => !v)}
+                  className="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded opacity-70 hover:opacity-100"
+                  style={{ color: palette.muted }}
+                >
+                  {showAgentKey ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void saveAgentConfigToAppData(agentConfig);
+                    setAgentKeyOpen(false);
+                    setError(null);
+                  }}
+                  className="shrink-0 cursor-pointer rounded px-2 py-1 text-[11px] font-semibold"
+                  style={{ backgroundColor: palette.accent, color: palette.bg }}
+                >
+                  Save
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* Conversation Viewport or Polished Project-Aware Empty State */}
           <div className="flex-1 overflow-y-auto px-4 py-4">

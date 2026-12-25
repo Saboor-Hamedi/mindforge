@@ -697,13 +697,16 @@ export function importVsCodeSettingsJson(
 
   if (typeof parsed['workbench.colorTheme'] === 'string') {
     handledKeys.add('workbench.colorTheme');
-    const mapped = mapVsCodeThemeName(parsed['workbench.colorTheme']);
-    if (mapped) {
-      patch.themeKind = mapped;
-      patch.accentOverrides = { accent: null, text: null };
+    const rawTheme = parsed['workbench.colorTheme'].trim();
+    if (rawTheme.startsWith('openvsx:')) {
+      patch.customThemeId = rawTheme;
       appliedKeys.push('workbench.colorTheme');
-    } else {
-      warnings.push(`Theme "${parsed['workbench.colorTheme']}" not bundled — kept "${current.themeKind}".`);
+    } else if (!current.customThemeId) {
+      const mapped = mapVsCodeThemeName(rawTheme);
+      if (mapped && mapped !== current.themeKind) {
+        patch.themeKind = mapped;
+        appliedKeys.push('workbench.colorTheme');
+      }
     }
   }
 
@@ -1135,7 +1138,7 @@ export function serializeSettingsToVsCodeJson(settings: AppSettings): string {
   }
 
   const out: Record<string, unknown> = {
-    'workbench.colorTheme': settings.themeKind,
+    'workbench.colorTheme': settings.customThemeId || settings.themeKind,
     ...(settings.accentOverrides.accent
       ? {
           'mindforge.accent': settings.accentOverrides.accent,

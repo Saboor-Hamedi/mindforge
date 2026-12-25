@@ -1,0 +1,203 @@
+/**
+ * @file src/features/agent/agentConfig.ts
+ * @description Multi-provider AI Agent configuration supporting OpenCode, DeepSeek,
+ * OpenAI, Google AI Studio, and Gemini. Persists securely on disk in
+ * `~/.mindforge/appData/app.json` via `/api/appdata/agent` with local fallback cache.
+ * @calledBy
+ *  - src/features/agent/AgentProviderSettings.tsx
+ *  - src/components/RightInspector.tsx
+ *  - src/components/SettingsStudio.tsx
+ */
+
+export type AgentProviderId = 'gemini' | 'ai_studio' | 'openai' | 'deepseek' | 'opencode';
+
+export interface AgentProviderEntry {
+  apiKey: string;
+  model: string;
+  baseUrl?: string;
+}
+
+export interface AgentConfigState {
+  activeProvider: AgentProviderId;
+  providers: Record<AgentProviderId, AgentProviderEntry>;
+}
+
+export interface AgentProviderMeta {
+  id: AgentProviderId;
+  label: string;
+  shortLabel: string;
+  keyPlaceholder: string;
+  defaultModel: string;
+  suggestedModels: string[];
+  defaultBaseUrl?: string;
+  supportsCustomBaseUrl?: boolean;
+  keyUrlHint: string;
+}
+
+export const AGENT_PROVIDERS: AgentProviderMeta[] = [
+  {
+    id: 'gemini',
+    label: 'Gemini',
+    shortLabel: 'Gemini',
+    keyPlaceholder: 'AIza...',
+    defaultModel: 'gemini-2.5-flash',
+    suggestedModels: ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.0-flash'],
+    keyUrlHint: 'Google Gemini API key',
+  },
+  {
+    id: 'ai_studio',
+    label: 'AI Studio',
+    shortLabel: 'AI Studio',
+    keyPlaceholder: 'AIza...',
+    defaultModel: 'gemini-2.5-pro',
+    suggestedModels: ['gemini-2.5-pro', 'gemini-2.5-flash', 'gemini-2.0-flash'],
+    keyUrlHint: 'aistudio.google.com API key',
+  },
+  {
+    id: 'openai',
+    label: 'OpenAI',
+    shortLabel: 'OpenAI',
+    keyPlaceholder: 'sk-...',
+    defaultModel: 'gpt-4o',
+    suggestedModels: ['gpt-4o', 'gpt-4o-mini', 'o3-mini'],
+    defaultBaseUrl: 'https://api.openai.com/v1',
+    supportsCustomBaseUrl: true,
+    keyUrlHint: 'platform.openai.com API key',
+  },
+  {
+    id: 'deepseek',
+    label: 'DeepSeek',
+    shortLabel: 'DeepSeek',
+    keyPlaceholder: 'sk-...',
+    defaultModel: 'deepseek-chat',
+    suggestedModels: ['deepseek-chat', 'deepseek-reasoner'],
+    defaultBaseUrl: 'https://api.deepseek.com/v1',
+    supportsCustomBaseUrl: true,
+    keyUrlHint: 'platform.deepseek.com API key',
+  },
+  {
+    id: 'opencode',
+    label: 'OpenCode',
+    shortLabel: 'OpenCode',
+    keyPlaceholder: 'sk-... or OpenCode key',
+    defaultModel: 'claude-sonnet-4-5',
+    suggestedModels: ['claude-sonnet-4-5', 'gpt-4o', 'deepseek-chat', 'qwen2.5-coder-32b'],
+    defaultBaseUrl: 'https://opencode.ai/zen/v1',
+    supportsCustomBaseUrl: true,
+    keyUrlHint: 'OpenCode Zen or compatible endpoint key',
+  },
+];
+
+const LOCAL_CACHE_KEY = 'mindforge_agent_config_v1';
+
+export function createDefaultAgentConfig(): AgentConfigState {
+  return {
+    activeProvider: 'gemini',
+    providers: {
+      gemini: { apiKey: '', model: 'gemini-2.5-flash' },
+      ai_studio: { apiKey: '', model: 'gemini-2.5-pro' },
+      openai: { apiKey: '', model: 'gpt-4o', baseUrl: 'https://api.openai.com/v1' },
+      deepseek: { apiKey: '', model: 'deepseek-chat', baseUrl: 'https://api.deepseek.com/v1' },
+      opencode: { apiKey: '', model: 'claude-sonnet-4-5', baseUrl: 'https://opencode.ai/zen/v1' },
+    },
+  };
+}
+
+export function normalizeAgentConfig(raw: unknown): AgentConfigState {
+  const def = createDefaultAgentConfig();
+  if (!raw || typeof raw !== 'object') return def;
+  const obj = raw as Partial<AgentConfigState>;
+  const validIds = new Set<AgentProviderId>(['gemini', 'ai_studio', 'openai', 'deepseek', 'opencode']);
+  const activeProvider: AgentProviderId =
+    obj.activeProvider && validIds.has(obj.activeProvider) ? obj.activeProvider : def.activeProvider;
+
+  const providers = { ...def.providers };
+  if (obj.providers && typeof obj.providers === 'object') {
+    for (const id of validIds) {
+      const entry = obj.providers[id];
+      if (!entry || typeof entry !== 'object') continue;
+      providers[id] = {
+        apiKey: typeof entry.apiKey === 'string' ? entry.apiKey.trim() : '',
+        model: typeof entry.model === 'string' && entry.model.trim() ? entry.model.trim() : def.providers[id].model,
+        baseUrl:
+          typeof entry.baseUrl === 'string' && entry.baseUrl.trim()
+            ? entry.baseUrl.trim()
+            : def.providers[id].baseUrl,
+      };
+    }
+  }
+  return { activeProvider, providers };
+}
+
+export function loadCachedAgentConfig(): AgentConfigState {
+  if (typeof window === 'undefined') return createDefaultAgentConfig();
+  try {
+    const raw = window.localStorage.getItem(LOCAL_CACHE_KEY);
+    if (!raw) return createDefaultAgentConfig();
+    return normalizeAgentConfig(JSON.parse(raw));
+  } catch {
+    return createDefaultAgentConfig();
+  }
+}
+
+export function cacheAgentConfigLocally(cfg: AgentConfigState): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(LOCAL_CACHE_KEY, JSON.stringify(cfg));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export async function fetchAgentConfigFromAppData(): Promise<{
+  config: AgentConfigState;
+  appJsonPath: string;
+}> {
+  const fallback = loadCachedAgentConfig();
+  try {
+    const res = await fetch('/api/appdata/agent');
+    if (!res.ok) return { config: fallback, appJsonPath: '~/.mindforge/appData/app.json' };
+    const data = (await res.json()) as { agent?: unknown; path?: string };
+    const normalized = normalizeAgentConfig(data.agent);
+    cacheAgentConfigLocally(normalized);
+    return {
+      config: normalized,
+      appJsonPath: data.path || '~/.mindforge/appData/app.json',
+    };
+  } catch {
+    return { config: fallback, appJsonPath: '~/.mindforge/appData/app.json' };
+  }
+}
+
+export async function saveAgentConfigToAppData(
+  cfg: AgentConfigState
+): Promise<{ ok: boolean; appJsonPath: string; error?: string }> {
+  const normalized = normalizeAgentConfig(cfg);
+  cacheAgentConfigLocally(normalized);
+  try {
+    const res = await fetch('/api/appdata/agent', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ agent: normalized }),
+    });
+    const data = (await res.json().catch(() => ({}))) as { path?: string; error?: string };
+    if (!res.ok) {
+      return {
+        ok: false,
+        appJsonPath: data.path || '~/.mindforge/appData/app.json',
+        error: data.error || `HTTP ${res.status}`,
+      };
+    }
+    return { ok: true, appJsonPath: data.path || '~/.mindforge/appData/app.json' };
+  } catch (err) {
+    return {
+      ok: false,
+      appJsonPath: '~/.mindforge/appData/app.json',
+      error: err instanceof Error ? err.message : 'Saved to local cache (server offline)',
+    };
+  }
+}
+
+export function getProviderMeta(id: AgentProviderId): AgentProviderMeta {
+  return AGENT_PROVIDERS.find((p) => p.id === id) ?? AGENT_PROVIDERS[0];
+}

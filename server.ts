@@ -17,8 +17,122 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = '0.0.0.0';
 
-function getVercelGoogleProvider() {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
+type ServerAgentProviderId = 'gemini' | 'ai_studio' | 'openai' | 'deepseek' | 'opencode';
+
+interface ServerAgentProviderEntry {
+  apiKey: string;
+  model: string;
+  baseUrl?: string;
+}
+
+interface ServerAgentConfig {
+  activeProvider: ServerAgentProviderId;
+  providers: Record<ServerAgentProviderId, ServerAgentProviderEntry>;
+}
+
+const DEFAULT_SERVER_AGENT_CONFIG: ServerAgentConfig = {
+  activeProvider: 'gemini',
+  providers: {
+    gemini: { apiKey: '', model: 'gemini-2.5-flash' },
+    ai_studio: { apiKey: '', model: 'gemini-2.5-pro' },
+    openai: { apiKey: '', model: 'gpt-4o', baseUrl: 'https://api.openai.com/v1' },
+    deepseek: { apiKey: '', model: 'deepseek-chat', baseUrl: 'https://api.deepseek.com/v1' },
+    opencode: { apiKey: '', model: 'claude-sonnet-4-5', baseUrl: 'https://opencode.ai/zen/v1' },
+  },
+};
+
+function getAppDataJsonPath(): string {
+  return path.join(os.homedir(), '.mindforge', 'appData', 'app.json');
+}
+
+function normalizeServerAgentConfig(raw: unknown): ServerAgentConfig {
+  const valid: ServerAgentProviderId[] = ['gemini', 'ai_studio', 'openai', 'deepseek', 'opencode'];
+  const obj = (raw && typeof raw === 'object' ? raw : {}) as Partial<ServerAgentConfig>;
+  const activeProvider: ServerAgentProviderId =
+    obj.activeProvider && valid.includes(obj.activeProvider) ? obj.activeProvider : 'gemini';
+  const providers = { ...DEFAULT_SERVER_AGENT_CONFIG.providers };
+  if (obj.providers && typeof obj.providers === 'object') {
+    for (const id of valid) {
+      const e = obj.providers[id];
+      if (!e || typeof e !== 'object') continue;
+      providers[id] = {
+        apiKey: typeof e.apiKey === 'string' ? e.apiKey.trim() : '',
+        model:
+          typeof e.model === 'string' && e.model.trim()
+            ? e.model.trim()
+            : DEFAULT_SERVER_AGENT_CONFIG.providers[id].model,
+        baseUrl:
+          typeof e.baseUrl === 'string' && e.baseUrl.trim()
+            ? e.baseUrl.trim()
+            : DEFAULT_SERVER_AGENT_CONFIG.providers[id].baseUrl,
+      };
+    }
+  }
+  return { activeProvider, providers };
+}
+
+async function readAppDataJson(): Promise<Record<string, unknown>> {
+  try {
+    const raw = await fs.readFile(getAppDataJsonPath(), 'utf8');
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+
+async function writeAppDataJson(patch: Record<string, unknown>): Promise<string> {
+  const filePath = getAppDataJsonPath();
+  await fs.mkdir(path.dirname(filePath), { recursive: true });
+  const existing = await readAppDataJson();
+  const next = {
+    ...existing,
+    ...patch,
+    updatedAt: new Date().toISOString(),
+  };
+  await fs.writeFile(filePath, `${JSON.stringify(next, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
+  return filePath;
+}
+
+function getEnvKeyForProvider(provider: ServerAgentProviderId): string {
+  if (provider === 'gemini' || provider === 'ai_studio') return (process.env.GEMINI_API_KEY || '').trim();
+  if (provider === 'openai') return (process.env.OPENAI_API_KEY || '').trim();
+  if (provider === 'deepseek') return (process.env.DEEPSEEK_API_KEY || '').trim();
+  if (provider === 'opencode') return (process.env.OPENCODE_API_KEY || '').trim();
+  return '';
+}
+
+async function resolveProviderCredentials(opts: {
+  provider?: unknown;
+  apiKey?: string;
+  model?: unknown;
+  baseUrl?: unknown;
+}): Promise<{
+  provider: ServerAgentProviderId;
+  apiKey: string;
+  model: string;
+  baseUrl: string;
+}> {
+  const appData = await readAppDataJson();
+  const saved = normalizeServerAgentConfig(appData.agent);
+  const valid: ServerAgentProviderId[] = ['gemini', 'ai_studio', 'openai', 'deepseek', 'opencode'];
+  const provider: ServerAgentProviderId =
+    typeof opts.provider === 'string' && valid.includes(opts.provider as ServerAgentProviderId)
+      ? (opts.provider as ServerAgentProviderId)
+      : saved.activeProvider;
+  const entry = saved.providers[provider] ?? DEFAULT_SERVER_AGENT_CONFIG.providers[provider];
+  const apiKey = (opts.apiKey || entry.apiKey || getEnvKeyForProvider(provider) || '').trim();
+  const model =
+    typeof opts.model === 'string' && opts.model.trim() ? opts.model.trim() : entry.model;
+  const baseUrl =
+    typeof opts.baseUrl === 'string' && opts.baseUrl.trim()
+      ? opts.baseUrl.trim().replace(/\/+$/, '')
+      : (entry.baseUrl || DEFAULT_SERVER_AGENT_CONFIG.providers[provider].baseUrl || '').replace(/\/+$/, '');
+  return { provider, apiKey, model, baseUrl };
+}
+
+function getVercelGoogleProvider(overrideApiKey?: string) {
+  const apiKey = (overrideApiKey || process.env.GEMINI_API_KEY || '').trim();
   if (!apiKey) return null;
   return createGoogleGenerativeAI({ apiKey });
 }
@@ -817,7 +931,35 @@ async function startServer() {
     }
   });
 
-  function prepareAiRequest(body: Record<string, unknown>) {
+  // AppData persistence for multi-provider AI Agent settings (~/.mindforge/appData/app.json)
+  app.get('/api/appdata/agent', async (_req, res) => {
+    try {
+      const appData = await readAppDataJson();
+      res.json({
+        agent: normalizeServerAgentConfig(appData.agent),
+        path: getAppDataJsonPath(),
+      });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to read app.json' });
+    }
+  });
+
+  app.post('/api/appdata/agent', async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as { agent?: unknown };
+      const normalized = normalizeServerAgentConfig(body.agent);
+      const savedPath = await writeAppDataJson({ agent: normalized });
+      res.json({ ok: true, agent: normalized, path: savedPath });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to write app.json' });
+    }
+  });
+
+  async function prepareAiRequest(
+    body: Record<string, unknown>,
+    headerApiKey?: string,
+    headerProvider?: string
+  ) {
     const {
       prompt,
       messages,
@@ -836,14 +978,23 @@ async function startServer() {
       return { error: 'Prompt is required.', status: 400 as const };
     }
 
-    const google = getVercelGoogleProvider();
-    if (!google) {
+    const creds = await resolveProviderCredentials({
+      provider: body?.provider ?? headerProvider,
+      apiKey: headerApiKey,
+      model: body?.model,
+      baseUrl: body?.baseUrl,
+    });
+    if (!creds.apiKey) {
       return {
-        error:
-          'GEMINI_API_KEY is not configured on the server. Add it in Settings > Secrets to enable the AI Mentor.',
+        error: `No API key configured for ${creds.provider}. Add it in Settings → AI Agent (saved in ~/.mindforge/appData/app.json) or via the Key button in the Agent panel.`,
         status: 503 as const,
       };
     }
+
+    const google =
+      creds.provider === 'gemini' || creds.provider === 'ai_studio'
+        ? getVercelGoogleProvider(creds.apiKey)
+        : null;
 
     const safeExcludes: string[] = Array.isArray(excludePatterns)
       ? excludePatterns.filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
@@ -898,6 +1049,7 @@ async function startServer() {
       : [];
 
     return {
+      creds,
       google,
       systemInstruction,
       modelMessages: [...historyMessages, { role: 'user' as const, content: userPrompt }],
@@ -906,9 +1058,17 @@ async function startServer() {
     };
   }
 
-  // Robust Token-by-Token Streaming Endpoint powered by Vercel AI SDK streamText
+  // Robust Token-by-Token Streaming Endpoint supporting Gemini, AI Studio, OpenAI, DeepSeek, and OpenCode
   app.post('/api/ai/stream', async (req, res) => {
-    const prepared = prepareAiRequest((req.body ?? {}) as Record<string, unknown>);
+    const headerKey =
+      typeof req.headers['x-agent-api-key'] === 'string'
+        ? req.headers['x-agent-api-key']
+        : typeof req.headers['x-gemini-api-key'] === 'string'
+          ? req.headers['x-gemini-api-key']
+          : undefined;
+    const headerProvider =
+      typeof req.headers['x-agent-provider'] === 'string' ? req.headers['x-agent-provider'] : undefined;
+    const prepared = await prepareAiRequest((req.body ?? {}) as Record<string, unknown>, headerKey, headerProvider);
     if ('error' in prepared) {
       res.status(prepared.status ?? 400).json({ error: prepared.error });
       return;
@@ -936,26 +1096,84 @@ async function startServer() {
     try {
       sendEvent({
         type: 'meta',
-        provider: 'vercel-ai-sdk/gemini-helium',
+        provider: `${prepared.creds.provider}/${prepared.creds.model}`,
         mode: 'mentor-no-vibecode',
         indexedFiles: prepared.indexedFiles,
         excludedPatterns: prepared.excludedPatterns,
       });
 
-      const streamResult = streamText({
-        model: prepared.google('gemini-helium'),
-        system: prepared.systemInstruction,
-        messages: prepared.modelMessages,
-        maxRetries: 2,
-        abortSignal: abortController.signal,
-      });
-
       let emittedChars = 0;
-      for await (const delta of streamResult.textStream) {
-        if (abortController.signal.aborted) break;
-        if (delta) {
-          emittedChars += delta.length;
-          sendEvent({ type: 'delta', text: delta });
+
+      if (prepared.google) {
+        const streamResult = streamText({
+          model: prepared.google(prepared.creds.model),
+          system: prepared.systemInstruction,
+          messages: prepared.modelMessages,
+          maxRetries: 2,
+          abortSignal: abortController.signal,
+        });
+
+        for await (const delta of streamResult.textStream) {
+          if (abortController.signal.aborted) break;
+          if (delta) {
+            emittedChars += delta.length;
+            sendEvent({ type: 'delta', text: delta });
+          }
+        }
+      } else {
+        // OpenAI-compatible SSE stream for OpenAI, DeepSeek, and OpenCode
+        const endpoint = `${prepared.creds.baseUrl}/chat/completions`;
+        const upstream = await fetch(endpoint, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${prepared.creds.apiKey}`,
+          },
+          body: JSON.stringify({
+            model: prepared.creds.model,
+            stream: true,
+            messages: [
+              { role: 'system', content: prepared.systemInstruction },
+              ...prepared.modelMessages,
+            ],
+          }),
+          signal: abortController.signal,
+        });
+
+        if (!upstream.ok || !upstream.body) {
+          const errText = await upstream.text().catch(() => '');
+          throw new Error(
+            `${prepared.creds.provider} returned HTTP ${upstream.status}${errText ? `: ${errText.slice(0, 240)}` : ''}`
+          );
+        }
+
+        const reader = upstream.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done || abortController.signal.aborted) break;
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split('\n');
+          buffer = lines.pop() ?? '';
+          for (const rawLine of lines) {
+            const trimmed = rawLine.trim();
+            if (!trimmed.startsWith('data:')) continue;
+            const dataStr = trimmed.slice(5).trim();
+            if (!dataStr || dataStr === '[DONE]') continue;
+            try {
+              const parsed = JSON.parse(dataStr) as {
+                choices?: Array<{ delta?: { content?: string; reasoning_content?: string } }>;
+              };
+              const delta = parsed.choices?.[0]?.delta?.content ?? '';
+              if (delta) {
+                emittedChars += delta.length;
+                sendEvent({ type: 'delta', text: delta });
+              }
+            } catch {
+              // skip non-JSON SSE heartbeat frames
+            }
+          }
         }
       }
 
@@ -977,23 +1195,59 @@ async function startServer() {
     }
   });
 
-  // Non-streaming fallback endpoint (also powered by Vercel AI SDK with retries)
+  // Non-streaming fallback endpoint supporting all 5 providers
   app.post('/api/ai', async (req, res) => {
     try {
-      const prepared = prepareAiRequest((req.body ?? {}) as Record<string, unknown>);
+      const headerKey =
+        typeof req.headers['x-agent-api-key'] === 'string'
+          ? req.headers['x-agent-api-key']
+          : typeof req.headers['x-gemini-api-key'] === 'string'
+            ? req.headers['x-gemini-api-key']
+            : undefined;
+      const headerProvider =
+        typeof req.headers['x-agent-provider'] === 'string' ? req.headers['x-agent-provider'] : undefined;
+      const prepared = await prepareAiRequest((req.body ?? {}) as Record<string, unknown>, headerKey, headerProvider);
       if ('error' in prepared) {
         res.status(prepared.status ?? 400).json({ error: prepared.error });
         return;
       }
 
-      const result = await generateText({
-        model: prepared.google('gemini-helium'),
-        system: prepared.systemInstruction,
-        messages: prepared.modelMessages,
-        maxRetries: 2,
-      });
+      let reply = '';
+      if (prepared.google) {
+        const result = await generateText({
+          model: prepared.google(prepared.creds.model),
+          system: prepared.systemInstruction,
+          messages: prepared.modelMessages,
+          maxRetries: 2,
+        });
+        reply = result.text?.trim() ?? '';
+      } else {
+        const endpoint = `${prepared.creds.baseUrl}/chat/completions`;
+        const upstream = await fetch(endpoint, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${prepared.creds.apiKey}`,
+          },
+          body: JSON.stringify({
+            model: prepared.creds.model,
+            stream: false,
+            messages: [
+              { role: 'system', content: prepared.systemInstruction },
+              ...prepared.modelMessages,
+            ],
+          }),
+        });
+        if (!upstream.ok) {
+          const errText = await upstream.text().catch(() => '');
+          throw new Error(`${prepared.creds.provider} returned HTTP ${upstream.status}: ${errText.slice(0, 240)}`);
+        }
+        const json = (await upstream.json()) as {
+          choices?: Array<{ message?: { content?: string } }>;
+        };
+        reply = json.choices?.[0]?.message?.content?.trim() ?? '';
+      }
 
-      const reply = result.text?.trim();
       if (!reply) {
         res.status(502).json({ error: 'The AI model returned an empty response. Please try again.' });
         return;
@@ -1001,7 +1255,7 @@ async function startServer() {
 
       res.json({
         reply,
-        provider: 'vercel-ai-sdk/gemini-helium',
+        provider: `${prepared.creds.provider}/${prepared.creds.model}`,
         mode: 'mentor-no-vibecode',
         indexedFiles: prepared.indexedFiles,
         excludedPatterns: prepared.excludedPatterns,

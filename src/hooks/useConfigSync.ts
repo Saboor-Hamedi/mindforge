@@ -76,7 +76,6 @@ export function useConfigSync({
           ...prev,
           ...res.settingsPatch,
           ...patch,
-          ...(patch.themeKind && patch.customThemeId === undefined ? { customThemeId: null } : {}),
           accentOverrides: { ...prev.accentOverrides, ...(res.accentPatch ?? {}) },
           lunaline: { ...prev.lunaline, ...(res.lunalinePatch ?? {}) },
         }));
@@ -86,8 +85,6 @@ export function useConfigSync({
       setSettings((prev) => ({
         ...prev,
         ...patch,
-        // Switching to a built-in theme clears any active Open VSX custom theme override
-        ...(patch.themeKind && patch.customThemeId === undefined ? { customThemeId: null } : {}),
       }));
     },
     [
@@ -192,7 +189,6 @@ export function useConfigSync({
         return {
           ...prev,
           ...res.patch,
-          ...(res.patch.themeKind ? { customThemeId: null } : {}),
           installedPlugins: mergedInstalled,
           disabledPlugins: mergedDisabled,
           accentOverrides: {
@@ -278,7 +274,6 @@ export function useConfigSync({
         return {
           ...prev,
           ...filteredPatch,
-          ...(filteredPatch.themeKind ? { customThemeId: null } : {}),
           installedPlugins: Array.from(installedSet),
           disabledPlugins: Array.from(disabledSet),
         };

@@ -309,11 +309,11 @@ describe('Mode Config Controller & Open VSX Theme Adapter', () => {
     const switched = resolveModeSwitch({
       nextMode: 'hybrid',
       currentSettings: DEFAULT_SETTINGS,
-      settingsJsonContent: JSON.stringify({ 'editor.lineNumbers': 'off', 'workbench.colorTheme': 'dracula' }),
+      settingsJsonContent: JSON.stringify({ 'editor.lineNumbers': 'off', 'editor.fontSize': 16 }),
     });
     assert.equal(switched.settingsPatch.editorInputMode, 'hybrid');
     assert.equal(switched.settingsPatch.showLineNumbers, false);
-    assert.equal(switched.settingsPatch.themeKind, 'dracula');
+    assert.equal(switched.settingsPatch.fontSize, 16);
   });
 
   it('converts VS Code theme JSON with include inheritance and 8-digit hex colors', async () => {

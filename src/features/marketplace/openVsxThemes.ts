@@ -388,8 +388,92 @@ export interface OpenVsxSearchPage {
 const SEARCH_CACHE_TTL_MS = 5 * 60 * 1000;
 const searchPageCache = new Map<string, { expiresAt: number; page: OpenVsxSearchPage }>();
 
+export interface OpenVsxExtensionDetails {
+  id: string;
+  description: string;
+  version: string;
+  license: string | null;
+  repository: string | null;
+  homepage: string | null;
+  timestamp: string | null;
+  verified: boolean;
+  reviewCount: number;
+  tags: string[];
+  categories: string[];
+  readme: string | null;
+}
+
+const detailsCache = new Map<string, { expiresAt: number; details: OpenVsxExtensionDetails }>();
+
+/**
+ * Fetches rich metadata + README markdown for an Open VSX extension when selected
+ * in the Marketplace detail pane (cached in memory for 10 minutes).
+ */
+export async function fetchOpenVsxExtensionDetails(
+  namespace: string,
+  name: string,
+  signal?: AbortSignal
+): Promise<OpenVsxExtensionDetails> {
+  const id = `${namespace}.${name}`;
+  const cached = detailsCache.get(id);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.details;
+  }
+
+  const res = await fetchWithProxyFallback(
+    `${OPEN_VSX_API}/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}`,
+    signal
+  );
+  if (!res.ok) throw new Error(`Failed to fetch details (HTTP ${res.status})`);
+  const data = (await res.json()) as {
+    description?: string;
+    version?: string;
+    license?: string;
+    repository?: string;
+    homepage?: string;
+    timestamp?: string;
+    verified?: boolean;
+    reviewCount?: number;
+    tags?: string[];
+    categories?: string[];
+    files?: { readme?: string };
+  };
+
+  let readme: string | null = null;
+  if (data.files?.readme) {
+    try {
+      const rRes = await fetchWithProxyFallback(data.files.readme, signal);
+      if (rRes.ok) {
+        const text = await rRes.text();
+        readme = text.slice(0, 12000);
+      }
+    } catch {
+      // README fetch is optional; never block detail metadata
+    }
+  }
+
+  const details: OpenVsxExtensionDetails = {
+    id,
+    description: data.description || '',
+    version: data.version || 'latest',
+    license: data.license || null,
+    repository: data.repository || null,
+    homepage: data.homepage || null,
+    timestamp: data.timestamp || null,
+    verified: Boolean(data.verified),
+    reviewCount: typeof data.reviewCount === 'number' ? data.reviewCount : 0,
+    tags: Array.isArray(data.tags) ? data.tags.slice(0, 12) : [],
+    categories: Array.isArray(data.categories) ? data.categories.slice(0, 6) : [],
+    readme,
+  };
+
+  detailsCache.set(id, { expiresAt: Date.now() + 10 * 60 * 1000, details });
+  return details;
+}
+
 export function clearOpenVsxSearchCache(): void {
   searchPageCache.clear();
+  detailsCache.clear();
 }
 
 function isLikelyIconOnlyPack(ext: { name: string; displayName?: string; description?: string }): boolean {

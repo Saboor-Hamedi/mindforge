@@ -46,6 +46,8 @@ const WebScanView = React.lazy(() =>
 
 interface StudioMainSurfaceProps {
   appMode: AppMode;
+  sidebarWidth?: number;
+  onResizeSidebarWidth?: (nextWidth: number) => void;
   settings: AppSettings;
   palette: ThemePalette;
   nodes: WorkspaceNode[];
@@ -91,6 +93,8 @@ interface StudioMainSurfaceProps {
 
 export const StudioMainSurface: React.FC<StudioMainSurfaceProps> = ({
   appMode,
+  sidebarWidth = 248,
+  onResizeSidebarWidth,
   settings,
   palette,
   nodes,
@@ -133,12 +137,17 @@ export const StudioMainSurface: React.FC<StudioMainSurfaceProps> = ({
   showToast,
   children,
 }) => {
+  const isTwoPaneStudio = appMode === 'settings' || appMode === 'marketplace';
+
   return (
     <main
-      className={`flex min-w-0 flex-1 flex-col overflow-hidden ${settings.zenMode ? '' : 'rounded-xl'}`}
+      className={`flex min-w-0 flex-1 flex-col overflow-hidden ${settings.zenMode || isTwoPaneStudio ? '' : 'rounded-xl'}`}
       style={{
-        backgroundColor: palette.bg,
-        border: settings.zenMode ? 'none' : `1px solid ${hexWithAlpha(palette.border, 0.42)}`,
+        backgroundColor: isTwoPaneStudio ? 'transparent' : palette.bg,
+        border:
+          settings.zenMode || isTwoPaneStudio
+            ? 'none'
+            : `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
       }}
     >
       {appMode === 'normal' ? (
@@ -155,6 +164,8 @@ export const StudioMainSurface: React.FC<StudioMainSurfaceProps> = ({
         <SettingsStudio
           settings={settings}
           palette={palette}
+          sidebarWidth={sidebarWidth}
+          onResizeSidebarWidth={onResizeSidebarWidth}
           initLuaSource={initLuaFile?.content ?? serializeSettingsToLua(settings, customKeymaps)}
           allNodes={nodes}
           appDataIndex={appDataIndex}
@@ -191,6 +202,8 @@ export const StudioMainSurface: React.FC<StudioMainSurfaceProps> = ({
           installedPlugins={settings.installedPlugins}
           disabledPlugins={settings.disabledPlugins}
           activeCustomThemeId={settings.customThemeId}
+          sidebarWidth={sidebarWidth}
+          onResizeSidebarWidth={onResizeSidebarWidth}
           palette={palette}
           fontFamily={settings.fontFamily}
           onInstallPlugin={handleInstallPlugin}

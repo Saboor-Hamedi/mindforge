@@ -356,9 +356,21 @@ export const AppTitleBar: React.FC<AppTitleBarProps> = ({
                 },
               },
               {
+                id: 'agent-keys',
+                section: 'Workspace',
+                label: 'AI Agent & Keys',
+                shortcut: getShortcutLabel('openAi') ?? 'Ctrl+Shift+A',
+                icon: <Sparkles className="h-3.5 w-3.5" />,
+                onClick: () => {
+                  setSettingsInitialSection('agent');
+                  setAppMode('settings');
+                },
+              },
+              {
                 id: 'exclusions',
                 section: 'Workspace',
                 label: 'Files & Exclusions',
+                shortcut: ':excludes',
                 icon: <EyeOff className="h-3.5 w-3.5" />,
                 onClick: () => {
                   setSettingsInitialSection('exclusions');
@@ -369,6 +381,7 @@ export const AppTitleBar: React.FC<AppTitleBarProps> = ({
                 id: 'extensions',
                 section: 'Workspace',
                 label: 'Extensions',
+                shortcut: getShortcutLabel('openMarketplace') ?? 'Ctrl+Shift+X',
                 icon: <Package className="h-3.5 w-3.5" />,
                 onClick: () => setAppMode('marketplace'),
               },
@@ -376,6 +389,7 @@ export const AppTitleBar: React.FC<AppTitleBarProps> = ({
                 id: 'zen',
                 section: 'Workspace',
                 label: 'Zen Focus Mode',
+                shortcut: getShortcutLabel('toggleZen') ?? 'Ctrl+K Z',
                 icon: <Maximize2 className="h-3.5 w-3.5" />,
                 onClick: () => updateSettings({ zenMode: true }),
               },
@@ -383,6 +397,7 @@ export const AppTitleBar: React.FC<AppTitleBarProps> = ({
                 id: 'settings-json',
                 section: 'Configuration',
                 label: 'Edit settings.json',
+                shortcut: ':settings',
                 icon: <Braces className="h-3.5 w-3.5" />,
                 onClick: handleOpenSettingsJson,
               },
@@ -392,6 +407,7 @@ export const AppTitleBar: React.FC<AppTitleBarProps> = ({
                       id: 'default-settings-json',
                       section: 'Configuration' as const,
                       label: 'Default Settings (Read-Only)',
+                      shortcut: ':defaults',
                       icon: <Braces className="h-3.5 w-3.5" />,
                       onClick: handleOpenDefaultSettings,
                     },
@@ -401,6 +417,7 @@ export const AppTitleBar: React.FC<AppTitleBarProps> = ({
                 id: 'init-lua',
                 section: 'Configuration',
                 label: 'Edit init.lua',
+                shortcut: ':lua',
                 icon: <FileCode2 className="h-3.5 w-3.5" />,
                 onClick: handleOpenInitLua,
               },
@@ -408,6 +425,7 @@ export const AppTitleBar: React.FC<AppTitleBarProps> = ({
                 id: 'changelog',
                 section: 'Tools',
                 label: 'Release Notes',
+                shortcut: ':changelog',
                 icon: <Sparkles className="h-3.5 w-3.5" />,
                 onClick: () => setAppMode('changelog'),
               },
@@ -415,6 +433,7 @@ export const AppTitleBar: React.FC<AppTitleBarProps> = ({
                 id: 'docs',
                 section: 'Tools',
                 label: 'Documentation',
+                shortcut: ':doc',
                 icon: <BookOpen className="h-3.5 w-3.5" />,
                 onClick: () => {
                   setDocsInitialPageId(undefined);
@@ -425,6 +444,7 @@ export const AppTitleBar: React.FC<AppTitleBarProps> = ({
                 id: 'updates',
                 section: 'Tools',
                 label: 'Updates & Install',
+                shortcut: ':update',
                 icon: <Download className="h-3.5 w-3.5" />,
                 onClick: () => setUpdateWizardOpen(true),
               },
@@ -432,6 +452,7 @@ export const AppTitleBar: React.FC<AppTitleBarProps> = ({
                 id: 'scan',
                 section: 'Tools',
                 label: 'Security Scan',
+                shortcut: ':scan',
                 icon: <Shield className="h-3.5 w-3.5" />,
                 onClick: () => setAppMode('scan_report'),
               },
@@ -439,6 +460,7 @@ export const AppTitleBar: React.FC<AppTitleBarProps> = ({
                 id: 'stats',
                 section: 'Tools',
                 label: 'Statistics',
+                shortcut: ':stats',
                 icon: <BarChart3 className="h-3.5 w-3.5" />,
                 onClick: () => setAppMode('stats'),
               },
