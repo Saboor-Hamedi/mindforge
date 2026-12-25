@@ -33,6 +33,11 @@ import {
 import { AppWorkbenchLayout } from './AppWorkbenchLayout';
 import { useAppPersistence } from './useAppPersistence';
 import {
+  buildDefaultSettingsReferenceJson,
+  DEFAULT_SETTINGS_PATH,
+  isProtectedReferencePath,
+} from '../features/settings/defaultSettingsRef';
+import {
   downloadTextFile,
   downloadWorkspaceBackup,
   postWebScan,
@@ -920,6 +925,11 @@ export function AppContainer() {
 
   const handleChangeFileContent = useCallback(
     (targetFileId: string, nextContent: string, nextCursor?: number, pane: 'primary' | 'split' = 'primary') => {
+      const target = files.find((f) => f.id === targetFileId);
+      if (target && isProtectedReferencePath(target.path)) {
+        showToast('defaultSettings.json is read-only — edit .mindforge/settings.json instead');
+        return;
+      }
       const nowIso = new Date().toISOString();
       setNodes((prev) =>
         prev.map((n) => (n.id === targetFileId ? { ...n, content: nextContent, updatedAt: nowIso } : n))
@@ -1292,6 +1302,20 @@ export function AppContainer() {
     }
   }, [settings, settingsJsonFile, openFileById, createNodeByPath]);
 
+  const handleOpenDefaultSettings = useCallback(() => {
+    const generated = buildDefaultSettingsReferenceJson();
+    const existing = files.find((f) => isProtectedReferencePath(f.path));
+    if (existing) {
+      setNodes((prev) =>
+        prev.map((n) => (n.id === existing.id ? { ...n, content: generated } : n))
+      );
+      setSavedBaselines((prev) => ({ ...prev, [existing.id]: generated }));
+      openFileById(existing.id);
+    } else {
+      createNodeByPath('file', null, DEFAULT_SETTINGS_PATH, generated);
+    }
+  }, [files, openFileById, createNodeByPath]);
+
   const getShortcutLabel = useCallback(
     (actionId: KeybindingActionId): string | undefined => {
       const found = settings.keybindings.find((k) => k.id === actionId);
@@ -1418,6 +1442,7 @@ export function AppContainer() {
         toggleSplitEditor,
         copyPathToClipboard,
         handleOpenSettingsJson,
+        handleOpenDefaultSettings,
         handleOpenInitLua,
         handleToggleMaximizeWindow,
         showToast,

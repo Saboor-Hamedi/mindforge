@@ -755,10 +755,24 @@ async function startServer() {
       const manifest = JSON.parse(manifestRaw) as Record<string, unknown>;
       res.json({
         ...manifest,
-        version: pkg.version ?? manifest.version ?? '0.1.14',
+        version: pkg.version ?? manifest.version ?? '1.2.3',
       });
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Unable to read release manifest';
+      res.status(500).json({ error: message });
+    }
+  });
+
+  app.get('/api/changelog', async (_req, res) => {
+    try {
+      const brainPath = path.resolve(__dirname, 'brain', 'changelog.md');
+      const rootPath = path.resolve(__dirname, 'CHANGELOG.md');
+      const md = await fs
+        .readFile(brainPath, 'utf-8')
+        .catch(() => fs.readFile(rootPath, 'utf-8').catch(() => '# MF IDE Release Notes\n'));
+      res.type('text/markdown; charset=utf-8').send(md);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Unable to read changelog';
       res.status(500).json({ error: message });
     }
   });

@@ -1,56 +1,37 @@
-import React, { useEffect, useState } from 'react';
+/**
+ * @file src/components/UpdateWizardModal.tsx
+ * @description Cross-platform, OS-aware MF IDE Updater & Installer Wizard. Checks live
+ * GitHub Releases for Windows (`.exe` / `.msi`), macOS Universal (`.dmg`), and Linux
+ * (`.AppImage` / `.deb`), compares semver against the installed version, and provides
+ * direct 1-click native downloads or copyable terminal install commands.
+ * @calledBy src/appContainer/AppModalsLayer.tsx
+ * @collaborators
+ *  - src/features/updater/releaseClient.ts
+ *  - src/data/themes.ts (hexWithAlpha)
+ */
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   Check,
   CheckCircle2,
   Copy,
   Download,
+  ExternalLink,
   Laptop,
   RefreshCw,
   ShieldCheck,
-  Terminal,
   X,
 } from 'lucide-react';
 import { ThemePalette } from '../types';
 import { hexWithAlpha } from '../data/themes';
-
-interface ReleaseManifest {
-  name: string;
-  version: string;
-  channel: string;
-  releasedAt: string;
-  repository: string;
-  minMacOsVersion: string;
-  supportedMacOs: string[];
-  notes: string[];
-  artifacts: {
-    macosUniversalDmg: {
-      label: string;
-      arch: string;
-      filename: string;
-      url: string;
-      sha256: string;
-    };
-    macosUniversalPkg: {
-      label: string;
-      arch: string;
-      filename: string;
-      url: string;
-      sha256: string;
-    };
-    homebrew: {
-      label: string;
-      command: string;
-      upgradeCommand: string;
-    };
-    shell: {
-      label: string;
-      command: string;
-    };
-  };
-}
-
-type InstallMethod = 'pkg' | 'homebrew' | 'shell';
+import {
+  buildInstallCommand,
+  detectHostPlatform,
+  fetchLiveReleaseInfo,
+  formatBytes,
+  LiveReleaseInfo,
+  TargetPlatform,
+} from '../features/updater/releaseClient';
 
 interface UpdateWizardModalProps {
   open: boolean;
@@ -61,10 +42,16 @@ interface UpdateWizardModalProps {
 
 const STEPS = [
   { id: 1, label: 'Release' },
-  { id: 2, label: 'macOS Target' },
-  { id: 3, label: 'Install' },
+  { id: 2, label: 'Platform' },
+  { id: 3, label: 'Download' },
   { id: 4, label: 'Done' },
 ];
+
+const PLATFORM_LABELS: Record<TargetPlatform, string> = {
+  windows: 'Windows',
+  macos: 'macOS',
+  linux: 'Linux',
+};
 
 export const UpdateWizardModal: React.FC<UpdateWizardModalProps> = ({
   open,
@@ -72,25 +59,22 @@ export const UpdateWizardModal: React.FC<UpdateWizardModalProps> = ({
   onStatusToast,
   onClose,
 }) => {
-  const [step, setStep] = useState<number>(1);
-  const [manifest, setManifest] = useState<ReleaseManifest | null>(null);
+  const [step, setStep] = useState(1);
+  const [platform, setPlatform] = useState<TargetPlatform>(() => detectHostPlatform());
+  const [release, setRelease] = useState<LiveReleaseInfo | null>(null);
+  const [selectedAssetName, setSelectedAssetName] = useState<string>('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [method, setMethod] = useState<InstallMethod>('pkg');
-  const [verifying, setVerifying] = useState(false);
-  const [verified, setVerified] = useState(false);
   const [copiedCmd, setCopiedCmd] = useState(false);
 
   const loadReleaseInfo = async () => {
     setLoading(true);
     setError(null);
     try {
-      const resp = await fetch('/api/release');
-      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      const data = (await resp.json()) as ReleaseManifest;
-      setManifest(data);
+      const info = await fetchLiveReleaseInfo();
+      setRelease(info);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to fetch release manifest');
+      setError(err instanceof Error ? err.message : 'Unable to check for updates');
     } finally {
       setLoading(false);
     }
@@ -99,11 +83,21 @@ export const UpdateWizardModal: React.FC<UpdateWizardModalProps> = ({
   useEffect(() => {
     if (!open) return;
     setStep(1);
-    setVerified(false);
-    setVerifying(false);
     setCopiedCmd(false);
+    setPlatform(detectHostPlatform());
     void loadReleaseInfo();
   }, [open]);
+
+  const platformAssets = useMemo(() => {
+    if (!release) return [];
+    return release.assets.filter((a) => a.platform === platform);
+  }, [release, platform]);
+
+  useEffect(() => {
+    if (platformAssets.length > 0 && !platformAssets.some((a) => a.name === selectedAssetName)) {
+      setSelectedAssetName(platformAssets[0].name);
+    }
+  }, [platformAssets, selectedAssetName]);
 
   useEffect(() => {
     if (!open) return;
@@ -119,57 +113,25 @@ export const UpdateWizardModal: React.FC<UpdateWizardModalProps> = ({
 
   if (!open) return null;
 
-  const activeCommand =
-    method === 'homebrew'
-      ? manifest?.artifacts.homebrew.command ?? 'brew install --cask mindforge'
-      : method === 'shell'
-      ? manifest?.artifacts.shell.command ?? 'curl -fsSL https://mindforge.dev/install-macos.sh | bash'
-      : `curl -fLO "${manifest?.artifacts.macosUniversalPkg.url ?? ''}" && sudo installer -pkg "${manifest?.artifacts.macosUniversalPkg.filename ?? 'MINDFORGE-universal.pkg'}" -target /`;
+  const activeAsset = platformAssets.find((a) => a.name === selectedAssetName) ?? platformAssets[0] ?? null;
+  const installCmd = buildInstallCommand(platform, activeAsset);
 
   const handleCopyCommand = () => {
-    navigator.clipboard?.writeText(activeCommand).catch(() => {});
+    void navigator.clipboard?.writeText(installCmd);
     setCopiedCmd(true);
-    onStatusToast?.('Copied macOS install command');
-    window.setTimeout(() => setCopiedCmd(false), 1800);
+    onStatusToast?.(`Copied ${PLATFORM_LABELS[platform]} install command`);
+    window.setTimeout(() => setCopiedCmd(false), 1600);
   };
 
-  const handleDownloadInstallerScript = () => {
-    const version = manifest?.version ?? '1.2.1';
-    const scriptContent = [
-      '#!/usr/bin/env bash',
-      `# MINDFORGE IDE v${version} — Universal macOS Guided Installer (Apple Silicon + Intel)`,
-      'set -euo pipefail',
-      '',
-      method === 'homebrew'
-        ? 'brew install --cask mindforge || brew upgrade --cask mindforge'
-        : method === 'shell'
-        ? activeCommand
-        : `echo "Downloading MINDFORGE v${version} Universal Package..."\n${activeCommand}`,
-      '',
-      'echo "MINDFORGE IDE installed globally! Launch anytime with: mindforge ."',
-    ].join('\n');
-
-    const blob = new Blob([scriptContent], { type: 'text/x-shellscript' });
-    const url = URL.createObjectURL(blob);
+  const handleDirectDownload = () => {
+    const targetUrl = activeAsset?.url ?? release?.releaseUrl;
+    if (!targetUrl) return;
     const a = document.createElement('a');
-    a.href = url;
-    a.download = `install-mindforge-${version}-macos.command`;
+    a.href = targetUrl;
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
     a.click();
-    URL.revokeObjectURL(url);
-    onStatusToast?.(`Downloaded install-mindforge-${version}-macos.command`);
-  };
-
-  const handleVerifyAndAdvance = () => {
-    if (verified) {
-      setStep(4);
-      return;
-    }
-    setVerifying(true);
-    window.setTimeout(() => {
-      setVerifying(false);
-      setVerified(true);
-      setStep(4);
-    }, 550);
+    onStatusToast?.(`Downloading ${activeAsset?.name ?? 'MF IDE installer'}…`);
   };
 
   return (
@@ -181,7 +143,7 @@ export const UpdateWizardModal: React.FC<UpdateWizardModalProps> = ({
       }}
     >
       <div
-        className="w-full max-w-lg overflow-hidden rounded-2xl shadow-2xl"
+        className="mf-tooltip-pop w-full max-w-lg overflow-hidden rounded-2xl shadow-2xl"
         style={{
           backgroundColor: palette.bg,
           border: `1px solid ${hexWithAlpha(palette.border, 0.7)}`,
@@ -189,7 +151,7 @@ export const UpdateWizardModal: React.FC<UpdateWizardModalProps> = ({
           fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
         }}
       >
-        {/* Header */}
+        {/* Header with App Icon & Name */}
         <div
           className="flex items-center justify-between px-5 py-3.5"
           style={{
@@ -198,34 +160,41 @@ export const UpdateWizardModal: React.FC<UpdateWizardModalProps> = ({
           }}
         >
           <div className="flex items-center gap-2.5">
-            <img
-              src="/icon.png"
-              alt="MF IDE"
-              className="h-6 w-6 rounded-md object-contain shadow-sm"
-            />
+            <img src="/icon.png" alt="MF IDE" className="h-6 w-6 rounded-md object-contain shadow-sm" />
             <div className="flex items-baseline gap-2">
               <span className="text-sm font-semibold">MF IDE</span>
               <span className="text-[11px]" style={{ color: palette.muted }}>
                 Updater
               </span>
             </div>
-            {manifest && (
+            {release && (
               <span className="font-mono text-xs tabular-nums" style={{ color: palette.muted }}>
-                v{manifest.version}
+                v{release.version}
               </span>
             )}
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="cursor-pointer rounded-md p-1 opacity-70 hover:opacity-100"
-            style={{ color: palette.muted }}
-          >
-            <X className="h-4 w-4" />
-          </button>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => void loadReleaseInfo()}
+              data-tooltip="Check GitHub Releases"
+              className="cursor-pointer rounded-md p-1 opacity-70 hover:opacity-100"
+              style={{ color: palette.muted }}
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="cursor-pointer rounded-md p-1 opacity-70 hover:opacity-100"
+              style={{ color: palette.muted }}
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
         </div>
 
-        {/* Minimal 4-Step Progress Rail */}
+        {/* 4-Step Progress Rail */}
         <div
           className="grid grid-cols-4 gap-2 px-5 py-3 text-[11px]"
           style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.35)}` }}
@@ -244,10 +213,7 @@ export const UpdateWizardModal: React.FC<UpdateWizardModalProps> = ({
                 >
                   {done ? <Check className="h-2.5 w-2.5" /> : s.id}
                 </span>
-                <span
-                  className="truncate font-medium"
-                  style={{ color: current ? palette.text : palette.muted }}
-                >
+                <span className="truncate font-medium" style={{ color: current ? palette.text : palette.muted }}>
                   {s.label}
                 </span>
               </div>
@@ -255,12 +221,12 @@ export const UpdateWizardModal: React.FC<UpdateWizardModalProps> = ({
           })}
         </div>
 
-        {/* Step Body */}
-        <div className="min-h-[240px] px-5 py-5">
+        {/* Body */}
+        <div className="min-h-[248px] px-5 py-5">
           {loading ? (
             <div className="flex h-48 items-center justify-center gap-2 text-xs" style={{ color: palette.muted }}>
               <RefreshCw className="h-4 w-4 animate-spin" style={{ color: palette.accent }} />
-              <span>Checking release manifest...</span>
+              <span>Checking latest GitHub Release…</span>
             </div>
           ) : error ? (
             <div className="space-y-3 py-6 text-center text-xs">
@@ -274,7 +240,7 @@ export const UpdateWizardModal: React.FC<UpdateWizardModalProps> = ({
                 Retry
               </button>
             </div>
-          ) : step === 1 && manifest ? (
+          ) : step === 1 && release ? (
             <div className="space-y-4">
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-3">
@@ -290,15 +256,21 @@ export const UpdateWizardModal: React.FC<UpdateWizardModalProps> = ({
                   />
                   <div>
                     <h3 className="text-base font-semibold">
-                      MF IDE {manifest.version} Ready
+                      MF IDE v{release.version}
                     </h3>
                     <p className="mt-0.5 text-xs" style={{ color: palette.muted }}>
-                      Channel: {manifest.channel} · macOS {manifest.minMacOsVersion}+ Universal (Apple Silicon & Intel)
+                      Installed: v{release.currentVersion} · Detected: {PLATFORM_LABELS[platform]}
                     </p>
                   </div>
                 </div>
-                <span className="font-mono text-xs tabular-nums" style={{ color: '#34D399' }}>
-                  Verified
+                <span
+                  className="rounded-full px-2 py-0.5 font-mono text-[10.5px] font-medium"
+                  style={{
+                    backgroundColor: hexWithAlpha(release.hasUpdate ? palette.accent : '#34D399', 0.14),
+                    color: release.hasUpdate ? palette.accent : '#34D399',
+                  }}
+                >
+                  {release.hasUpdate ? 'Update Available' : 'Up to Date'}
                 </span>
               </div>
 
@@ -309,11 +281,20 @@ export const UpdateWizardModal: React.FC<UpdateWizardModalProps> = ({
                   border: `1px solid ${hexWithAlpha(palette.border, 0.45)}`,
                 }}
               >
-                <div className="font-semibold" style={{ color: palette.text }}>
-                  What’s in this release
+                <div className="flex items-center justify-between font-semibold" style={{ color: palette.text }}>
+                  <span>Release Notes</span>
+                  <a
+                    href={release.releaseUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-[10.5px] font-medium hover:underline"
+                    style={{ color: palette.accent }}
+                  >
+                    GitHub <ExternalLink className="h-3 w-3" />
+                  </a>
                 </div>
                 <ul className="space-y-1.5 pl-4" style={{ color: hexWithAlpha(palette.text, 0.85) }}>
-                  {manifest.notes.map((n, i) => (
+                  {release.notes.map((n, i) => (
                     <li key={i} className="list-disc leading-relaxed">
                       {n}
                     </li>
@@ -321,69 +302,95 @@ export const UpdateWizardModal: React.FC<UpdateWizardModalProps> = ({
                 </ul>
               </div>
             </div>
-          ) : step === 2 && manifest ? (
-            <div className="space-y-3">
-              <div className="text-xs font-medium" style={{ color: palette.muted }}>
-                Choose your macOS global installer (works across macOS 12–15+ on Apple Silicon & Intel):
+          ) : step === 2 && release ? (
+            <div className="space-y-3.5">
+              {/* OS Selector Pills */}
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-medium" style={{ color: palette.muted }}>
+                  Select target platform &amp; installer:
+                </span>
+                <div
+                  className="flex rounded-lg p-0.5 text-[11px]"
+                  style={{ backgroundColor: palette.surface, border: `1px solid ${hexWithAlpha(palette.border, 0.5)}` }}
+                >
+                  {(['windows', 'macos', 'linux'] as TargetPlatform[]).map((os) => (
+                    <button
+                      key={os}
+                      type="button"
+                      onClick={() => setPlatform(os)}
+                      className="cursor-pointer rounded-md px-2 py-0.5 font-medium transition-colors"
+                      style={{
+                        backgroundColor: platform === os ? hexWithAlpha(palette.accent, 0.18) : 'transparent',
+                        color: platform === os ? palette.accent : palette.muted,
+                      }}
+                    >
+                      {PLATFORM_LABELS[os]}
+                    </button>
+                  ))}
+                </div>
               </div>
-              {(
-                [
-                  {
-                    id: 'pkg' as InstallMethod,
-                    title: 'Universal macOS Package (.pkg / .dmg)',
-                    desc: `${manifest.artifacts.macosUniversalPkg.filename} · Double-click Next → Next → Done`,
-                    icon: <Laptop className="h-4 w-4" />,
-                  },
-                  {
-                    id: 'homebrew' as InstallMethod,
-                    title: 'Homebrew Cask (Recommended for Devs)',
-                    desc: manifest.artifacts.homebrew.command,
-                    icon: <Terminal className="h-4 w-4" />,
-                  },
-                  {
-                    id: 'shell' as InstallMethod,
-                    title: 'Universal Shell Script (All macOS versions)',
-                    desc: 'Auto-detects arm64 / x86_64, verifies SHA-256, installs global CLI',
-                    icon: <Download className="h-4 w-4" />,
-                  },
-                ]
-              ).map((opt) => {
-                const selected = method === opt.id;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => setMethod(opt.id)}
-                    className="flex w-full cursor-pointer items-start gap-3 rounded-xl px-3.5 py-3 text-left transition-colors"
-                    style={{
-                      backgroundColor: selected
-                        ? hexWithAlpha(palette.accent, 0.14)
-                        : hexWithAlpha(palette.surface, 0.45),
-                      border: `1px solid ${selected ? palette.accent : hexWithAlpha(palette.border, 0.45)}`,
-                    }}
-                  >
-                    <span className="mt-0.5 shrink-0" style={{ color: selected ? palette.accent : palette.muted }}>
-                      {opt.icon}
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <div className="text-xs font-semibold" style={{ color: palette.text }}>
-                        {opt.title}
-                      </div>
-                      <div className="mt-0.5 truncate font-mono text-[11px]" style={{ color: palette.muted }}>
-                        {opt.desc}
-                      </div>
-                    </div>
-                    {selected && <Check className="mt-0.5 h-4 w-4 shrink-0" style={{ color: palette.accent }} />}
-                  </button>
-                );
-              })}
+
+              {platformAssets.length === 0 ? (
+                <div
+                  className="rounded-xl p-4 text-center text-xs"
+                  style={{ backgroundColor: hexWithAlpha(palette.surface, 0.5), color: palette.muted }}
+                >
+                  No {PLATFORM_LABELS[platform]} installer attached to this release yet — open GitHub Releases to check build progress.
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {platformAssets.map((asset) => {
+                    const selected = activeAsset?.name === asset.name;
+                    return (
+                      <button
+                        key={asset.name}
+                        type="button"
+                        onClick={() => setSelectedAssetName(asset.name)}
+                        className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-xl px-3.5 py-3 text-left transition-colors"
+                        style={{
+                          backgroundColor: selected
+                            ? hexWithAlpha(palette.accent, 0.14)
+                            : hexWithAlpha(palette.surface, 0.45),
+                          border: `1px solid ${selected ? palette.accent : hexWithAlpha(palette.border, 0.45)}`,
+                        }}
+                      >
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <Laptop className="h-4 w-4 shrink-0" style={{ color: selected ? palette.accent : palette.muted }} />
+                          <div className="min-w-0">
+                            <div className="truncate font-mono text-xs font-semibold" style={{ color: palette.text }}>
+                              {asset.name}
+                            </div>
+                            <div className="mt-0.5 text-[10.5px]" style={{ color: palette.muted }}>
+                              Native {PLATFORM_LABELS[platform]} (.{asset.kind})
+                              {asset.sizeBytes ? ` · ${formatBytes(asset.sizeBytes)}` : ''}
+                            </div>
+                          </div>
+                        </div>
+                        {selected && <Check className="h-4 w-4 shrink-0" style={{ color: palette.accent }} />}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
-          ) : step === 3 && manifest ? (
+          ) : step === 3 && release ? (
             <div className="space-y-4">
               <div className="flex items-center gap-2 text-xs font-semibold">
                 <ShieldCheck className="h-4 w-4 text-emerald-400" />
-                <span>Ready to download & verify v{manifest.version}</span>
+                <span>
+                  Download MF IDE v{release.version} for {PLATFORM_LABELS[platform]}
+                </span>
               </div>
+
+              <button
+                type="button"
+                onClick={handleDirectDownload}
+                className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold transition-opacity hover:opacity-95"
+                style={{ backgroundColor: palette.accent, color: palette.bg }}
+              >
+                <Download className="h-4 w-4" />
+                <span>Download {activeAsset?.name ?? 'Installer'}</span>
+              </button>
 
               <div
                 className="rounded-xl p-3.5"
@@ -393,7 +400,7 @@ export const UpdateWizardModal: React.FC<UpdateWizardModalProps> = ({
                 }}
               >
                 <div className="mb-1.5 flex items-center justify-between text-[11px]" style={{ color: palette.muted }}>
-                  <span>macOS Terminal Command</span>
+                  <span>Or install via Terminal ({PLATFORM_LABELS[platform]})</span>
                   <button
                     type="button"
                     onClick={handleCopyCommand}
@@ -404,28 +411,9 @@ export const UpdateWizardModal: React.FC<UpdateWizardModalProps> = ({
                     {copiedCmd ? 'Copied' : 'Copy'}
                   </button>
                 </div>
-                <pre className="overflow-x-auto font-mono text-[11.5px] leading-relaxed" style={{ color: palette.text }}>
-                  {activeCommand}
+                <pre className="overflow-x-auto font-mono text-[11px] leading-relaxed" style={{ color: palette.text }}>
+                  {installCmd}
                 </pre>
-              </div>
-
-              <div className="flex items-center justify-between gap-3">
-                <button
-                  type="button"
-                  onClick={handleDownloadInstallerScript}
-                  className="flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-medium"
-                  style={{
-                    backgroundColor: hexWithAlpha(palette.surface, 0.8),
-                    border: `1px solid ${hexWithAlpha(palette.border, 0.6)}`,
-                    color: palette.text,
-                  }}
-                >
-                  <Download className="h-3.5 w-3.5" style={{ color: palette.accent }} />
-                  Download .command Installer
-                </button>
-                <span className="font-mono text-[11px]" style={{ color: palette.muted }}>
-                  arm64 + x86_64
-                </span>
               </div>
             </div>
           ) : (
@@ -448,14 +436,14 @@ export const UpdateWizardModal: React.FC<UpdateWizardModalProps> = ({
               </div>
               <h3 className="mt-3.5 text-base font-semibold">MF IDE Is Ready</h3>
               <p className="mt-1 max-w-sm text-xs leading-relaxed" style={{ color: palette.muted }}>
-                MF IDE v{manifest?.version ?? '1.2.1'} is verified for all macOS versions. Launch anywhere from Terminal with{' '}
-                <code className="font-mono" style={{ color: palette.accent }}>mindforge .</code>
+                Run the downloaded installer to update MF IDE v{release?.version ?? '1.2.3'} on{' '}
+                {PLATFORM_LABELS[platform]}.
               </p>
             </div>
           )}
         </div>
 
-        {/* Footer Actions: Back / Next → Next → Next → Done */}
+        {/* Footer */}
         <div
           className="flex items-center justify-between px-5 py-3.5"
           style={{
@@ -472,7 +460,7 @@ export const UpdateWizardModal: React.FC<UpdateWizardModalProps> = ({
             {step > 1 && step < 4 ? 'Back' : 'Close'}
           </button>
 
-          {step < 3 ? (
+          {step < 4 ? (
             <button
               type="button"
               disabled={loading || Boolean(error)}
@@ -482,26 +470,6 @@ export const UpdateWizardModal: React.FC<UpdateWizardModalProps> = ({
             >
               <span>Next</span>
               <ArrowRight className="h-3.5 w-3.5" />
-            </button>
-          ) : step === 3 ? (
-            <button
-              type="button"
-              disabled={verifying}
-              onClick={handleVerifyAndAdvance}
-              className="flex cursor-pointer items-center gap-1.5 rounded-lg px-4 py-1.5 text-xs font-semibold whitespace-nowrap disabled:opacity-60"
-              style={{ backgroundColor: palette.accent, color: palette.bg }}
-            >
-              {verifying ? (
-                <>
-                  <RefreshCw className="h-3.5 w-3.5 animate-spin" />
-                  <span>Verifying...</span>
-                </>
-              ) : (
-                <>
-                  <span>Next</span>
-                  <ArrowRight className="h-3.5 w-3.5" />
-                </>
-              )}
             </button>
           ) : (
             <button

@@ -87,6 +87,7 @@ interface AppTitleBarProps {
   toggleSplitEditor: () => void;
   copyPathToClipboard: (path: string) => void;
   handleOpenSettingsJson: () => void;
+  handleOpenDefaultSettings?: () => void;
   handleOpenInitLua: () => void;
   handleToggleMaximizeWindow: () => Promise<void>;
   showToast: (msg: string) => void;
@@ -132,6 +133,7 @@ export const AppTitleBar: React.FC<AppTitleBarProps> = ({
   toggleSplitEditor,
   copyPathToClipboard,
   handleOpenSettingsJson,
+  handleOpenDefaultSettings,
   handleOpenInitLua,
   handleToggleMaximizeWindow,
   showToast,
@@ -384,12 +386,30 @@ export const AppTitleBar: React.FC<AppTitleBarProps> = ({
                 icon: <Braces className="h-3.5 w-3.5" />,
                 onClick: handleOpenSettingsJson,
               },
+              ...(handleOpenDefaultSettings
+                ? [
+                    {
+                      id: 'default-settings-json',
+                      section: 'Configuration' as const,
+                      label: 'Default Settings (Read-Only)',
+                      icon: <Braces className="h-3.5 w-3.5" />,
+                      onClick: handleOpenDefaultSettings,
+                    },
+                  ]
+                : []),
               {
                 id: 'init-lua',
                 section: 'Configuration',
                 label: 'Edit init.lua',
                 icon: <FileCode2 className="h-3.5 w-3.5" />,
                 onClick: handleOpenInitLua,
+              },
+              {
+                id: 'changelog',
+                section: 'Tools',
+                label: 'Release Notes',
+                icon: <Sparkles className="h-3.5 w-3.5" />,
+                onClick: () => setAppMode('changelog'),
               },
               {
                 id: 'docs',

@@ -61,6 +61,7 @@ async function main() {
   const manifestPath = path.join(ROOT, 'release-manifest.json');
   const caskPath = path.join(ROOT, 'Casks', 'mindforge.rb');
   const changelogPath = path.join(ROOT, 'CHANGELOG.md');
+  const brainChangelogPath = path.join(ROOT, 'brain', 'changelog.md');
 
   const pkg = JSON.parse(await fs.readFile(pkgPath, 'utf-8')) as {
     name: string;
@@ -124,7 +125,8 @@ async function main() {
   // 4. Sync release-manifest.json
   if (await fileExists(manifestPath)) {
     const manifest = JSON.parse(await fs.readFile(manifestPath, 'utf-8')) as Record<string, any>;
-    const repo = manifest.repository || 'mindforge-ide/mindforge';
+    const repo = manifest.repository || 'Saboor-Hamedi/mindforge';
+    manifest.repository = repo;
     manifest.version = nextVersion;
     manifest.releasedAt = today;
     if (manifest.artifacts?.macosUniversalDmg) {
@@ -151,19 +153,33 @@ async function main() {
     touchedFiles.push('Casks/mindforge.rb');
   }
 
-  // 6. Update CHANGELOG.md
-  const entry = `## ${tag} (${today.slice(0, 10)})\n\n- Automated release published via \`npm run publish\`.\n- Synced web, Tauri v2 desktop, and universal macOS release manifests.\n\n`;
-  let existingChangelog = '# Changelog\n\n';
-  if (await fileExists(changelogPath)) {
-    existingChangelog = await fs.readFile(changelogPath, 'utf-8');
+  // 6. Auto-generate CHANGELOG.md bullets from recent commits since last tag
+  const prevTag = isGitRepo ? execQuiet('git describe --tags --abbrev=0') : null;
+  const rawLog = isGitRepo
+    ? execQuiet(prevTag ? `git log ${prevTag}..HEAD --pretty=format:"- %s" -n 15` : 'git log --pretty=format:"- %s" -n 10')
+    : null;
+  const commitBullets =
+    rawLog && rawLog.trim().length > 0
+      ? rawLog.trim()
+      : '- Cross-platform native release (Windows, macOS, Linux) published via `npm run publish`.';
+  const entry = `## ${tag} (${today.slice(0, 10)})\n\n### Highlights\n${commitBullets}\n\n`;
+  for (const [clPath, relName, defaultHeader] of [
+    [changelogPath, 'CHANGELOG.md', '# Changelog'],
+    [brainChangelogPath, 'brain/changelog.md', '# MF IDE Release Notes'],
+  ] as const) {
+    let existing = `${defaultHeader}\n\n`;
+    if (await fileExists(clPath)) {
+      existing = await fs.readFile(clPath, 'utf-8');
+    }
+    const updated = existing.startsWith('# ')
+      ? existing.replace(/^# [^\n]+\s*\n*/, `${defaultHeader}\n\n${entry}`)
+      : `${defaultHeader}\n\n${entry}${existing}`;
+    if (!dryRun) {
+      await fs.mkdir(path.dirname(clPath), { recursive: true });
+      await fs.writeFile(clPath, updated, 'utf-8');
+    }
+    touchedFiles.push(relName);
   }
-  const updatedChangelog = existingChangelog.startsWith('# Changelog')
-    ? existingChangelog.replace(/^# Changelog\s*\n*/, `# Changelog\n\n${entry}`)
-    : `# Changelog\n\n${entry}${existingChangelog}`;
-  if (!dryRun) {
-    await fs.writeFile(changelogPath, updatedChangelog, 'utf-8');
-  }
-  touchedFiles.push('CHANGELOG.md');
 
   if (dryRun) {
     console.log(`\n✓ Dry-run passed! Would update: ${touchedFiles.join(', ')} and tag ${tag}.`);
@@ -181,9 +197,10 @@ async function main() {
   run(`git tag -a ${tag} -m "MINDFORGE IDE ${tag}"`, false);
 
   const hasRemote = Boolean(execQuiet('git remote'));
+  const branch = execQuiet('git branch --show-current') || 'master';
   if (!skipPush && hasRemote) {
-    run('git push --follow-tags', false);
-    console.log(`\n✓ Released ${tag}! GitHub Actions CI/CD is now building & publishing release packages.`);
+    run(`git push origin ${branch} ${tag}`, false);
+    console.log(`\n✓ Released ${tag}! GitHub Actions is now building Windows, macOS, and Linux installers.`);
   } else if (!hasRemote) {
     console.log(
       `\n✓ Created local release commit & tag ${tag} (no git remote configured yet; add a remote and run \`git push --follow-tags\`).`

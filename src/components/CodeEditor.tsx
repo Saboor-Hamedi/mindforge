@@ -61,6 +61,7 @@ import {
 import { FileSnapshot } from '../utils/fileHistory';
 import { getIdentifierAtOffset, SymbolLocation } from '../utils/symbolNav';
 import { BreadcrumbBar } from '../features/breadcrumb';
+import { isProtectedReferencePath } from '../features/settings/defaultSettingsRef';
 
 interface CodeEditorProps {
   file: FileWithPath;
@@ -885,6 +886,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   const isLuaConfig = file.path.toLowerCase().endsWith('init.lua');
   const isSettingsJson = file.path.toLowerCase().endsWith('settings.json');
   const isPythonFile = file.language === 'python';
+  const isReadOnlyRef = isProtectedReferencePath(file.path);
   const isSqlFile = file.language === 'sql';
   const isRunnableJs = file.language === 'javascript' || file.language === 'typescript';
 
@@ -2529,6 +2531,24 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
         onFocusEditor={() => textareaRef.current?.focus({ preventScroll: true })}
       />
 
+      {/* Read-Only Protected Reference File Banner */}
+      {isReadOnlyRef && (
+        <div
+          className="flex shrink-0 items-center justify-between gap-2 px-3.5 py-1.5 text-[11px]"
+          style={{
+            backgroundColor: hexWithAlpha(palette.accent, 0.1),
+            borderBottom: `1px solid ${hexWithAlpha(palette.accent, 0.28)}`,
+            color: palette.text,
+            fontFamily: "'Plus Jakarta Sans', system-ui, sans-serif",
+          }}
+        >
+          <span>
+            <strong style={{ color: palette.accent }}>Read-Only Reference</strong> — Default settings cannot be edited, renamed, or deleted. Copy any key into{' '}
+            <code className="font-mono">.mindforge/settings.json</code>.
+          </span>
+        </div>
+      )}
+
       {/* Whisper-quiet floating contextual action dock (fades softly until hovered) */}
       {hasFloatingActions && (
         <div
@@ -3022,10 +3042,24 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
                                 : hexWithAlpha(palette.muted, 0.5),
                     }}
                   >
+                    {/* Consistent active-line left indicator across ALL lines (including lines 1 & 2) */}
+                    <span
+                      aria-hidden="true"
+                      className="absolute top-0 bottom-0 left-0 w-[2px] transition-colors"
+                      style={{
+                        backgroundColor: isDebugLine
+                          ? '#F59E0B'
+                          : isActive
+                            ? palette.accent
+                            : 'transparent',
+                      }}
+                    />
+
+                    {/* Git diff indicator neatly on the right edge of the gutter (between line number & code) */}
                     {diffKind && (
                       <span
                         aria-hidden="true"
-                        className="absolute top-0.5 bottom-0.5 left-0 w-[2px] rounded-r"
+                        className="absolute top-0.5 right-0 bottom-0.5 w-[2px] rounded-l"
                         style={{
                           backgroundColor: diffKind === 'added' ? '#10B981' : '#38BDF8',
                         }}
@@ -3254,6 +3288,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
           <textarea
             ref={textareaRef}
             value={foldProjection.viewText}
+            readOnly={isReadOnlyRef}
             wrap={settings.wordWrap ? 'soft' : 'off'}
             spellCheck={false}
             autoCapitalize="off"

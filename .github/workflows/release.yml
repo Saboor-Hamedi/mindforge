@@ -138,30 +138,69 @@ jobs:
           path: dist-release
           merge-multiple: true
 
-      - name: Generate SHA-256 checksums & manifest
+      - name: Generate SHA-256 checksums, latest.json feed & manifest
         shell: bash
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
           cp release-manifest.json dist-release/release-manifest.json
+          node -e "
+            const fs = require('fs');
+            const files = fs.readdirSync('dist-release');
+            const base = 'https://github.com/' + process.env.GITHUB_REPOSITORY + '/releases/download/' + process.env.GITHUB_REF_NAME;
+            const find = (re) => files.find((f) => re.test(f));
+            const feed = {
+              version: '${VERSION}',
+              pub_date: new Date().toISOString(),
+              notes: 'MF IDE ${VERSION} native desktop release',
+              platforms: {}
+            };
+            const win = find(/-setup\.exe$/i) || find(/\.msi$/i);
+            const mac = find(/\.dmg$/i);
+            const lin = find(/\.AppImage$/i) || find(/\.deb$/i);
+            if (win) feed.platforms['windows-x86_64'] = { url: base + '/' + encodeURIComponent(win) };
+            if (mac) feed.platforms['darwin-universal'] = { url: base + '/' + encodeURIComponent(mac) };
+            if (lin) feed.platforms['linux-x86_64'] = { url: base + '/' + encodeURIComponent(lin) };
+            fs.writeFileSync('dist-release/latest.json', JSON.stringify(feed, null, 2) + '\n');
+          "
           (cd dist-release && sha256sum * > SHA256SUMS.txt)
           ls -lh dist-release/
+
+      - name: Extract release notes from brain/changelog.md
+        shell: bash
+        run: |
+          node -e "
+            const fs = require('fs');
+            const tag = process.env.GITHUB_REF_NAME || '';
+            let section = '';
+            if (fs.existsSync('brain/changelog.md')) {
+              const md = fs.readFileSync('brain/changelog.md', 'utf8');
+              const re = new RegExp('##\\\\s+' + tag.replace(/[.*+?^\${}()|[\\\\]\\\\]/g, '\\\\$&') + '[^\\\\n]*\\\\n([\\\\s\\\\S]*?)(?=\\\\n##\\\\s+|$)', 'i');
+              const m = md.match(re);
+              if (m) section = m[1].trim();
+            }
+            const body = [
+              '## MF IDE (' + tag + ')',
+              '',
+              section || 'Native desktop installers built with **Tauri v2**, **Rust**, and **TypeScript**.',
+              '',
+              '### Native Downloads',
+              '',
+              '| Platform | Installer |',
+              '| --- | --- |',
+              '| **Windows (x64)** | \`*-setup.exe\` (NSIS) or \`*.msi\` |',
+              '| **macOS (Apple Silicon & Intel)** | \`*_universal.dmg\` |',
+              '| **Linux (x64)** | \`*.AppImage\` or \`*.deb\` |',
+              '',
+              'Verify downloads with \`SHA256SUMS.txt\`.'
+            ].join('\n');
+            fs.writeFileSync('dist-release/RELEASE_BODY.md', body + '\n');
+          "
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
-          body: |
-            ## MF IDE (${{ github.ref_name }})
-
-            Native desktop installers built with **Tauri v2**, **Rust**, and **TypeScript**:
-
-            | Platform | Installer |
-            | --- | --- |
-            | **Windows (x64)** | `*-setup.exe` (NSIS) or `*.msi` |
-            | **macOS (Apple Silicon & Intel)** | `*_universal.dmg` |
-            | **Linux (x64)** | `*.AppImage` or `*.deb` |
-
-            Verify downloads with `SHA256SUMS.txt`.
+          body_path: dist-release/RELEASE_BODY.md
           files: |
             dist-release/*.exe
             dist-release/*.msi
@@ -169,4 +208,5 @@ jobs:
             dist-release/*.deb
             dist-release/*.AppImage
             dist-release/SHA256SUMS.txt
+            dist-release/latest.json
             dist-release/release-manifest.json

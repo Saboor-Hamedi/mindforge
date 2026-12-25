@@ -63,6 +63,8 @@ function getViewTabMeta(mode: AppMode): ViewTabMeta | null {
       return { label: 'Extensions', subtitle: 'Plugin Marketplace', icon: <Package className="h-3 w-3" /> };
     case 'doc':
       return { label: 'Docs', subtitle: 'Reference & Guides', icon: <BookOpen className="h-3 w-3" /> };
+    case 'changelog':
+      return { label: 'Release Notes', subtitle: 'brain/changelog.md', icon: <BookOpen className="h-3 w-3" /> };
     case 'graph':
       return { label: 'Project Graph', subtitle: 'Interactive Architecture', icon: <Network className="h-3 w-3" /> };
     case 'scan_report':

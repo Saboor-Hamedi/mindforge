@@ -31,6 +31,9 @@ const KnowledgeGraphView = React.lazy(() =>
 const DocsHubView = React.lazy(() =>
   import('./DocsHubView').then((m) => ({ default: m.DocsHubView }))
 );
+const ReleaseNotesView = React.lazy(() =>
+  import('../features/changelog/ReleaseNotesView').then((m) => ({ default: m.ReleaseNotesView }))
+);
 const HelpView = React.lazy(() =>
   import('./SecondaryViews').then((m) => ({ default: m.HelpView }))
 );
@@ -236,6 +239,12 @@ export const StudioMainSurface: React.FC<StudioMainSurfaceProps> = ({
             executeCommand(cmd);
             setAppMode('normal');
           }}
+          onClose={() => setAppMode('normal')}
+        />
+      ) : appMode === 'changelog' ? (
+        <ReleaseNotesView
+          palette={palette}
+          onOpenUpdater={() => setUpdateWizardOpen(true)}
           onClose={() => setAppMode('normal')}
         />
       ) : appMode === 'help' ? (

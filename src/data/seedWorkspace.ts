@@ -1,4 +1,5 @@
 import { WorkspaceNode } from '../types';
+import { buildDefaultSettingsReferenceJson } from '../features/settings/defaultSettingsRef';
 
 const now = new Date().toISOString();
 
@@ -108,5 +109,15 @@ mindforge.setup({
   }
 }
 `,
+  },
+  {
+    id: 'file_default_settings_json',
+    name: 'defaultSettings.json',
+    kind: 'file',
+    parentId: 'dir_mindforge',
+    language: 'json',
+    createdAt: now,
+    updatedAt: now,
+    content: buildDefaultSettingsReferenceJson(),
   },
 ];
