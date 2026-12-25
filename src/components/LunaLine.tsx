@@ -116,7 +116,7 @@ export const LunaLine: React.FC<LunaLineProps> = React.memo(
               onClick={onClickMode}
               data-tooltip="Switch Vim / Hybrid mode"
               data-tooltip-pos="top"
-              className="flex shrink-0 cursor-pointer items-center gap-1.5 text-[10px] font-bold tracking-[0.12em] transition-opacity hover:opacity-80"
+              className="flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-0.5 text-[10px] font-bold tracking-[0.12em] transition-colors hover:bg-white/6"
               style={{ color: modeColor }}
             >
               <span className="h-2.5 w-[2.5px] rounded-full" style={{ backgroundColor: modeColor }} />
@@ -135,7 +135,7 @@ export const LunaLine: React.FC<LunaLineProps> = React.memo(
                 data-tooltip="Open command dock"
                 data-shortcut=":"
                 data-tooltip-pos="top"
-                className="flex max-w-[260px] cursor-pointer items-center gap-1.5 truncate transition-colors hover:opacity-100"
+                className="flex max-w-[260px] cursor-pointer items-center gap-1.5 truncate rounded-md px-1.5 py-0.5 transition-colors hover:bg-white/6 hover:opacity-100"
                 style={{ color: hexWithAlpha(palette.text, 0.72) }}
               >
                 <span className="truncate">{activeTitle || 'Workspace'}</span>
@@ -173,7 +173,7 @@ export const LunaLine: React.FC<LunaLineProps> = React.memo(
               onClick={onCycleSqlDialect}
               data-tooltip="Switch SQL dialect (PostgreSQL / MariaDB / SQLite)"
               data-tooltip-pos="top"
-              className="cursor-pointer font-medium transition-opacity hover:opacity-80"
+              className="cursor-pointer rounded-md px-1.5 py-0.5 font-medium transition-colors hover:bg-white/6"
               style={{ color: dialectMeta.color }}
             >
               {dialectMeta.label}
@@ -184,7 +184,7 @@ export const LunaLine: React.FC<LunaLineProps> = React.memo(
               onClick={onPickPythonEnv}
               data-tooltip="Select Python / Conda / .venv interpreter (:env)"
               data-tooltip-pos="top"
-              className="cursor-pointer font-medium transition-opacity hover:opacity-80"
+              className="cursor-pointer rounded-md px-1.5 py-0.5 font-medium transition-colors hover:bg-white/6"
               style={{ color: '#34D399' }}
             >
               {activePythonEnvLabel ? `Python (${activePythonEnvLabel})` : 'Python'}
@@ -206,7 +206,7 @@ export const LunaLine: React.FC<LunaLineProps> = React.memo(
                 data-tooltip="Reset zoom to 100%"
                 data-shortcut="Ctrl+0"
                 data-tooltip-pos="top"
-                className="cursor-pointer font-medium transition-opacity hover:opacity-80"
+                className="cursor-pointer rounded-md px-1.5 py-0.5 font-medium transition-colors hover:bg-white/6"
                 style={{ color: palette.accent }}
               >
                 {zoomPct}%
@@ -225,7 +225,7 @@ export const LunaLine: React.FC<LunaLineProps> = React.memo(
                 data-tooltip="Go to line"
                 data-shortcut="Ctrl+G"
                 data-tooltip-pos="top"
-                className="cursor-pointer transition-colors hover:opacity-100"
+                className="cursor-pointer rounded-md px-1.5 py-0.5 transition-colors hover:bg-white/6 hover:opacity-100"
                 style={{ color: hexWithAlpha(palette.text, 0.78) }}
               >
                 Ln {row}, Col {col}

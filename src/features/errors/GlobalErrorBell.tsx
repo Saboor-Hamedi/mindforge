@@ -1,4 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { AlertCircle, Bell, Check, Copy, Trash2 } from 'lucide-react';
 import { ThemePalette } from '../../types';
 import { hexWithAlpha } from '../../data/themes';
@@ -95,7 +96,25 @@ export const GlobalErrorBell: React.FC<GlobalErrorBellProps> = ({ palette }) => 
   const [errors, setErrors] = useState<AppErrorEntry[]>(errorStore);
   const [open, setOpen] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [coords, setCoords] = useState<{ top: number; left: number }>({ top: 44, left: 0 });
   const wrapRef = useRef<HTMLDivElement | null>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const widthPx = 384;
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    const update = () => {
+      const anchor = wrapRef.current;
+      if (!anchor) return;
+      const rect = anchor.getBoundingClientRect();
+      const actualW = Math.min(widthPx, window.innerWidth - 20);
+      const left = Math.max(10, Math.min(rect.right - actualW, window.innerWidth - actualW - 10));
+      setCoords({ top: Math.min(rect.bottom + 6, window.innerHeight - 160), left });
+    };
+    update();
+    window.addEventListener('resize', update);
+    return () => window.removeEventListener('resize', update);
+  }, [open]);
 
   useEffect(() => {
     installGlobalErrorHandlers();
@@ -108,16 +127,18 @@ export const GlobalErrorBell: React.FC<GlobalErrorBellProps> = ({ palette }) => 
   useEffect(() => {
     if (!open) return;
     const onOutside = (e: MouseEvent) => {
-      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) setOpen(false);
+      const t = e.target as Node;
+      if (wrapRef.current?.contains(t) || panelRef.current?.contains(t)) return;
+      setOpen(false);
     };
     const onEsc = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setOpen(false);
     };
-    window.addEventListener('mousedown', onOutside);
-    window.addEventListener('keydown', onEsc);
+    window.addEventListener('mousedown', onOutside, true);
+    window.addEventListener('keydown', onEsc, true);
     return () => {
-      window.removeEventListener('mousedown', onOutside);
-      window.removeEventListener('keydown', onEsc);
+      window.removeEventListener('mousedown', onOutside, true);
+      window.removeEventListener('keydown', onEsc, true);
     };
   }, [open]);
 
@@ -162,15 +183,23 @@ export const GlobalErrorBell: React.FC<GlobalErrorBellProps> = ({ palette }) => 
         )}
       </button>
 
-      {open && (
-        <div
-          className="mf-tooltip-pop absolute top-9 right-0 z-50 w-96 max-w-[92vw] overflow-hidden rounded-xl shadow-2xl"
-          style={{
-            backgroundColor: palette.surface,
-            border: `1px solid ${hexWithAlpha(palette.border, 0.7)}`,
-            fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
-          }}
-        >
+      {open &&
+        createPortal(
+          <div
+            ref={panelRef}
+            data-no-drag="true"
+            data-dropdown="true"
+            onMouseDown={(e) => e.stopPropagation()}
+            className="mf-tooltip-pop fixed z-[999] max-w-[calc(100vw-20px)] overflow-hidden rounded-xl shadow-2xl"
+            style={{
+              top: coords.top,
+              left: coords.left,
+              width: widthPx,
+              backgroundColor: palette.surface,
+              border: `1px solid ${hexWithAlpha(palette.border, 0.7)}`,
+              fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
+            }}
+          >
           <div
             className="flex items-center justify-between px-3.5 py-2.5"
             style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.4)}` }}
@@ -240,7 +269,8 @@ export const GlobalErrorBell: React.FC<GlobalErrorBellProps> = ({ palette }) => 
               ))
             )}
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );

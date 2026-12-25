@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   BarChart3,
   BookOpen,
@@ -863,20 +864,23 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = ({
         )}
       </div>
 
-      {/* Right-Click Tab Context Menu */}
-      {ctxMenu && (
-        <div
-          onMouseDown={(e) => e.stopPropagation()}
-          className="fixed z-50 w-48 overflow-hidden rounded-xl py-1 text-xs shadow-2xl"
-          style={{
-            left: ctxMenu.x,
-            top: ctxMenu.y,
-            backgroundColor: palette.surface,
-            border: `1px solid ${hexWithAlpha(palette.border, 0.6)}`,
-            fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
-            color: palette.text,
-          }}
-        >
+      {/* Right-Click Tab Context Menu (Portaled outside Tauri drag region) */}
+      {ctxMenu &&
+        createPortal(
+          <div
+            data-no-drag="true"
+            data-dropdown="true"
+            onMouseDown={(e) => e.stopPropagation()}
+            className="mf-tooltip-pop fixed z-[999] w-52 overflow-hidden rounded-xl py-1.5 text-xs shadow-2xl"
+            style={{
+              left: ctxMenu.x,
+              top: ctxMenu.y,
+              backgroundColor: palette.surface,
+              border: `1px solid ${hexWithAlpha(palette.border, 0.65)}`,
+              fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
+              color: palette.text,
+            }}
+          >
           {ctxMenu.kind === 'view' ? (
             <button
               type="button"
@@ -994,7 +998,8 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = ({
               </>
             )
           )}
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );

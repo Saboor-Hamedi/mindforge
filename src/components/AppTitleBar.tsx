@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import {
   BarChart3,
   BookOpen,
@@ -35,6 +35,7 @@ import { hexWithAlpha } from '../data/themes';
 import { SettingsSection } from './SettingsStudio';
 import { EditorTabBar } from './EditorTabBar';
 import { GlobalErrorBell } from '../features/errors/GlobalErrorBell';
+import { StudioMenuDropdown } from '../features/menus/StudioMenuDropdown';
 import {
   isTauriRuntime,
   tauriCloseWindow,
@@ -135,6 +136,7 @@ export const AppTitleBar: React.FC<AppTitleBarProps> = ({
   handleToggleMaximizeWindow,
   showToast,
 }) => {
+  const studioMenuBtnRef = useRef<HTMLButtonElement | null>(null);
   return (
     <header
       data-tauri-drag-region
@@ -316,6 +318,7 @@ export const AppTitleBar: React.FC<AppTitleBarProps> = ({
 
         <div className="relative">
           <button
+            ref={studioMenuBtnRef}
             type="button"
             onClick={() => setStudioMenuOpen((v) => !v)}
             data-tooltip="Settings & Studio Menu"
@@ -333,95 +336,94 @@ export const AppTitleBar: React.FC<AppTitleBarProps> = ({
             <SlidersHorizontal className="h-3.5 w-3.5" />
           </button>
 
-          {studioMenuOpen && (
-            <>
-              <div className="fixed inset-0 z-40" onClick={() => setStudioMenuOpen(false)} />
-              <div
-                className="mf-tooltip-pop absolute top-9 right-0 z-50 w-52 overflow-hidden rounded-xl py-1.5 text-xs"
-                style={{
-                  backgroundColor: palette.surface,
-                  border: `1px solid ${hexWithAlpha(palette.border, 0.5)}`,
-                  boxShadow: `0 18px 42px -10px ${hexWithAlpha('#000000', 0.6)}`,
-                }}
-              >
-                {[
-                  {
-                    label: 'Preferences',
-                    icon: <Settings className="h-3.5 w-3.5" />,
-                    onClick: () => {
-                      setSettingsInitialSection('appearance');
-                      setAppMode('settings');
-                    },
-                  },
-                  {
-                    label: 'Files & Agent Exclusions',
-                    icon: <EyeOff className="h-3.5 w-3.5" />,
-                    onClick: () => {
-                      setSettingsInitialSection('exclusions');
-                      setAppMode('settings');
-                    },
-                  },
-                  {
-                    label: 'Extensions',
-                    icon: <Package className="h-3.5 w-3.5" />,
-                    onClick: () => setAppMode('marketplace'),
-                  },
-                  {
-                    label: 'Edit settings.json',
-                    icon: <Braces className="h-3.5 w-3.5" />,
-                    onClick: handleOpenSettingsJson,
-                  },
-                  {
-                    label: 'Edit init.lua',
-                    icon: <FileCode2 className="h-3.5 w-3.5" />,
-                    onClick: handleOpenInitLua,
-                  },
-                  {
-                    label: 'Documentation',
-                    icon: <BookOpen className="h-3.5 w-3.5" />,
-                    onClick: () => {
-                      setDocsInitialPageId(undefined);
-                      setAppMode('doc');
-                    },
-                  },
-                  {
-                    label: 'Updates & macOS Install',
-                    icon: <Download className="h-3.5 w-3.5" />,
-                    onClick: () => setUpdateWizardOpen(true),
-                  },
-                  {
-                    label: 'Security Scan',
-                    icon: <Shield className="h-3.5 w-3.5" />,
-                    onClick: () => setAppMode('scan_report'),
-                  },
-                  {
-                    label: 'Statistics',
-                    icon: <BarChart3 className="h-3.5 w-3.5" />,
-                    onClick: () => setAppMode('stats'),
-                  },
-                  {
-                    label: 'Zen Focus Mode',
-                    icon: <Maximize2 className="h-3.5 w-3.5" />,
-                    onClick: () => updateSettings({ zenMode: true }),
-                  },
-                ].map((item) => (
-                  <button
-                    key={item.label}
-                    type="button"
-                    onClick={() => {
-                      item.onClick();
-                      setStudioMenuOpen(false);
-                    }}
-                    className="flex w-full cursor-pointer items-center gap-2.5 px-3.5 py-2 text-left transition-colors hover:bg-white/5"
-                    style={{ color: palette.text }}
-                  >
-                    <span style={{ color: palette.muted }}>{item.icon}</span>
-                    <span>{item.label}</span>
-                  </button>
-                ))}
-              </div>
-            </>
-          )}
+          <StudioMenuDropdown
+            open={studioMenuOpen}
+            anchorRef={studioMenuBtnRef}
+            palette={palette}
+            onClose={() => setStudioMenuOpen(false)}
+            items={[
+              {
+                id: 'prefs',
+                section: 'Workspace',
+                label: 'Preferences',
+                shortcut: getShortcutLabel('openSettings') ?? 'Ctrl+,',
+                icon: <Settings className="h-3.5 w-3.5" />,
+                onClick: () => {
+                  setSettingsInitialSection('appearance');
+                  setAppMode('settings');
+                },
+              },
+              {
+                id: 'exclusions',
+                section: 'Workspace',
+                label: 'Files & Exclusions',
+                icon: <EyeOff className="h-3.5 w-3.5" />,
+                onClick: () => {
+                  setSettingsInitialSection('exclusions');
+                  setAppMode('settings');
+                },
+              },
+              {
+                id: 'extensions',
+                section: 'Workspace',
+                label: 'Extensions',
+                icon: <Package className="h-3.5 w-3.5" />,
+                onClick: () => setAppMode('marketplace'),
+              },
+              {
+                id: 'zen',
+                section: 'Workspace',
+                label: 'Zen Focus Mode',
+                icon: <Maximize2 className="h-3.5 w-3.5" />,
+                onClick: () => updateSettings({ zenMode: true }),
+              },
+              {
+                id: 'settings-json',
+                section: 'Configuration',
+                label: 'Edit settings.json',
+                icon: <Braces className="h-3.5 w-3.5" />,
+                onClick: handleOpenSettingsJson,
+              },
+              {
+                id: 'init-lua',
+                section: 'Configuration',
+                label: 'Edit init.lua',
+                icon: <FileCode2 className="h-3.5 w-3.5" />,
+                onClick: handleOpenInitLua,
+              },
+              {
+                id: 'docs',
+                section: 'Tools',
+                label: 'Documentation',
+                icon: <BookOpen className="h-3.5 w-3.5" />,
+                onClick: () => {
+                  setDocsInitialPageId(undefined);
+                  setAppMode('doc');
+                },
+              },
+              {
+                id: 'updates',
+                section: 'Tools',
+                label: 'Updates & Install',
+                icon: <Download className="h-3.5 w-3.5" />,
+                onClick: () => setUpdateWizardOpen(true),
+              },
+              {
+                id: 'scan',
+                section: 'Tools',
+                label: 'Security Scan',
+                icon: <Shield className="h-3.5 w-3.5" />,
+                onClick: () => setAppMode('scan_report'),
+              },
+              {
+                id: 'stats',
+                section: 'Tools',
+                label: 'Statistics',
+                icon: <BarChart3 className="h-3.5 w-3.5" />,
+                onClick: () => setAppMode('stats'),
+              },
+            ]}
+          />
         </div>
 
         <span
@@ -436,7 +438,8 @@ export const AppTitleBar: React.FC<AppTitleBarProps> = ({
             type="button"
             aria-label="Minimize window"
             data-tooltip="Minimize"
-            onClick={() => {
+            onClick={(e) => {
+              e.currentTarget.blur();
               if (isTauriRuntime()) {
                 void tauriMinimizeWindow();
               } else {
@@ -452,7 +455,10 @@ export const AppTitleBar: React.FC<AppTitleBarProps> = ({
             type="button"
             aria-label={isWindowMaximized ? 'Restore window' : 'Maximize window'}
             data-tooltip={isWindowMaximized ? 'Restore' : 'Maximize'}
-            onClick={() => void handleToggleMaximizeWindow()}
+            onClick={(e) => {
+              e.currentTarget.blur();
+              void handleToggleMaximizeWindow();
+            }}
             className="flex h-7 w-8 cursor-pointer items-center justify-center rounded-md opacity-70 transition-colors hover:bg-white/10 hover:opacity-100"
             style={{ color: palette.text }}
           >

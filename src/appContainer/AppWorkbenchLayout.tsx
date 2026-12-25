@@ -15,7 +15,7 @@
  *  - src/appContainer/AppEditorPane.tsx
  *  - src/appContainer/AppModalsLayer.tsx
  */
-import React from 'react';
+import React, { useCallback, useState } from 'react';
 import { Minimize2 } from 'lucide-react';
 import { hexWithAlpha } from '../data/themes';
 import { AppTitleBar } from '../components/AppTitleBar';
@@ -84,6 +84,53 @@ export const AppWorkbenchLayout: React.FC<AppWorkbenchLayoutProps> = ({
   onLoadDiskRoot,
   showToast,
 }) => {
+  const [rightPaneWidth, setRightPaneWidth] = useState<number>(() => {
+    try {
+      const saved = Number(window.localStorage.getItem('mindforge_right_pane_width_v1'));
+      if (Number.isFinite(saved) && saved >= 260 && saved <= 720) return saved;
+    } catch {
+      // ignore
+    }
+    return 380;
+  });
+  const [resizingRight, setResizingRight] = useState(false);
+
+  const startRightResize = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const startX = e.clientX;
+    const startW = rightPaneWidth;
+    setResizingRight(true);
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+
+    const onMove = (ev: PointerEvent) => {
+      const delta = startX - ev.clientX;
+      const next = Math.max(260, Math.min(720, Math.round(startW + delta)));
+      setRightPaneWidth(next);
+    };
+    const onUp = (ev: PointerEvent) => {
+      const delta = startX - ev.clientX;
+      const finalW = Math.max(260, Math.min(720, Math.round(startW + delta)));
+      setResizingRight(false);
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+      try {
+        window.localStorage.setItem('mindforge_right_pane_width_v1', String(finalW));
+      } catch {
+        // ignore
+      }
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  }, [rightPaneWidth]);
+
+  const hasRightCompanion = !zenMode && Boolean(debugPaneProps || rightInspectorProps);
+
   return (
     <div
       className="relative flex h-screen w-screen flex-col overflow-hidden"
@@ -151,21 +198,44 @@ export const AppWorkbenchLayout: React.FC<AppWorkbenchLayoutProps> = ({
           {terminalOpen && !zenMode && <InteractiveTerminal {...terminalProps} />}
         </StudioMainSurface>
 
-        {!zenMode && debugPaneProps && (
-          <div
-            className="flex h-full shrink-0 overflow-hidden rounded-xl"
-            style={{ border: `1px solid ${hexWithAlpha(palette.border, 0.42)}` }}
-          >
-            <PythonDebugPane {...debugPaneProps} />
-          </div>
-        )}
+        {hasRightCompanion && (
+          <div className="relative flex h-full shrink-0" style={{ width: rightPaneWidth }}>
+            {/* Smooth 12px Left-Edge Resize Splitter with Visible Pill Handle */}
+            <div
+              role="separator"
+              aria-orientation="vertical"
+              title="Drag to resize right sidebar (double-click to reset)"
+              onPointerDown={startRightResize}
+              onDoubleClick={() => {
+                setRightPaneWidth(380);
+                try {
+                  window.localStorage.setItem('mindforge_right_pane_width_v1', '380');
+                } catch {
+                  // ignore
+                }
+              }}
+              className="group absolute top-0 bottom-0 -left-2 z-30 flex w-3 cursor-col-resize items-center justify-center"
+            >
+              <span
+                className="h-10 w-[3px] rounded-full transition-all group-hover:h-16"
+                style={{
+                  backgroundColor: resizingRight
+                    ? palette.accent
+                    : hexWithAlpha(palette.muted, 0.32),
+                }}
+              />
+            </div>
 
-        {!zenMode && rightInspectorProps && !debugPaneProps && (
-          <div
-            className="flex h-full shrink-0 overflow-hidden rounded-xl"
-            style={{ border: `1px solid ${hexWithAlpha(palette.border, 0.42)}` }}
-          >
-            <RightInspector {...rightInspectorProps} />
+            <div
+              className="flex h-full w-full min-w-0 overflow-hidden rounded-xl"
+              style={{ border: `1px solid ${hexWithAlpha(palette.border, 0.42)}` }}
+            >
+              {debugPaneProps ? (
+                <PythonDebugPane {...debugPaneProps} />
+              ) : (
+                rightInspectorProps && <RightInspector {...rightInspectorProps} />
+              )}
+            </div>
           </div>
         )}
       </div>

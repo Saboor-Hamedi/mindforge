@@ -380,7 +380,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
     const badge = getLanguageBadge(splitFile.language);
     return (
       <aside
-        className="flex h-full w-[420px] shrink-0 flex-col xl:w-[480px]"
+        className="flex h-full w-full min-w-0 flex-col"
         style={{
           backgroundColor: palette.sidebarBg,
           borderLeft: `1px solid ${hexWithAlpha(palette.border, 0.85)}`,
@@ -475,7 +475,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
 
   return (
     <aside
-      className="flex h-full w-[390px] shrink-0 flex-col xl:w-[440px]"
+      className="flex h-full w-full min-w-0 flex-col"
       style={{
         backgroundColor: palette.sidebarBg,
         borderLeft: `1px solid ${hexWithAlpha(palette.border, 0.78)}`,

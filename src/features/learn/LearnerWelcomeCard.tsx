@@ -1,8 +1,16 @@
+/**
+ * @file src/features/learn/LearnerWelcomeCard.tsx
+ * @description Minimalist, distraction-free empty editor canvas shown when no file tab
+ * is open. Displays a subtle app mark and quiet keyboard-driven quick actions.
+ * @calledBy src/appContainer/AppEditorPane.tsx
+ * @collaborators
+ *  - src/data/themes.ts (hexWithAlpha)
+ */
 import React from 'react';
-import { BookOpen, Database, FileCode2, FilePlus2, Sparkles } from 'lucide-react';
+import { Database, FileCode2, FilePlus2 } from 'lucide-react';
 import { ThemePalette } from '../../types';
 import { hexWithAlpha } from '../../data/themes';
-import { PRACTICE_SNIPPETS, PracticeSnippet } from './practiceSnippets';
+import { PracticeSnippet } from './practiceSnippets';
 
 interface LearnerWelcomeCardProps {
   palette: ThemePalette;
@@ -17,134 +25,90 @@ export const LearnerWelcomeCard: React.FC<LearnerWelcomeCardProps> = ({
   onNewPythonFile,
   onNewSqlQuery,
   onConnectDatabase,
-  onOpenSnippet,
 }) => {
+  const actions = [
+    {
+      label: 'New Python File',
+      shortcut: 'F5 to run',
+      icon: <FileCode2 className="h-3.5 w-3.5" />,
+      onClick: onNewPythonFile,
+    },
+    {
+      label: 'New SQL Query',
+      shortcut: 'Ctrl+Enter',
+      icon: <FilePlus2 className="h-3.5 w-3.5" />,
+      onClick: onNewSqlQuery,
+    },
+    {
+      label: 'Connect Database',
+      shortcut: 'Ctrl+,',
+      icon: <Database className="h-3.5 w-3.5" />,
+      onClick: onConnectDatabase,
+    },
+  ];
+
   return (
     <div
-      className="mf-no-scrollbar flex flex-1 flex-col items-center justify-center overflow-y-auto px-6 py-10"
+      className="flex flex-1 flex-col items-center justify-center px-6 py-10 select-none"
       style={{
-        color: palette.text,
+        color: palette.muted,
         fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
       }}
     >
-      <div className="w-full max-w-2xl space-y-8">
-        {/* Clean Heading */}
-        <div className="space-y-1.5 text-center">
-          <div
-            className="mx-auto mb-3 inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-medium"
-            style={{
-              backgroundColor: hexWithAlpha(palette.accent, 0.12),
-              color: palette.accent,
-            }}
+      <div className="flex w-full max-w-xs flex-col items-center gap-6">
+        {/* Quiet Monochrome App Mark */}
+        <div className="flex flex-col items-center gap-2 opacity-65">
+          <img
+            src="/icon.png"
+            alt="MF IDE"
+            className="h-10 w-10 rounded-xl object-contain opacity-85"
+          />
+          <span
+            className="font-mono text-[11px] font-medium tracking-[0.18em] uppercase"
+            style={{ color: hexWithAlpha(palette.muted, 0.8) }}
           >
-            <Sparkles className="h-3 w-3" />
-            <span>Python · SQL · Neovim</span>
-          </div>
-          <h1 className="text-2xl font-bold tracking-tight" style={{ color: palette.text }}>
-            Start Coding
-          </h1>
-          <p className="text-xs" style={{ color: palette.muted }}>
-            Pick an action below or open a runnable practice snippet.
-          </p>
+            MF IDE
+          </span>
         </div>
 
-        {/* 3 Clear Primary Action Cards */}
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          {[
-            {
-              title: 'New Python File',
-              subtitle: 'Run with F5',
-              icon: <FileCode2 className="h-5 w-5" />,
-              color: '#34D399',
-              onClick: onNewPythonFile,
-            },
-            {
-              title: 'New SQL Query',
-              subtitle: 'Run with Ctrl+Enter',
-              icon: <FilePlus2 className="h-5 w-5" />,
-              color: '#38BDF8',
-              onClick: onNewSqlQuery,
-            },
-            {
-              title: 'Connect Database',
-              subtitle: 'PostgreSQL · MariaDB · SQLite',
-              icon: <Database className="h-5 w-5" />,
-              color: '#C084FC',
-              onClick: onConnectDatabase,
-            },
-          ].map((card) => (
+        {/* Clean Minimal Action Rows */}
+        <div className="w-full space-y-1">
+          {actions.map((item) => (
             <button
-              key={card.title}
+              key={item.label}
               type="button"
-              onClick={card.onClick}
-              className="flex cursor-pointer flex-col items-start gap-2.5 rounded-xl p-4 text-left transition-all hover:scale-[1.01]"
-              style={{
-                backgroundColor: palette.sidebarBg,
-                border: `1px solid ${hexWithAlpha(palette.border, 0.5)}`,
-              }}
+              onClick={item.onClick}
+              className="group flex w-full cursor-pointer items-center justify-between gap-4 rounded-lg px-3 py-2 text-xs transition-colors hover:bg-white/5"
+              style={{ color: hexWithAlpha(palette.text, 0.78) }}
             >
-              <div
-                className="flex h-9 w-9 items-center justify-center rounded-lg"
-                style={{
-                  backgroundColor: hexWithAlpha(card.color, 0.14),
-                  color: card.color,
-                }}
+              <span className="flex items-center gap-2.5">
+                <span className="opacity-65 transition-opacity group-hover:opacity-100" style={{ color: palette.accent }}>
+                  {item.icon}
+                </span>
+                <span className="font-medium">{item.label}</span>
+              </span>
+              <kbd
+                className="font-mono text-[10px] opacity-60"
+                style={{ color: palette.muted }}
               >
-                {card.icon}
-              </div>
-              <div>
-                <div className="text-sm font-semibold" style={{ color: palette.text }}>
-                  {card.title}
-                </div>
-                <div className="mt-0.5 text-[11px]" style={{ color: palette.muted }}>
-                  {card.subtitle}
-                </div>
-              </div>
+                {item.shortcut}
+              </kbd>
             </button>
           ))}
         </div>
 
-        {/* Bite-Sized Practice Snippets */}
-        <div className="space-y-3">
-          <div className="flex items-center gap-1.5 text-[11px] font-semibold tracking-wider uppercase" style={{ color: palette.muted }}>
-            <BookOpen className="h-3.5 w-3.5" style={{ color: palette.accent }} />
-            <span>Practice Snippets</span>
-          </div>
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
-            {PRACTICE_SNIPPETS.map((s) => {
-              const badgeColor = s.lang === 'python' ? '#34D399' : '#38BDF8';
-              return (
-                <button
-                  key={s.id}
-                  type="button"
-                  onClick={() => onOpenSnippet(s)}
-                  className="flex cursor-pointer flex-col gap-1 rounded-lg p-3 text-left transition-colors hover:bg-white/5"
-                  style={{
-                    backgroundColor: hexWithAlpha(palette.sidebarBg, 0.6),
-                    border: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
-                  }}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="truncate text-xs font-semibold" style={{ color: palette.text }}>
-                      {s.title}
-                    </span>
-                    <span
-                      className="shrink-0 rounded px-1.5 py-0.5 font-mono text-[9.5px] font-medium uppercase"
-                      style={{
-                        backgroundColor: hexWithAlpha(badgeColor, 0.14),
-                        color: badgeColor,
-                      }}
-                    >
-                      {s.lang}
-                    </span>
-                  </div>
-                  <span className="text-[11px]" style={{ color: palette.muted }}>
-                    {s.summary}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+        {/* Quiet Shortcut Footer */}
+        <div
+          className="flex items-center gap-3 text-[10.5px] opacity-55"
+          style={{ color: palette.muted }}
+        >
+          <span>
+            <kbd className="font-mono">Ctrl+P</kbd> Open file
+          </span>
+          <span>·</span>
+          <span>
+            <kbd className="font-mono">Ctrl+Shift+P</kbd> Commands
+          </span>
         </div>
       </div>
     </div>

@@ -1,8 +1,17 @@
-/* Clean workbench layout helpers for MindForge Python + SQL + Neovim IDE */
+/* Clean workbench layout helpers & micro-interactions for MindForge IDE */
 
-.mf-workbench-shell {
+.mf-workbench-shell,
+html,
+body {
+  background-color: #0d1117;
+  overflow: hidden;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+*:focus:not(:focus-visible) {
+  outline: none;
 }
 
 .mf-hairline-b {
@@ -11,4 +20,52 @@
 
 .mf-hairline-t {
   border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+/* Crisp spring-eased entrance for all portaled dropdowns, menus, and tooltips */
+@keyframes mf-popover-enter {
+  0% {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.985);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.mf-tooltip-pop {
+  animation: mf-popover-enter 135ms cubic-bezier(0.16, 1, 0.3, 1);
+  transform-origin: top center;
+}
+
+/* Subtle, consistent focus ring for keyboard navigation */
+button:focus-visible,
+[role="menuitem"]:focus-visible,
+[role="option"]:focus-visible {
+  outline: 1.5px solid rgba(56, 189, 248, 0.55);
+  outline-offset: -1px;
+}
+
+/* Refined thin desktop scrollbars */
+*::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.22);
+  border-radius: 999px;
+  border: 1.5px solid transparent;
+  background-clip: content-box;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.42);
+  border: 1.5px solid transparent;
+  background-clip: content-box;
 }

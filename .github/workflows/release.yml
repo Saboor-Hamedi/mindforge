@@ -1,4 +1,4 @@
-name: Release MINDFORGE IDE (macOS Universal + Global Auto-Update)
+name: Release MF IDE (Windows, macOS & Linux Native Installers)
 
 on:
   push:
@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release version override (e.g. 0.1.15)'
+        description: 'Release version override (e.g. 1.2.3)'
         required: false
 
 permissions:
@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   verify:
-    name: Verify Lint & Production Build
+    name: Verify TypeScript, Tests & Frontend Build
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -36,16 +36,47 @@ jobs:
       - name: Run automated test suite
         run: npm test
 
-      - name: Build production bundle
+      - name: Build production frontend
         run: npm run build
 
-  package-macos-universal:
-    name: Build macOS Universal (Apple Silicon arm64 + Intel x86_64)
+  build-native:
+    name: Build Native Desktop App (${{ matrix.platform }})
     needs: verify
-    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-x64
+            os: windows-latest
+            rust_targets: ''
+            tauri_args: '--bundles nsis,msi'
+          - platform: macos-universal
+            os: macos-latest
+            rust_targets: 'aarch64-apple-darwin,x86_64-apple-darwin'
+            tauri_args: '--target universal-apple-darwin --bundles dmg'
+          - platform: linux-x64
+            os: ubuntu-22.04
+            rust_targets: ''
+            tauri_args: '--bundles deb,appimage'
+
+    runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Install Linux Tauri v2 dependencies
+        if: matrix.os == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libappindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            libssl-dev \
+            libgtk-3-dev \
+            libayatana-appindicator3-dev \
+            build-essential
 
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
@@ -53,119 +84,90 @@ jobs:
           node-version: '22'
           cache: 'npm'
 
-      - name: Install & Build
-        run: |
-          npm ci
-          npm run build
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_targets }}
 
-      - name: Package Universal macOS .app, .pkg & .dmg (macOS 12–15+)
+      - name: Cache Cargo build artifacts
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: './src-tauri -> target'
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Build Tauri v2 native installers
+        shell: bash
+        run: npx tauri build ${{ matrix.tauri_args }}
+
+      - name: Collect platform release files
         shell: bash
         run: |
-          VERSION="${GITHUB_REF_NAME#v}"
-          if [ -z "$VERSION" ] || [ "$VERSION" = "main" ]; then
-            VERSION="$(node -p "require('./package.json').version")"
+          mkdir -p release-files
+          if [ "${{ matrix.platform }}" = "windows-x64" ]; then
+            cp src-tauri/target/release/bundle/nsis/*.exe release-files/ || true
+            cp src-tauri/target/release/bundle/msi/*.msi release-files/ || true
+          elif [ "${{ matrix.platform }}" = "macos-universal" ]; then
+            cp src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg release-files/ || true
+          elif [ "${{ matrix.platform }}" = "linux-x64" ]; then
+            cp src-tauri/target/release/bundle/deb/*.deb release-files/ || true
+            cp src-tauri/target/release/bundle/appimage/*.AppImage release-files/ || true
           fi
-          echo "VERSION=${VERSION}" >> "$GITHUB_ENV"
+          ls -la release-files/
 
-          STAGE="release-stage"
-          APP_BUNDLE="${STAGE}/MINDFORGE.app"
-          mkdir -p "${APP_BUNDLE}/Contents/MacOS" "${APP_BUNDLE}/Contents/Resources/app" dist-release
-
-          # Copy production build + server runtime + app icon
-          cp -R dist package.json package-lock.json server.ts release-manifest.json "${APP_BUNDLE}/Contents/Resources/app/"
-          if [ -f "src-tauri/icons/icon.icns" ]; then
-            cp "src-tauri/icons/icon.icns" "${APP_BUNDLE}/Contents/Resources/icon.icns"
-          fi
-          (cd "${APP_BUNDLE}/Contents/Resources/app" && npm ci --omit=dev)
-
-          # Universal POSIX launcher (works natively on arm64 & x86_64 across all macOS versions)
-          cat <<'EOF' > "${APP_BUNDLE}/Contents/MacOS/mindforge"
-          #!/usr/bin/env bash
-          set -euo pipefail
-          APP_DIR="$(cd "$(dirname "$0")/../Resources/app" && pwd)"
-          export NODE_ENV=production
-          cd "$APP_DIR"
-          exec node --experimental-strip-types server.ts "$@"
-          EOF
-          chmod +x "${APP_BUNDLE}/Contents/MacOS/mindforge"
-
-          # macOS Info.plist supporting macOS 12.0+ Universal
-          cat <<EOF > "${APP_BUNDLE}/Contents/Info.plist"
-          <?xml version="1.0" encoding="UTF-8"?>
-          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-          <plist version="1.0">
-          <dict>
-            <key>CFBundleName</key><string>MINDFORGE</string>
-            <key>CFBundleDisplayName</key><string>MINDFORGE IDE</string>
-            <key>CFBundleIdentifier</key><string>dev.mindforge.ide</string>
-            <key>CFBundleVersion</key><string>${VERSION}</string>
-            <key>CFBundleShortVersionString</key><string>${VERSION}</string>
-            <key>CFBundleExecutable</key><string>mindforge</string>
-            <key>CFBundleIconFile</key><string>icon.icns</string>
-            <key>LSMinimumSystemVersion</key><string>12.0</string>
-            <key>NSHighResolutionCapable</key><true/>
-          </dict>
-          </plist>
-          EOF
-
-          # 1. Universal .dmg
-          hdiutil create -volname "MINDFORGE ${VERSION}" \
-            -srcfolder "${STAGE}" -ov -format UDZO \
-            "dist-release/MINDFORGE-${VERSION}-universal.dmg"
-
-          # 2. Universal Guided Installer .pkg (Next -> Next -> Done)
-          pkgbuild --root "${STAGE}" \
-            --identifier "dev.mindforge.ide" \
-            --version "${VERSION}" \
-            --install-location "/Applications" \
-            "dist-release/MINDFORGE-${VERSION}-universal.pkg"
-
-          # 3. Universal tarball for scripts/install-macos.sh
-          tar -czf "dist-release/MINDFORGE-${VERSION}-macos-universal.tar.gz" -C "${STAGE}" MINDFORGE.app
-
-          # 4. SHA-256 checksums + updated release-manifest.json
-          (cd dist-release && shasum -a 256 * > SHA256SUMS.txt)
-          DMG_SHA="$(shasum -a 256 "dist-release/MINDFORGE-${VERSION}-universal.dmg" | awk '{print $1}')"
-          PKG_SHA="$(shasum -a 256 "dist-release/MINDFORGE-${VERSION}-universal.pkg" | awk '{print $1}')"
-
-          node -e "
-            const fs = require('fs');
-            const m = JSON.parse(fs.readFileSync('release-manifest.json', 'utf8'));
-            m.version = '${VERSION}';
-            m.releasedAt = new Date().toISOString();
-            m.artifacts.macosUniversalDmg.sha256 = '${DMG_SHA}';
-            m.artifacts.macosUniversalPkg.sha256 = '${PKG_SHA}';
-            fs.writeFileSync('dist-release/release-manifest.json', JSON.stringify(m, null, 2) + '\n');
-          "
-
-      - name: Upload macOS Universal Artifacts
+      - name: Upload native installers
         uses: actions/upload-artifact@v4
         with:
-          name: macos-universal-artifacts
-          path: dist-release/*
+          name: release-${{ matrix.platform }}
+          path: release-files/*
+          if-no-files-found: error
 
   publish-github-release:
-    name: Publish GitHub Release & Auto-Update Feed
-    needs: package-macos-universal
+    name: Publish Cross-Platform GitHub Release
+    needs: build-native
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Download macOS Universal Artifacts
+      - name: Download all platform artifacts
         uses: actions/download-artifact@v4
         with:
-          name: macos-universal-artifacts
+          pattern: release-*
           path: dist-release
+          merge-multiple: true
+
+      - name: Generate SHA-256 checksums & manifest
+        shell: bash
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          cp release-manifest.json dist-release/release-manifest.json
+          (cd dist-release && sha256sum * > SHA256SUMS.txt)
+          ls -lh dist-release/
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
+          body: |
+            ## MF IDE (${{ github.ref_name }})
+
+            Native desktop installers built with **Tauri v2**, **Rust**, and **TypeScript**:
+
+            | Platform | Installer |
+            | --- | --- |
+            | **Windows (x64)** | `*-setup.exe` (NSIS) or `*.msi` |
+            | **macOS (Apple Silicon & Intel)** | `*_universal.dmg` |
+            | **Linux (x64)** | `*.AppImage` or `*.deb` |
+
+            Verify downloads with `SHA256SUMS.txt`.
           files: |
-            dist-release/MINDFORGE-*-universal.dmg
-            dist-release/MINDFORGE-*-universal.pkg
-            dist-release/MINDFORGE-*-macos-universal.tar.gz
+            dist-release/*.exe
+            dist-release/*.msi
+            dist-release/*.dmg
+            dist-release/*.deb
+            dist-release/*.AppImage
             dist-release/SHA256SUMS.txt
             dist-release/release-manifest.json
