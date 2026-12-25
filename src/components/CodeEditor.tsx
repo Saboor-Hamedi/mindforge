@@ -506,31 +506,27 @@ const MemoizedCodeLine = React.memo<CodeLineRowProps>(
           />
         )}
 
-        {/* Seamless Full-Line Visual Selection (zero vertical gap between consecutive lines) */}
+        {/* Seamless Full-Line Visual Selection (zero overlap seam between consecutive lines) */}
         {selFullLine && (
           <span
             aria-hidden="true"
-            className="pointer-events-none absolute"
+            className="pointer-events-none absolute top-0 bottom-0"
             style={{
               left: `${-CODE_PAD_LEFT}px`,
               right: '-48px',
-              top: '-0.5px',
-              bottom: '-0.5px',
               backgroundColor: hexWithAlpha(palette.accent, palette.isLight ? 0.22 : 0.28),
             }}
           />
         )}
 
-        {/* Unified Crisp Character Selection Layer (Mouse Drag + Vim Visual — zero gap between stacked lines) */}
+        {/* Unified Crisp Character Selection Layer (Mouse Drag + Vim Visual — zero overlap seam) */}
         {hasSel && !selFullLine && visualEnd > visualStart && (
           <span
             aria-hidden="true"
-            className="pointer-events-none absolute"
+            className="pointer-events-none absolute top-0 bottom-0"
             style={{
               left: `${visualStart * charWidth}px`,
               width: `${Math.max(1, visualEnd - visualStart) * charWidth}px`,
-              top: '-0.5px',
-              bottom: '-0.5px',
               backgroundColor: hexWithAlpha(palette.accent, palette.isLight ? 0.24 : 0.32),
             }}
           />
@@ -603,12 +599,10 @@ const MemoizedCodeLine = React.memo<CodeLineRowProps>(
                 {vEnd > vStart && (
                   <span
                     aria-hidden="true"
-                    className="pointer-events-none absolute"
+                    className="pointer-events-none absolute top-0 bottom-0"
                     style={{
                       left: `${vStart * charWidth}px`,
                       width: `${Math.max(1, vEnd - vStart) * charWidth}px`,
-                      top: '-0.5px',
-                      bottom: '-0.5px',
                       backgroundColor: hexWithAlpha(palette.accent, palette.isLight ? 0.24 : 0.34),
                     }}
                   />
@@ -774,6 +768,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   const caretCoordsRef = useRef({ x: CODE_PAD_LEFT, y: CODE_PAD_TOP });
   const autocompleteListRef = useRef<HTMLDivElement | null>(null);
   const savedAutocompleteScrollTop = useRef<number>(0);
+  const acDebounceRef = useRef<number | null>(null);
   const popoverHideTimer = useRef<number | null>(null);
   const scrollRafRef = useRef<number | null>(null);
   const hoverRafRef = useRef<number | null>(null);
@@ -1636,8 +1631,8 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       return;
     }
 
-    // Ctrl/Cmd + Enter -> Run active code file directly
-    if (mod && e.key === 'Enter' && (isPythonFile || isRunnableJs || isSqlFile) && onRunCodeFile) {
+    // Ctrl/Cmd + Enter -> Run active Python/JS file directly (let .sql bubble so selection/statement-at-cursor runs!)
+    if (mod && e.key === 'Enter' && (isPythonFile || isRunnableJs) && onRunCodeFile) {
       e.preventDefault();
       e.stopPropagation();
       onRunCodeFile();
@@ -1760,8 +1755,26 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       return;
     }
 
-    // Allow native Copy / Select All cleanly even in Vim Normal mode when using mouse selection
-    if (mod && (e.key.toLowerCase() === 'c' || e.key.toLowerCase() === 'a')) {
+    // Default Select All (Ctrl/Cmd+A): select entire editor independent of Vim/Neovim mode
+    if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'a') {
+      e.preventDefault();
+      e.stopPropagation();
+      const ta = textareaRef.current;
+      const len = ta ? ta.value.length : foldProjection.viewText.length;
+      if (ta) {
+        ta.focus({ preventScroll: true });
+        ta.setSelectionRange(0, len);
+      }
+      setAutocomplete(null);
+      if (vim.subMode === 'visual' || vim.subMode === 'visual_line') {
+        onVimChange({ ...vim, subMode: 'normal', anchor: null });
+      }
+      setMouseSelection(len > 0 ? { start: 0, end: len } : null);
+      return;
+    }
+
+    // Allow native Copy cleanly even in Vim Normal mode when using mouse / Ctrl+A selection
+    if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'c') {
       return;
     }
 
@@ -2176,8 +2189,27 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
             setMouseSelection(null);
           }
           pendingProgrammaticCursorRef.current = res.cursor;
-          // Instant 0ms GPU caret snap BEFORE React schedules a render
-          snapCaretImmediately(res.text, res.cursor, ta);
+          // Sync native textarea selection in visual mode so copy/onSelect stay exact
+          if (
+            res.vim.subMode === 'visual' ||
+            res.vim.subMode === 'visual_line'
+          ) {
+            const vStart = realOffsetToViewOffset(res.selectionStart, lines, foldProjection);
+            const vEnd = realOffsetToViewOffset(res.selectionEnd, lines, foldProjection);
+            suppressNextSelectOffsetRef.current = vStart;
+            ta.setSelectionRange(vStart, vEnd);
+          } else {
+            const vPos = realOffsetToViewOffset(res.cursor, lines, foldProjection);
+            suppressNextSelectOffsetRef.current = vPos;
+            ta.setSelectionRange(vPos, vPos);
+          }
+          // Instant 0ms GPU caret snap using view coordinates BEFORE React schedules a render
+          if (res.text === file.content) {
+            const snapOffset = realOffsetToViewOffset(res.cursor, lines, foldProjection);
+            snapCaretImmediately(foldProjection.viewText, snapOffset, ta);
+          } else {
+            snapCaretImmediately(res.text, res.cursor, ta);
+          }
           onVimChange(res.vim);
           if (res.text !== file.content) {
             onChangeContent(res.text, res.cursor);
@@ -2389,25 +2421,32 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
             ta.scrollTop
           )
         : measureWrappedTextareaCaret(ta, autocomplete.triggerOffset);
-      anchorX = gutterWidth + anchor.x;
-      anchorY = anchor.y;
+      if (containerRef.current) {
+        const containerRect = containerRef.current.getBoundingClientRect();
+        const taRect = ta.getBoundingClientRect();
+        anchorX = taRect.left - containerRect.left + anchor.x;
+        anchorY = taRect.top - containerRect.top + anchor.y;
+      } else {
+        anchorX = gutterWidth + anchor.x;
+        anchorY = anchor.y;
+      }
     } else {
       anchorX = gutterWidth + CODE_PAD_LEFT + autocomplete.anchorCol * charWidth;
       anchorY = CODE_PAD_TOP + autocomplete.anchorLine * lineHeight;
     }
 
     const left = Math.max(12, Math.min(anchorX, Math.max(12, containerSize.width - menuWidth - 16)));
-    const spaceBelow = Math.max(0, containerSize.height - (anchorY + lineHeight + 6) - 12);
+    const spaceBelow = Math.max(0, containerSize.height - (anchorY + lineHeight + 8) - 12);
     const spaceAbove = Math.max(0, anchorY - 12);
 
-    // Always glue directly below the cursor line when space permits, or anchor bottom directly 4px above cursor
+    // Always place cleanly below the cursor line (6px gap) when space permits, or 6px above cursor line
     if (spaceBelow >= estimatedMenuH || (spaceBelow >= 120 && spaceBelow >= spaceAbove)) {
-      const top = Math.max(8, Math.min(anchorY + lineHeight + 4, containerSize.height - 96));
+      const top = Math.max(8, Math.min(anchorY + lineHeight + 6, containerSize.height - 96));
       const maxListH = Math.max(84, Math.min(210, spaceBelow - docH - 14));
       return { left, top, bottom: undefined, maxListH };
     }
 
-    const bottom = Math.max(12, containerSize.height - anchorY + 4);
+    const bottom = Math.max(12, containerSize.height - anchorY + 6);
     const maxListH = Math.max(84, Math.min(210, spaceAbove - docH - 14));
     return { left, top: undefined, bottom, maxListH };
   }, [
@@ -2636,38 +2675,6 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
             </button>
           )}
 
-          {isSqlFile && (
-            <div className="flex items-center gap-0.5">
-              {(['postgresql', 'mariadb', 'mysql', 'sqlite'] as SqlDialect[]).map((dialect) => {
-                const active = settings.sqlDialect === dialect;
-                const label =
-                  dialect === 'postgresql'
-                    ? 'PG'
-                    : dialect === 'mariadb'
-                      ? 'MariaDB'
-                      : dialect === 'mysql'
-                        ? 'MySQL'
-                        : 'SQLite';
-                return (
-                  <button
-                    key={dialect}
-                    type="button"
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => onChangeSqlDialect?.(dialect)}
-                    data-tooltip={`Switch SQL engine to ${dialect.toUpperCase()}`}
-                    className="cursor-pointer rounded px-1.5 py-0.5 text-[10.5px] font-medium whitespace-nowrap transition-colors"
-                    style={{
-                      backgroundColor: active ? hexWithAlpha(palette.accent, 0.16) : 'transparent',
-                      color: active ? palette.accent : palette.muted,
-                    }}
-                  >
-                    {label}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
           {((isPythonFile && blackFormatterActive) || isSqlFile) && (
             <button
               type="button"
@@ -2691,7 +2698,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
             </button>
           )}
 
-          {isLuaConfig && (
+          {isLuaConfig && savedContentBaseline !== undefined && file.content !== savedContentBaseline && (
             <button
               type="button"
               onClick={onApplyLuaConfig}
@@ -2705,7 +2712,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
             </button>
           )}
 
-          {isSettingsJson && onApplySettingsJson && (
+          {isSettingsJson && savedContentBaseline !== undefined && file.content !== savedContentBaseline && onApplySettingsJson && (
             <button
               type="button"
               onClick={onApplySettingsJson}
@@ -2806,13 +2813,19 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
             <button
               type="button"
               onClick={onRunCodeFile}
-              data-tooltip="Run active file"
-              data-shortcut="Ctrl+Enter"
+              data-tooltip={
+                isSqlFile
+                  ? 'Run SQL query (Ctrl+Enter runs selection or statement at cursor)'
+                  : isPythonFile
+                    ? 'Run Python file (F5)'
+                    : 'Run file (Ctrl+Enter)'
+              }
+              data-shortcut={isSqlFile ? 'Ctrl+Enter' : 'F5'}
               className="flex cursor-pointer items-center gap-1 rounded px-2 py-0.5 text-[10.5px] font-semibold whitespace-nowrap transition-opacity hover:opacity-90"
               style={{ backgroundColor: palette.accent, color: palette.bg }}
             >
               <Play className="h-3 w-3" />
-              Run
+              {isSqlFile ? 'Run Query' : isPythonFile ? 'Run (F5)' : 'Run'}
             </button>
           )}
         </div>
@@ -3451,14 +3464,32 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
                 realCursor = viewOffsetToRealOffset(nextViewCursor, nextFullLines, nextProj);
               }
               onChangeContent(nextFullText, realCursor);
-              // During held Backspace/Delete repeat, skip expensive completion scans for 60Hz smoothness
-              if (
-                lastKeyEventRef.current.repeat &&
-                (lastKeyEventRef.current.key === 'Backspace' || lastKeyEventRef.current.key === 'Delete')
-              ) {
+              // Keep key-repeat and Backspace/Delete silky-smooth at 60–120Hz:
+              // never block the paint frame with synchronous full-workspace completion scans.
+              if (acDebounceRef.current !== null) {
+                window.clearTimeout(acDebounceRef.current);
+                acDebounceRef.current = null;
+              }
+              const isDeleteKey =
+                lastKeyEventRef.current.key === 'Backspace' ||
+                lastKeyEventRef.current.key === 'Delete';
+              const prevCh = nextFullText[Math.max(0, realCursor - 1)] ?? '';
+              const isWhitespaceEdit = !prevCh || /\s/.test(prevCh);
+
+              if (isDeleteKey && (lastKeyEventRef.current.repeat || isWhitespaceEdit)) {
                 setAutocomplete((prev) => (prev ? null : prev));
+              } else if (isDeleteKey) {
+                acDebounceRef.current = window.setTimeout(() => {
+                  acDebounceRef.current = null;
+                  updateAutocompleteTrigger(nextFullText, realCursor);
+                }, 40);
+              } else if (isWhitespaceEdit && autocomplete) {
+                setAutocomplete(null);
               } else {
-                updateAutocompleteTrigger(nextFullText, realCursor);
+                acDebounceRef.current = window.setTimeout(() => {
+                  acDebounceRef.current = null;
+                  updateAutocompleteTrigger(nextFullText, realCursor);
+                }, 16);
               }
             }}
             onSelect={(e) => {
@@ -3486,6 +3517,10 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
               }
               suppressNextSelectOffsetRef.current = null;
               if (end > start && multiRanges.length < 2) {
+                // In Vim visual mode, vimEngine owns the selection range — never overwrite with stale textarea events
+                if (settings.editorInputMode === 'vim' && (vim.subMode === 'visual' || vim.subMode === 'visual_line')) {
+                  return;
+                }
                 setMouseSelection((prev) =>
                   prev && prev.start === start && prev.end === end ? prev : { start, end }
                 );

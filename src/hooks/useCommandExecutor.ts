@@ -1,0 +1,599 @@
+import { useCallback } from 'react';
+import {
+  AppMode,
+  AppSettings,
+  CaretKind,
+  CustomKeymap,
+  EditorFont,
+  FileWithPath,
+  LunaStyle,
+  RightPaneTab,
+  SidebarView,
+  SqlDialect,
+  WorkspaceNode,
+} from '../types';
+import { SettingsSection } from '../components/SettingsStudio';
+import { parseThemeKind } from '../data/themes';
+import { parseSoundProfile } from '../utils/soundEngine';
+import { serializeSettingsToLua } from '../utils/luaEngine';
+import { serializeSettingsToVsCodeJson } from '../utils/vscodeImport';
+import { formatPythonCode } from '../utils/pythonEngine';
+import { formatSqlCode } from '../utils/sqlEngine';
+import { saveWorkspace } from '../utils/storage';
+import { fsPickFolder, fsWriteTextFile, joinDiskPath } from '../utils/tauriBridge';
+import { VimState } from '../utils/vimEngine';
+import { NVIM_CONFIG_FILES } from '../features/nvim/nvimConfigScaffold';
+
+interface UseCommandExecutorOptions {
+  nodes: WorkspaceNode[];
+  files: FileWithPath[];
+  activeFile: FileWithPath | null;
+  activeFileId: string | null;
+  appMode: AppMode;
+  workspaceRootPath: string | null;
+  initLuaFile: FileWithPath | null;
+  settingsJsonFile: FileWithPath | null;
+  settings: AppSettings;
+  customKeymaps: CustomKeymap[];
+  cursor: number;
+  rightPaneOpen: boolean;
+  rightPaneTab: RightPaneTab;
+  setCmdHistory: React.Dispatch<React.SetStateAction<string[]>>;
+  setSavedBaselines: React.Dispatch<React.SetStateAction<Record<string, string>>>;
+  setAppMode: React.Dispatch<React.SetStateAction<AppMode>>;
+  setCreateRequest: React.Dispatch<
+    React.SetStateAction<{ kind: 'file' | 'folder'; parentId: string | null; parentPath: string } | null>
+  >;
+  setRenameTarget: React.Dispatch<React.SetStateAction<WorkspaceNode | null>>;
+  setDeleteTargets: React.Dispatch<React.SetStateAction<WorkspaceNode[]>>;
+  setUpdateWizardOpen: React.Dispatch<React.SetStateAction<boolean>>;
+  setPythonEnvPickerOpen?: React.Dispatch<React.SetStateAction<boolean>>;
+  setSidebarView: React.Dispatch<React.SetStateAction<SidebarView>>;
+  setSplitFileId: React.Dispatch<React.SetStateAction<string | null>>;
+  setRightPaneTab: React.Dispatch<React.SetStateAction<RightPaneTab>>;
+  setRightPaneOpen: React.Dispatch<React.SetStateAction<boolean>>;
+  setTerminalOpen: React.Dispatch<React.SetStateAction<boolean>>;
+  setSettingsInitialSection: React.Dispatch<React.SetStateAction<SettingsSection>>;
+  setVim: React.Dispatch<React.SetStateAction<VimState>>;
+  loadDiskWorkspaceFromRoot: (rootPath: string) => Promise<WorkspaceNode[]>;
+  applyLuaConfig: (source?: string) => void;
+  applySettingsJsonConfig: (source: string) => void;
+  closeTab: (fileId: string) => void;
+  createNodeByPath: (kind: 'file' | 'folder', parentId: string | null, rawName: string, initialContent?: string) => void;
+  handleRenameNode: (id: string, rawNewName: string) => void;
+  handleAdjustZoom: (deltaOrReset: number | 'reset') => void;
+  handleChangeContent: (next: string, nextCursor?: number) => void;
+  runActiveCodeFile: () => void;
+  startPythonDebug: (targetFile?: FileWithPath | null) => void;
+  openFileById: (fileId: string) => void;
+  exportActiveFile: () => void;
+  exportVaultJson: () => void;
+  updateSettings: (patch: Partial<AppSettings>) => void;
+  runWebScan: (url: string, opts: { full: boolean; probeForms: boolean; note: string }) => Promise<void>;
+  showToast: (msg: string) => void;
+}
+
+export function useCommandExecutor({
+  nodes,
+  files,
+  activeFile,
+  activeFileId,
+  appMode,
+  workspaceRootPath,
+  initLuaFile,
+  settingsJsonFile,
+  settings,
+  customKeymaps,
+  cursor,
+  rightPaneOpen,
+  rightPaneTab,
+  setCmdHistory,
+  setSavedBaselines,
+  setAppMode,
+  setCreateRequest,
+  setRenameTarget,
+  setDeleteTargets,
+  setUpdateWizardOpen,
+  setPythonEnvPickerOpen,
+  setSidebarView,
+  setSplitFileId,
+  setRightPaneTab,
+  setRightPaneOpen,
+  setTerminalOpen,
+  setSettingsInitialSection,
+  setVim,
+  loadDiskWorkspaceFromRoot,
+  applyLuaConfig,
+  applySettingsJsonConfig,
+  closeTab,
+  createNodeByPath,
+  handleRenameNode,
+  handleAdjustZoom,
+  handleChangeContent,
+  runActiveCodeFile,
+  startPythonDebug,
+  openFileById,
+  exportActiveFile,
+  exportVaultJson,
+  updateSettings,
+  runWebScan,
+  showToast,
+}: UseCommandExecutorOptions) {
+  return useCallback(
+    (rawInput: string) => {
+      const clean = rawInput.replace(/^:/, '').trim();
+      if (!clean) return;
+      setCmdHistory((prev) => [clean, ...prev.filter((h) => h !== clean)].slice(0, 200));
+
+      const parts = clean.split(/\s+/);
+      const cmd = parts[0].toLowerCase();
+      const arg = parts.slice(1).join(' ').trim();
+
+      switch (cmd) {
+        case 'w':
+        case 'write':
+          saveWorkspace(nodes);
+          if (activeFile) {
+            setSavedBaselines((prev) => ({ ...prev, [activeFile.id]: activeFile.content }));
+            if (workspaceRootPath && !activeFile.path.startsWith('.mindforge/')) {
+              void fsWriteTextFile(joinDiskPath(workspaceRootPath, activeFile.path), activeFile.content);
+            }
+          }
+          if (activeFile?.path.toLowerCase().endsWith('init.lua')) {
+            applyLuaConfig(activeFile.content);
+          } else if (activeFile?.path.toLowerCase().endsWith('settings.json')) {
+            applySettingsJsonConfig(activeFile.content);
+          } else {
+            showToast(
+              activeFile && workspaceRootPath && !activeFile.path.startsWith('.mindforge/')
+                ? `Saved to disk: ${joinDiskPath(workspaceRootPath, activeFile.path)}`
+                : `Saved ${activeFile?.path ?? 'workspace'}`
+            );
+          }
+          break;
+        case 'open':
+        case 'project':
+          void fsPickFolder().then(async (picked) => {
+            if (!picked) return;
+            try {
+              await loadDiskWorkspaceFromRoot(picked);
+              showToast(`Opened folder: ${picked}`);
+            } catch (err) {
+              showToast(err instanceof Error ? err.message : 'Failed to open project folder');
+            }
+          });
+          break;
+        case 'q':
+        case 'quit':
+          if (appMode !== 'normal') setAppMode('normal');
+          else if (activeFileId) closeTab(activeFileId);
+          break;
+        case 'wq':
+        case 'x':
+          saveWorkspace(nodes);
+          if (activeFile) {
+            setSavedBaselines((prev) => ({ ...prev, [activeFile.id]: activeFile.content }));
+          }
+          if (activeFile?.path.toLowerCase().endsWith('init.lua')) applyLuaConfig(activeFile.content);
+          else if (activeFile?.path.toLowerCase().endsWith('settings.json')) applySettingsJsonConfig(activeFile.content);
+          if (activeFileId) closeTab(activeFileId);
+          break;
+        case 'new':
+          if (arg) createNodeByPath('file', null, arg);
+          else setCreateRequest({ kind: 'file', parentId: null, parentPath: '' });
+          break;
+        case 'mkdir':
+          if (arg) createNodeByPath('folder', null, arg);
+          else setCreateRequest({ kind: 'folder', parentId: null, parentPath: '' });
+          break;
+        case 'r':
+        case 'rename':
+          if (!activeFile) break;
+          if (arg) handleRenameNode(activeFile.id, arg);
+          else setRenameTarget(activeFile);
+          break;
+        case 'd':
+        case 'delete':
+          if (activeFile) setDeleteTargets([activeFile]);
+          break;
+        case 'lua':
+          if (initLuaFile) openFileById(initLuaFile.id);
+          else createNodeByPath('file', null, '.mindforge/init.lua', serializeSettingsToLua(settings, customKeymaps));
+          break;
+        case 'settings-json':
+        case 'json':
+          if (settingsJsonFile) openFileById(settingsJsonFile.id);
+          else createNodeByPath('file', null, '.mindforge/settings.json', serializeSettingsToVsCodeJson(settings));
+          break;
+        case 'update':
+        case 'updates':
+          setUpdateWizardOpen(true);
+          break;
+        case 'source':
+          if (activeFile?.path.toLowerCase().endsWith('settings.json')) applySettingsJsonConfig(activeFile.content);
+          else applyLuaConfig();
+          break;
+        case 'plugins':
+        case 'marketplace':
+          setAppMode((m) => (m === 'marketplace' ? 'normal' : 'marketplace'));
+          break;
+        case 'run':
+          runActiveCodeFile();
+          break;
+        case 'env':
+        case 'python-env':
+        case 'conda':
+        case 'venv':
+          if (setPythonEnvPickerOpen) setPythonEnvPickerOpen(true);
+          else showToast('Use terminal: conda env list / conda activate <name>');
+          break;
+        case 'nvim-init':
+          for (const item of NVIM_CONFIG_FILES) {
+            createNodeByPath('file', null, item.path, item.content);
+          }
+          showToast('Created .mindforge/nvim/ config folder (init.lua + lua/)');
+          break;
+        case 'debug':
+          if (activeFile?.language === 'python') {
+            startPythonDebug(activeFile);
+          } else {
+            showToast('Open a .py file to launch the Python debugger');
+          }
+          break;
+        case 'gitignore': {
+          const hasPlugin =
+            settings.installedPlugins.includes('mindforge.gitignore') &&
+            !settings.disabledPlugins.includes('mindforge.gitignore');
+          if (!hasPlugin) {
+            setAppMode('marketplace');
+            showToast('Install ".gitignore Assistant" in Extensions to enable :gitignore');
+            break;
+          }
+          const existing = files.find((f) => f.path === '.gitignore' || f.name === '.gitignore');
+          if (existing && !arg) {
+            openFileById(existing.id);
+            showToast('Opened .gitignore');
+            break;
+          }
+          const kind = arg.toLowerCase();
+          const sections: string[] = ['# Generated by MindForge .gitignore Assistant', '.DS_Store', 'Thumbs.db', '.env', '.env.local'];
+          if (!kind || kind === 'all' || kind === 'node') {
+            sections.push('', '# Node / TypeScript', 'node_modules/', 'dist/', 'build/', '.vite/', '*.log');
+          }
+          if (!kind || kind === 'all' || kind === 'python') {
+            sections.push('', '# Python', '__pycache__/', '*.py[cod]', '.venv/', 'venv/', '.pytest_cache/');
+          }
+          if (!kind || kind === 'all' || kind === 'rust' || kind === 'tauri') {
+            sections.push('', '# Rust / Tauri', 'target/', 'src-tauri/target/', 'Cargo.lock');
+          }
+          createNodeByPath('file', null, '.gitignore', sections.join('\n') + '\n');
+          showToast(`Created .gitignore (${kind || 'all'})`);
+          break;
+        }
+        case 'github': {
+          const hasPlugin =
+            settings.installedPlugins.includes('github.vscode-pull-request-github') &&
+            !settings.disabledPlugins.includes('github.vscode-pull-request-github');
+          if (!hasPlugin) {
+            setAppMode('marketplace');
+            showToast('Install "GitHub" in Extensions to enable GitHub workflow');
+            break;
+          }
+          updateSettings({ sidebarOpen: true });
+          setSidebarView('git');
+          showToast('Opened Git & GitHub Source Control');
+          break;
+        }
+        case 'md':
+        case 'markdown': {
+          const sub = arg.toLowerCase();
+          if (sub === 'raw') {
+            updateSettings({ inlineMode: false });
+            showToast('Markdown raw syntax mode enabled');
+          } else if (sub === 'new') {
+            createNodeByPath('file', null, `notes/note-${Date.now().toString(36).slice(-4)}.md`, '# Untitled Note\n\n');
+          } else {
+            updateSettings({ inlineMode: true });
+            setSplitFileId(null);
+            setRightPaneTab('preview');
+            setRightPaneOpen(true);
+            showToast('Markdown (.md) live preview enabled');
+          }
+          break;
+        }
+        case 'format':
+          if (activeFile?.language === 'python') {
+            const formatted = formatPythonCode(activeFile.content);
+            handleChangeContent(formatted, Math.min(cursor, formatted.length));
+            showToast('Formatted Python with Black Formatter (PEP 8)');
+          } else if (activeFile?.language === 'sql') {
+            const formatted = formatSqlCode(activeFile.content, settings.sqlFormatUppercase ?? true);
+            handleChangeContent(formatted, Math.min(cursor, formatted.length));
+            showToast(`Formatted SQL (${(settings.sqlDialect ?? 'postgresql').toUpperCase()})`);
+          } else {
+            showToast('Open a .py or .sql file to format');
+          }
+          break;
+        case 'db':
+        case 'database':
+        case 'databases':
+          setSettingsInitialSection('databases');
+          setAppMode('settings');
+          break;
+        case 'sql': {
+          const low = arg.toLowerCase();
+          const map: Record<string, SqlDialect> = {
+            pg: 'postgresql',
+            postgres: 'postgresql',
+            postgresql: 'postgresql',
+            maria: 'mariadb',
+            mariadb: 'mariadb',
+            mysql: 'mysql',
+            sqlite: 'sqlite',
+            sqlite3: 'sqlite',
+          };
+          const next = map[low];
+          if (next) {
+            updateSettings({ sqlDialect: next });
+            showToast(`SQL Dialect set to ${next.toUpperCase()}`);
+          } else {
+            const order: SqlDialect[] = ['postgresql', 'mariadb', 'mysql', 'sqlite'];
+            const idx = order.indexOf(settings.sqlDialect ?? 'postgresql');
+            const cycled = order[(idx + 1) % order.length];
+            updateSettings({ sqlDialect: cycled });
+            showToast(`SQL Dialect switched to ${cycled.toUpperCase()}`);
+          }
+          break;
+        }
+        case 'keys':
+        case 'keybindings':
+          setSettingsInitialSection('keybindings');
+          setAppMode('settings');
+          break;
+        case 'vscode':
+        case 'import':
+          setSettingsInitialSection('vscode');
+          setAppMode('settings');
+          break;
+        case 'exclude':
+        case 'ignore':
+        case 'exclusions':
+          setSettingsInitialSection('exclusions');
+          setAppMode('settings');
+          break;
+        case 'zoom': {
+          const low = arg.toLowerCase();
+          if (low === 'in' || low === '+') {
+            handleAdjustZoom(0.1);
+            showToast('Zoomed in');
+          } else if (low === 'out' || low === '-') {
+            handleAdjustZoom(-0.1);
+            showToast('Zoomed out');
+          } else if (low === 'reset' || low === '100' || low === '100%' || !low) {
+            handleAdjustZoom('reset');
+            showToast('Zoom reset to 100%');
+          } else {
+            const pct = Number(low.replace('%', ''));
+            if (!Number.isNaN(pct) && pct >= 70 && pct <= 200) {
+              updateSettings({ zoomLevel: Math.round((pct / 100) * 10) / 10 });
+              showToast(`Zoom set to ${Math.round(pct)}%`);
+            } else {
+              showToast('Usage: :zoom in | out | reset | 70-200');
+            }
+          }
+          break;
+        }
+        case 'graph':
+          setAppMode((m) => (m === 'graph' ? 'normal' : 'graph'));
+          break;
+        case 'export':
+          exportActiveFile();
+          break;
+        case 'backup':
+          exportVaultJson();
+          break;
+        case 'theme': {
+          const parsed = parseThemeKind(arg);
+          if (parsed) {
+            updateSettings({ themeKind: parsed, accentOverrides: { accent: null, text: null } });
+            showToast(`Theme: ${parsed}`);
+          } else {
+            showToast('Try: ayu, tokyonight, dracula, catppuccin, nord, gruvbox, kanagawa');
+          }
+          break;
+        }
+        case 'font': {
+          const low = arg.toLowerCase();
+          const font: EditorFont | null = low.includes('fira')
+            ? 'Fira Code'
+            : low.includes('victor')
+              ? 'Victor Mono'
+              : low.includes('jet')
+                ? 'JetBrains Mono'
+                : null;
+          if (font) {
+            updateSettings({ fontFamily: font });
+            showToast(`Font: ${font}`);
+          } else {
+            showToast('Fonts: jetbrains, fira, victor');
+          }
+          break;
+        }
+        case 'caret': {
+          const valid: CaretKind[] = [
+            'block', 'beam', 'underline', 'candle', 'fire', 'water', 'snow', 'neon',
+            'rainbow', 'electric', 'comet', 'matrix', 'ice', 'glitch', 'heartbeat',
+          ];
+          if (valid.includes(arg.toLowerCase() as CaretKind)) {
+            updateSettings({ caretKind: arg.toLowerCase() as CaretKind });
+            showToast(`Caret: ${arg.toLowerCase()}`);
+          }
+          break;
+        }
+        case 'luna': {
+          const valid: LunaStyle[] = ['pill', 'powerline', 'floating', 'minimal'];
+          if (valid.includes(arg.toLowerCase() as LunaStyle)) {
+            updateSettings({ lunaline: { ...settings.lunaline, style: arg.toLowerCase() as LunaStyle } });
+            showToast(`LunaLine: ${arg.toLowerCase()}`);
+          }
+          break;
+        }
+        case 'sound': {
+          const sp = parseSoundProfile(arg);
+          if (sp) {
+            updateSettings({ soundProfile: sp });
+            showToast(`Sound: ${sp}`);
+          }
+          break;
+        }
+        case 'settings':
+          setSettingsInitialSection('appearance');
+          setAppMode((m) => (m === 'settings' ? 'normal' : 'settings'));
+          break;
+        case 'preview':
+          setSplitFileId(null);
+          setRightPaneTab('preview');
+          setRightPaneOpen(true);
+          break;
+        case 'links':
+        case 'backlinks':
+          setSplitFileId(null);
+          setRightPaneTab('links');
+          setRightPaneOpen(true);
+          break;
+        case 'outline':
+          setSplitFileId(null);
+          setRightPaneTab('outline');
+          setRightPaneOpen(true);
+          break;
+        case 'ai':
+          setSplitFileId(null);
+          if (rightPaneOpen && rightPaneTab === 'ai') setRightPaneOpen(false);
+          else {
+            setRightPaneTab('ai');
+            setRightPaneOpen(true);
+          }
+          break;
+        case 'sidebar':
+          updateSettings({ sidebarOpen: !settings.sidebarOpen });
+          break;
+        case 'term':
+          setTerminalOpen((v) => !v);
+          break;
+        case 'doc':
+          setAppMode('doc');
+          break;
+        case 'help':
+          setAppMode('help');
+          break;
+        case 'stats':
+          setAppMode('stats');
+          break;
+        case 'zen':
+          updateSettings({ zenMode: !settings.zenMode });
+          break;
+        case 'live':
+          updateSettings({ inlineMode: true });
+          showToast('Live Inline Markdown enabled');
+          break;
+        case 'raw':
+          updateSettings({ inlineMode: false });
+          showToast('Raw Syntax mode enabled');
+          break;
+        case 'noh':
+          setVim((v) => ({ ...v, searchQuery: '' }));
+          showToast('Cleared search');
+          break;
+        case 'mode':
+          if (arg === 'vim' || arg === 'hybrid') {
+            updateSettings({ editorInputMode: arg });
+            showToast(`Mode: ${arg}`);
+          }
+          break;
+        case 'set':
+          if (arg === 'nu' || arg === 'number') {
+            updateSettings({ showLineNumbers: true });
+            showToast('Line numbers: ON');
+          } else if (arg === 'nonu') {
+            updateSettings({ showLineNumbers: false });
+            showToast('Line numbers: OFF');
+          } else if (arg === 'rnu' || arg === 'relativenumber') {
+            const nextRnu = !settings.relativeLineNumbers;
+            updateSettings({ relativeLineNumbers: nextRnu });
+            showToast(`Relative line numbers: ${nextRnu ? 'ON' : 'OFF'}`);
+          } else if (arg === 'showcmd') {
+            const nextHud = !settings.showCmdHud;
+            updateSettings({ showCmdHud: nextHud });
+            showToast(
+              nextHud
+                ? 'Vim Keystroke HUD (showcmd): ON — shows pending Vim keys (dd, yy, gg) at bottom-right'
+                : 'Vim Keystroke HUD (showcmd): OFF'
+            );
+          } else if (arg === 'noshowcmd') {
+            updateSettings({ showCmdHud: false });
+            showToast('Vim Keystroke HUD (showcmd): OFF');
+          } else {
+            showToast('Usage: :set nu | nonu | rnu | showcmd | noshowcmd');
+          }
+          break;
+        case 'scans':
+          setAppMode('scan_history');
+          break;
+        case 'scan': {
+          const tokens = arg.split(/\s+/).filter(Boolean);
+          const url = tokens.find((t) => !t.startsWith('--'));
+          if (!url) setAppMode('scan_report');
+          else void runWebScan(url, { full: tokens.includes('--full'), probeForms: tokens.includes('--probe-forms'), note: '' });
+          break;
+        }
+        default:
+          showToast(`Unknown command: :${cmd}`);
+      }
+    },
+    [
+      nodes,
+      files,
+      activeFile,
+      activeFileId,
+      appMode,
+      workspaceRootPath,
+      initLuaFile,
+      settingsJsonFile,
+      settings,
+      customKeymaps,
+      cursor,
+      rightPaneOpen,
+      rightPaneTab,
+      setCmdHistory,
+      setSavedBaselines,
+      setAppMode,
+      setCreateRequest,
+      setRenameTarget,
+      setDeleteTargets,
+      setUpdateWizardOpen,
+      setSidebarView,
+      setSplitFileId,
+      setRightPaneTab,
+      setRightPaneOpen,
+      setTerminalOpen,
+      setSettingsInitialSection,
+      setVim,
+      loadDiskWorkspaceFromRoot,
+      applyLuaConfig,
+      applySettingsJsonConfig,
+      closeTab,
+      createNodeByPath,
+      handleRenameNode,
+      handleAdjustZoom,
+      handleChangeContent,
+      runActiveCodeFile,
+      startPythonDebug,
+      openFileById,
+      exportActiveFile,
+      exportVaultJson,
+      updateSettings,
+      runWebScan,
+      showToast,
+    ]
+  );
+}

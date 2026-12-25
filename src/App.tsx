@@ -80,6 +80,7 @@ import {
   saveFileHistory,
 } from './utils/fileHistory';
 import {
+  executeLiveSqlQuery,
   formatSqlCode,
   resetSqlSandboxDb,
   runSqlScript,
@@ -153,7 +154,14 @@ import {
   SymbolLocation,
 } from './utils/symbolNav';
 import {
+  fsCreateDir,
+  fsDeletePath,
+  fsPickFolder,
+  fsReadWorkspaceDir,
+  fsRenamePath,
+  fsWriteTextFile,
   isTauriRuntime,
+  joinDiskPath,
   tauriCloseWindow,
   tauriGetSystemInfo,
   tauriIsMaximized,
@@ -163,11 +171,26 @@ import {
   tauriStartDragging,
   tauriToggleMaximizeWindow,
 } from './utils/tauriBridge';
+import { AppTitleBar } from './components/AppTitleBar';
+import { StudioMainSurface } from './components/StudioMainSurface';
+import { useNodeOperations } from './hooks/useNodeOperations';
 import { EditorTabBar } from './components/EditorTabBar';
 import { CommandDock } from './components/CommandDock';
 import { GlobalTooltipLayer } from './components/IdeTooltip';
 import { UpdateWizardModal } from './components/UpdateWizardModal';
 import { PythonDebugPane } from './components/PythonDebugPane';
+import { usePythonDebugger } from './hooks/usePythonDebugger';
+import { useTestRunner } from './hooks/useTestRunner';
+import { useGitWorkflow } from './hooks/useGitWorkflow';
+import { useTerminalRunner } from './hooks/useTerminalRunner';
+import { useCommandExecutor } from './hooks/useCommandExecutor';
+import { useIdeKeybindings } from './hooks/useIdeKeybindings';
+import { useConfigSync } from './hooks/useConfigSync';
+import { useWorkspaceTabs } from './hooks/useWorkspaceTabs';
+import { useSymbolNavigation } from './hooks/useSymbolNavigation';
+import { DatabaseExplorerPanel } from './features/sql/DatabaseExplorerPanel';
+import { PythonEnvPickerModal } from './features/python/PythonEnvPickerModal';
+import { LearnerWelcomeCard } from './features/learn/LearnerWelcomeCard';
 import {
   CreateNodeModal,
   DeleteConfirmModal,
@@ -201,18 +224,6 @@ export default function App() {
   const splitContainerRef = useRef<HTMLDivElement | null>(null);
 
   const [fileHistory, setFileHistory] = useState<Record<string, FileSnapshot[]>>(() => loadFileHistory());
-  const [breakpointsByFile, setBreakpointsByFile] = useState<Record<string, number[]>>({});
-  const [debugSession, setDebugSession] = useState<{
-    fileId: string;
-    trace: PythonDebugTrace;
-    stepIndex: number;
-  } | null>(null);
-
-  const [terminalOpen, setTerminalOpen] = useState(false);
-  const [terminalTab, setTerminalTab] = useState<'console' | 'sql'>('console');
-  const [terminalEntries, setTerminalEntries] = useState<TerminalEntry[]>([]);
-  const [sqlResultSets, setSqlResultSets] = useState<SqlResultSet[]>([]);
-  const [isRunningPython, setIsRunningPython] = useState(false);
   const [externalMentorPrompt, setExternalMentorPrompt] = useState<{ id: number; prompt: string } | null>(null);
   const [referencesPeek, setReferencesPeek] = useState<{
     symbol: string;
@@ -220,13 +231,7 @@ export default function App() {
     items: SymbolLocation[];
   } | null>(null);
   const navHistoryRef = useRef<Array<{ fileId: string; offset: number }>>([]);
-  const [gitState, setGitState] = useState<LocalGitState>(() =>
-    loadLocalGitState(getAllFilesWithPaths(loadWorkspace()))
-  );
-  const [gitBusy, setGitBusy] = useState(false);
   const [isWindowMaximized, setIsWindowMaximized] = useState(false);
-  const [testResultsById, setTestResultsById] = useState<Record<string, TestRunResult>>({});
-  const [isRunningTests, setIsRunningTests] = useState(false);
   const [commandDockOpen, setCommandDockOpen] = useState(false);
   const [paletteModal, setPaletteModal] = useState<{
     open: boolean;
@@ -237,7 +242,15 @@ export default function App() {
   });
   const [settingsInitialSection, setSettingsInitialSection] = useState<SettingsSection>('appearance');
   const [docsInitialPageId, setDocsInitialPageId] = useState<string | undefined>(undefined);
+  const [workspaceRootPath, setWorkspaceRootPath] = useState<string | null>(() => {
+    try {
+      return window.localStorage.getItem('mindforge_workspace_root_v1');
+    } catch {
+      return null;
+    }
+  });
   const [updateWizardOpen, setUpdateWizardOpen] = useState(false);
+  const [pythonEnvPickerOpen, setPythonEnvPickerOpen] = useState(false);
   const [createRequest, setCreateRequest] = useState<{
     kind: 'file' | 'folder';
     parentId: string | null;
@@ -474,239 +487,30 @@ export default function App() {
     [settings.themeKind, settings.accentOverrides]
   );
 
-  const updateSettings = useCallback((patch: Partial<AppSettings>) => {
-    setSettings((prev) => ({ ...prev, ...patch }));
-  }, []);
-
-  const handleAdjustZoom = useCallback((deltaOrReset: number | 'reset') => {
-    setSettings((prev) => {
-      const nextZoom =
-        deltaOrReset === 'reset'
-          ? 1
-          : Math.min(2.0, Math.max(0.7, Math.round((prev.zoomLevel + deltaOrReset) * 10) / 10));
-      if (nextZoom === prev.zoomLevel) return prev;
-      return { ...prev, zoomLevel: nextZoom };
-    });
-  }, []);
-
-  const handleInstallPlugin = useCallback(
-    (plugin: PluginManifest) => {
-      setSettings((prev) => {
-        const installed = prev.installedPlugins.includes(plugin.id)
-          ? prev.installedPlugins
-          : [...prev.installedPlugins, plugin.id];
-        const disabled = prev.disabledPlugins.filter((id) => id !== plugin.id);
-        return { ...prev, installedPlugins: installed, disabledPlugins: disabled };
-      });
-      showToast(`Installed & enabled ${plugin.name}`);
-    },
-    [showToast]
-  );
-
-  const handleUninstallPlugin = useCallback(
-    (plugin: PluginManifest) => {
-      setSettings((prev) => {
-        const installed = prev.installedPlugins.filter((id) => id !== plugin.id);
-        const disabled = prev.disabledPlugins.filter((id) => id !== plugin.id);
-        const fallbackTheme =
-          plugin.id === 'folke.tokyonight-pack' && PACK_THEME_KINDS.includes(prev.themeKind)
-            ? 'ayu'
-            : prev.themeKind;
-        return {
-          ...prev,
-          themeKind: fallbackTheme,
-          installedPlugins: installed,
-          disabledPlugins: disabled,
-        };
-      });
-      showToast(`Uninstalled ${plugin.name}`);
-    },
-    [showToast]
-  );
-
-  const handleTogglePluginEnabled = useCallback(
-    (plugin: PluginManifest) => {
-      setSettings((prev) => {
-        const isDisabled = prev.disabledPlugins.includes(plugin.id);
-        const disabled = isDisabled
-          ? prev.disabledPlugins.filter((id) => id !== plugin.id)
-          : [...prev.disabledPlugins, plugin.id];
-        showToast(`${isDisabled ? 'Enabled' : 'Disabled'} ${plugin.name}`);
-        return { ...prev, disabledPlugins: disabled };
-      });
-    },
-    [showToast]
-  );
-
-  const applyLuaConfig = useCallback(
-    (sourceOverride?: string) => {
-      const luaText = sourceOverride ?? initLuaFile?.content;
-      if (!luaText) {
-        showToast('No .mindforge/init.lua found');
-        return;
-      }
-      const res = evaluateLuaConfig(luaText);
-      setCustomKeymaps(res.keymaps);
-      setLuaDiagnostics(res.diagnostics);
-      const validCatalogIds = new Set(MARKETPLACE_PLUGINS.map((p) => p.id));
-      const requestedPlugins = res.plugins
-        .map(normalizePluginId)
-        .filter((id) => validCatalogIds.has(id));
-      setSettings((prev) => {
-        const mergedInstalled =
-          requestedPlugins.length > 0
-            ? Array.from(new Set([...prev.installedPlugins, ...requestedPlugins]))
-            : prev.installedPlugins;
-        const mergedDisabled =
-          requestedPlugins.length > 0
-            ? prev.disabledPlugins.filter((id) => !requestedPlugins.includes(id))
-            : prev.disabledPlugins;
-        return {
-          ...prev,
-          ...res.settingsPatch,
-          installedPlugins: mergedInstalled,
-          disabledPlugins: mergedDisabled,
-          accentOverrides: {
-            ...prev.accentOverrides,
-            ...res.accentPatch,
-          },
-          lunaline: {
-            ...prev.lunaline,
-            ...res.lunalinePatch,
-          },
-        };
-      });
-      showToast(
-        res.diagnostics.length > 0
-          ? `Applied init.lua (${res.appliedCount} directives, ${res.diagnostics.length} notice)`
-          : `Sourced init.lua (${res.appliedCount} directives · ${res.keymaps.length} keymaps${requestedPlugins.length ? ` · ${requestedPlugins.length} plugins` : ''})`
-      );
-    },
-    [initLuaFile, showToast]
-  );
-
-  const syncSettingsToLua = useCallback(() => {
-    const generated = serializeSettingsToLua(settings, customKeymaps);
-    if (initLuaFile) {
-      setNodes((prev) =>
-        prev.map((n) =>
-          n.id === initLuaFile.id ? { ...n, content: generated, updatedAt: new Date().toISOString() } : n
-        )
-      );
-      setSavedBaselines((prev) => ({ ...prev, [initLuaFile.id]: generated }));
-      showToast('Synced IDE settings & plugins to .mindforge/init.lua');
-    } else {
-      const now = new Date().toISOString();
-      const id = `file_${Date.now()}`;
-      setNodes((prev) => [
-        ...prev,
-        { id, name: 'init.lua', kind: 'file', parentId: null, language: 'lua', content: generated, createdAt: now, updatedAt: now },
-      ]);
-      setSavedBaselines((prev) => ({ ...prev, [id]: generated }));
-      showToast('Created init.lua from settings');
-    }
-  }, [settings, customKeymaps, initLuaFile, showToast]);
-
-  const applySettingsJsonConfig = useCallback(
-    (sourceOverride?: string) => {
-      const jsonText = sourceOverride ?? settingsJsonFile?.content;
-      if (!jsonText) {
-        showToast('No .mindforge/settings.json found');
-        return;
-      }
-      const res = importVsCodeSettingsJson(jsonText, settings);
-      if (!res.ok) {
-        showToast(res.error ?? 'Invalid settings.json syntax');
-        return;
-      }
-      setSettings((prev) => {
-        const installedSet = new Set(prev.installedPlugins);
-        const disabledSet = new Set(prev.disabledPlugins);
-        res.pluginAdditions.forEach((id) => {
-          installedSet.add(id);
-          disabledSet.delete(id);
-        });
-        res.pluginDisables.forEach((id) => disabledSet.add(id));
-        return {
-          ...prev,
-          ...res.patch,
-          installedPlugins: Array.from(installedSet),
-          disabledPlugins: Array.from(disabledSet),
-        };
-      });
-      const compatNote =
-        res.unsupportedKeys.length > 0
-          ? ` · ${res.unsupportedKeys.length} VS Code compat key${res.unsupportedKeys.length === 1 ? '' : 's'} preserved`
-          : '';
-      showToast(`Applied settings.json (${res.appliedKeys.length} setting${res.appliedKeys.length === 1 ? '' : 's'}${compatNote})`);
-    },
-    [settingsJsonFile, settings, showToast]
-  );
-
-  const syncSettingsToJson = useCallback(() => {
-    const generated = serializeSettingsToVsCodeJson(settings);
-    if (settingsJsonFile) {
-      setNodes((prev) =>
-        prev.map((n) =>
-          n.id === settingsJsonFile.id ? { ...n, content: generated, updatedAt: new Date().toISOString() } : n
-        )
-      );
-      setSavedBaselines((prev) => ({ ...prev, [settingsJsonFile.id]: generated }));
-      showToast('Synced IDE settings to .mindforge/settings.json');
-    } else {
-      const now = new Date().toISOString();
-      const mindforgeDir = nodes.find((n) => n.kind === 'folder' && n.name === '.mindforge' && n.parentId === null);
-      const id = `file_settings_${Date.now()}`;
-      setNodes((prev) => [
-        ...prev,
-        {
-          id,
-          name: 'settings.json',
-          kind: 'file',
-          parentId: mindforgeDir?.id ?? null,
-          language: 'json',
-          content: generated,
-          createdAt: now,
-          updatedAt: now,
-        },
-      ]);
-      setSavedBaselines((prev) => ({ ...prev, [id]: generated }));
-      showToast('Created .mindforge/settings.json');
-    }
-  }, [settings, settingsJsonFile, nodes, showToast]);
-
-  const importInitLuaSource = useCallback(
-    (luaSource: string) => {
-      if (initLuaFile) {
-        setNodes((prev) =>
-          prev.map((n) =>
-            n.id === initLuaFile.id ? { ...n, content: luaSource, updatedAt: new Date().toISOString() } : n
-          )
-        );
-        setSavedBaselines((prev) => ({ ...prev, [initLuaFile.id]: luaSource }));
-      } else {
-        const now = new Date().toISOString();
-        const mindforgeDir = nodes.find((n) => n.kind === 'folder' && n.name === '.mindforge' && n.parentId === null);
-        const id = `file_lua_${Date.now()}`;
-        setNodes((prev) => [
-          ...prev,
-          {
-            id,
-            name: 'init.lua',
-            kind: 'file',
-            parentId: mindforgeDir?.id ?? null,
-            language: 'lua',
-            content: luaSource,
-            createdAt: now,
-            updatedAt: now,
-          },
-        ]);
-        setSavedBaselines((prev) => ({ ...prev, [id]: luaSource }));
-      }
-      applyLuaConfig(luaSource);
-    },
-    [initLuaFile, nodes, applyLuaConfig]
-  );
+  const {
+    updateSettings,
+    handleAdjustZoom,
+    handleInstallPlugin,
+    handleUninstallPlugin,
+    handleTogglePluginEnabled,
+    applyLuaConfig,
+    syncSettingsToLua,
+    applySettingsJsonConfig,
+    syncSettingsToJson,
+    importInitLuaSource,
+  } = useConfigSync({
+    nodes,
+    settings,
+    customKeymaps,
+    initLuaFile,
+    settingsJsonFile,
+    setNodes,
+    setSettings,
+    setCustomKeymaps,
+    setLuaDiagnostics,
+    setSavedBaselines,
+    showToast,
+  });
 
   const bumpActivity = useCallback((delta: Partial<DailyActivity>) => {
     const key = todayKey();
@@ -765,9 +569,122 @@ export default function App() {
     [files, activeFileId, cursor]
   );
 
+  // Real disk folder loader & sync helper
+  const loadDiskWorkspaceFromRoot = useCallback(
+    async (rootPath: string): Promise<WorkspaceNode[]> => {
+      const entries = await fsReadWorkspaceDir(rootPath);
+      const now = new Date().toISOString();
+      // Preserve internal hidden .mindforge config nodes
+      const internalConfigNodes = nodes.filter(
+        (n) =>
+          n.id === 'dir_mindforge' ||
+          n.id === 'file_init_lua' ||
+          n.id === 'file_settings_json' ||
+          n.parentId === 'dir_mindforge'
+      );
+      const baseConfigs =
+        internalConfigNodes.length > 0
+          ? internalConfigNodes
+          : SEED_WORKSPACE.filter(
+              (n) => n.id === 'dir_mindforge' || n.id === 'file_init_lua' || n.id === 'file_settings_json'
+            );
+
+      const folderIdByRel = new Map<string, string>();
+      const diskNodes: WorkspaceNode[] = [];
+
+      const ensureFolderChain = (relDir: string): string | null => {
+        if (!relDir) return null;
+        const cached = folderIdByRel.get(relDir);
+        if (cached) return cached;
+        const parts = relDir.split('/').filter(Boolean);
+        let curParent: string | null = null;
+        let acc = '';
+        for (const seg of parts) {
+          acc = acc ? `${acc}/${seg}` : seg;
+          const existingId = folderIdByRel.get(acc);
+          if (existingId) {
+            curParent = existingId;
+          } else {
+            const id = `dir_disk_${acc.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+            folderIdByRel.set(acc, id);
+            diskNodes.push({
+              id,
+              name: seg,
+              kind: 'folder',
+              parentId: curParent,
+              createdAt: now,
+              updatedAt: now,
+            });
+            curParent = id;
+          }
+        }
+        return curParent;
+      };
+
+      for (const entry of entries) {
+        if (entry.path === '.mindforge' || entry.path.startsWith('.mindforge/')) continue;
+        if (entry.isDir) {
+          ensureFolderChain(entry.path);
+        } else {
+          const lastSlash = entry.path.lastIndexOf('/');
+          const parentRel = lastSlash === -1 ? '' : entry.path.slice(0, lastSlash);
+          const parentId = ensureFolderChain(parentRel);
+          diskNodes.push({
+            id: `file_disk_${entry.path.replace(/[^a-zA-Z0-9_-]/g, '_')}`,
+            name: entry.name,
+            kind: 'file',
+            parentId,
+            language: inferLanguageFromName(entry.name),
+            content: entry.content ?? '',
+            createdAt: now,
+            updatedAt: now,
+          });
+        }
+      }
+
+      const merged = [...baseConfigs, ...diskNodes];
+      setNodes(merged);
+      setTabs([]);
+      setActiveFileId(null);
+      setWorkspaceRootPath(rootPath);
+      try {
+        window.localStorage.setItem('mindforge_workspace_root_v1', rootPath);
+      } catch {
+        // ignore
+      }
+      return merged;
+    },
+    [nodes]
+  );
+
   // Create file or directory — supports nested paths like "src/services/api.ts" with strict zero-duplicate guarantee
   const createNodeByPath = useCallback(
-    (kind: 'file' | 'folder', parentId: string | null, rawName: string, initialContent?: string) => {
+    (
+      kind: 'file' | 'folder',
+      parentId: string | null,
+      rawName: string,
+      initialContent?: string,
+      overrideRootPath?: string | null,
+      overrideNodes?: WorkspaceNode[]
+    ) => {
+      const effectiveRoot = overrideRootPath !== undefined ? overrideRootPath : workspaceRootPath;
+      const isInternalConfig = rawName.trim().startsWith('.mindforge/');
+
+      // If no project folder is linked on disk yet, open the native OS folder picker directly (like VS Code)
+      if (!effectiveRoot && !isInternalConfig) {
+        void fsPickFolder().then(async (picked) => {
+          if (!picked) return;
+          try {
+            const loadedNodes = await loadDiskWorkspaceFromRoot(picked);
+            showToast(`Opened folder: ${picked}`);
+            createNodeByPath(kind, parentId, rawName, initialContent, picked, loadedNodes);
+          } catch (err) {
+            showToast(err instanceof Error ? err.message : 'Failed to open project folder');
+          }
+        });
+        return;
+      }
+
       const segments = rawName
         .split('/')
         .map((s) => sanitizeNodeName(s))
@@ -780,7 +697,7 @@ export default function App() {
       const now = new Date().toISOString();
       let currentParent = parentId;
       let createdAnyFolder = false;
-      const working = [...nodes];
+      const working = [...(overrideNodes ?? nodes)];
 
       const folderSegments = kind === 'folder' ? segments : segments.slice(0, -1);
       for (const seg of folderSegments) {
@@ -815,6 +732,10 @@ export default function App() {
           return;
         }
         setNodes(working);
+        if (effectiveRoot && currentParent) {
+          const relFolder = buildNodePath(currentParent, working);
+          void fsCreateDir(joinDiskPath(effectiveRoot, relFolder));
+        }
         showToast(`Created directory "${segments.join('/')}"`);
         setEditorFocusSignal((s) => s + 1);
         return;
@@ -874,6 +795,9 @@ export default function App() {
         cursorByFileRef.current[activeFileId] = cursor;
       }
       setNodes(nextNodes);
+      if (effectiveRoot && !fullPath.startsWith('.mindforge/')) {
+        void fsWriteTextFile(joinDiskPath(effectiveRoot, fullPath), starter);
+      }
       setTabs((prev) =>
         prev.some((t) => t.fileId === fileNode.id)
           ? prev
@@ -885,10 +809,14 @@ export default function App() {
       setCursor(starter.length);
       setVim((v) => ({ ...createInitialVimState(), subMode: 'insert', register: v.register }));
       bumpActivity({ notesCreated: 1 });
-      showToast(`Created ${fullPath}`);
+      showToast(
+        effectiveRoot && !fullPath.startsWith('.mindforge/')
+          ? `Created ${joinDiskPath(effectiveRoot, fullPath)}`
+          : `Created ${fullPath}`
+      );
       setEditorFocusSignal((s) => s + 1);
     },
-    [nodes, settings.sqlDialect, activeFileId, cursor, bumpActivity, showToast]
+    [nodes, workspaceRootPath, settings.sqlDialect, activeFileId, cursor, bumpActivity, showToast]
   );
 
   const openWikilink = useCallback(
@@ -905,280 +833,72 @@ export default function App() {
     [files, openFileById, createNodeByPath]
   );
 
-  const closeTab = useCallback(
-    (fileId: string) => {
-      setClosedTabsHistory((prev) => [fileId, ...prev.filter((id) => id !== fileId)].slice(0, 25));
-      setTabs((prev) => {
-        const idx = prev.findIndex((t) => t.fileId === fileId);
-        if (idx === -1) return prev;
-        const next = prev.filter((t) => t.fileId !== fileId);
-        if (activeFileId === fileId) {
-          const fallback = next[Math.min(idx, next.length - 1)] ?? next[Math.max(0, idx - 1)];
-          setActiveFileId(fallback?.fileId ?? null);
-        }
-        return next;
-      });
-    },
-    [activeFileId]
-  );
-
-  const closeOtherTabs = useCallback((keepFileId: string) => {
-    setTabs((prev) => {
-      const removedIds = prev.filter((t) => t.fileId !== keepFileId).map((t) => t.fileId);
-      if (removedIds.length > 0) {
-        setClosedTabsHistory((hist) => [...removedIds.reverse(), ...hist].slice(0, 25));
-      }
-      return prev.filter((t) => t.fileId === keepFileId);
-    });
-    setActiveFileId(keepFileId);
-    setAppMode('normal');
-  }, []);
-
-  const closeTabsToRight = useCallback(
-    (anchorFileId: string) => {
-      setTabs((prev) => {
-        const idx = prev.findIndex((t) => t.fileId === anchorFileId);
-        if (idx === -1 || idx >= prev.length - 1) return prev;
-        const kept = prev.slice(0, idx + 1);
-        const removedIds = prev.slice(idx + 1).map((t) => t.fileId);
-        setClosedTabsHistory((hist) => [...removedIds.reverse(), ...hist].slice(0, 25));
-        if (activeFileId && removedIds.includes(activeFileId)) {
-          setActiveFileId(anchorFileId);
-        }
-        return kept;
-      });
-    },
-    [activeFileId]
-  );
-
-  const closeSavedTabs = useCallback(() => {
-    setTabs((prev) => {
-      const next: OpenTab[] = [];
-      const removedIds: string[] = [];
-      for (const tab of prev) {
-        const f = files.find((x) => x.id === tab.fileId);
-        const isDirty =
-          f !== undefined &&
-          savedBaselines[tab.fileId] !== undefined &&
-          savedBaselines[tab.fileId] !== f.content;
-        if (isDirty) next.push(tab);
-        else removedIds.push(tab.fileId);
-      }
-      if (removedIds.length > 0) {
-        setClosedTabsHistory((hist) => [...removedIds.reverse(), ...hist].slice(0, 25));
-      }
-      if (activeFileId && !next.some((t) => t.fileId === activeFileId)) {
-        setActiveFileId(next[0]?.fileId ?? null);
-      }
-      return next;
-    });
-  }, [files, savedBaselines, activeFileId]);
-
-  const closeAllTabs = useCallback(() => {
-    setTabs((prev) => {
-      if (prev.length > 0) {
-        setClosedTabsHistory((hist) => [...prev.map((t) => t.fileId).reverse(), ...hist].slice(0, 25));
-      }
-      return [];
-    });
-    setActiveFileId(null);
-  }, []);
-
-  const reopenClosedTab = useCallback(() => {
-    const validTarget = closedTabsHistory.find(
-      (id) => !tabs.some((t) => t.fileId === id) && files.some((f) => f.id === id)
-    );
-    if (!validTarget) {
-      showToast('No recently closed tabs to reopen');
-      return;
-    }
-    setClosedTabsHistory((prev) => prev.filter((id) => id !== validTarget));
-    openFileById(validTarget);
-  }, [closedTabsHistory, tabs, files, openFileById, showToast]);
-
-  const reorderTabs = useCallback((fromIndex: number, toIndex: number) => {
-    setTabs((prev) => {
-      if (fromIndex < 0 || fromIndex >= prev.length || toIndex < 0 || toIndex >= prev.length) return prev;
-      const next = [...prev];
-      const [moved] = next.splice(fromIndex, 1);
-      next.splice(toIndex, 0, moved);
-      return next;
-    });
-  }, []);
-
-  const openInSplitPane = useCallback((fileId: string) => {
-    setSplitFileId(fileId);
-    setSplitCursor(0);
-    setActivePane('split');
-    setAppMode('normal');
-    setSplitFocusSignal((s) => s + 1);
-  }, []);
-
-  const toggleSplitEditor = useCallback(() => {
-    if (splitFileId) {
-      setSplitFileId(null);
-      setActivePane('primary');
-      setEditorFocusSignal((s) => s + 1);
-      return;
-    }
-    if (!activeFileId) return;
-    const otherTab = tabs.find((t) => t.fileId !== activeFileId);
-    const targetId = otherTab?.fileId ?? activeFileId;
-    setSplitFileId(targetId);
-    setSplitCursor(0);
-    setActivePane('split');
-    setAppMode('normal');
-    setSplitFocusSignal((s) => s + 1);
-  }, [splitFileId, activeFileId, tabs]);
-
-  const swapSplitPanes = useCallback(() => {
-    if (!activeFileId || !splitFileId) return;
-    const prevPrimary = activeFileId;
-    const prevSplit = splitFileId;
-    setActiveFileId(prevSplit);
-    setSplitFileId(prevPrimary);
-    setEditorFocusSignal((s) => s + 1);
-  }, [activeFileId, splitFileId]);
-
-  const startSplitResize = useCallback((e: React.MouseEvent) => {
-    e.preventDefault();
-    const container = splitContainerRef.current;
-    if (!container) return;
-    const rect = container.getBoundingClientRect();
-    const onMove = (ev: MouseEvent) => {
-      const next = Math.max(0.24, Math.min(0.76, (ev.clientX - rect.left) / Math.max(1, rect.width)));
-      setSplitRatio(next);
-    };
-    const onUp = () => {
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
-    };
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
-  }, []);
+  const {
+    closeTab,
+    closeOtherTabs,
+    closeTabsToRight,
+    closeSavedTabs,
+    closeAllTabs,
+    reopenClosedTab,
+    reorderTabs,
+    openInSplitPane,
+    toggleSplitEditor,
+    swapSplitPanes,
+    startSplitResize,
+  } = useWorkspaceTabs({
+    tabs,
+    files,
+    activeFileId,
+    splitFileId,
+    closedTabsHistory,
+    savedBaselines,
+    splitContainerRef,
+    setTabs,
+    setClosedTabsHistory,
+    setActiveFileId,
+    setAppMode,
+    setSplitFileId,
+    setSplitCursor,
+    setActivePane,
+    setSplitRatio,
+    setEditorFocusSignal,
+    setSplitFocusSignal,
+    openFileById,
+    showToast,
+  });
 
   const recordFileSnapshot = useCallback((fileId: string, content: string, label: string) => {
     setFileHistory((prev) => appendFileSnapshot(prev, fileId, content, label));
   }, []);
 
-  const toggleBreakpoint = useCallback((fileId: string, line1Based: number) => {
-    setBreakpointsByFile((prev) => {
-      const cur = prev[fileId] ?? [];
-      const exists = cur.includes(line1Based);
-      const next = exists ? cur.filter((l) => l !== line1Based) : [...cur, line1Based].sort((a, b) => a - b);
-      return { ...prev, [fileId]: next };
-    });
-  }, []);
-
-  const clearBreakpointsForFile = useCallback((fileId: string) => {
-    setBreakpointsByFile((prev) => ({ ...prev, [fileId]: [] }));
-  }, []);
-
-  const startPythonDebug = useCallback(
-    (targetFile?: FileWithPath | null) => {
-      const fileToDebug = targetFile ?? activeFile;
-      if (!fileToDebug || fileToDebug.language !== 'python') {
-        showToast('Open a Python (.py) file to start debugging');
-        return;
-      }
-      const trace = tracePythonSnippet(fileToDebug.content, fileToDebug.path, files, activeDatabase);
-      const bps = new Set(breakpointsByFile[fileToDebug.id] ?? []);
-      let initialStep = 0;
-      if (bps.size > 0 && trace.steps.length > 0) {
-        const hitIdx = trace.steps.findIndex((s) => bps.has(s.line));
-        if (hitIdx !== -1) initialStep = hitIdx;
-      }
-      setRightPaneOpen(false);
-      setDebugSession({ fileId: fileToDebug.id, trace, stepIndex: initialStep });
-      if (!trace.ok && trace.error) {
-        showToast(`Debugger hit ${trace.error.kind} on line ${trace.error.line}`);
-      } else if (trace.steps.length === 0) {
-        showToast('No executable statements traced');
-      } else {
-        const pausedLine = trace.steps[initialStep]?.line ?? 1;
-        showToast(`Debugger paused at line ${pausedLine} (${trace.steps.length} steps)`);
-      }
-    },
-    [activeFile, files, breakpointsByFile, showToast]
-  );
-
-  const debugContinue = useCallback(() => {
-    setDebugSession((prev) => {
-      if (!prev || prev.trace.steps.length === 0) return prev;
-      const bps = new Set(breakpointsByFile[prev.fileId] ?? []);
-      for (let i = prev.stepIndex + 1; i < prev.trace.steps.length; i++) {
-        if (bps.has(prev.trace.steps[i].line)) {
-          return { ...prev, stepIndex: i };
-        }
-      }
-      return { ...prev, stepIndex: prev.trace.steps.length - 1 };
-    });
-  }, [breakpointsByFile]);
-
-  const debugStepInto = useCallback(() => {
-    setDebugSession((prev) => {
-      if (!prev || prev.trace.steps.length === 0) return prev;
-      return { ...prev, stepIndex: Math.min(prev.stepIndex + 1, prev.trace.steps.length - 1) };
-    });
-  }, []);
-
-  const debugStepOver = useCallback(() => {
-    setDebugSession((prev) => {
-      if (!prev || prev.trace.steps.length === 0) return prev;
-      const curDepth = prev.trace.steps[prev.stepIndex]?.depth ?? 0;
-      for (let i = prev.stepIndex + 1; i < prev.trace.steps.length; i++) {
-        if (prev.trace.steps[i].depth <= curDepth) {
-          return { ...prev, stepIndex: i };
-        }
-      }
-      return { ...prev, stepIndex: prev.trace.steps.length - 1 };
-    });
-  }, []);
-
-  const debugStepOut = useCallback(() => {
-    setDebugSession((prev) => {
-      if (!prev || prev.trace.steps.length === 0) return prev;
-      const curDepth = prev.trace.steps[prev.stepIndex]?.depth ?? 0;
-      if (curDepth <= 0) return { ...prev, stepIndex: prev.trace.steps.length - 1 };
-      for (let i = prev.stepIndex + 1; i < prev.trace.steps.length; i++) {
-        if (prev.trace.steps[i].depth < curDepth) {
-          return { ...prev, stepIndex: i };
-        }
-      }
-      return { ...prev, stepIndex: prev.trace.steps.length - 1 };
-    });
-  }, []);
-
-  const debugStepBack = useCallback(() => {
-    setDebugSession((prev) => {
-      if (!prev) return prev;
-      return { ...prev, stepIndex: Math.max(0, prev.stepIndex - 1) };
-    });
-  }, []);
-
-  const debugJumpToLine = useCallback(
-    (line1Based: number) => {
-      const targetId = debugSession?.fileId ?? activeFileId;
-      const targetFile = files.find((f) => f.id === targetId);
-      if (!targetFile) return;
-      const fileLines = targetFile.content.split('\n');
-      const clamped = Math.max(1, Math.min(line1Based, fileLines.length));
-      let offset = 0;
-      for (let i = 0; i < clamped - 1; i++) offset += fileLines[i].length + 1;
-      setAppMode('normal');
-      if (targetFile.id === activeFileId) {
-        setCursor(offset);
-        setEditorFocusSignal((s) => s + 1);
-      } else if (targetFile.id === splitFileId) {
-        setSplitCursor(offset);
-        setSplitFocusSignal((s) => s + 1);
-      } else {
-        openFileById(targetFile.id);
-        setCursor(offset);
-      }
-    },
-    [debugSession?.fileId, activeFileId, splitFileId, files, openFileById]
-  );
+  const {
+    breakpointsByFile,
+    debugSession,
+    setDebugSession,
+    toggleBreakpoint,
+    clearBreakpointsForFile,
+    startPythonDebug,
+    debugContinue,
+    debugStepInto,
+    debugStepOver,
+    debugStepOut,
+    debugStepBack,
+    debugJumpToLine,
+  } = usePythonDebugger({
+    activeFile,
+    activeFileId,
+    splitFileId,
+    files,
+    activeDatabase,
+    setRightPaneOpen,
+    setAppMode,
+    setCursor,
+    setSplitCursor,
+    setEditorFocusSignal,
+    setSplitFocusSignal,
+    openFileById,
+    showToast,
+  });
 
   const copyPathToClipboard = useCallback(
     (path: string) => {
@@ -1190,158 +910,33 @@ export default function App() {
     [showToast]
   );
 
-  const handleRenameNode = useCallback(
-    (id: string, rawNewName: string) => {
-      const cleanName = sanitizeNodeName(rawNewName);
-      if (!cleanName) {
-        showToast('Invalid file or folder name');
-        return;
-      }
-      const target = nodes.find((n) => n.id === id);
-      if (!target) return;
-      if (target.name === cleanName) return;
-      if (hasSiblingWithName(cleanName, target.parentId, nodes, id)) {
-        showToast(`"${cleanName}" already exists in this folder`);
-        return;
-      }
-      setNodes((prev) => {
-        const next = prev.map((n) =>
-          n.id === id
-            ? {
-                ...n,
-                name: cleanName,
-                language: n.kind === 'file' ? inferLanguageFromName(cleanName) : undefined,
-                updatedAt: new Date().toISOString(),
-              }
-            : n
-        );
-        setTabs((prevTabs) =>
-          prevTabs.map((t) => {
-            const path = buildNodePath(t.fileId, next);
-            const node = next.find((x) => x.id === t.fileId);
-            return node ? { ...t, title: node.name, path } : t;
-          })
-        );
-        return next;
-      });
-      showToast(`Renamed to "${cleanName}"`);
-    },
-    [nodes, showToast]
-  );
-
-  const handleDeleteNodes = useCallback(
-    (ids: string[]) => {
-      const toRemove = new Set<string>();
-      for (const id of ids) {
-        for (const descId of collectDescendantIds(id, nodes)) {
-          toRemove.add(descId);
-        }
-      }
-      if (toRemove.size === 0) return;
-      setNodes((prev) => prev.filter((n) => !toRemove.has(n.id)));
-      setTabs((prev) => {
-        const next = prev.filter((t) => !toRemove.has(t.fileId));
-        if (activeFileId && toRemove.has(activeFileId)) {
-          setActiveFileId(next[0]?.fileId ?? null);
-        }
-        return next;
-      });
-      if (splitFileId && toRemove.has(splitFileId)) setSplitFileId(null);
-      showToast(
-        ids.length > 1
-          ? `Deleted ${ids.length} selected items (${toRemove.size} total nodes)`
-          : 'Deleted from workspace'
-      );
-    },
-    [nodes, activeFileId, splitFileId, showToast]
-  );
-
-  const handleMoveNodes = useCallback(
-    (dragIds: string[], targetParentId: string | null) => {
-      const next = moveNodesToParent(dragIds, targetParentId, nodes);
-      if (next === nodes) {
-        showToast('Skipped move — an item with the same name already exists there');
-        return;
-      }
-      setNodes(next);
-      setTabs((prevTabs) =>
-        prevTabs.map((t) => {
-          const path = buildNodePath(t.fileId, next);
-          const node = next.find((x) => x.id === t.fileId);
-          return node ? { ...t, title: node.name, path } : t;
-        })
-      );
-      const targetName = targetParentId
-        ? next.find((n) => n.id === targetParentId)?.name ?? 'folder'
-        : 'workspace root';
-      showToast(`Moved ${dragIds.length} item${dragIds.length === 1 ? '' : 's'} to ${targetName}`);
-    },
-    [nodes, showToast]
-  );
-
-  const handleReplaceInFiles = useCallback(
-    (updates: Array<{ fileId: string; nextContent: string; count: number }>) => {
-      if (updates.length === 0) return;
-      const byId = new Map(updates.map((u) => [u.fileId, u.nextContent]));
-      const totalHits = updates.reduce((sum, u) => sum + u.count, 0);
-      const nowIso = new Date().toISOString();
-      // Record pre-replace history snapshots so every bulk replace is undoable
-      setFileHistory((prevHist) => {
-        let nextHist = prevHist;
-        for (const n of latestNodesRef.current) {
-          if (byId.has(n.id) && n.kind === 'file') {
-            nextHist = appendFileSnapshot(nextHist, n.id, n.content ?? '', 'Before replace');
-          }
-        }
-        return nextHist;
-      });
-      setNodes((prev) =>
-        prev.map((n) => (byId.has(n.id) ? { ...n, content: byId.get(n.id)!, updatedAt: nowIso } : n))
-      );
-      showToast(
-        `Replaced ${totalHits} occurrence${totalHits === 1 ? '' : 's'} across ${updates.length} file${updates.length === 1 ? '' : 's'}`
-      );
-    },
-    [showToast]
-  );
-
-  const handleDuplicateNodes = useCallback(
-    (nodeIds: string[]) => {
-      let latestCreated: WorkspaceNode | null = null;
-      setNodes((prev) => {
-        let working = prev;
-        for (const id of nodeIds) {
-          const res = duplicateNodeSubtree(id, working);
-          working = res.nextNodes;
-          if (res.createdRoot) latestCreated = res.createdRoot;
-        }
-        return working;
-      });
-      if (nodeIds.length === 1 && latestCreated && (latestCreated as WorkspaceNode).kind === 'file') {
-        const createdFile = latestCreated as WorkspaceNode;
-        setSavedBaselines((prev) => ({ ...prev, [createdFile.id]: createdFile.content ?? '' }));
-      }
-      showToast(`Duplicated ${nodeIds.length} item${nodeIds.length === 1 ? '' : 's'}`);
-    },
-    [showToast]
-  );
-
-  const handleResizeSidebar = useCallback(
-    (nextWidth: number) => updateSettings({ sidebarWidth: nextWidth }),
-    [updateSettings]
-  );
-
-  const handleCreateSidebarNode = useCallback(
-    (kind: 'file' | 'folder', parentId: string | null, name: string) => {
-      createNodeByPath(kind, parentId, name);
-    },
-    [createNodeByPath]
-  );
-
-  const handleOpenExcludeSettings = useCallback(() => {
-    setSettingsInitialSection('exclusions');
-    setAppMode('settings');
-  }, []);
+  const {
+    handleRenameNode,
+    handleDeleteNodes,
+    handleMoveNodes,
+    handleReplaceInFiles,
+    handleDuplicateNodes,
+    handleResizeSidebar,
+    handleCreateSidebarNode,
+    handleOpenExcludeSettings,
+  } = useNodeOperations({
+    nodes,
+    workspaceRootPath,
+    activeFileId,
+    splitFileId,
+    latestNodesRef,
+    setNodes,
+    setTabs,
+    setActiveFileId,
+    setSplitFileId,
+    setFileHistory,
+    setSavedBaselines,
+    setSettingsInitialSection,
+    setAppMode,
+    updateSettings,
+    createNodeByPath,
+    showToast,
+  });
 
   const handleChangeFileContent = useCallback(
     (targetFileId: string, nextContent: string, nextCursor?: number, pane: 'primary' | 'split' = 'primary') => {
@@ -1379,15 +974,38 @@ export default function App() {
     [activeFile, handleChangeContent]
   );
 
-  const appendTerminalEntry = useCallback(
-    (text: string, kind: TerminalEntry['kind'] = 'output') => {
-      setTerminalEntries((prev) => [
-        ...prev.slice(-180),
-        { id: `term_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`, kind, text },
-      ]);
-    },
-    []
-  );
+  const [testResultsById, setTestResultsById] = useState<Record<string, TestRunResult>>({});
+  const executeCommandRef = useRef<(raw: string) => void>(() => {});
+  const {
+    terminalOpen,
+    setTerminalOpen,
+    terminalTab,
+    setTerminalTab,
+    terminalEntries,
+    setTerminalEntries,
+    sqlResultSets,
+    setSqlResultSets,
+    isRunningPython,
+    activePythonEnv,
+    setActivePythonEnv,
+    appendTerminalEntry,
+    handleStopPython,
+    runPythonFileAsync,
+    runQuickSql,
+    runActiveCodeFile,
+    handleTerminalCommand,
+  } = useTerminalRunner({
+    files,
+    activeFile,
+    activeDatabase,
+    sqlDialect: settings.sqlDialect ?? 'postgresql',
+    sqlAutoLimit: settings.sqlAutoLimit,
+    workspaceRootPath,
+    applyLuaConfig,
+    setTestResultsById,
+    executeCommandRef,
+    showToast,
+  });
 
   const handleJumpToFileLine = useCallback(
     (targetPathOrName: string, line1Based: number) => {
@@ -1411,127 +1029,6 @@ export default function App() {
     },
     [files, openFileById, showToast]
   );
-
-  const handleStopPython = useCallback(() => {
-    const stopped = cancelActivePythonRun();
-    if (stopped) {
-      setIsRunningPython(false);
-      showToast('Python execution stopped');
-    }
-  }, [showToast]);
-
-  const runPythonFileAsync = useCallback(
-    async (source: string, filePath: string) => {
-      setTerminalOpen(true);
-      setTerminalTab('console');
-      setIsRunningPython(true);
-      try {
-        const result = await runPythonInWorker(source, filePath, files, activeDatabase);
-        appendTerminalEntry(result.output, result.ok ? 'output' : 'error');
-      } finally {
-        setIsRunningPython(false);
-      }
-    },
-    [files, activeDatabase, appendTerminalEntry]
-  );
-
-  const runQuickSql = useCallback(
-    (sqlText: string, label = 'interactive.sql') => {
-      setTerminalOpen(true);
-      const dialect = activeDatabase?.dialect ?? settings.sqlDialect ?? 'postgresql';
-      const result = runSqlScript(sqlText, dialect, label, {
-        connId: activeDatabase?.id ?? 'default',
-        connectionName: activeDatabase?.name,
-        readOnly: activeDatabase?.readOnly,
-        autoLimit: settings.sqlAutoLimit,
-      });
-      const tag =
-        dialect === 'postgresql'
-          ? 'psql'
-          : dialect === 'mariadb'
-            ? 'mariadb'
-            : dialect === 'mysql'
-              ? 'mysql'
-              : 'sqlite3';
-      const header = result.ok
-        ? `▶ ${tag} ${label} (${result.elapsedMs}ms · ${result.rowCount} row${result.rowCount === 1 ? '' : 's'})`
-        : `✖ ${tag} ${label} (${result.elapsedMs}ms)`;
-      appendTerminalEntry(`${header}\n${result.output}`, result.ok ? 'output' : 'error');
-      if (result.resultSets.length > 0) {
-        setSqlResultSets(result.resultSets);
-        setTerminalTab('sql');
-      } else {
-        setTerminalTab('console');
-      }
-    },
-    [activeDatabase, settings.sqlDialect, settings.sqlAutoLimit, appendTerminalEntry]
-  );
-
-  // Unified Python (off-thread Web Worker) + SQL (with Interactive Data Grid) + JS/TS + Lua runner
-  const runActiveCodeFile = useCallback(() => {
-    setTerminalOpen(true);
-    if (!activeFile) {
-      setTerminalTab('console');
-      appendTerminalEntry('Open a .py, .sql, .js, or .lua file to run it.', 'info');
-      return;
-    }
-    if (activeFile.language === 'python') {
-      void runPythonFileAsync(activeFile.content, activeFile.path);
-      return;
-    }
-    if (activeFile.language === 'sql') {
-      runQuickSql(activeFile.content, activeFile.path);
-      return;
-    }
-    if (activeFile.language === 'lua') {
-      applyLuaConfig(activeFile.content);
-      setTerminalTab('console');
-      appendTerminalEntry(`▶ Sourced ${activeFile.path} into live IDE configuration.`, 'info');
-      return;
-    }
-    if (activeFile.language !== 'javascript' && activeFile.language !== 'typescript') {
-      setTerminalTab('console');
-      appendTerminalEntry(`Open a .py, .sql, .js, .ts, or .lua file to execute it.`, 'info');
-      return;
-    }
-    setTerminalTab('console');
-    const startMs = performance.now();
-    const logs: string[] = [];
-    const fmtArg = (a: unknown) => (typeof a === 'object' && a !== null ? JSON.stringify(a, null, 2) : String(a));
-    const mockConsole = {
-      log: (...args: unknown[]) => logs.push(args.map(fmtArg).join(' ')),
-      info: (...args: unknown[]) => logs.push(args.map(fmtArg).join(' ')),
-      warn: (...args: unknown[]) => logs.push('[warn] ' + args.map(fmtArg).join(' ')),
-      error: (...args: unknown[]) => logs.push('[error] ' + args.map(fmtArg).join(' ')),
-      table: (data: unknown) => logs.push(JSON.stringify(data, null, 2)),
-    };
-    try {
-      let runnable = activeFile.content
-        .replace(/^\s*import\s+[\s\S]*?from\s+['"][^'"]+['"];?\s*$/gm, '')
-        .replace(/\bexport\s+(default\s+)?/g, '');
-      if (activeFile.language === 'typescript') {
-        runnable = runnable
-          .replace(/^\s*(?:interface|type)\s+[A-Za-z_][A-Za-z0-9_]*(?:<[^>]+>)?\s*(?:=\s*[^;]+;|\{[\s\S]*?\})/gm, '')
-          .replace(/(:\s*[A-Za-z_][A-Za-z0-9_<>\[\]|&\s.?]*)(?=\s*[,)=;])/g, '')
-          .replace(/\s+as\s+[A-Za-z_][A-Za-z0-9_<>\[\]|&]+/g, '');
-      }
-      const fn = new Function('console', runnable);
-      fn(mockConsole);
-      const elapsed = Math.max(1, Math.round(performance.now() - startMs));
-      const runnerTag = activeFile.language === 'typescript' ? 'tsx' : 'node';
-      appendTerminalEntry(
-        `▶ ${runnerTag} ${activeFile.path}  ·  ${elapsed}ms  ·  exit 0\n${logs.length ? logs.join('\n') : '(completed cleanly · no stdout)'}`,
-        'output'
-      );
-    } catch (err) {
-      const elapsed = Math.max(1, Math.round(performance.now() - startMs));
-      const runnerTag = activeFile.language === 'typescript' ? 'tsx' : 'node';
-      appendTerminalEntry(
-        `✖ ${runnerTag} ${activeFile.path}  ·  ${elapsed}ms  ·  exit 1\n${err instanceof Error ? `${err.name}: ${err.message}` : String(err)}`,
-        'error'
-      );
-    }
-  }, [activeFile, runPythonFileAsync, runQuickSql, applyLuaConfig, appendTerminalEntry]);
 
   const runWebScan = useCallback(
     async (url: string, opts: { full: boolean; probeForms: boolean; note: string }) => {
@@ -1651,629 +1148,53 @@ export default function App() {
   );
 
   // Colon command dispatcher
-  const executeCommand = useCallback(
-    (rawInput: string) => {
-      const clean = rawInput.replace(/^:/, '').trim();
-      if (!clean) return;
-      setCmdHistory((prev) => [clean, ...prev.filter((h) => h !== clean)].slice(0, 200));
-
-      const parts = clean.split(/\s+/);
-      const cmd = parts[0].toLowerCase();
-      const arg = parts.slice(1).join(' ').trim();
-
-      switch (cmd) {
-        case 'w':
-        case 'write':
-          saveWorkspace(nodes);
-          if (activeFile) {
-            setSavedBaselines((prev) => ({ ...prev, [activeFile.id]: activeFile.content }));
-          }
-          if (activeFile?.path.toLowerCase().endsWith('init.lua')) {
-            applyLuaConfig(activeFile.content);
-          } else if (activeFile?.path.toLowerCase().endsWith('settings.json')) {
-            applySettingsJsonConfig(activeFile.content);
-          } else {
-            showToast(`Saved ${activeFile?.path ?? 'workspace'}`);
-          }
-          break;
-        case 'q':
-        case 'quit':
-          if (appMode !== 'normal') setAppMode('normal');
-          else if (activeFileId) closeTab(activeFileId);
-          break;
-        case 'wq':
-        case 'x':
-          saveWorkspace(nodes);
-          if (activeFile) {
-            setSavedBaselines((prev) => ({ ...prev, [activeFile.id]: activeFile.content }));
-          }
-          if (activeFile?.path.toLowerCase().endsWith('init.lua')) applyLuaConfig(activeFile.content);
-          else if (activeFile?.path.toLowerCase().endsWith('settings.json')) applySettingsJsonConfig(activeFile.content);
-          if (activeFileId) closeTab(activeFileId);
-          break;
-        case 'new':
-          if (arg) createNodeByPath('file', null, arg);
-          else setCreateRequest({ kind: 'file', parentId: null, parentPath: '' });
-          break;
-        case 'mkdir':
-          if (arg) createNodeByPath('folder', null, arg);
-          else setCreateRequest({ kind: 'folder', parentId: null, parentPath: '' });
-          break;
-        case 'r':
-        case 'rename':
-          if (!activeFile) break;
-          if (arg) handleRenameNode(activeFile.id, arg);
-          else setRenameTarget(activeFile);
-          break;
-        case 'd':
-        case 'delete':
-          if (activeFile) setDeleteTargets([activeFile]);
-          break;
-        case 'lua':
-          if (initLuaFile) openFileById(initLuaFile.id);
-          else createNodeByPath('file', null, '.mindforge/init.lua', serializeSettingsToLua(settings, customKeymaps));
-          break;
-        case 'settings-json':
-        case 'json':
-          if (settingsJsonFile) openFileById(settingsJsonFile.id);
-          else createNodeByPath('file', null, '.mindforge/settings.json', serializeSettingsToVsCodeJson(settings));
-          break;
-        case 'update':
-        case 'updates':
-          setUpdateWizardOpen(true);
-          break;
-        case 'source':
-          if (activeFile?.path.toLowerCase().endsWith('settings.json')) applySettingsJsonConfig(activeFile.content);
-          else applyLuaConfig();
-          break;
-        case 'plugins':
-        case 'marketplace':
-          setAppMode((m) => (m === 'marketplace' ? 'normal' : 'marketplace'));
-          break;
-        case 'run':
-          runActiveCodeFile();
-          break;
-        case 'format':
-          if (activeFile?.language === 'python') {
-            const formatted = formatPythonCode(activeFile.content);
-            handleChangeContent(formatted, Math.min(cursor, formatted.length));
-            showToast('Formatted Python with Black Formatter (PEP 8)');
-          } else if (activeFile?.language === 'sql') {
-            const formatted = formatSqlCode(activeFile.content, settings.sqlFormatUppercase ?? true);
-            handleChangeContent(formatted, Math.min(cursor, formatted.length));
-            showToast(`Formatted SQL (${(settings.sqlDialect ?? 'postgresql').toUpperCase()})`);
-          } else {
-            showToast('Open a .py or .sql file to format');
-          }
-          break;
-        case 'db':
-        case 'database':
-        case 'databases':
-          setSettingsInitialSection('databases');
-          setAppMode('settings');
-          break;
-        case 'sql': {
-          const low = arg.toLowerCase();
-          const map: Record<string, SqlDialect> = {
-            pg: 'postgresql',
-            postgres: 'postgresql',
-            postgresql: 'postgresql',
-            maria: 'mariadb',
-            mariadb: 'mariadb',
-            mysql: 'mysql',
-            sqlite: 'sqlite',
-            sqlite3: 'sqlite',
-          };
-          const next = map[low];
-          if (next) {
-            updateSettings({ sqlDialect: next });
-            showToast(`SQL Dialect set to ${next.toUpperCase()}`);
-          } else {
-            const order: SqlDialect[] = ['postgresql', 'mariadb', 'mysql', 'sqlite'];
-            const idx = order.indexOf(settings.sqlDialect ?? 'postgresql');
-            const cycled = order[(idx + 1) % order.length];
-            updateSettings({ sqlDialect: cycled });
-            showToast(`SQL Dialect switched to ${cycled.toUpperCase()}`);
-          }
-          break;
-        }
-        case 'keys':
-        case 'keybindings':
-          setSettingsInitialSection('keybindings');
-          setAppMode('settings');
-          break;
-        case 'vscode':
-        case 'import':
-          setSettingsInitialSection('vscode');
-          setAppMode('settings');
-          break;
-        case 'exclude':
-        case 'ignore':
-        case 'exclusions':
-          setSettingsInitialSection('exclusions');
-          setAppMode('settings');
-          break;
-        case 'zoom': {
-          const low = arg.toLowerCase();
-          if (low === 'in' || low === '+') {
-            handleAdjustZoom(0.1);
-            showToast('Zoomed in');
-          } else if (low === 'out' || low === '-') {
-            handleAdjustZoom(-0.1);
-            showToast('Zoomed out');
-          } else if (low === 'reset' || low === '100' || low === '100%' || !low) {
-            handleAdjustZoom('reset');
-            showToast('Zoom reset to 100%');
-          } else {
-            const pct = Number(low.replace('%', ''));
-            if (!Number.isNaN(pct) && pct >= 70 && pct <= 200) {
-              updateSettings({ zoomLevel: Math.round((pct / 100) * 10) / 10 });
-              showToast(`Zoom set to ${Math.round(pct)}%`);
-            } else {
-              showToast('Usage: :zoom in | out | reset | 70-200');
-            }
-          }
-          break;
-        }
-        case 'graph':
-          setAppMode((m) => (m === 'graph' ? 'normal' : 'graph'));
-          break;
-        case 'export':
-          exportActiveFile();
-          break;
-        case 'backup':
-          exportVaultJson();
-          break;
-        case 'theme': {
-          const parsed = parseThemeKind(arg);
-          if (parsed) {
-            updateSettings({ themeKind: parsed, accentOverrides: { accent: null, text: null } });
-            showToast(`Theme: ${parsed}`);
-          } else {
-            showToast('Try: ayu, tokyonight, dracula, catppuccin, nord, gruvbox, kanagawa');
-          }
-          break;
-        }
-        case 'font': {
-          const low = arg.toLowerCase();
-          const font: EditorFont | null = low.includes('fira') ? 'Fira Code' : low.includes('victor') ? 'Victor Mono' : low.includes('jet') ? 'JetBrains Mono' : null;
-          if (font) { updateSettings({ fontFamily: font }); showToast(`Font: ${font}`); }
-          else showToast('Fonts: jetbrains, fira, victor');
-          break;
-        }
-        case 'caret': {
-          const valid: CaretKind[] = ['block', 'beam', 'underline', 'candle', 'fire', 'water', 'snow', 'neon', 'rainbow', 'electric', 'comet', 'matrix', 'ice', 'glitch', 'heartbeat'];
-          if (valid.includes(arg.toLowerCase() as CaretKind)) {
-            updateSettings({ caretKind: arg.toLowerCase() as CaretKind });
-            showToast(`Caret: ${arg.toLowerCase()}`);
-          }
-          break;
-        }
-        case 'luna': {
-          const valid: LunaStyle[] = ['pill', 'powerline', 'floating', 'minimal'];
-          if (valid.includes(arg.toLowerCase() as LunaStyle)) {
-            updateSettings({ lunaline: { ...settings.lunaline, style: arg.toLowerCase() as LunaStyle } });
-            showToast(`LunaLine: ${arg.toLowerCase()}`);
-          }
-          break;
-        }
-        case 'sound': {
-          const sp = parseSoundProfile(arg);
-          if (sp) { updateSettings({ soundProfile: sp }); showToast(`Sound: ${sp}`); }
-          break;
-        }
-        case 'settings':
-          setSettingsInitialSection('appearance');
-          setAppMode((m) => (m === 'settings' ? 'normal' : 'settings'));
-          break;
-        case 'preview':
-          setSplitFileId(null);
-          setRightPaneTab('preview');
-          setRightPaneOpen(true);
-          break;
-        case 'links':
-        case 'backlinks':
-          setSplitFileId(null);
-          setRightPaneTab('links');
-          setRightPaneOpen(true);
-          break;
-        case 'outline':
-          setSplitFileId(null);
-          setRightPaneTab('outline');
-          setRightPaneOpen(true);
-          break;
-        case 'ai':
-          setSplitFileId(null);
-          if (rightPaneOpen && rightPaneTab === 'ai') setRightPaneOpen(false);
-          else { setRightPaneTab('ai'); setRightPaneOpen(true); }
-          break;
-        case 'sidebar':
-          updateSettings({ sidebarOpen: !settings.sidebarOpen });
-          break;
-        case 'term':
-          setTerminalOpen((v) => !v);
-          break;
-        case 'doc':
-          setAppMode('doc');
-          break;
-        case 'help':
-          setAppMode('help');
-          break;
-        case 'stats':
-          setAppMode('stats');
-          break;
-        case 'zen':
-          updateSettings({ zenMode: !settings.zenMode });
-          break;
-        case 'live':
-          updateSettings({ inlineMode: true });
-          showToast('Live Inline Markdown enabled');
-          break;
-        case 'raw':
-          updateSettings({ inlineMode: false });
-          showToast('Raw Syntax mode enabled');
-          break;
-        case 'noh':
-          setVim((v) => ({ ...v, searchQuery: '' }));
-          showToast('Cleared search');
-          break;
-        case 'mode':
-          if (arg === 'vim' || arg === 'hybrid') {
-            updateSettings({ editorInputMode: arg });
-            showToast(`Mode: ${arg}`);
-          }
-          break;
-        case 'set':
-          if (arg === 'nu' || arg === 'number') updateSettings({ showLineNumbers: true });
-          else if (arg === 'nonu') updateSettings({ showLineNumbers: false });
-          else if (arg === 'rnu' || arg === 'relativenumber') updateSettings({ relativeLineNumbers: !settings.relativeLineNumbers });
-          else if (arg === 'showcmd') updateSettings({ showCmdHud: true });
-          else if (arg === 'noshowcmd') updateSettings({ showCmdHud: false });
-          break;
-        case 'scans':
-          setAppMode('scan_history');
-          break;
-        case 'scan': {
-          const tokens = arg.split(/\s+/).filter(Boolean);
-          const url = tokens.find((t) => !t.startsWith('--'));
-          if (!url) setAppMode('scan_report');
-          else void runWebScan(url, { full: tokens.includes('--full'), probeForms: tokens.includes('--probe-forms'), note: '' });
-          break;
-        }
-        default:
-          showToast(`Unknown command: :${cmd}`);
-      }
-    },
-    [
-      nodes,
-      activeFile,
-      activeFileId,
-      appMode,
-      initLuaFile,
-      settingsJsonFile,
-      settings,
-      customKeymaps,
-      rightPaneOpen,
-      rightPaneTab,
-      applyLuaConfig,
-      applySettingsJsonConfig,
-      closeTab,
-      createNodeByPath,
-      handleRenameNode,
-      handleAdjustZoom,
-      runActiveCodeFile,
-      openFileById,
-      exportActiveFile,
-      exportVaultJson,
-      updateSettings,
-      runWebScan,
-      showToast,
-    ]
-  );
-
-  // Interactive Terminal REPL command dispatcher
-  const handleTerminalCommand = useCallback(
-    async (rawCmd: string) => {
-      const trimmed = rawCmd.trim();
-      if (!trimmed) return;
-      appendTerminalEntry(`$ ${trimmed}`, 'command');
-
-      if (trimmed.startsWith(':')) {
-        executeCommand(trimmed);
-        return;
-      }
-
-      const [verbRaw, ...rest] = trimmed.split(/\s+/);
-      const verb = verbRaw.toLowerCase();
-      const arg = trimmed.slice(verbRaw.length).trim();
-
-      if (verb === 'clear' || verb === 'cls') {
-        setTerminalEntries([]);
-        return;
-      }
-
-      if (verb === 'help' || verb === '?') {
-        appendTerminalEntry(
-          [
-            'Interactive MF Console Commands:',
-            '  ls [prefix]         List workspace files (click any path:line in output to jump)',
-            '  cat <file>          Print file contents with line numbers',
-            '  grep <pattern>      Search workspace off-thread via Web Worker (clickable file:line)',
-            '  python <file.py>    Run a Python file in the cancelable Web Worker',
-            '  py <expr/stmt>      Evaluate a Python 3 snippet immediately (REPL)',
-            '  sql <query>         Run SQL on active database and populate the SQL Results Grid',
-            '  npm test            Run workspace tests (or native npm test inside Tauri desktop)',
-            '  npm run <script>    Run dev, test, publish, lint, build, tauri:dev, tauri:build',
-            '  db                  Show active database connection & tables',
-            '  reset-db            Reset sandbox tables for active database connection',
-            '  pwd / clear         Print workspace root or clear console',
-            '  :<cmd>              Run any IDE colon command (e.g. :graph, :settings, :run)',
-          ].join('\n'),
-          'info'
-        );
-        return;
-      }
-
-      if (verb === 'pwd') {
-        appendTerminalEntry('/workspace (MF Virtual Workspace)', 'info');
-        return;
-      }
-
-      if (verb === 'ls') {
-        const prefix = arg.toLowerCase();
-        const matching = files.filter((f) => !prefix || f.path.toLowerCase().includes(prefix));
-        appendTerminalEntry(
-          matching.length > 0
-            ? matching.map((f) => `${f.path}:1  (${f.content.split('\n').length}L)`).join('\n')
-            : `No files matching "${arg}".`,
-          'output'
-        );
-        return;
-      }
-
-      if (verb === 'cat') {
-        if (!arg) {
-          appendTerminalEntry('Usage: cat <file-path>', 'error');
-          return;
-        }
-        const norm = arg.toLowerCase();
-        const found =
-          files.find((f) => f.path.toLowerCase() === norm) ??
-          files.find((f) => f.name.toLowerCase() === norm) ??
-          files.find((f) => f.path.toLowerCase().includes(norm));
-        if (!found) {
-          appendTerminalEntry(`cat: ${arg}: No such file in workspace`, 'error');
-          return;
-        }
-        const preview = found.content
-          .split('\n')
-          .slice(0, 80)
-          .map((l, idx) => `${String(idx + 1).padStart(3, ' ')} | ${l}`)
-          .join('\n');
-        appendTerminalEntry(`${found.path}:1\n${preview}`, 'output');
-        return;
-      }
-
-      if (verb === 'grep') {
-        if (!arg) {
-          appendTerminalEntry('Usage: grep <pattern>', 'error');
-          return;
-        }
-        const res = await searchWorkspaceInWorker(files, arg, { maxMatches: 80 });
-        if (res.error) {
-          appendTerminalEntry(`grep error: ${res.error}`, 'error');
-          return;
-        }
-        if (res.hits.length === 0) {
-          appendTerminalEntry(`No matches for "${arg}" across ${files.length} files.`, 'info');
-          return;
-        }
-        appendTerminalEntry(
-          res.hits.map((h) => `${h.filePath}:${h.line}  ${h.preview}`).join('\n'),
-          'output'
-        );
-        return;
-      }
-
-      if (verb === 'db') {
-        const dialect = activeDatabase?.dialect ?? settings.sqlDialect ?? 'postgresql';
-        const meta = SQL_DIALECT_META[dialect];
-        appendTerminalEntry(
-          `Active DB: ${activeDatabase?.name ?? 'Default Sandbox'} (${meta.label} · driver: ${meta.pythonDriver})\nBanner: ${meta.versionBanner}`,
-          'info'
-        );
-        return;
-      }
-
-      if (verb === 'reset-db') {
-        resetSqlSandboxDb(activeDatabase?.id ?? 'default');
-        setSqlResultSets([]);
-        appendTerminalEntry('Sandbox database tables reset to initial seed state.', 'info');
-        return;
-      }
-
-      if (verb === 'sql') {
-        if (!arg) {
-          appendTerminalEntry('Usage: sql SELECT * FROM users;', 'error');
-          return;
-        }
-        runQuickSql(arg, 'console.sql');
-        return;
-      }
-
-      if (verb === 'py') {
-        if (!arg) {
-          appendTerminalEntry('Usage: py <expression or statement>  (e.g. py sum(x*x for x in range(10)))', 'error');
-          return;
-        }
-        const looksLikeStmt = /^(print\b|for\b|if\b|while\b|def\b|class\b|import\b|from\b|with\b|[A-Za-z_]\w*\s*=[^=])/.test(arg);
-        const snippet = looksLikeStmt ? arg : `print(${arg})`;
-        await runPythonFileAsync(snippet, '<repl>');
-        return;
-      }
-
-      if (verb === 'python' || verb === 'python3') {
-        const target = rest.join(' ').trim();
-        const found = target
-          ? files.find((f) => f.path.toLowerCase() === target.toLowerCase()) ??
-            files.find((f) => f.name.toLowerCase() === target.toLowerCase())
-          : activeFile?.language === 'python'
-            ? activeFile
-            : null;
-        if (!found) {
-          appendTerminalEntry(
-            target ? `python: can't open file '${target}'` : 'Usage: python <file.py> (or open a .py file)',
-            'error'
-          );
-          return;
-        }
-        await runPythonFileAsync(found.content, found.path);
-        return;
-      }
-
-      if (verb === 'npm' && !isTauriRuntime()) {
-        const sub = (rest[0] ?? '').toLowerCase();
-        const script = sub === 'run' ? (rest[1] ?? '').toLowerCase() : sub;
-
-        if (script === 'test' || script === 't') {
-          const suite = discoverWorkspaceTests(files);
-          if (suite.length === 0) {
-            appendTerminalEntry(
-              'No workspace tests found (`def test_*` in .py or `test(...)` in .js/.ts). Open the Test Runner sidebar to create a starter test file, or run `npm test` in your shell for the project test suite.',
-              'info'
-            );
-            return;
-          }
-          appendTerminalEntry(`Running ${suite.length} discovered workspace test(s)…`, 'info');
-          let passed = 0;
-          let failed = 0;
-          for (const testCase of suite) {
-            const file = files.find((f) => f.id === testCase.fileId);
-            if (!file) continue;
-            setTestResultsById((prev) => ({
-              ...prev,
-              [testCase.id]: { testId: testCase.id, status: 'running', durationMs: 0 },
-            }));
-            const res = await executeDiscoveredTest(testCase, file, files, activeDatabase);
-            setTestResultsById((prev) => ({ ...prev, [testCase.id]: res }));
-            if (res.status === 'pass') {
-              passed++;
-              appendTerminalEntry(`  PASS ${testCase.filePath}:${testCase.line} ${testCase.name} (${res.durationMs}ms)`, 'output');
-            } else {
-              failed++;
-              appendTerminalEntry(
-                `  FAIL ${testCase.filePath}:${res.errorLine ?? testCase.line} ${testCase.name}\n       ${res.error ?? 'Assertion failed'}`,
-                'error'
-              );
-            }
-          }
-          appendTerminalEntry(
-            `Test summary: ${passed} passed, ${failed} failed (${suite.length} total).`,
-            failed > 0 ? 'error' : 'info'
-          );
-          return;
-        }
-
-        if (script === 'dev' || script === 'start') {
-          try {
-            const res = await fetch('/api/health');
-            const data = (await res.json()) as { ok?: boolean; app?: string };
-            appendTerminalEntry(
-              data.ok
-                ? `Dev server active (${data.app ?? 'mindforge-web'}) on ${window.location.origin}.`
-                : 'Dev server responded with non-OK status.',
-              data.ok ? 'output' : 'error'
-            );
-          } catch {
-            appendTerminalEntry('Dev server health check failed. Start locally with `npm run dev`.', 'error');
-          }
-          return;
-        }
-
-        if (script === 'publish' || script === 'release') {
-          try {
-            const res = await fetch('/api/release');
-            const data = (await res.json()) as { version?: string; channel?: string; repository?: string };
-            appendTerminalEntry(
-              [
-                `Release pipeline ready (current v${data.version ?? '0.1.14'} · ${data.channel ?? 'stable'}).`,
-                'Run `npm run publish` in your local shell (or `npm run publish -- --dry-run`) to validate lint, tests, build, bump package + Tauri manifests, and tag a release.',
-              ].join('\n'),
-              'info'
-            );
-          } catch {
-            appendTerminalEntry(
-              'Run `npm run publish` in your local shell to run checks, bump versions, and tag a release.',
-              'info'
-            );
-          }
-          return;
-        }
-
-        appendTerminalEntry(
-          `Available npm scripts: dev, test, build, lint, publish, release, tauri:dev, tauri:build. Run \`npm ${rest.join(' ')}\` in your local shell or Tauri desktop app.`,
-          'info'
-        );
-        return;
-      }
-
-      if (verb === 'tauri' || verb === 'sysinfo') {
-        if (!isTauriRuntime()) {
-          appendTerminalEntry(
-            'Running in browser preview. Run `npm run tauri:dev` locally (with Rust/Cargo installed) to launch the native Tauri v2 desktop app.',
-            'info'
-          );
-          return;
-        }
-        const info = await tauriGetSystemInfo();
-        appendTerminalEntry(
-          info
-            ? `Tauri v2 Native Desktop · ${info.os}/${info.arch}\nAppData: ${info.appDataDir}\nCWD: ${info.cwd}`
-            : 'Tauri v2 runtime active.',
-          'info'
-        );
-        return;
-      }
-
-      if (verb === 'sh' || isTauriRuntime()) {
-        const shellCmd = verb === 'sh' ? arg : trimmed;
-        if (!shellCmd) {
-          appendTerminalEntry('Usage: sh <native OS command>', 'error');
-          return;
-        }
-        if (!isTauriRuntime()) {
-          appendTerminalEntry(
-            'Native OS shell commands require the Tauri desktop runtime (`npm run tauri:dev`).',
-            'error'
-          );
-          return;
-        }
-        try {
-          const res = await tauriRunShellCommand(shellCmd);
-          const out = [res.stdout.trimEnd(), res.stderr.trimEnd()].filter(Boolean).join('\n');
-          appendTerminalEntry(
-            out || `(exited with code ${res.exitCode})`,
-            res.ok ? 'output' : 'error'
-          );
-        } catch (err) {
-          appendTerminalEntry(err instanceof Error ? err.message : String(err), 'error');
-        }
-        return;
-      }
-
-      appendTerminalEntry(`Unknown command: "${verb}". Type "help" for available commands.`, 'error');
-    },
-    [
-      appendTerminalEntry,
-      executeCommand,
-      files,
-      activeFile,
-      activeDatabase,
-      settings.sqlDialect,
-      runQuickSql,
-      runPythonFileAsync,
-    ]
-  );
+  const executeCommand = useCommandExecutor({
+    nodes,
+    files,
+    activeFile,
+    activeFileId,
+    appMode,
+    workspaceRootPath,
+    initLuaFile,
+    settingsJsonFile,
+    settings,
+    customKeymaps,
+    cursor,
+    rightPaneOpen,
+    rightPaneTab,
+    setCmdHistory,
+    setSavedBaselines,
+    setAppMode,
+    setCreateRequest,
+    setRenameTarget,
+    setDeleteTargets,
+    setUpdateWizardOpen,
+    setPythonEnvPickerOpen,
+    setSidebarView,
+    setSplitFileId,
+    setRightPaneTab,
+    setRightPaneOpen,
+    setTerminalOpen,
+    setSettingsInitialSection,
+    setVim,
+    loadDiskWorkspaceFromRoot,
+    applyLuaConfig,
+    applySettingsJsonConfig,
+    closeTab,
+    createNodeByPath,
+    handleRenameNode,
+    handleAdjustZoom,
+    handleChangeContent,
+    runActiveCodeFile,
+    startPythonDebug,
+    openFileById,
+    exportActiveFile,
+    exportVaultJson,
+    updateSettings,
+    runWebScan,
+    showToast,
+  });
+  executeCommandRef.current = executeCommand;
 
   // Sync native Tauri desktop window title with active file
   useEffect(() => {
@@ -2286,40 +1207,41 @@ export default function App() {
     else executeCommand(':lua');
   }, [initLuaFile, openFileById, executeCommand]);
 
-  // Persist local Git state whenever commits/staging/branch change
-  useEffect(() => {
-    saveLocalGitState(gitState);
-  }, [gitState]);
-
-  const gitStatuses = useMemo(
-    () => computeGitStatus(visibleFiles, gitState),
-    [visibleFiles, gitState]
-  );
-
-  const handleStagePath = useCallback((path: string) => {
-    setGitState((prev) => ({
-      ...prev,
-      stagedPaths: prev.stagedPaths.includes(path) ? prev.stagedPaths : [...prev.stagedPaths, path],
-    }));
-  }, []);
-
-  const handleUnstagePath = useCallback((path: string) => {
-    setGitState((prev) => ({
-      ...prev,
-      stagedPaths: prev.stagedPaths.filter((p) => p !== path),
-    }));
-  }, []);
-
-  const handleStageAll = useCallback((paths: string[]) => {
-    setGitState((prev) => ({
-      ...prev,
-      stagedPaths: Array.from(new Set([...prev.stagedPaths, ...paths])),
-    }));
-  }, []);
-
-  const handleUnstageAll = useCallback(() => {
-    setGitState((prev) => ({ ...prev, stagedPaths: [] }));
-  }, []);
+  const {
+    gitState,
+    setGitState,
+    gitBusy,
+    gitStatuses,
+    handleStagePath,
+    handleUnstagePath,
+    handleStageAll,
+    handleUnstageAll,
+    handleCreateRepo,
+    handleSetGitRemote,
+    handlePushGit,
+    handlePullGit,
+    handleFetchGit,
+    handleCommitGit,
+    handleStashGit,
+    handlePopStash,
+    handleDropStash,
+    handleRevertGitFile,
+    handleApplyHunkRevert,
+    handleCreateBranch,
+    handleSwitchBranch,
+    handleDeleteBranch,
+  } = useGitWorkflow({
+    initialFiles: files,
+    nodes,
+    files,
+    visibleFiles,
+    createNodeByPath,
+    handleChangeFileContent,
+    setDeleteTargets,
+    setTerminalOpen,
+    appendTerminalEntry,
+    showToast,
+  });
 
   // Sync native desktop maximize state for custom global title bar
   useEffect(() => {
@@ -2352,298 +1274,7 @@ export default function App() {
     }
   }, []);
 
-  const runNativeGit = useCallback(
-    async (cmd: string): Promise<{ ok: boolean; output: string }> => {
-      if (!isTauriRuntime()) return { ok: true, output: '' };
-      try {
-        const res = await tauriRunShellCommand(cmd);
-        const output = [res.stdout.trim(), res.stderr.trim()].filter(Boolean).join('\n');
-        appendTerminalEntry(`$ ${cmd}`, 'command');
-        if (output) appendTerminalEntry(output, res.ok ? 'output' : 'error');
-        return { ok: res.ok, output };
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        appendTerminalEntry(msg, 'error');
-        return { ok: false, output: msg };
-      }
-    },
-    [appendTerminalEntry]
-  );
-
-  const handleCreateRepo = useCallback(
-    async (payload: CreateRepoPayload) => {
-      setGitBusy(true);
-      try {
-        const existingPaths = new Set(files.map((f) => f.path.toLowerCase()));
-        if (payload.createGitignore && !existingPaths.has('.gitignore')) {
-          createNodeByPath(
-            'file',
-            null,
-            '.gitignore',
-            'node_modules/\ndist/\n.env\n.env.local\n__pycache__/\n*.pyc\n.DS_Store\n'
-          );
-        }
-        if (payload.createReadme && !existingPaths.has('readme.md')) {
-          createNodeByPath(
-            'file',
-            null,
-            'README.md',
-            `# ${payload.repoName}\n\nInitialized in MF IDE on branch \`${payload.branch}\`.\n`
-          );
-        }
-
-        const safeBranch = payload.branch.replace(/[^A-Za-z0-9._/-]/g, '-') || 'main';
-        const nextRepo = initLocalRepo(visibleFiles, {
-          repoName: payload.repoName,
-          branch: safeBranch,
-          remoteUrl: payload.remoteUrl,
-          visibility: payload.visibility,
-        });
-        setGitState(nextRepo);
-
-        if (isTauriRuntime()) {
-          await runNativeGit(`git init -b ${safeBranch}`);
-          if (payload.remoteUrl) {
-            const safeUrl = payload.remoteUrl.replace(/["`$]/g, '');
-            const setRes = await runNativeGit(`git remote set-url origin "${safeUrl}"`);
-            if (!setRes.ok) {
-              await runNativeGit(`git remote add origin "${safeUrl}"`);
-            }
-          }
-          showToast(`Initialized Git repo '${payload.repoName}' (${safeBranch})`);
-        } else {
-          showToast(`Created workspace repo '${payload.repoName}' on ${safeBranch}`);
-        }
-      } finally {
-        setGitBusy(false);
-      }
-    },
-    [files, visibleFiles, createNodeByPath, runNativeGit, showToast]
-  );
-
-  const handleSetGitRemote = useCallback(
-    async (remoteUrl: string) => {
-      const cleanUrl = remoteUrl.trim();
-      setGitState((prev) => setGitRemote(prev, cleanUrl));
-      if (isTauriRuntime() && cleanUrl) {
-        setGitBusy(true);
-        try {
-          const safeUrl = cleanUrl.replace(/["`$]/g, '');
-          const updated = await runNativeGit(`git remote set-url origin "${safeUrl}"`);
-          if (!updated.ok) {
-            await runNativeGit(`git remote add origin "${safeUrl}"`);
-          }
-        } finally {
-          setGitBusy(false);
-        }
-      }
-      showToast(cleanUrl ? `Connected remote origin` : 'Cleared remote URL');
-    },
-    [runNativeGit, showToast]
-  );
-
-  const handlePushGit = useCallback(async () => {
-    setGitBusy(true);
-    try {
-      if (isTauriRuntime()) {
-        const res = await runNativeGit(`git push -u ${gitState.remoteName || 'origin'} ${gitState.branch}`);
-        if (!res.ok) {
-          showToast(`git push failed — check Console output`);
-          setTerminalOpen(true);
-          return;
-        }
-      }
-      setGitState((prev) => markCommitsPushed(prev));
-      showToast(`Pushed ${gitState.branch} to ${gitState.remoteName || 'origin'}`);
-    } finally {
-      setGitBusy(false);
-    }
-  }, [gitState.remoteName, gitState.branch, runNativeGit, showToast]);
-
-  const handlePullGit = useCallback(async () => {
-    setGitBusy(true);
-    try {
-      if (isTauriRuntime()) {
-        const res = await runNativeGit(`git pull ${gitState.remoteName || 'origin'} ${gitState.branch}`);
-        if (!res.ok) {
-          showToast(`git pull failed — check Console output`);
-          setTerminalOpen(true);
-          return;
-        }
-      }
-      setGitState((prev) => ({ ...prev, lastSyncedAt: new Date().toISOString() }));
-      showToast(`Pulled latest on ${gitState.branch}`);
-    } finally {
-      setGitBusy(false);
-    }
-  }, [gitState.remoteName, gitState.branch, runNativeGit, showToast]);
-
-  const handleFetchGit = useCallback(async () => {
-    setGitBusy(true);
-    try {
-      if (isTauriRuntime()) {
-        await runNativeGit('git fetch --all --prune');
-      }
-      setGitState((prev) => ({ ...prev, lastSyncedAt: new Date().toISOString() }));
-      showToast('Fetched remote refs');
-    } finally {
-      setGitBusy(false);
-    }
-  }, [runNativeGit, showToast]);
-
-  const handleCommitGit = useCallback(
-    async (message: string, opts?: { amend?: boolean; pushAfter?: boolean }) => {
-      const next = createLocalCommit(gitState, visibleFiles, message, { amend: opts?.amend });
-      if (!next) {
-        showToast('Nothing to commit');
-        return;
-      }
-      setGitState(next);
-
-      if (isTauriRuntime()) {
-        setGitBusy(true);
-        try {
-          await runNativeGit('git add -A');
-          const safeMsg = message.replace(/"/g, '\\"');
-          const amendFlag = opts?.amend ? ' --amend' : '';
-          await runNativeGit(`git commit${amendFlag} -m "${safeMsg}"`);
-          if (opts?.pushAfter) {
-            const pushRes = await runNativeGit(`git push -u ${next.remoteName || 'origin'} ${next.branch}`);
-            if (pushRes.ok) {
-              setGitState((prev) => markCommitsPushed(prev));
-              showToast(`Committed & pushed ${next.commits[0].shortHash}`);
-              return;
-            }
-          }
-        } finally {
-          setGitBusy(false);
-        }
-      } else if (opts?.pushAfter) {
-        setGitState((prev) => markCommitsPushed(prev));
-        showToast(`Committed & pushed ${next.commits[0].shortHash}: ${message}`);
-        return;
-      }
-
-      showToast(
-        `${opts?.amend ? 'Amended' : 'Committed'} ${next.commits[0].shortHash}: ${message}`
-      );
-    },
-    [gitState, visibleFiles, runNativeGit, showToast]
-  );
-
-  const handleStashGit = useCallback(
-    (message?: string) => {
-      const res = createLocalStash(gitState, visibleFiles, message);
-      if (!res) {
-        showToast('No changes to stash');
-        return;
-      }
-      // Restore working files back to HEAD snapshot
-      for (const file of visibleFiles) {
-        const base = res.restoreSnapshot[file.path];
-        if (base !== undefined && base !== file.content) {
-          handleChangeFileContent(file.id, base, 0, 'primary');
-        }
-      }
-      setGitState(res.nextState);
-      showToast('Saved working changes to stash');
-    },
-    [gitState, visibleFiles, handleChangeFileContent, showToast]
-  );
-
-  const handlePopStash = useCallback(
-    (stashId: string) => {
-      const res = popLocalStash(gitState, stashId);
-      if (!res) return;
-      for (const path of res.entry.changedPaths) {
-        const saved = res.entry.snapshot[path];
-        if (saved === undefined) continue;
-        const existing = visibleFiles.find((f) => f.path === path);
-        if (existing) {
-          handleChangeFileContent(existing.id, saved, 0, 'primary');
-        } else {
-          createNodeByPath('file', null, path, saved);
-        }
-      }
-      setGitState(res.nextState);
-      showToast(`Applied stash: ${res.entry.message}`);
-    },
-    [gitState, visibleFiles, handleChangeFileContent, createNodeByPath, showToast]
-  );
-
-  const handleDropStash = useCallback(
-    (stashId: string) => {
-      setGitState((prev) => ({
-        ...prev,
-        stashes: prev.stashes.filter((s) => s.id !== stashId),
-      }));
-      showToast('Dropped stash');
-    },
-    [showToast]
-  );
-
-  const handleRevertGitFile = useCallback(
-    (status: GitFileStatus) => {
-      if (status.fileId && status.status === 'M') {
-        handleChangeFileContent(status.fileId, status.baseContent, 0, 'primary');
-        showToast(`Reverted ${status.name} to HEAD`);
-      } else if (status.status === 'D') {
-        createNodeByPath('file', null, status.path, status.baseContent);
-        showToast(`Restored ${status.name} from HEAD`);
-      } else if (status.fileId && status.status === 'A') {
-        const target = nodes.find((n) => n.id === status.fileId);
-        if (target) setDeleteTargets([target]);
-      }
-    },
-    [handleChangeFileContent, createNodeByPath, nodes, showToast]
-  );
-
-  const handleApplyHunkRevert = useCallback(
-    (fileId: string, nextContent: string) => {
-      handleChangeFileContent(fileId, nextContent, undefined, 'primary');
-      showToast('Reverted diff hunk');
-    },
-    [handleChangeFileContent, showToast]
-  );
-
-  const handleCreateBranch = useCallback(
-    (branchName: string) => {
-      const clean = branchName.replace(/\s+/g, '-');
-      if (!clean) return;
-      setGitState((prev) => ({
-        ...prev,
-        branch: clean,
-        branches: prev.branches.includes(clean) ? prev.branches : [...prev.branches, clean],
-      }));
-      if (isTauriRuntime()) {
-        void runNativeGit(`git checkout -b ${clean}`);
-      }
-      showToast(`Switched to new branch '${clean}'`);
-    },
-    [runNativeGit, showToast]
-  );
-
-  const handleSwitchBranch = useCallback(
-    (branchName: string) => {
-      setGitState((prev) => ({ ...prev, branch: branchName }));
-      if (isTauriRuntime()) {
-        void runNativeGit(`git checkout ${branchName}`);
-      }
-      showToast(`Branch: ${branchName}`);
-    },
-    [runNativeGit, showToast]
-  );
-
-  const handleDeleteBranch = useCallback(
-    (branchName: string) => {
-      setGitState((prev) => deleteLocalBranch(prev, branchName));
-      if (isTauriRuntime()) {
-        void runNativeGit(`git branch -d ${branchName}`);
-      }
-      showToast(`Deleted branch '${branchName}'`);
-    },
-    [runNativeGit, showToast]
-  );
+  // Git workflow handlers live in useGitWorkflow above
 
   // One-click Streaming Mentor helper (opens RightInspector -> Mentor AI and streams explanation)
   const triggerMentorPrompt = useCallback((promptText: string) => {
@@ -2653,205 +1284,45 @@ export default function App() {
     setExternalMentorPrompt({ id: Date.now() + Math.random(), prompt: promptText });
   }, []);
 
-  // Go-to-Definition (F12 / Ctrl+Click), Find All References (Shift+F12), and Navigate Back (Alt+Left)
-  const pushNavLocation = useCallback(() => {
-    if (!activeFileId) return;
-    navHistoryRef.current = [...navHistoryRef.current.slice(-39), { fileId: activeFileId, offset: cursor }];
-  }, [activeFileId, cursor]);
+  const {
+    handleJumpToSymbolLocation,
+    handleGoToDefinition,
+    handleFindReferences,
+    handleNavigateBack,
+  } = useSymbolNavigation({
+    activeFile,
+    activeFileId,
+    cursor,
+    files,
+    excludePatterns: settings.excludePatterns,
+    navHistoryRef,
+    setReferencesPeek,
+    openFileById,
+    showToast,
+  });
 
-  const handleJumpToSymbolLocation = useCallback(
-    (loc: SymbolLocation) => {
-      pushNavLocation();
-      setReferencesPeek(null);
-      openFileById(loc.fileId, loc.offset);
-      showToast(`${loc.filePath}:${loc.line}`);
-    },
-    [pushNavLocation, openFileById, showToast]
-  );
-
-  const handleGoToDefinition = useCallback(
-    (explicitSymbol?: string) => {
-      const sym =
-        explicitSymbol ??
-        (activeFile ? getIdentifierAtOffset(activeFile.content, cursor)?.name : undefined);
-      if (!sym) {
-        showToast('Place cursor on a symbol to jump to definition');
-        return;
-      }
-      const defs = findSymbolDefinitions(sym, files, activeFileId, settings.excludePatterns);
-      if (defs.length === 0) {
-        showToast(`No definition found for "${sym}"`);
-        return;
-      }
-      if (defs.length === 1) {
-        handleJumpToSymbolLocation(defs[0]);
-      } else {
-        setReferencesPeek({
-          symbol: sym,
-          title: `Definitions of ${sym} (${defs.length})`,
-          items: defs,
-        });
-      }
-    },
-    [activeFile, cursor, files, activeFileId, settings.excludePatterns, handleJumpToSymbolLocation, showToast]
-  );
-
-  const handleFindReferences = useCallback(
-    (explicitSymbol?: string) => {
-      const sym =
-        explicitSymbol ??
-        (activeFile ? getIdentifierAtOffset(activeFile.content, cursor)?.name : undefined);
-      if (!sym) {
-        showToast('Place cursor on a symbol to find references');
-        return;
-      }
-      const refs = findSymbolReferences(sym, files, settings.excludePatterns);
-      if (refs.length === 0) {
-        showToast(`No references found for "${sym}"`);
-        return;
-      }
-      setReferencesPeek({
-        symbol: sym,
-        title: `References to ${sym} (${refs.length})`,
-        items: refs,
-      });
-    },
-    [activeFile, cursor, files, settings.excludePatterns, showToast]
-  );
-
-  const handleNavigateBack = useCallback(() => {
-    const stack = navHistoryRef.current;
-    if (stack.length === 0) {
-      showToast('Navigation history empty');
-      return false;
-    }
-    const prev = stack.pop()!;
-    openFileById(prev.fileId, prev.offset);
-    return true;
-  }, [openFileById, showToast]);
-
-  // Built-in Test Discovery & Runner (Python def test_* via Web Worker + JS/TS suites)
-  const discoveredTests = useMemo(
-    () => discoverWorkspaceTests(visibleFiles),
-    [visibleFiles]
-  );
-
-  const testsFailedCount = useMemo(
-    () =>
-      discoveredTests.reduce(
-        (count, t) => count + (testResultsById[t.id]?.status === 'fail' ? 1 : 0),
-        0
-      ),
-    [discoveredTests, testResultsById]
-  );
-
-  const runSingleTest = useCallback(
-    async (testId: string) => {
-      const test = discoveredTests.find((t) => t.id === testId);
-      if (!test) return;
-      const file = files.find((f) => f.id === test.fileId);
-      if (!file) return;
-      setTestResultsById((prev) => ({
-        ...prev,
-        [testId]: { testId, status: 'running', durationMs: 0 },
-      }));
-      const res = await executeDiscoveredTest(test, file, files, activeDatabase);
-      setTestResultsById((prev) => ({ ...prev, [testId]: res }));
-      showToast(
-        res.status === 'pass'
-          ? `PASS ${test.name} (${res.durationMs}ms)`
-          : `FAIL ${test.name}: ${(res.error || '').split('\n')[0].slice(0, 72)}`
-      );
-    },
-    [discoveredTests, files, activeDatabase, showToast]
-  );
-
-  const runTestSubset = useCallback(
-    async (subset: DiscoveredTest[]) => {
-      if (subset.length === 0) return;
-      setIsRunningTests(true);
-      let passed = 0;
-      let failed = 0;
-      try {
-        for (const test of subset) {
-          const file = files.find((f) => f.id === test.fileId);
-          if (!file) continue;
-          setTestResultsById((prev) => ({
-            ...prev,
-            [test.id]: { testId: test.id, status: 'running', durationMs: 0 },
-          }));
-          const res = await executeDiscoveredTest(test, file, files, activeDatabase);
-          setTestResultsById((prev) => ({ ...prev, [test.id]: res }));
-          if (res.status === 'pass') passed++;
-          else failed++;
-        }
-        showToast(`Tests finished: ${passed} passed, ${failed} failed`);
-      } finally {
-        setIsRunningTests(false);
-      }
-    },
-    [files, activeDatabase, showToast]
-  );
-
-  const handleRunAllTests = useCallback(() => {
-    void runTestSubset(discoveredTests);
-  }, [runTestSubset, discoveredTests]);
-
-  const handleRunFileTests = useCallback(
-    (fileId: string) => {
-      void runTestSubset(discoveredTests.filter((t) => t.fileId === fileId));
-    },
-    [runTestSubset, discoveredTests]
-  );
-
-  const handleCreateSampleTestFile = useCallback(() => {
-    const sample = [
-      '# Built-in pytest-compatible test suite — click any gutter play icon or Run All',
-      '',
-      'def add(a, b):',
-      '    return a + b',
-      '',
-      'def test_addition_basic():',
-      '    assert add(2, 3) == 5',
-      '    assert add(-1, 1) == 0',
-      '',
-      'def test_list_comprehension():',
-      '    squares = [x * x for x in range(5)]',
-      '    assert squares == [0, 1, 4, 9, 16]',
-      '',
-      'def test_string_formatting():',
-      '    name = "MF IDE"',
-      '    assert f"Hello, {name}!" == "Hello, MF IDE!"',
-      '',
-    ].join('\n');
-    createNodeByPath('file', null, 'tests/test_core.py', sample);
-    setSidebarView('tests');
-    showToast('Created tests/test_core.py');
-  }, [createNodeByPath, showToast]);
-
-  const activeFileGutterTests = useMemo(() => {
-    if (!activeFile) return [];
-    return discoveredTests
-      .filter((t) => t.fileId === activeFile.id)
-      .map((t) => ({
-        id: t.id,
-        name: t.name,
-        line: t.line,
-        status: testResultsById[t.id]?.status ?? ('idle' as const),
-      }));
-  }, [activeFile, discoveredTests, testResultsById]);
-
-  const splitFileGutterTests = useMemo(() => {
-    if (!splitFile) return [];
-    return discoveredTests
-      .filter((t) => t.fileId === splitFile.id)
-      .map((t) => ({
-        id: t.id,
-        name: t.name,
-        line: t.line,
-        status: testResultsById[t.id]?.status ?? ('idle' as const),
-      }));
-  }, [splitFile, discoveredTests, testResultsById]);
+  const {
+    isRunningTests,
+    discoveredTests,
+    testsFailedCount,
+    runSingleTest,
+    handleRunAllTests,
+    handleRunFileTests,
+    handleCreateSampleTestFile,
+    activeFileGutterTests,
+    splitFileGutterTests,
+  } = useTestRunner({
+    visibleFiles,
+    files,
+    activeFile,
+    splitFile,
+    activeDatabase,
+    testResultsById,
+    setTestResultsById,
+    createNodeByPath,
+    setSidebarView,
+    showToast,
+  });
 
   const handleOpenSettingsJson = useCallback(() => {
     const generated = serializeSettingsToVsCodeJson(settings);
@@ -2884,225 +1355,7 @@ export default function App() {
     showToast(`SQL Dialect: ${next.toUpperCase()}`);
   }, [settings.sqlDialect, updateSettings, showToast]);
 
-  // Dynamic global IDE keyboard shortcuts (driven by user-customizable settings.keybindings)
-  useEffect(() => {
-    const comboToAction = new Map<string, KeybindingActionId>();
-    for (const kb of settings.keybindings) {
-      const norm = normalizeKeyCombo(kb.keys);
-      if (norm && !comboToAction.has(norm)) {
-        comboToAction.set(norm, kb.id);
-      }
-    }
-
-    const onKeyDown = (e: KeyboardEvent) => {
-      // Respect keybinding recorder or modal handlers that already captured this keystroke
-      if (e.defaultPrevented) return;
-
-      const mod = e.ctrlKey || e.metaKey;
-      const key = e.key.toLowerCase();
-
-      // Match against customizable keybindings table
-      const pressedCombo = eventToKeyCombo(e);
-      const matchedAction = pressedCombo ? comboToAction.get(pressedCombo) : undefined;
-
-      if (matchedAction) {
-        e.preventDefault();
-        switch (matchedAction) {
-          case 'quickOpen':
-            setPaletteModal({ open: true, mode: 'files' });
-            return;
-          case 'commandPalette':
-            setPaletteModal({ open: true, mode: 'commands' });
-            return;
-          case 'globalSearch':
-            setSidebarView('search');
-            updateSettings({ sidebarOpen: true });
-            return;
-          case 'saveFile':
-            saveWorkspace(nodes);
-            if (activeFile) {
-              setSavedBaselines((prev) => ({ ...prev, [activeFile.id]: activeFile.content }));
-              recordFileSnapshot(activeFile.id, activeFile.content, 'Saved');
-            }
-            if (splitFile && splitFile.id !== activeFile?.id) {
-              setSavedBaselines((prev) => ({ ...prev, [splitFile.id]: splitFile.content }));
-              recordFileSnapshot(splitFile.id, splitFile.content, 'Saved');
-            }
-            if (activeFile?.path.toLowerCase().endsWith('init.lua')) applyLuaConfig(activeFile.content);
-            else if (activeFile?.path.toLowerCase().endsWith('settings.json')) applySettingsJsonConfig(activeFile.content);
-            else showToast(`Saved ${activeFile?.path ?? 'workspace'}`);
-            return;
-          case 'newFile':
-            setCreateRequest({ kind: 'file', parentId: null, parentPath: '' });
-            return;
-          case 'closeTab':
-            if (appMode !== 'normal') {
-              setAppMode('normal');
-            } else if (activeFileId) {
-              closeTab(activeFileId);
-            }
-            return;
-          case 'openSettings':
-            setSettingsInitialSection('appearance');
-            setAppMode((m) => (m === 'settings' ? 'normal' : 'settings'));
-            return;
-          case 'toggleSidebar':
-            if (settings.zenMode) {
-              updateSettings({ zenMode: false, sidebarOpen: true });
-            } else if (appMode !== 'normal') {
-              setAppMode('normal');
-              updateSettings({ sidebarOpen: true });
-            } else {
-              updateSettings({ sidebarOpen: !settings.sidebarOpen });
-            }
-            return;
-          case 'toggleInspector':
-            setRightPaneOpen((v) => !v);
-            return;
-          case 'toggleTerminal':
-            setTerminalOpen((v) => !v);
-            return;
-          case 'toggleZen':
-            updateSettings({ zenMode: !settings.zenMode });
-            return;
-          case 'openMarketplace':
-            setAppMode((m) => (m === 'marketplace' ? 'normal' : 'marketplace'));
-            return;
-          case 'toggleInlineMd':
-            updateSettings({ inlineMode: !settings.inlineMode });
-            return;
-          case 'formatCode':
-            executeCommand(':format');
-            return;
-          case 'runCode':
-            runActiveCodeFile();
-            return;
-          case 'zoomIn':
-            handleAdjustZoom(0.1);
-            return;
-          case 'zoomOut':
-            handleAdjustZoom(-0.1);
-            return;
-          case 'zoomReset':
-            handleAdjustZoom('reset');
-            return;
-          case 'openAi':
-            setSplitFileId(null);
-            setRightPaneTab('ai');
-            setRightPaneOpen(true);
-            return;
-          case 'goToDefinition':
-            handleGoToDefinition();
-            return;
-          case 'findReferences':
-            handleFindReferences();
-            return;
-          case 'navigateBack':
-            handleNavigateBack();
-            return;
-        }
-      }
-
-      // Standard secondary shortcuts (Go to Line, Go to Symbol, Plus/Minus Zoom fallback, Tabs 1-9)
-      if (mod && !e.shiftKey && key === 'g') {
-        e.preventDefault();
-        setPaletteModal({ open: true, mode: 'line' });
-        return;
-      }
-      if (mod && e.shiftKey && key === 'o') {
-        e.preventDefault();
-        setPaletteModal({ open: true, mode: 'symbols' });
-        return;
-      }
-      if (mod && e.key === '+') {
-        e.preventDefault();
-        handleAdjustZoom(0.1);
-        return;
-      }
-      if (mod && e.shiftKey && key === 't') {
-        e.preventDefault();
-        reopenClosedTab();
-        return;
-      }
-      if (e.altKey && !mod && e.key === 'ArrowLeft' && navHistoryRef.current.length > 0) {
-        e.preventDefault();
-        handleNavigateBack();
-        return;
-      }
-      if (e.altKey && !mod && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && tabs.length > 1) {
-        const curIdx = tabs.findIndex((t) => t.fileId === activeFileId);
-        if (curIdx !== -1) {
-          e.preventDefault();
-          const delta = e.key === 'ArrowRight' ? 1 : -1;
-          const nextIdx = (curIdx + delta + tabs.length) % tabs.length;
-          openFileById(tabs[nextIdx].fileId);
-          return;
-        }
-      }
-      if (e.key === 'F12' && !mod && !e.altKey) {
-        e.preventDefault();
-        if (e.shiftKey) handleFindReferences();
-        else handleGoToDefinition();
-        return;
-      }
-      if (e.key === 'Escape' && appMode !== 'normal') {
-        const target = e.target as HTMLElement | null;
-        if (!target || (target.tagName !== 'INPUT' && target.tagName !== 'TEXTAREA')) {
-          setAppMode('normal');
-          return;
-        }
-      }
-      if (mod && !e.shiftKey && key >= '1' && key <= '9') {
-        const t = tabs[Number(key) - 1];
-        if (t) { e.preventDefault(); openFileById(t.fileId); }
-        return;
-      }
-      // Ctrl/Cmd + \ -> Toggle side-by-side split editor
-      if (mod && !e.shiftKey && e.key === '\\') {
-        e.preventDefault();
-        toggleSplitEditor();
-        return;
-      }
-
-      // Python Debugger Transport Shortcuts (F5 / F10 / F11 / Shift+F11)
-      if (e.key === 'F5') {
-        e.preventDefault();
-        if (debugSession) debugContinue();
-        else if (activeFile?.language === 'python') startPythonDebug(activeFile);
-        return;
-      }
-      if (debugSession && e.key === 'F10') {
-        e.preventDefault();
-        debugStepOver();
-        return;
-      }
-      if (debugSession && e.key === 'F11') {
-        e.preventDefault();
-        if (e.shiftKey) debugStepOut();
-        else debugStepInto();
-        return;
-      }
-
-      if (e.key === 'F1') { e.preventDefault(); setAppMode((m) => (m === 'help' ? 'normal' : 'help')); return; }
-      if (e.key === 'F2' && activeFile) {
-        const target = e.target as HTMLElement | null;
-        if (!target || target.tagName !== 'INPUT') {
-          e.preventDefault();
-          setRenameTarget(activeFile);
-        }
-        return;
-      }
-      if (e.key === ':' && !mod && !e.altKey) {
-        const target = e.target as HTMLElement | null;
-        if (!target || (target.tagName !== 'INPUT' && target.tagName !== 'TEXTAREA')) {
-          e.preventDefault();
-          setCommandDockOpen(true);
-        }
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [
+  useIdeKeybindings({
     nodes,
     settings,
     appMode,
@@ -3110,7 +1363,23 @@ export default function App() {
     activeFileId,
     splitFile,
     tabs,
+    workspaceRootPath,
+    debugSession,
+    navHistoryRef,
+    setPaletteModal,
+    setSidebarView,
+    setSavedBaselines,
+    setCreateRequest,
+    setAppMode,
+    setSettingsInitialSection,
+    setRightPaneOpen,
+    setRightPaneTab,
+    setSplitFileId,
+    setTerminalOpen,
+    setRenameTarget,
+    setCommandDockOpen,
     applyLuaConfig,
+    applySettingsJsonConfig,
     updateSettings,
     handleAdjustZoom,
     closeTab,
@@ -3118,10 +1387,10 @@ export default function App() {
     openFileById,
     executeCommand,
     runActiveCodeFile,
-    showToast,
+    runQuickSql,
+    cursor,
     toggleSplitEditor,
     recordFileSnapshot,
-    debugSession,
     startPythonDebug,
     debugContinue,
     debugStepOver,
@@ -3130,7 +1399,8 @@ export default function App() {
     handleGoToDefinition,
     handleFindReferences,
     handleNavigateBack,
-  ]);
+    showToast,
+  });
 
   useEffect(() => {
     soundEngine.prime(settings.soundProfile);
@@ -3166,359 +1436,52 @@ export default function App() {
         if (e.dataTransfer.files?.length) void importFiles(e.dataTransfer.files);
       }}
     >
-      {/* Frameless Custom Global Title Bar — Draggable Window Chrome + MF Toggle + Tabs + Utility + Native Window Controls */}
+      {/* Frameless Custom Global Title Bar */}
       {settings.showTitlebar && !settings.zenMode && (
-        <header
-          data-tauri-drag-region
-          onMouseDown={(e) => {
-            if (!isTauriRuntime()) return;
-            const target = e.target as HTMLElement | null;
-            if (target?.closest('button, input, textarea, a, [role="button"], [draggable="true"]')) return;
-            if (e.buttons === 1) {
-              if (e.detail === 2) {
-                void handleToggleMaximizeWindow();
-              } else {
-                void tauriStartDragging();
-              }
-            }
-          }}
-          className="mf-no-scrollbar relative z-30 flex h-10 shrink-0 items-center justify-between gap-2 pl-2.5 pr-1 text-xs select-none"
-          style={{
-            backgroundColor: palette.sidebarBg,
-            borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.34)}`,
-            fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
-          }}
-        >
-          {/* Left: Unified MF Avatar + Sidebar Toggle (Ctrl+B) */}
-          <div className="flex shrink-0 items-center">
-            <button
-              type="button"
-              onClick={() => {
-                if (appMode !== 'normal') {
-                  setAppMode('normal');
-                  updateSettings({ sidebarOpen: true });
-                } else {
-                  updateSettings({ sidebarOpen: !settings.sidebarOpen });
-                }
-              }}
-              data-tooltip={settings.sidebarOpen && appMode === 'normal' ? 'Hide sidebar' : 'Show sidebar'}
-              data-shortcut={getShortcutLabel('toggleSidebar') ?? 'Ctrl+B'}
-              aria-label="Toggle sidebar"
-              className="group relative flex h-7 cursor-pointer items-center gap-1.5 overflow-hidden rounded-lg px-2 text-[10.5px] font-bold tracking-tight transition-all hover:opacity-100"
-              style={{
-                backgroundColor:
-                  settings.sidebarOpen && appMode === 'normal'
-                    ? hexWithAlpha(palette.bg, 0.88)
-                    : hexWithAlpha(palette.bg, 0.48),
-                border: `1px solid ${
-                  settings.sidebarOpen && appMode === 'normal'
-                    ? hexWithAlpha(palette.border, 0.58)
-                    : hexWithAlpha(palette.border, 0.34)
-                }`,
-                color: palette.text,
-              }}
-            >
-              {/* Subtle left sidebar-active indicator rail built directly into the MF avatar */}
-              <span
-                aria-hidden="true"
-                className="absolute top-1.5 bottom-1.5 left-0 w-[2px] rounded-r-full transition-opacity"
-                style={{
-                  backgroundColor: palette.accent,
-                  opacity: settings.sidebarOpen && appMode === 'normal' ? 0.95 : 0,
-                }}
-              />
-              <span className="transition-transform group-hover:scale-105">
-                M<span style={{ color: palette.accent }}>F</span>
-              </span>
-              <span
-                aria-hidden="true"
-                className="h-3 w-[1px]"
-                style={{ backgroundColor: hexWithAlpha(palette.border, 0.55) }}
-              />
-              {settings.sidebarOpen && appMode === 'normal' ? (
-                <PanelLeftClose
-                  className="h-3.5 w-3.5 transition-colors"
-                  style={{ color: palette.accent }}
-                />
-              ) : (
-                <PanelLeftOpen
-                  className="h-3.5 w-3.5 transition-colors"
-                  style={{ color: palette.muted }}
-                />
-              )}
-            </button>
-          </div>
-
-          {/* Center: Scrollable, Reorderable Open File Strip + Closable Studio View Tab */}
-          <EditorTabBar
-            tabs={tabs}
-            files={files}
-            activeFileId={activeFileId}
-            appMode={appMode}
-            showTabs={settings.showTabs}
-            savedBaselines={savedBaselines}
-            closedTabsCount={closedTabsHistory.length}
-            palette={palette}
-            fontFamily={settings.fontFamily}
-            newFileShortcut={getShortcutLabel('newFile') ?? 'Ctrl+N'}
-            onSelectTab={openFileById}
-            onCloseTab={closeTab}
-            onCloseOtherTabs={closeOtherTabs}
-            onCloseTabsToRight={closeTabsToRight}
-            onCloseSavedTabs={closeSavedTabs}
-            onCloseAllTabs={closeAllTabs}
-            onReopenClosedTab={reopenClosedTab}
-            onReorderTabs={reorderTabs}
-            onSplitTab={openInSplitPane}
-            splitOpen={Boolean(splitFile)}
-            onToggleSplit={toggleSplitEditor}
-            onCloseAppMode={() => setAppMode('normal')}
-            onNewFile={() => setCreateRequest({ kind: 'file', parentId: null, parentPath: '' })}
-            onCopyPath={copyPathToClipboard}
-          />
-
-          {/* Right: Quiet, Minimal Utility Icon Strip */}
-          <div className="flex shrink-0 items-center gap-0.5">
-            <button
-              type="button"
-              onClick={() => setPaletteModal({ open: true, mode: 'files' })}
-              data-tooltip="Quick Open & Commands"
-              data-shortcut={getShortcutLabel('quickOpen') ?? 'Ctrl+P'}
-              className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg opacity-70 transition-all hover:opacity-100"
-              style={{ color: palette.muted }}
-            >
-              <Command className="h-3.5 w-3.5" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setAppMode((m) => (m === 'graph' ? 'normal' : 'graph'))}
-              data-tooltip={appMode === 'graph' ? 'Back to Code' : 'Project Graph'}
-              className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg transition-all hover:opacity-100"
-              style={{
-                backgroundColor: appMode === 'graph' ? hexWithAlpha(palette.accent, 0.14) : 'transparent',
-                color: appMode === 'graph' ? palette.accent : hexWithAlpha(palette.muted, 0.78),
-              }}
-            >
-              <Network className="h-3.5 w-3.5" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                if (rightPaneOpen && rightPaneTab === 'ai') {
-                  setRightPaneOpen(false);
-                } else {
-                  setDebugSession(null);
-                  setRightPaneTab('ai');
-                  setRightPaneOpen(true);
-                }
-              }}
-              data-tooltip="AI & Inspector"
-              data-shortcut={getShortcutLabel('openAi') ?? 'Ctrl+Shift+A'}
-              className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg transition-all hover:opacity-100"
-              style={{
-                backgroundColor: rightPaneOpen ? hexWithAlpha(palette.accent, 0.14) : 'transparent',
-                color: rightPaneOpen ? palette.accent : hexWithAlpha(palette.muted, 0.78),
-              }}
-            >
-              <Sparkles className="h-3.5 w-3.5" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setTerminalOpen((v) => !v)}
-              data-tooltip="Terminal"
-              data-shortcut={getShortcutLabel('toggleTerminal') ?? 'Ctrl+J'}
-              className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg transition-all hover:opacity-100"
-              style={{
-                backgroundColor: terminalOpen ? hexWithAlpha(palette.accent, 0.14) : 'transparent',
-                color: terminalOpen ? palette.accent : hexWithAlpha(palette.muted, 0.78),
-              }}
-            >
-              <TerminalIcon className="h-3.5 w-3.5" />
-            </button>
-
-            <span
-              aria-hidden="true"
-              className="mx-1 h-3.5 w-px"
-              style={{ backgroundColor: hexWithAlpha(palette.border, 0.45) }}
-            />
-
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => setStudioMenuOpen((v) => !v)}
-                data-tooltip="Settings & Studio Menu"
-                data-shortcut={getShortcutLabel('openSettings') ?? 'Ctrl+,'}
-                className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg transition-all hover:opacity-100"
-                style={{
-                  backgroundColor:
-                    studioMenuOpen || appMode === 'settings' ? hexWithAlpha(palette.bg, 0.78) : 'transparent',
-                  color:
-                    studioMenuOpen || appMode === 'settings'
-                      ? palette.text
-                      : hexWithAlpha(palette.muted, 0.78),
-                }}
-              >
-                <SlidersHorizontal className="h-3.5 w-3.5" />
-              </button>
-
-              {studioMenuOpen && (
-                <>
-                  <div
-                    className="fixed inset-0 z-40"
-                    onClick={() => setStudioMenuOpen(false)}
-                  />
-                  <div
-                    className="mf-tooltip-pop absolute top-9 right-0 z-50 w-52 overflow-hidden rounded-xl py-1.5 text-xs"
-                    style={{
-                      backgroundColor: palette.surface,
-                      border: `1px solid ${hexWithAlpha(palette.border, 0.5)}`,
-                      boxShadow: `0 18px 42px -10px ${hexWithAlpha('#000000', 0.6)}`,
-                    }}
-                  >
-                    {[
-                      {
-                        label: 'Preferences',
-                        icon: <Settings className="h-3.5 w-3.5" />,
-                        onClick: () => {
-                          setSettingsInitialSection('appearance');
-                          setAppMode('settings');
-                        },
-                      },
-                      {
-                        label: 'Files & Agent Exclusions',
-                        icon: <EyeOff className="h-3.5 w-3.5" />,
-                        onClick: () => {
-                          setSettingsInitialSection('exclusions');
-                          setAppMode('settings');
-                        },
-                      },
-                      {
-                        label: 'Extensions',
-                        icon: <Package className="h-3.5 w-3.5" />,
-                        onClick: () => setAppMode('marketplace'),
-                      },
-                      {
-                        label: 'Edit settings.json',
-                        icon: <Braces className="h-3.5 w-3.5" />,
-                        onClick: handleOpenSettingsJson,
-                      },
-                      {
-                        label: 'Edit init.lua',
-                        icon: <FileCode2 className="h-3.5 w-3.5" />,
-                        onClick: handleOpenInitLua,
-                      },
-                      {
-                        label: 'Documentation',
-                        icon: <BookOpen className="h-3.5 w-3.5" />,
-                        onClick: () => {
-                          setDocsInitialPageId(undefined);
-                          setAppMode('doc');
-                        },
-                      },
-                      {
-                        label: 'Updates & macOS Install',
-                        icon: <Download className="h-3.5 w-3.5" />,
-                        onClick: () => setUpdateWizardOpen(true),
-                      },
-                      {
-                        label: 'Security Scan',
-                        icon: <Shield className="h-3.5 w-3.5" />,
-                        onClick: () => setAppMode('scan_report'),
-                      },
-                      {
-                        label: 'Statistics',
-                        icon: <BarChart3 className="h-3.5 w-3.5" />,
-                        onClick: () => setAppMode('stats'),
-                      },
-                      {
-                        label: 'Zen Focus Mode',
-                        icon: <Maximize2 className="h-3.5 w-3.5" />,
-                        onClick: () => updateSettings({ zenMode: true }),
-                      },
-                    ].map((item) => (
-                      <button
-                        key={item.label}
-                        type="button"
-                        onClick={() => {
-                          item.onClick();
-                          setStudioMenuOpen(false);
-                        }}
-                        className="flex w-full cursor-pointer items-center gap-2.5 px-3.5 py-2 text-left transition-colors hover:bg-white/5"
-                        style={{ color: palette.text }}
-                      >
-                        <span style={{ color: palette.muted }}>{item.icon}</span>
-                        <span>{item.label}</span>
-                      </button>
-                    ))}
-                  </div>
-                </>
-              )}
-            </div>
-
-            <span
-              aria-hidden="true"
-              className="mx-1 h-3.5 w-px"
-              style={{ backgroundColor: hexWithAlpha(palette.border, 0.45) }}
-            />
-
-            {/* Global Native Frameless Window Controls (Minimize / Maximize-Restore / Close) */}
-            <div className="flex shrink-0 items-center gap-0.5 pl-0.5">
-              <button
-                type="button"
-                aria-label="Minimize window"
-                data-tooltip="Minimize"
-                onClick={() => {
-                  if (isTauriRuntime()) {
-                    void tauriMinimizeWindow();
-                  } else {
-                    updateSettings({ sidebarOpen: false });
-                  }
-                }}
-                className="flex h-7 w-8 cursor-pointer items-center justify-center rounded-md opacity-70 transition-colors hover:bg-white/10 hover:opacity-100"
-                style={{ color: palette.text }}
-              >
-                <Minus className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                aria-label={isWindowMaximized ? 'Restore window' : 'Maximize window'}
-                data-tooltip={isWindowMaximized ? 'Restore' : 'Maximize'}
-                onClick={() => void handleToggleMaximizeWindow()}
-                className="flex h-7 w-8 cursor-pointer items-center justify-center rounded-md opacity-70 transition-colors hover:bg-white/10 hover:opacity-100"
-                style={{ color: palette.text }}
-              >
-                {isWindowMaximized ? (
-                  <Minimize2 className="h-3 w-3" />
-                ) : (
-                  <Square className="h-3 w-3" />
-                )}
-              </button>
-              <button
-                type="button"
-                aria-label="Close window"
-                data-tooltip="Close"
-                onClick={() => {
-                  if (isTauriRuntime()) {
-                    void tauriCloseWindow();
-                  } else if (appMode !== 'normal') {
-                    setAppMode('normal');
-                  } else if (activeFileId) {
-                    closeTab(activeFileId);
-                  } else {
-                    showToast('Running in browser preview — close tab or run native desktop app');
-                  }
-                }}
-                className="flex h-7 w-8 cursor-pointer items-center justify-center rounded-md opacity-75 transition-colors hover:bg-rose-500/85 hover:text-white hover:opacity-100"
-                style={{ color: palette.text }}
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          </div>
-        </header>
+        <AppTitleBar
+          settings={settings}
+          palette={palette}
+          appMode={appMode}
+          tabs={tabs}
+          files={files}
+          activeFileId={activeFileId}
+          splitFile={splitFile}
+          savedBaselines={savedBaselines}
+          closedTabsCount={closedTabsHistory.length}
+          rightPaneOpen={rightPaneOpen}
+          rightPaneTab={rightPaneTab}
+          terminalOpen={terminalOpen}
+          studioMenuOpen={studioMenuOpen}
+          isWindowMaximized={isWindowMaximized}
+          getShortcutLabel={getShortcutLabel}
+          setAppMode={setAppMode}
+          updateSettings={updateSettings}
+          setPaletteModal={setPaletteModal}
+          setDebugSession={() => setDebugSession(null)}
+          setRightPaneTab={setRightPaneTab}
+          setRightPaneOpen={setRightPaneOpen}
+          setTerminalOpen={setTerminalOpen}
+          setStudioMenuOpen={setStudioMenuOpen}
+          setSettingsInitialSection={setSettingsInitialSection}
+          setDocsInitialPageId={setDocsInitialPageId}
+          setUpdateWizardOpen={setUpdateWizardOpen}
+          setCreateRequest={setCreateRequest}
+          openFileById={openFileById}
+          closeTab={closeTab}
+          closeOtherTabs={closeOtherTabs}
+          closeTabsToRight={closeTabsToRight}
+          closeSavedTabs={closeSavedTabs}
+          closeAllTabs={closeAllTabs}
+          reopenClosedTab={reopenClosedTab}
+          reorderTabs={reorderTabs}
+          openInSplitPane={openInSplitPane}
+          toggleSplitEditor={toggleSplitEditor}
+          copyPathToClipboard={copyPathToClipboard}
+          handleOpenSettingsJson={handleOpenSettingsJson}
+          handleOpenInitLua={handleOpenInitLua}
+          handleToggleMaximizeWindow={handleToggleMaximizeWindow}
+          showToast={showToast}
+        />
       )}
 
       {/* Zen Mode Exit Button */}
@@ -3556,6 +1519,37 @@ export default function App() {
           onDuplicateNodes={handleDuplicateNodes}
           onReplaceInFiles={handleReplaceInFiles}
           gitChangedCount={gitStatuses.length}
+          dbPanelNode={
+            <DatabaseExplorerPanel
+              connections={settings.databaseConnections ?? []}
+              activeDatabaseId={settings.activeDatabaseId}
+              sqlDialect={settings.sqlDialect ?? 'postgresql'}
+              palette={palette}
+              onSelectActiveDatabase={(conn) => {
+                updateSettings({
+                  activeDatabaseId: conn.id,
+                  sqlDialect: conn.dialect,
+                });
+              }}
+              onUpdateConnection={(id, patch) => {
+                updateSettings({
+                  databaseConnections: (settings.databaseConnections ?? []).map((c) =>
+                    c.id === id ? { ...c, ...patch } : c
+                  ),
+                });
+              }}
+              onRunQuery={(sql, label) => void runQuickSql(sql, label)}
+              onCreateSqlEditor={(fileName, content) => {
+                createNodeByPath('file', null, fileName, content);
+                setAppMode('normal');
+              }}
+              onOpenDatabaseSettings={() => {
+                setSettingsInitialSection('databases');
+                setAppMode('settings');
+              }}
+              onStatusToast={showToast}
+            />
+          }
           gitPanelNode={
             <GitPanel
               files={visibleFiles}
@@ -3609,130 +1603,75 @@ export default function App() {
             />
           }
           onOpenInitLua={handleOpenInitLua}
+          onOpenSettingsJson={handleOpenSettingsJson}
           onOpenExcludeSettings={handleOpenExcludeSettings}
+          workspaceRootPath={workspaceRootPath}
+          onChooseProjectFolder={() => {
+            void fsPickFolder().then(async (picked) => {
+              if (!picked) return;
+              try {
+                await loadDiskWorkspaceFromRoot(picked);
+                showToast(`Opened folder: ${picked}`);
+              } catch (err) {
+                showToast(err instanceof Error ? err.message : 'Failed to open project folder');
+              }
+            });
+          }}
+          onRefreshFromDisk={() => {
+            if (!workspaceRootPath) return;
+            void loadDiskWorkspaceFromRoot(workspaceRootPath)
+              .then((loaded) => showToast(`Refreshed ${loaded.length - 3} items from ${workspaceRootPath}`))
+              .catch((err) => showToast(err instanceof Error ? err.message : 'Refresh failed'));
+          }}
+          onOpenTerminal={() => setTerminalOpen(true)}
           onStatusToast={showToast}
         />
 
         {/* Sculpted Primary Studio Surface */}
-        <main
-          className={`flex min-w-0 flex-1 flex-col overflow-hidden ${settings.zenMode ? '' : 'rounded-xl'}`}
-          style={{
-            backgroundColor: palette.bg,
-            border: settings.zenMode ? 'none' : `1px solid ${hexWithAlpha(palette.border, 0.42)}`,
-          }}
+        <StudioMainSurface
+          appMode={appMode}
+          settings={settings}
+          palette={palette}
+          nodes={nodes}
+          files={files}
+          activeFileId={activeFileId}
+          initLuaFile={initLuaFile}
+          customKeymaps={customKeymaps}
+          activity={activity}
+          scans={scans}
+          activeScan={activeScan}
+          scanning={scanning}
+          scanError={scanError}
+          appDataIndex={appDataIndex}
+          settingsInitialSection={settingsInitialSection}
+          docsInitialPageId={docsInitialPageId}
+          setNodes={setNodes}
+          setTabs={setTabs}
+          setActiveFileId={setActiveFileId}
+          setScans={setScans}
+          setActiveScan={setActiveScan}
+          setAppDataIndex={setAppDataIndex}
+          setAppMode={setAppMode}
+          setSettingsInitialSection={setSettingsInitialSection}
+          setDocsInitialPageId={setDocsInitialPageId}
+          setUpdateWizardOpen={setUpdateWizardOpen}
+          updateSettings={updateSettings}
+          syncSettingsToLua={syncSettingsToLua}
+          handleOpenSettingsJson={handleOpenSettingsJson}
+          syncSettingsToJson={syncSettingsToJson}
+          importInitLuaSource={importInitLuaSource}
+          createNodeByPath={createNodeByPath}
+          exportVaultJson={exportVaultJson}
+          importFiles={importFiles}
+          handleInstallPlugin={handleInstallPlugin}
+          handleUninstallPlugin={handleUninstallPlugin}
+          handleTogglePluginEnabled={handleTogglePluginEnabled}
+          openFileById={openFileById}
+          executeCommand={executeCommand}
+          runWebScan={runWebScan}
+          showToast={showToast}
         >
-
-          {appMode === 'settings' ? (
-            <SettingsStudio
-              settings={settings}
-              palette={palette}
-              initLuaSource={initLuaFile?.content ?? serializeSettingsToLua(settings, customKeymaps)}
-              allNodes={nodes}
-              appDataIndex={appDataIndex}
-              initialSection={settingsInitialSection}
-              onUpdateSettings={updateSettings}
-              onSyncSettingsToLua={syncSettingsToLua}
-              onOpenInitLua={() => (initLuaFile ? openFileById(initLuaFile.id) : executeCommand(':lua'))}
-              onOpenSettingsJson={handleOpenSettingsJson}
-              onSyncSettingsToJson={syncSettingsToJson}
-              onImportInitLuaSource={importInitLuaSource}
-              onOpenSettingsDocs={() => {
-                setDocsInitialPageId('settings-reference');
-                setAppMode('doc');
-              }}
-              onReindexAppData={() => setAppDataIndex(syncAppDataIndex(settings))}
-              onCreatePythonDbScript={(path, content) => createNodeByPath('file', null, path, content)}
-              onOpenUpdateWizard={() => setUpdateWizardOpen(true)}
-              onOpenMarketplace={() => setAppMode('marketplace')}
-              onExportVault={exportVaultJson}
-              onImportFiles={(fl) => void importFiles(fl)}
-              onResetVault={() => {
-                setNodes(SEED_WORKSPACE);
-                const seededTabs = loadTabs(SEED_WORKSPACE);
-                setTabs(seededTabs);
-                setActiveFileId(seededTabs[0]?.fileId ?? null);
-                setAppMode('normal');
-                showToast('Restored starter IDE workspace');
-              }}
-              onStatusToast={showToast}
-              onClose={() => setAppMode('normal')}
-            />
-          ) : appMode === 'marketplace' ? (
-            <MarketplaceView
-              installedPlugins={settings.installedPlugins}
-              disabledPlugins={settings.disabledPlugins}
-              palette={palette}
-              fontFamily={settings.fontFamily}
-              onInstallPlugin={handleInstallPlugin}
-              onUninstallPlugin={handleUninstallPlugin}
-              onTogglePluginEnabled={handleTogglePluginEnabled}
-              onSyncPluginsToLua={syncSettingsToLua}
-              onOpenInitLua={() => (initLuaFile ? openFileById(initLuaFile.id) : executeCommand(':lua'))}
-              onClose={() => setAppMode('normal')}
-            />
-          ) : appMode === 'graph' ? (
-            <KnowledgeGraphView
-              nodes={nodes}
-              files={files}
-              activeFileId={activeFileId}
-              excludePatterns={settings.excludePatterns}
-              palette={palette}
-              fontFamily={settings.fontFamily}
-              onOpenFile={openFileById}
-              onClose={() => setAppMode('normal')}
-            />
-          ) : appMode === 'stats' ? (
-            <StatsView
-              files={files}
-              activity={activity}
-              palette={palette}
-              fontFamily={settings.fontFamily}
-              onOpenFile={openFileById}
-              onClose={() => setAppMode('normal')}
-            />
-          ) : appMode === 'doc' ? (
-            <DocsHubView
-              files={files}
-              palette={palette}
-              initialPageId={docsInitialPageId}
-              onOpenFileById={openFileById}
-              onCreatePythonExample={(path, content) => createNodeByPath('file', null, path, content)}
-              onOpenInitLua={() => (initLuaFile ? openFileById(initLuaFile.id) : executeCommand(':lua'))}
-              onOpenSettingsJson={handleOpenSettingsJson}
-              onOpenDatabaseSettings={() => {
-                setSettingsInitialSection('databases');
-                setAppMode('settings');
-              }}
-              onOpenUpdateWizard={() => setUpdateWizardOpen(true)}
-              onOpenMarketplace={() => setAppMode('marketplace')}
-              onOpenGraph={() => setAppMode('graph')}
-              onExecuteCommand={(cmd) => {
-                executeCommand(cmd);
-                setAppMode('normal');
-              }}
-              onClose={() => setAppMode('normal')}
-            />
-          ) : appMode === 'help' ? (
-            <HelpView palette={palette} fontFamily={settings.fontFamily} onClose={() => setAppMode('normal')} />
-          ) : appMode === 'scan_report' || appMode === 'scan_history' ? (
-            <WebScanView
-              mode={appMode}
-              scans={scans}
-              activeScan={activeScan}
-              scanning={scanning}
-              scanError={scanError}
-              palette={palette}
-              fontFamily={settings.fontFamily}
-              onRunScan={(url, opts) => void runWebScan(url, opts)}
-              onSelectScan={setActiveScan}
-              onDeleteScan={(id) => {
-                setScans((prev) => prev.filter((s) => s.id !== id));
-                if (activeScan?.id === id) setActiveScan(null);
-              }}
-              onSwitchMode={setAppMode}
-              onClose={() => setAppMode('normal')}
-            />
-          ) : activeFile ? (
+          {activeFile ? (
             <div ref={splitContainerRef} className="flex min-h-0 flex-1 overflow-hidden">
               {/* Primary Editor Pane */}
               <div
@@ -3977,18 +1916,21 @@ export default function App() {
               )}
             </div>
           ) : (
-            <WelcomeDashboard
-              files={files}
+            <LearnerWelcomeCard
               palette={palette}
-              fontFamily={settings.fontFamily}
-              onNewFile={() => setCreateRequest({ kind: 'file', parentId: null, parentPath: '' })}
-              onFindFile={() => setPaletteModal({ open: true, mode: 'files' })}
-              onOpenInitLua={() => (initLuaFile ? openFileById(initLuaFile.id) : executeCommand(':lua'))}
-              onOpenGraph={() => setAppMode('graph')}
-              onToggleTerminal={() => setTerminalOpen((v) => !v)}
-              onOpenDocs={() => setAppMode('doc')}
-              onOpenSettings={() => setAppMode('settings')}
-              onOpenFile={openFileById}
+              onNewPythonFile={() => createNodeByPath('file', null, 'main.py', '# Write your Python code here and press F5 to run!\n\ndef main() -> None:\n    print("Hello from MindForge!")\n\n\nif __name__ == "__main__":\n    main()\n')}
+              onNewSqlQuery={() => {
+                const dbName = activeDatabase?.name ?? 'Database';
+                createNodeByPath('file', null, `query_${Date.now().toString(36).slice(-4)}.sql`, `-- ${dbName}\n-- Highlight a query or place cursor on a line and press Ctrl+Enter to run.\n\n`);
+              }}
+              onConnectDatabase={() => {
+                setSettingsInitialSection('databases');
+                setAppMode('settings');
+              }}
+              onOpenSnippet={(snippet) => {
+                createNodeByPath('file', null, snippet.fileName, snippet.content);
+                showToast(`Opened practice snippet: ${snippet.title}`);
+              }}
             />
           )}
 
@@ -4018,7 +1960,7 @@ export default function App() {
               onToast={showToast}
             />
           )}
-        </main>
+        </StudioMainSurface>
 
         {!settings.zenMode && debugSession && (() => {
           const debugFile = files.find((f) => f.id === debugSession.fileId);
@@ -4119,6 +2061,8 @@ export default function App() {
           }}
           onOpenCommandDock={() => setCommandDockOpen(true)}
           onCycleSqlDialect={cycleSqlDialect}
+          activePythonEnvLabel={activePythonEnv ? `${activePythonEnv.kind}:${activePythonEnv.name}` : null}
+          onPickPythonEnv={() => setPythonEnvPickerOpen(true)}
           onGoToLine={() => setPaletteModal({ open: true, mode: 'line' })}
           onResetZoom={() => {
             handleAdjustZoom('reset');
@@ -4179,6 +2123,28 @@ export default function App() {
         palette={palette}
         onStatusToast={showToast}
         onClose={() => setUpdateWizardOpen(false)}
+      />
+
+      <PythonEnvPickerModal
+        open={pythonEnvPickerOpen}
+        workspaceRootPath={workspaceRootPath}
+        activeEnv={activePythonEnv}
+        palette={palette}
+        onSelectEnv={(env) => {
+          setActivePythonEnv(env);
+          try {
+            if (env) {
+              window.localStorage.setItem('mindforge_active_python_env_v1', JSON.stringify(env));
+              showToast(`Python env: ${env.name} (${env.kind})`);
+            } else {
+              window.localStorage.removeItem('mindforge_active_python_env_v1');
+              showToast('Reset to system default Python');
+            }
+          } catch {
+            // ignore
+          }
+        }}
+        onClose={() => setPythonEnvPickerOpen(false)}
       />
 
       <GlobalTooltipLayer palette={palette} />

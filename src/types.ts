@@ -1,6 +1,6 @@
 export type AppMode = 'normal' | 'graph' | 'marketplace' | 'settings' | 'stats' | 'doc' | 'help' | 'scan_report' | 'scan_history';
 
-export type SidebarView = 'explorer' | 'search' | 'git' | 'tests';
+export type SidebarView = 'explorer' | 'search' | 'db' | 'git' | 'tests';
 
 export type RightPaneTab = 'preview' | 'links' | 'outline' | 'ai';
 

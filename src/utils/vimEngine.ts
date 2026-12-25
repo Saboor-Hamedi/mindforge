@@ -109,14 +109,29 @@ function findTextObjectRange(text: string, cursor: number, around: boolean, obj:
     let start = cursor;
     let end = cursor;
     if (cursor >= text.length) return null;
-    if (isWordChar(text[cursor])) {
+    const ch = text[cursor];
+    if (ch === '\n') {
+      return [cursor, cursor + 1];
+    }
+    if (isWordChar(ch)) {
       while (start > 0 && isWordChar(text[start - 1])) start--;
       while (end < text.length && isWordChar(text[end])) end++;
+    } else if (/[ \t]/.test(ch)) {
+      while (start > 0 && /[ \t]/.test(text[start - 1])) start--;
+      while (end < text.length && /[ \t]/.test(text[end])) end++;
     } else {
       while (start > 0 && !isWordChar(text[start - 1]) && !/\s/.test(text[start - 1])) start--;
       while (end < text.length && !isWordChar(text[end]) && !/\s/.test(text[end])) end++;
     }
-    if (around) while (end < text.length && text[end] === ' ') end++;
+    if (around) {
+      if (isWordChar(ch) || !/\s/.test(ch)) {
+        const after = end;
+        while (end < text.length && /[ \t]/.test(text[end])) end++;
+        if (end === after) {
+          while (start > 0 && /[ \t]/.test(text[start - 1])) start--;
+        }
+      }
+    }
     return [start, end];
   }
 
@@ -234,7 +249,10 @@ export function handleVimKey(
   };
 
   if (key === 'Escape') {
-    const nextCursor = vim.subMode === 'insert' ? Math.max(0, cursor - 1) : cursor;
+    const nextCursor =
+      vim.subMode === 'insert'
+        ? Math.max(getLineBounds(text, cursor).start, cursor - 1)
+        : cursor;
     return noOp({ ...vim, subMode: 'normal', pending: '', anchor: null, lastHudKey: 'ESC' }, nextCursor, true);
   }
 
@@ -264,12 +282,13 @@ export function handleVimKey(
 
   if (ctrlKey) return noOp(vim, cursor, false);
 
-  // Check Lua custom Normal-mode keymaps (supporting <leader> prefix!)
-  if (vim.subMode === 'normal' && customKeymaps.length > 0) {
+  // Check Lua custom keymaps for both Normal ('n') and Visual ('v') modes (supporting <leader> prefix!)
+  if ((vim.subMode === 'normal' || vim.subMode === 'visual' || vim.subMode === 'visual_line') && customKeymaps.length > 0) {
+    const activeMode: 'n' | 'v' = vim.subMode === 'normal' ? 'n' : 'v';
     const token = key === leaderKey ? '<leader>' : key;
     const candidate = `${vim.pending}${token}`;
-    const normalMaps = customKeymaps.filter((k) => k.mode === 'n');
-    const exactMap = normalMaps.find((k) => k.lhs === candidate);
+    const modeMaps = customKeymaps.filter((k) => k.mode === activeMode);
+    const exactMap = modeMaps.find((k) => k.lhs === candidate);
     if (exactMap) {
       return {
         ...noOp({ ...vim, pending: '', lastHudKey: candidate }, cursor, true),
@@ -277,7 +296,7 @@ export function handleVimKey(
         statusMessage: exactMap.desc || exactMap.rhs,
       };
     }
-    const prefixMatch = normalMaps.some((k) => k.lhs.startsWith(candidate) && k.lhs.length > candidate.length);
+    const prefixMatch = modeMaps.some((k) => k.lhs.startsWith(candidate) && k.lhs.length > candidate.length);
     if (prefixMatch) {
       return noOp({ ...vim, pending: candidate, lastHudKey: candidate }, cursor, true);
     }
@@ -426,15 +445,29 @@ export function handleVimKey(
       };
     }
 
-    if (/^[dcy][wbe$0]$/.test(seq)) {
+    if (/^[dcy][wbe$0^]$/.test(seq)) {
       const op = seq[0];
       const m = seq[1];
       let target = cursor;
-      if (m === 'w') target = nextWordStart(text, cursor);
-      else if (m === 'b') target = prevWordStart(text, cursor);
+      if (m === 'w') {
+        // Neovim exact rule: `cw` on a word stops at word end (does not consume trailing space)
+        if (op === 'c' && cursor < text.length && isWordChar(text[cursor])) {
+          let end = cursor;
+          while (end < text.length && isWordChar(text[end])) end++;
+          target = end;
+        } else {
+          target = nextWordStart(text, cursor);
+        }
+      } else if (m === 'b') target = prevWordStart(text, cursor);
       else if (m === 'e') target = Math.min(text.length, wordEnd(text, cursor) + 1);
       else if (m === '$') target = getLineBounds(text, cursor).end;
       else if (m === '0') target = getLineBounds(text, cursor).start;
+      else if (m === '^') {
+        const { start: ls, end: le } = getLineBounds(text, cursor);
+        let i = ls;
+        while (i < le && (text[i] === ' ' || text[i] === '\t')) i++;
+        target = i;
+      }
       const [start, end] = cursor <= target ? [cursor, target] : [target, cursor];
       const slice = text.slice(start, end);
       if (op === 'y') {
@@ -462,7 +495,33 @@ export function handleVimKey(
 
   switch (key) {
     case 'h': case 'ArrowLeft': return move(Math.max(getLineBounds(text, cursor).start, cursor - 1), 'h');
-    case 'l': case 'ArrowRight': return move(Math.min(getLineBounds(text, cursor).end, cursor + 1), 'l');
+    case 'l': case 'ArrowRight': {
+      const { start, end } = getLineBounds(text, cursor);
+      const maxPos = vim.subMode === 'normal' ? Math.max(start, end - 1) : end;
+      return move(Math.min(maxPos, cursor + 1), 'l');
+    }
+    case '%': {
+      const pairMap: Record<string, { match: string; dir: 1 | -1 }> = {
+        '(': { match: ')', dir: 1 },
+        '[': { match: ']', dir: 1 },
+        '{': { match: '}', dir: 1 },
+        ')': { match: '(', dir: -1 },
+        ']': { match: '[', dir: -1 },
+        '}': { match: '{', dir: -1 },
+      };
+      const ch = text[cursor];
+      if (!pairMap[ch]) return noOp({ ...vim, lastHudKey: '%' }, cursor, true);
+      const { match, dir } = pairMap[ch];
+      let depth = 0;
+      for (let i = cursor; i >= 0 && i < text.length; i += dir) {
+        if (text[i] === ch) depth++;
+        else if (text[i] === match) {
+          depth--;
+          if (depth === 0) return move(i, '%');
+        }
+      }
+      return noOp({ ...vim, lastHudKey: '%' }, cursor, true);
+    }
     case 'j': case 'ArrowDown': return move(moveVertical(text, cursor, 1), 'j');
     case 'k': case 'ArrowUp': return move(moveVertical(text, cursor, -1), 'k');
     case 'w': return move(nextWordStart(text, cursor), 'w');
@@ -572,6 +631,83 @@ export function handleVimKey(
       }
       case 'd': case 'c': case 'y':
         return noOp({ ...vim, pending: key, lastHudKey: key }, cursor, true);
+      case 'D': {
+        const { end } = getLineBounds(text, cursor);
+        const slice = text.slice(cursor, end);
+        const nextVim = pushUndo(vim, text, cursor);
+        const nextText = text.slice(0, cursor) + text.slice(end);
+        const nextCursor = Math.max(getLineBounds(nextText, cursor).start, cursor - (cursor === end ? 0 : 1));
+        return {
+          handled: true,
+          text: nextText,
+          cursor: nextCursor,
+          selectionStart: nextCursor,
+          selectionEnd: nextCursor,
+          vim: { ...nextVim, register: slice, registerLinewise: false, lastHudKey: 'D' },
+        };
+      }
+      case 'C': {
+        const { end } = getLineBounds(text, cursor);
+        const slice = text.slice(cursor, end);
+        const nextVim = pushUndo(vim, text, cursor);
+        return {
+          handled: true,
+          text: text.slice(0, cursor) + text.slice(end),
+          cursor,
+          selectionStart: cursor,
+          selectionEnd: cursor,
+          vim: { ...nextVim, subMode: 'insert', register: slice, registerLinewise: false, lastHudKey: 'C' },
+        };
+      }
+      case 'Y': {
+        const { end } = getLineBounds(text, cursor);
+        const slice = text.slice(cursor, end);
+        return {
+          ...noOp({ ...vim, register: slice, registerLinewise: false, lastHudKey: 'Y' }, cursor, true),
+          statusMessage: `Yanked ${slice.length} chars`,
+        };
+      }
+      case 's': {
+        const { end } = getLineBounds(text, cursor);
+        if (cursor >= end) return noOp({ ...vim, subMode: 'insert', lastHudKey: 's' }, cursor, true);
+        const nextVim = pushUndo(vim, text, cursor);
+        return {
+          handled: true,
+          text: text.slice(0, cursor) + text.slice(cursor + 1),
+          cursor,
+          selectionStart: cursor,
+          selectionEnd: cursor,
+          vim: { ...nextVim, subMode: 'insert', register: text[cursor], registerLinewise: false, lastHudKey: 's' },
+        };
+      }
+      case 'S': {
+        const { start, end } = getLineBounds(text, cursor);
+        const nextVim = pushUndo(vim, text, cursor);
+        return {
+          handled: true,
+          text: text.slice(0, start) + text.slice(end),
+          cursor: start,
+          selectionStart: start,
+          selectionEnd: start,
+          vim: { ...nextVim, subMode: 'insert', register: text.slice(start, end) + '\n', registerLinewise: true, lastHudKey: 'S' },
+        };
+      }
+      case 'J': {
+        const { end } = getLineBounds(text, cursor);
+        if (end >= text.length) return noOp({ ...vim, lastHudKey: 'J' }, cursor, true);
+        let nextStart = end + 1;
+        while (nextStart < text.length && (text[nextStart] === ' ' || text[nextStart] === '\t')) nextStart++;
+        const nextVim = pushUndo(vim, text, cursor);
+        const nextText = text.slice(0, end) + ' ' + text.slice(nextStart);
+        return {
+          handled: true,
+          text: nextText,
+          cursor: end,
+          selectionStart: end,
+          selectionEnd: end,
+          vim: { ...nextVim, lastHudKey: 'J' },
+        };
+      }
       case 'p': case 'P': {
         if (!vim.register) return noOp({ ...vim, lastHudKey: key }, cursor, true);
         const nextVim = pushUndo(vim, text, cursor);

@@ -154,6 +154,7 @@ function createInitialDatabase(): Record<string, SqlTableSchema> {
 }
 
 const connectionDbs = new Map<string, Record<string, SqlTableSchema>>();
+const liveSchemaCache = new Map<string, SqlTableSchema[]>();
 
 function getDbForConnection(connId = 'default'): Record<string, SqlTableSchema> {
   const key = connId || 'default';
@@ -166,7 +167,111 @@ function getDbForConnection(connId = 'default'): Record<string, SqlTableSchema> 
 }
 
 export function getSqlSchemaTables(connId = 'default'): SqlTableSchema[] {
+  const live = liveSchemaCache.get(connId || 'default');
+  if (live) return live;
   return Object.values(getDbForConnection(connId));
+}
+
+export function setLiveSqlSchemaTables(
+  connId: string,
+  tables: Array<{ name: string; columns: Array<{ name: string; type: string }> }>
+): void {
+  liveSchemaCache.set(
+    connId || 'default',
+    tables.map((t) => ({ name: t.name, columns: t.columns, rows: [] }))
+  );
+}
+
+export async function testLiveDatabaseConnection(
+  conn: DatabaseConnection
+): Promise<DatabaseTestResult & { tables?: Array<{ name: string; columns: Array<{ name: string; type: string }> }> }> {
+  const meta = SQL_DIALECT_META[conn.dialect];
+  if (conn.dialect !== 'sqlite' && !conn.host.trim()) {
+    return {
+      ok: false,
+      latencyMs: 0,
+      banner: meta.versionBanner,
+      tableCount: 0,
+      message: 'Host is required for network database connections.',
+    };
+  }
+  if (conn.dialect !== 'sqlite' && (conn.port < 1 || conn.port > 65535)) {
+    return {
+      ok: false,
+      latencyMs: 0,
+      banner: meta.versionBanner,
+      tableCount: 0,
+      message: 'Port must be between 1 and 65535.',
+    };
+  }
+  try {
+    const resp = await fetch('/api/db/test', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ connection: conn }),
+    });
+    const data = (await resp.json()) as {
+      ok?: boolean;
+      latencyMs?: number;
+      banner?: string | null;
+      tables?: Array<{ name: string; columns: Array<{ name: string; type: string }> }>;
+      tableCount?: number;
+      message?: string;
+    };
+    if (data.ok && Array.isArray(data.tables)) {
+      setLiveSqlSchemaTables(conn.id, data.tables);
+    }
+    return {
+      ok: Boolean(data.ok),
+      latencyMs: typeof data.latencyMs === 'number' ? data.latencyMs : 0,
+      banner: data.banner || meta.versionBanner,
+      tableCount: typeof data.tableCount === 'number' ? data.tableCount : 0,
+      message: data.message || (data.ok ? `Connected to ${conn.name}` : 'Connection failed.'),
+      tables: data.tables,
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return {
+      ok: false,
+      latencyMs: 0,
+      banner: meta.versionBanner,
+      tableCount: 0,
+      message: `Unable to reach database bridge (/api/db/test): ${msg}`,
+    };
+  }
+}
+
+export async function executeLiveSqlQuery(
+  conn: DatabaseConnection,
+  sql: string,
+  autoLimit = 250
+): Promise<SqlExecutionResult> {
+  try {
+    const resp = await fetch('/api/db/query', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ connection: conn, sql, autoLimit }),
+    });
+    const data = (await resp.json()) as SqlExecutionResult;
+    return {
+      ok: Boolean(data.ok),
+      dialect: data.dialect ?? conn.dialect,
+      elapsedMs: typeof data.elapsedMs === 'number' ? data.elapsedMs : 0,
+      output: data.output || (data.ok ? 'Query executed.' : 'Query failed.'),
+      rowCount: typeof data.rowCount === 'number' ? data.rowCount : 0,
+      resultSets: Array.isArray(data.resultSets) ? data.resultSets : [],
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return {
+      ok: false,
+      dialect: conn.dialect,
+      elapsedMs: 0,
+      output: `Database bridge error: ${msg}`,
+      rowCount: 0,
+      resultSets: [],
+    };
+  }
 }
 
 export function resetSqlSandboxDb(connId = 'default'): void {

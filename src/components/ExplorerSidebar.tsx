@@ -6,6 +6,7 @@ import {
   ChevronsDownUp,
   ChevronsUpDown,
   Copy,
+  Database,
   Edit3,
   EyeOff,
   FileCode2,
@@ -17,12 +18,16 @@ import {
   FolderPlus,
   FolderUp,
   GitBranch,
+  HardDrive,
   LocateFixed,
   MoreHorizontal,
+  RefreshCw,
   Replace,
   ReplaceAll,
   Search,
+  Settings,
   Square,
+  Terminal,
   Trash2,
   X,
 } from 'lucide-react';
@@ -65,10 +70,16 @@ interface ExplorerSidebarProps {
   onReplaceInFiles?: (updates: Array<{ fileId: string; nextContent: string; count: number }>) => void;
   gitPanelNode?: React.ReactNode;
   gitChangedCount?: number;
+  dbPanelNode?: React.ReactNode;
   testsPanelNode?: React.ReactNode;
   testsFailedCount?: number;
   onOpenInitLua: () => void;
+  onOpenSettingsJson?: () => void;
   onOpenExcludeSettings?: () => void;
+  workspaceRootPath?: string | null;
+  onChooseProjectFolder?: () => void;
+  onRefreshFromDisk?: () => void;
+  onOpenTerminal?: () => void;
   onStatusToast: (msg: string) => void;
 }
 
@@ -104,10 +115,16 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
   onReplaceInFiles,
   gitPanelNode,
   gitChangedCount = 0,
+  dbPanelNode,
   testsPanelNode,
   testsFailedCount = 0,
   onOpenInitLua,
+  onOpenSettingsJson,
   onOpenExcludeSettings,
+  workspaceRootPath,
+  onChooseProjectFolder,
+  onRefreshFromDisk,
+  onOpenTerminal,
   onStatusToast,
 }) => {
   const [expanded, setExpanded] = useState<Record<string, boolean>>(() => {
@@ -145,6 +162,7 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
   const [activeDragCount, setActiveDragCount] = useState(0);
   const [dropTargetId, setDropTargetId] = useState<string | '__root__' | null>(null);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
+  const [bodyContextMenu, setBodyContextMenu] = useState<{ x: number; y: number } | null>(null);
 
   const hoverExpandTimer = useRef<number | null>(null);
   const renameInputRef = useRef<HTMLInputElement | null>(null);
@@ -206,15 +224,18 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
   }, [inlineCreate]);
 
   useEffect(() => {
-    if (!contextMenu) return;
-    const close = () => setContextMenu(null);
+    if (!contextMenu && !bodyContextMenu) return;
+    const close = () => {
+      setContextMenu(null);
+      setBodyContextMenu(null);
+    };
     window.addEventListener('click', close);
     window.addEventListener('contextmenu', close);
     return () => {
       window.removeEventListener('click', close);
       window.removeEventListener('contextmenu', close);
     };
-  }, [contextMenu]);
+  }, [contextMenu, bodyContextMenu]);
 
   const userNodes = useMemo(() => filterWorkspaceUserNodes(nodes), [nodes]);
   const userFiles = useMemo(() => filterWorkspaceUserFiles(files), [files]);
@@ -593,23 +614,31 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
     setDropTargetId(null);
   };
 
-  const startResize = (e: React.MouseEvent) => {
+  const startResize = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!onResizeWidth) return;
     e.preventDefault();
     setResizing(true);
     const startX = e.clientX;
     const startW = width;
-    const onMove = (mv: MouseEvent) => {
-      const next = Math.max(200, Math.min(440, startW + (mv.clientX - startX)));
+    const onMove = (mv: PointerEvent) => {
+      if ((mv.buttons & 1) === 0) {
+        onUp();
+        return;
+      }
+      const next = Math.max(180, Math.min(520, startW + (mv.clientX - startX)));
       onResizeWidth(next);
     };
     const onUp = () => {
       setResizing(false);
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      window.removeEventListener('blur', onUp);
     };
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+    window.addEventListener('blur', onUp);
   };
 
   const renderInlineCreateRow = (depth: number) => {
@@ -1029,7 +1058,7 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
       {/* Clean Decluttered Sidebar Header: Row 1 Segmented View Switcher */}
       <div className="shrink-0 px-2 pt-1.5 pb-1">
         <div
-          className="grid grid-cols-4 gap-0.5 rounded-lg p-0.5"
+          className="grid grid-cols-5 gap-0.5 rounded-lg p-0.5"
           style={{
             backgroundColor: hexWithAlpha(palette.bg, 0.55),
             border: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
@@ -1039,6 +1068,7 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
             [
               { id: 'explorer' as const, label: 'Files', icon: Folder, badge: 0, badgeTone: palette.accent },
               { id: 'search' as const, label: 'Search', icon: Search, badge: 0, badgeTone: palette.accent },
+              { id: 'db' as const, label: 'DB', icon: Database, badge: 0, badgeTone: '#38BDF8' },
               { id: 'git' as const, label: 'Git', icon: GitBranch, badge: gitChangedCount, badgeTone: palette.accent },
               { id: 'tests' as const, label: 'Tests', icon: FlaskConical, badge: testsFailedCount, badgeTone: '#FB7185' },
             ]
@@ -1313,13 +1343,109 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
                 setFocusedFolderId(null);
               }
             }}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              setContextMenu(null);
+              setBodyContextMenu({
+                x: Math.min(e.clientX, window.innerWidth - 228),
+                y: Math.min(e.clientY, window.innerHeight - 280),
+              });
+            }}
             onDragOver={(e) => handleDragOverTarget(e, '__root__')}
             onDragLeave={(e) => {
               if (e.currentTarget === e.target) setDropTargetId(null);
             }}
             onDrop={(e) => handleDropOnTarget(e, '__root__')}
           >
-            {renderTree(null, 0)}
+            {visibleNodes.length === 0 && !inlineCreate ? (
+              <div
+                className="mx-1 mt-2 flex flex-col gap-2.5 rounded-xl p-3 text-xs"
+                style={{
+                  backgroundColor: hexWithAlpha(palette.bg, 0.45),
+                  border: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
+                  fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
+                }}
+              >
+                <div className="space-y-1">
+                  <div className="flex items-center gap-1.5 text-[11.5px] font-semibold" style={{ color: palette.text }}>
+                    <HardDrive className="h-3.5 w-3.5 shrink-0" style={{ color: palette.accent }} />
+                    <span className="truncate">
+                      {workspaceRootPath
+                        ? workspaceRootPath.split(/[\\/]/).filter(Boolean).pop() || workspaceRootPath
+                        : 'No project folder'}
+                    </span>
+                  </div>
+                  <p className="text-[10.5px] leading-relaxed" style={{ color: palette.muted }}>
+                    {workspaceRootPath
+                      ? `Synced to ${workspaceRootPath}. Create a file or right-click anywhere here.`
+                      : 'Choose where to save your project on disk, or create your first file.'}
+                  </p>
+                </div>
+
+                <div className="flex flex-col gap-1.5">
+                  {onChooseProjectFolder && (
+                    <button
+                      type="button"
+                      onClick={onChooseProjectFolder}
+                      className="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition-opacity hover:opacity-95"
+                      style={{
+                        backgroundColor: palette.accent,
+                        color: palette.bg,
+                      }}
+                    >
+                      <FolderOpen className="h-3.5 w-3.5" />
+                      <span>{workspaceRootPath ? 'Change Project Folder' : 'Choose Project Folder'}</span>
+                    </button>
+                  )}
+
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => startInlineCreate('file', null)}
+                      className="flex cursor-pointer items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-medium transition-colors"
+                      style={{
+                        backgroundColor: hexWithAlpha(palette.surface, 0.8),
+                        border: `1px solid ${hexWithAlpha(palette.border, 0.45)}`,
+                        color: palette.text,
+                      }}
+                    >
+                      <FilePlus2 className="h-3 w-3" style={{ color: palette.accent }} />
+                      <span>New File</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => startInlineCreate('folder', null)}
+                      className="flex cursor-pointer items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-medium transition-colors"
+                      style={{
+                        backgroundColor: hexWithAlpha(palette.surface, 0.8),
+                        border: `1px solid ${hexWithAlpha(palette.border, 0.45)}`,
+                        color: palette.text,
+                      }}
+                    >
+                      <FolderPlus className="h-3 w-3" style={{ color: palette.highlight }} />
+                      <span>New Folder</span>
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={onOpenInitLua}
+                    className="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-[11px] font-medium transition-colors"
+                    style={{
+                      backgroundColor: 'transparent',
+                      border: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
+                      color: palette.muted,
+                    }}
+                  >
+                    <FileCode2 className="h-3 w-3" style={{ color: palette.highlight }} />
+                    <span>Open .mindforge/init.lua</span>
+                  </button>
+                </div>
+              </div>
+            ) : (
+              renderTree(null, 0)
+            )}
 
             {activeDragCount > 0 && (
               <div
@@ -1334,16 +1460,41 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
             )}
           </div>
 
-          {/* Quiet Explorer Metadata Strip */}
+          {/* Quiet Explorer Metadata Strip (with real disk folder path) */}
           <div
-            className="flex items-center justify-between px-2.5 py-1.5 text-[10.5px] tabular-nums"
+            className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-[10.5px] tabular-nums"
             style={{
-              color: hexWithAlpha(palette.muted, 0.65),
+              color: hexWithAlpha(palette.muted, 0.72),
               borderTop: `1px solid ${hexWithAlpha(palette.border, 0.22)}`,
             }}
           >
-            <span>{visibleFiles.length} files</span>
-            <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onChooseProjectFolder}
+              data-tooltip={workspaceRootPath || 'Not saved to disk yet'}
+              data-tooltip-sub="Click to choose or change project folder"
+              className="flex min-w-0 cursor-pointer items-center gap-1.5 truncate text-left transition-opacity hover:opacity-100"
+              style={{ color: workspaceRootPath ? palette.text : palette.muted }}
+            >
+              <HardDrive className="h-3 w-3 shrink-0" style={{ color: workspaceRootPath ? palette.accent : palette.muted }} />
+              <span className="truncate">
+                {workspaceRootPath
+                  ? workspaceRootPath.split(/[\\/]/).filter(Boolean).pop()
+                  : `${visibleFiles.length} files`}
+              </span>
+            </button>
+            <div className="flex shrink-0 items-center gap-2">
+              {workspaceRootPath && onRefreshFromDisk && (
+                <button
+                  type="button"
+                  onClick={onRefreshFromDisk}
+                  data-tooltip="Refresh files from disk"
+                  className="cursor-pointer opacity-65 transition-opacity hover:opacity-100"
+                  style={{ color: palette.muted }}
+                >
+                  <RefreshCw className="h-3 w-3" />
+                </button>
+              )}
               {hiddenCount > 0 && onOpenExcludeSettings && (
                 <button
                   type="button"
@@ -1368,6 +1519,139 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
               </button>
             </div>
           </div>
+
+          {/* Right-Click Sidebar Body Context Menu */}
+          {bodyContextMenu && (
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="fixed z-50 w-56 overflow-hidden rounded-xl py-1.5 text-xs shadow-2xl backdrop-blur-md"
+              style={{
+                left: `${bodyContextMenu.x}px`,
+                top: `${bodyContextMenu.y}px`,
+                backgroundColor: hexWithAlpha(palette.surface, 0.97),
+                border: `1px solid ${hexWithAlpha(palette.border, 0.65)}`,
+                fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  setBodyContextMenu(null);
+                  startInlineCreate('file', null);
+                }}
+                className="flex w-full cursor-pointer items-center gap-2.5 px-3 py-1.5 text-left transition-colors hover:opacity-100"
+                style={{ color: palette.text }}
+              >
+                <FilePlus2 className="h-3.5 w-3.5" style={{ color: palette.accent }} />
+                <span>New File…</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setBodyContextMenu(null);
+                  startInlineCreate('folder', null);
+                }}
+                className="flex w-full cursor-pointer items-center gap-2.5 px-3 py-1.5 text-left transition-colors hover:opacity-100"
+                style={{ color: palette.text }}
+              >
+                <FolderPlus className="h-3.5 w-3.5" style={{ color: palette.highlight }} />
+                <span>New Folder…</span>
+              </button>
+
+              <div className="my-1 h-px" style={{ backgroundColor: hexWithAlpha(palette.border, 0.45) }} />
+
+              {onChooseProjectFolder && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBodyContextMenu(null);
+                    onChooseProjectFolder();
+                  }}
+                  className="flex w-full cursor-pointer items-center gap-2.5 px-3 py-1.5 text-left transition-colors hover:opacity-100"
+                  style={{ color: palette.text }}
+                >
+                  <FolderOpen className="h-3.5 w-3.5" style={{ color: palette.accent }} />
+                  <span>{workspaceRootPath ? 'Change Project Folder…' : 'Open / Choose Project Folder…'}</span>
+                </button>
+              )}
+
+              {workspaceRootPath && onRefreshFromDisk && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBodyContextMenu(null);
+                    onRefreshFromDisk();
+                  }}
+                  className="flex w-full cursor-pointer items-center gap-2.5 px-3 py-1.5 text-left transition-colors hover:opacity-100"
+                  style={{ color: palette.text }}
+                >
+                  <RefreshCw className="h-3.5 w-3.5" style={{ color: palette.muted }} />
+                  <span>Refresh from Disk</span>
+                </button>
+              )}
+
+              {workspaceRootPath && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBodyContextMenu(null);
+                    void navigator.clipboard?.writeText(workspaceRootPath);
+                    onStatusToast(`Copied path: ${workspaceRootPath}`);
+                  }}
+                  className="flex w-full cursor-pointer items-center gap-2.5 px-3 py-1.5 text-left transition-colors hover:opacity-100"
+                  style={{ color: palette.text }}
+                >
+                  <Copy className="h-3.5 w-3.5" style={{ color: palette.muted }} />
+                  <span>Copy Project Path</span>
+                </button>
+              )}
+
+              <div className="my-1 h-px" style={{ backgroundColor: hexWithAlpha(palette.border, 0.45) }} />
+
+              <button
+                type="button"
+                onClick={() => {
+                  setBodyContextMenu(null);
+                  onOpenInitLua();
+                }}
+                className="flex w-full cursor-pointer items-center gap-2.5 px-3 py-1.5 text-left transition-colors hover:opacity-100"
+                style={{ color: palette.text }}
+              >
+                <FileCode2 className="h-3.5 w-3.5" style={{ color: palette.highlight }} />
+                <span>Open init.lua</span>
+              </button>
+
+              {onOpenSettingsJson && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBodyContextMenu(null);
+                    onOpenSettingsJson();
+                  }}
+                  className="flex w-full cursor-pointer items-center gap-2.5 px-3 py-1.5 text-left transition-colors hover:opacity-100"
+                  style={{ color: palette.text }}
+                >
+                  <Settings className="h-3.5 w-3.5" style={{ color: palette.muted }} />
+                  <span>Open settings.json</span>
+                </button>
+              )}
+
+              {onOpenTerminal && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBodyContextMenu(null);
+                    onOpenTerminal();
+                  }}
+                  className="flex w-full cursor-pointer items-center gap-2.5 px-3 py-1.5 text-left transition-colors hover:opacity-100"
+                  style={{ color: palette.text }}
+                >
+                  <Terminal className="h-3.5 w-3.5" style={{ color: palette.accent }} />
+                  <span>Open Terminal</span>
+                </button>
+              )}
+            </div>
+          )}
 
           {/* Right-Click Context Menu */}
           {contextMenu && (
@@ -1480,6 +1764,10 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
       ) : view === 'git' ? (
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
           {gitPanelNode}
+        </div>
+      ) : view === 'db' ? (
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          {dbPanelNode}
         </div>
       ) : view === 'tests' ? (
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -1751,17 +2039,24 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
         </div>
       )}
 
-      {/* Smooth Resizable Right Edge Splitter */}
+      {/* Smooth Resizable Right Edge Splitter with Visible Tactile Knob */}
       {onResizeWidth && (
         <div
-          onMouseDown={startResize}
-          data-tooltip="Drag to resize"
+          onPointerDown={startResize}
+          onDoubleClick={() => onResizeWidth(228)}
+          data-tooltip="Drag to resize sidebar (double-click to reset)"
           data-tooltip-pos="right"
-          className="absolute top-2 right-0 bottom-2 w-1 cursor-col-resize rounded-full transition-colors"
-          style={{
-            backgroundColor: resizing ? hexWithAlpha(palette.accent, 0.55) : 'transparent',
-          }}
-        />
+          className="group absolute top-0 -right-1.5 bottom-0 z-20 flex w-3 cursor-col-resize items-center justify-center select-none"
+        >
+          <span
+            className="h-12 w-1 rounded-full transition-all group-hover:h-16"
+            style={{
+              backgroundColor: resizing
+                ? palette.accent
+                : hexWithAlpha(palette.border, 0.72),
+            }}
+          />
+        </div>
       )}
     </aside>
   );

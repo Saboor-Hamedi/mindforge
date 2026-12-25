@@ -18,6 +18,8 @@ interface LunaLineProps {
   onClickMode: () => void;
   onOpenCommandDock: () => void;
   onCycleSqlDialect?: () => void;
+  activePythonEnvLabel?: string | null;
+  onPickPythonEnv?: () => void;
   onGoToLine?: () => void;
   onResetZoom?: () => void;
 }
@@ -62,6 +64,8 @@ export const LunaLine: React.FC<LunaLineProps> = React.memo(
     onClickMode,
     onOpenCommandDock,
     onCycleSqlDialect,
+    activePythonEnvLabel,
+    onPickPythonEnv,
     onGoToLine,
     onResetZoom,
   }) => {
@@ -167,12 +171,23 @@ export const LunaLine: React.FC<LunaLineProps> = React.memo(
             <button
               type="button"
               onClick={onCycleSqlDialect}
-              data-tooltip="Switch SQL dialect (PostgreSQL / MySQL / SQLite)"
+              data-tooltip="Switch SQL dialect (PostgreSQL / MariaDB / SQLite)"
               data-tooltip-pos="top"
               className="cursor-pointer font-medium transition-opacity hover:opacity-80"
               style={{ color: dialectMeta.color }}
             >
               {dialectMeta.label}
+            </button>
+          ) : activeLanguage === 'python' ? (
+            <button
+              type="button"
+              onClick={onPickPythonEnv}
+              data-tooltip="Select Python / Conda / .venv interpreter (:env)"
+              data-tooltip-pos="top"
+              className="cursor-pointer font-medium transition-opacity hover:opacity-80"
+              style={{ color: '#34D399' }}
+            >
+              {activePythonEnvLabel ? `Python (${activePythonEnvLabel})` : 'Python'}
             </button>
           ) : (
             activeLanguage && (

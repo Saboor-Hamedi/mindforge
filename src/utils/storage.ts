@@ -35,10 +35,10 @@ function scopedKey(base: string): string {
 }
 
 const KEYS = {
-  workspace: 'mindforge_ide_workspace_v2',
+  workspace: 'mindforge_ide_workspace_v3',
   settings: 'mindforge_ide_settings_v2',
-  tabs: 'mindforge_ide_tabs_v2',
-  activeFileId: 'mindforge_ide_active_file_v2',
+  tabs: 'mindforge_ide_tabs_v3',
+  activeFileId: 'mindforge_ide_active_file_v3',
   activity: 'mindforge_ide_activity_v2',
   scans: 'mindforge_ide_scans_v2',
   cmdHistory: 'mindforge_ide_cmd_history_v2',
@@ -70,8 +70,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   sidebarOpen: true,
   sidebarWidth: 228,
   zenMode: false,
-  caretKind: 'neon',
-  caretAnimations: true,
+  caretKind: 'beam',
+  caretAnimations: false,
   caretBlink: true,
   soundProfile: 'off',
   leaderKey: ' ',
@@ -189,32 +189,10 @@ function safeWrite(key: string, value: unknown): void {
 }
 
 function createFreshWindowWorkspace(): WorkspaceNode[] {
-  const now = new Date().toISOString();
-  // Keep hidden .mindforge config nodes so Settings Studio still works, plus one clean starter folder/file
-  const internalConfigs = SEED_WORKSPACE.filter(
+  // Keep only hidden .mindforge config nodes so Settings Studio still works; no hardcoded demo files.
+  return SEED_WORKSPACE.filter(
     (n) => n.id === 'dir_mindforge' || n.id === 'file_init_lua' || n.id === 'file_settings_json'
   );
-  return [
-    ...internalConfigs,
-    {
-      id: `dir_workspace_${Date.now().toString(36)}`,
-      name: 'src',
-      kind: 'folder',
-      parentId: null,
-      createdAt: now,
-      updatedAt: now,
-    },
-    {
-      id: `file_main_${Date.now().toString(36)}`,
-      name: 'main.py',
-      kind: 'file',
-      parentId: null,
-      language: 'python',
-      createdAt: now,
-      updatedAt: now,
-      content: `# New Workspace Window\n\ndef main() -> None:\n    print("Ready in new MF workspace window.")\n\n\nif __name__ == "__main__":\n    main()\n`,
-    },
-  ];
 }
 
 export function loadWorkspace(): WorkspaceNode[] {

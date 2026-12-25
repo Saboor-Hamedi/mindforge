@@ -113,9 +113,135 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = ({
   const switcherRef = useRef<HTMLDivElement | null>(null);
   const switcherInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Drag-to-reorder state
-  const [dragIndex, setDragIndex] = useState<number | null>(null);
-  const [dropTarget, setDropTarget] = useState<{ index: number; side: 'left' | 'right' } | null>(null);
+  // Smooth pointer-based drag-to-reorder state with guaranteed release cleanup
+  const [draggingFileId, setDraggingFileId] = useState<string | null>(null);
+  const [dragTranslateX, setDragTranslateX] = useState<number>(0);
+  const dragStateRef = useRef<{
+    fileId: string;
+    index: number;
+    startX: number;
+    startY: number;
+    active: boolean;
+  } | null>(null);
+  const dragCleanupRef = useRef<(() => void) | null>(null);
+  const justDraggedRef = useRef(false);
+  const tabsRef = useRef(tabs);
+  tabsRef.current = tabs;
+
+  useEffect(() => {
+    return () => {
+      dragCleanupRef.current?.();
+    };
+  }, []);
+
+  const startTabPointerDrag = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>, fileId: string, index: number) => {
+      if (e.button !== 0) return;
+      // Do not initiate drag when clicking buttons inside the tab (e.g. close ×)
+      if ((e.target as HTMLElement).closest('button')) return;
+
+      // Always clean up any previous lingering drag session before starting a new one
+      dragCleanupRef.current?.();
+
+      dragStateRef.current = {
+        fileId,
+        index,
+        startX: e.clientX,
+        startY: e.clientY,
+        active: false,
+      };
+
+      const finishDrag = () => {
+        const wasActive = dragStateRef.current?.active ?? false;
+        dragStateRef.current = null;
+        dragCleanupRef.current = null;
+        setDraggingFileId(null);
+        setDragTranslateX(0);
+        if (wasActive) {
+          justDraggedRef.current = true;
+          window.setTimeout(() => {
+            justDraggedRef.current = false;
+          }, 120);
+        }
+        window.removeEventListener('pointermove', onPointerMove);
+        window.removeEventListener('pointerup', finishDrag);
+        window.removeEventListener('pointercancel', finishDrag);
+        window.removeEventListener('mouseup', finishDrag);
+        window.removeEventListener('blur', finishDrag);
+      };
+
+      const onPointerMove = (ev: PointerEvent) => {
+        const st = dragStateRef.current;
+        if (!st) {
+          finishDrag();
+          return;
+        }
+        // If left mouse button is no longer pressed, stop dragging immediately (prevents sticking)
+        if ((ev.buttons & 1) === 0) {
+          finishDrag();
+          return;
+        }
+
+        const dx = ev.clientX - st.startX;
+        const dy = ev.clientY - st.startY;
+
+        if (!st.active) {
+          // Require deliberate horizontal drag (>= 8px and mostly horizontal) so normal clicks never drag
+          if (Math.abs(dx) < 8 || Math.abs(dy) > Math.abs(dx) + 4) return;
+          st.active = true;
+          setDraggingFileId(st.fileId);
+        }
+
+        setDragTranslateX(dx);
+
+        // Auto-scroll rail when dragging near left/right edges
+        const rail = scrollRailRef.current;
+        if (rail) {
+          const railRect = rail.getBoundingClientRect();
+          if (ev.clientX > railRect.right - 28) rail.scrollLeft += 10;
+          else if (ev.clientX < railRect.left + 28) rail.scrollLeft -= 10;
+        }
+
+        // Live-swap with neighbor tab when pointer crosses its horizontal midpoint
+        const currentTabs = tabsRef.current;
+        const curIdx = st.index;
+
+        if (dx > 0 && curIdx < currentTabs.length - 1) {
+          const nextTab = currentTabs[curIdx + 1];
+          const nextEl = tabElMapRef.current.get(nextTab.fileId);
+          if (nextEl) {
+            const rect = nextEl.getBoundingClientRect();
+            if (ev.clientX > rect.left + rect.width * 0.5) {
+              onReorderTabs(curIdx, curIdx + 1);
+              st.index = curIdx + 1;
+              st.startX += rect.width + 4;
+              setDragTranslateX(ev.clientX - st.startX);
+            }
+          }
+        } else if (dx < 0 && curIdx > 0) {
+          const prevTab = currentTabs[curIdx - 1];
+          const prevEl = tabElMapRef.current.get(prevTab.fileId);
+          if (prevEl) {
+            const rect = prevEl.getBoundingClientRect();
+            if (ev.clientX < rect.right - rect.width * 0.5) {
+              onReorderTabs(curIdx, curIdx - 1);
+              st.index = curIdx - 1;
+              st.startX -= rect.width + 4;
+              setDragTranslateX(ev.clientX - st.startX);
+            }
+          }
+        }
+      };
+
+      dragCleanupRef.current = finishDrag;
+      window.addEventListener('pointermove', onPointerMove);
+      window.addEventListener('pointerup', finishDrag);
+      window.addEventListener('pointercancel', finishDrag);
+      window.addEventListener('mouseup', finishDrag);
+      window.addEventListener('blur', finishDrag);
+    },
+    [onReorderTabs]
+  );
 
   // Context menu state
   const [ctxMenu, setCtxMenu] = useState<{
@@ -306,51 +432,29 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = ({
                 savedBaselines[tab.fileId] !== undefined &&
                 savedBaselines[tab.fileId] !== tabFile.content;
 
-              const showDropLeft = dropTarget?.index === index && dropTarget.side === 'left' && dragIndex !== index;
-              const showDropRight = dropTarget?.index === index && dropTarget.side === 'right' && dragIndex !== index;
+              const isBeingDragged = draggingFileId === tab.fileId;
 
               return (
                 <div
                   key={tab.fileId}
+                  role="tab"
+                  aria-selected={active}
+                  data-tab-item="true"
+                  data-no-drag="true"
                   ref={(node) => {
                     if (node) tabElMapRef.current.set(tab.fileId, node);
                     else tabElMapRef.current.delete(tab.fileId);
                   }}
-                  draggable
-                  onDragStart={(e) => {
-                    setDragIndex(index);
-                    e.dataTransfer.effectAllowed = 'move';
-                    e.dataTransfer.setData('text/plain', tab.fileId);
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    startTabPointerDrag(e, tab.fileId, index);
                   }}
-                  onDragOver={(e) => {
-                    if (dragIndex === null) return;
-                    e.preventDefault();
-                    e.dataTransfer.dropEffect = 'move';
-                    const rect = e.currentTarget.getBoundingClientRect();
-                    const side = e.clientX < rect.left + rect.width / 2 ? 'left' : 'right';
-                    setDropTarget({ index, side });
+                  onClick={() => {
+                    if (justDraggedRef.current) return;
+                    onSelectTab(tab.fileId);
                   }}
-                  onDragLeave={() => {
-                    setDropTarget((prev) => (prev?.index === index ? null : prev));
-                  }}
-                  onDrop={(e) => {
-                    e.preventDefault();
-                    if (dragIndex !== null && dropTarget) {
-                      let toIndex = dropTarget.side === 'right' ? dropTarget.index + 1 : dropTarget.index;
-                      if (dragIndex < toIndex) toIndex -= 1;
-                      if (toIndex !== dragIndex) {
-                        onReorderTabs(dragIndex, Math.max(0, Math.min(tabs.length - 1, toIndex)));
-                      }
-                    }
-                    setDragIndex(null);
-                    setDropTarget(null);
-                  }}
-                  onDragEnd={() => {
-                    setDragIndex(null);
-                    setDropTarget(null);
-                  }}
-                  onClick={() => onSelectTab(tab.fileId)}
                   onMouseDown={(e) => {
+                    e.stopPropagation();
                     // Prevent browser autoscroll icon on middle-click
                     if (e.button === 1) e.preventDefault();
                   }}
@@ -373,32 +477,35 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = ({
                       index,
                     });
                   }}
-                  data-tooltip={tab.path}
-                  data-tooltip-sub={isTabDirty ? 'Unsaved · Middle-click to close' : `${tabLang.toUpperCase()} · Middle-click to close`}
-                  className="group relative flex h-7 max-w-[184px] shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-[11.5px] transition-colors"
+                  data-tooltip={draggingFileId ? undefined : tab.path}
+                  data-tooltip-sub={
+                    draggingFileId
+                      ? undefined
+                      : isTabDirty
+                        ? 'Unsaved · Drag to reorder · Middle-click to close'
+                        : `${tabLang.toUpperCase()} · Drag to reorder · Middle-click to close`
+                  }
+                  className="group relative flex h-7 max-w-[184px] shrink-0 items-center gap-1.5 rounded-md px-2 text-[11.5px] select-none"
                   style={{
-                    color: active ? palette.text : hexWithAlpha(palette.muted, 0.72),
-                    backgroundColor: active ? hexWithAlpha(palette.bg, 0.78) : 'transparent',
-                    opacity: dragIndex === index ? 0.45 : 1,
-                    boxShadow: active
-                      ? `inset 0 0 0 1px ${hexWithAlpha(palette.border, 0.28)}`
-                      : 'none',
+                    color: active || isBeingDragged ? palette.text : hexWithAlpha(palette.muted, 0.72),
+                    backgroundColor: isBeingDragged
+                      ? palette.surface
+                      : active
+                        ? hexWithAlpha(palette.bg, 0.78)
+                        : 'transparent',
+                    cursor: isBeingDragged ? 'grabbing' : 'pointer',
+                    zIndex: isBeingDragged ? 30 : 1,
+                    transform: isBeingDragged ? `translate3d(${dragTranslateX}px, 0, 0)` : 'translate3d(0, 0, 0)',
+                    transition: isBeingDragged
+                      ? 'background-color 120ms ease, box-shadow 120ms ease'
+                      : 'transform 160ms cubic-bezier(0.2, 0, 0, 1), background-color 120ms ease',
+                    boxShadow: isBeingDragged
+                      ? `0 6px 18px rgba(0, 0, 0, 0.35), inset 0 0 0 1px ${hexWithAlpha(palette.accent, 0.6)}`
+                      : active
+                        ? `inset 0 0 0 1px ${hexWithAlpha(palette.border, 0.28)}`
+                        : 'none',
                   }}
                 >
-                  {showDropLeft && (
-                    <span
-                      aria-hidden="true"
-                      className="pointer-events-none absolute top-1 bottom-1 left-0 w-0.5 rounded-full"
-                      style={{ backgroundColor: palette.accent }}
-                    />
-                  )}
-                  {showDropRight && (
-                    <span
-                      aria-hidden="true"
-                      className="pointer-events-none absolute top-1 right-0 bottom-1 w-0.5 rounded-full"
-                      style={{ backgroundColor: palette.accent }}
-                    />
-                  )}
 
                   <span
                     className="h-1.5 w-1.5 shrink-0 rounded-full"
@@ -445,7 +552,12 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = ({
           {viewMeta && (
             <div
               ref={viewTabElRef}
+              role="tab"
+              aria-selected="true"
+              data-tab-item="true"
+              data-no-drag="true"
               onMouseDown={(e) => {
+                e.stopPropagation();
                 if (e.button === 1) e.preventDefault();
               }}
               onAuxClick={(e) => {

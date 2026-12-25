@@ -1,0 +1,14 @@
+/* Clean workbench layout helpers for MindForge Python + SQL + Neovim IDE */
+
+.mf-workbench-shell {
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+.mf-hairline-b {
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.mf-hairline-t {
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}

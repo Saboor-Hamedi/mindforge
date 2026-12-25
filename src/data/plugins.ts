@@ -275,4 +275,43 @@ export const MARKETPLACE_PLUGINS: PluginManifest[] = [
     rating: '4.8',
     effectSummary: '1-click Format SQL button & :format support for .sql files',
   },
+  {
+    id: 'mindforge.gitignore',
+    name: '.gitignore Assistant',
+    publisher: 'MINDFORGE',
+    version: '1.0.0',
+    category: 'Workflow',
+    description:
+      'Dedicated .gitignore support for MindForge IDE. Generates curated .gitignore templates for Node, Python, Rust, Tauri, and OS files via :gitignore, validates ignore globs, and keeps workspace exclusions aligned.',
+    luaSnippet: 'mindforge.plugin("mindforge.gitignore")',
+    downloads: '1.4M',
+    rating: '4.9',
+    effectSummary: 'Adds :gitignore template generator (node/python/rust/tauri) & ignore pattern support',
+  },
+  {
+    id: 'github.vscode-pull-request-github',
+    name: 'GitHub',
+    publisher: 'GitHub',
+    version: '0.104.0',
+    category: 'Workflow',
+    description:
+      'Official-style GitHub workflow extension for MindForge IDE. Integrates repository branches, pull requests, .github/ workflow awareness, and quick :github Source Control navigation.',
+    luaSnippet: 'mindforge.plugin("github.vscode-pull-request-github")',
+    downloads: '24.8M',
+    rating: '4.9',
+    effectSummary: 'GitHub workflow commands (:github), branch & repository integration',
+  },
+  {
+    id: 'yzhang.markdown-all-in-one',
+    name: 'Markdown (.md) Studio',
+    publisher: 'MINDFORGE',
+    version: '3.6.2',
+    category: 'Editor',
+    description:
+      'Rich Markdown (.md) authoring plugin: live inline & split preview, GFM tables and checklists, heading outline sync, wikilink navigation, and quick :md commands.',
+    luaSnippet: 'mindforge.plugin("yzhang.markdown-all-in-one")',
+    downloads: '11.2M',
+    rating: '4.9',
+    effectSummary: 'Enhanced .md live preview, :md commands, GFM tables & outline sync',
+  },
 ];

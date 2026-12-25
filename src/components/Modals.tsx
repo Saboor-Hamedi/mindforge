@@ -321,13 +321,15 @@ export const QuickPaletteModal: React.FC<{
         }}
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Main Search Input */}
+        {/* Main Search Input — single clean mode indicator (never double >) */}
         <div
-          className="flex items-center gap-3 px-4 py-3.5"
+          className="flex items-center gap-2.5 px-4 py-3.5"
           style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.75)}` }}
         >
           {paletteMode === 'commands' ? (
-            <Terminal className="h-4 w-4 shrink-0" style={{ color: palette.accent }} />
+            <span className="shrink-0 font-mono text-sm font-bold" style={{ color: palette.accent }}>
+              &gt;
+            </span>
           ) : paletteMode === 'symbols' ? (
             <AtSign className="h-4 w-4 shrink-0" style={{ color: palette.accent }} />
           ) : paletteMode === 'line' ? (
@@ -338,9 +340,23 @@ export const QuickPaletteModal: React.FC<{
 
           <input
             ref={inputRef}
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            value={paletteMode === 'commands' ? query.slice(1) : query}
+            onChange={(e) => {
+              const v = e.target.value;
+              if (paletteMode === 'commands') {
+                // Allow backspacing out of command mode when empty
+                if (v.startsWith('@') || v.startsWith(':')) setQuery(v);
+                else setQuery(`>${v}`);
+              } else {
+                setQuery(v);
+              }
+            }}
             onKeyDown={(e) => {
+              if (e.key === 'Backspace' && paletteMode === 'commands' && query === '>') {
+                e.preventDefault();
+                setQuery('');
+                return;
+              }
               if (e.key === 'Escape') {
                 e.preventDefault();
                 onClose();

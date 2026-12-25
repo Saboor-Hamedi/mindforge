@@ -44,6 +44,9 @@ const FILTER_TABS: FilterTab[] = [
 ];
 
 function getPluginMonogram(plugin: PluginManifest): { text: string; bg: string; fg: string } {
+  if (plugin.id === 'mindforge.gitignore') return { text: 'GI', bg: '#EA580C', fg: '#FFF7ED' };
+  if (plugin.publisher === 'GitHub') return { text: 'GH', bg: '#18181B', fg: '#FAFAFA' };
+  if (plugin.id === 'yzhang.markdown-all-in-one') return { text: 'MD', bg: '#2563EB', fg: '#EFF6FF' };
   if (plugin.category === 'SQL') return { text: 'SQL', bg: '#0D9488', fg: '#F0FDFA' };
   if (plugin.id.startsWith('ms-python.')) return { text: 'Py', bg: '#1D4ED8', fg: '#EFF6FF' };
   if (plugin.id.includes('ruff')) return { text: 'Rf', bg: '#7C3AED', fg: '#F5F3FF' };
@@ -114,6 +117,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
   const selMono = getPluginMonogram(selectedPlugin);
   const isVerifiedPublisher =
     selectedPlugin.publisher === 'Microsoft' ||
+    selectedPlugin.publisher === 'GitHub' ||
     selectedPlugin.publisher === 'Astral Software' ||
     selectedPlugin.publisher === 'Matheus Teixeira' ||
     selectedPlugin.publisher === 'Neovim' ||

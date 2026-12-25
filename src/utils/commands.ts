@@ -2,104 +2,566 @@ import { fuzzyScore } from './wikilinks';
 
 export interface CommandCatalogItem {
   cmd: string;
+  aliases?: string[];
   usage: string;
   category: 'Files' | 'Neovim & Lua' | 'Appearance' | 'Views' | 'Tools';
   description: string;
+  details: string;
+  examples: string[];
 }
 
 export const COMMAND_CATALOG: CommandCatalogItem[] = [
-  { cmd: 'w', usage: ':w', category: 'Files', description: 'Save active buffer (auto-sources init.lua)' },
-  { cmd: 'q', usage: ':q', category: 'Files', description: 'Close active tab or return to editor' },
-  { cmd: 'wq', usage: ':wq', category: 'Files', description: 'Save file and close tab' },
-  { cmd: 'new', usage: ':new [path/file.ts]', category: 'Files', description: 'Create a new file (supports folder paths)' },
-  { cmd: 'mkdir', usage: ':mkdir [folder]', category: 'Files', description: 'Create a new directory in the workspace' },
-  { cmd: 'r', usage: ':r [newname]', category: 'Files', description: 'Rename the active file' },
-  { cmd: 'd', usage: ':d', category: 'Files', description: 'Delete the active file' },
-  { cmd: 'export', usage: ':export', category: 'Files', description: 'Download active file' },
-  { cmd: 'backup', usage: ':backup', category: 'Files', description: 'Download full IDE workspace JSON snapshot' },
+  // Files
+  {
+    cmd: 'w',
+    aliases: ['write'],
+    usage: ':w',
+    category: 'Files',
+    description: 'Save active buffer (auto-sources init.lua / settings.json)',
+    details: 'Persists the current workspace to storage and updates the Git diff baseline. If .mindforge/init.lua or settings.json is open, applies changes live.',
+    examples: [':w', ':write'],
+  },
+  {
+    cmd: 'q',
+    aliases: ['quit'],
+    usage: ':q',
+    category: 'Files',
+    description: 'Close active tab or return to editor',
+    details: 'Exits the current studio view (Settings, Extensions, Graph, Docs) back to the editor, or closes the currently focused file tab.',
+    examples: [':q', ':quit'],
+  },
+  {
+    cmd: 'wq',
+    aliases: ['x'],
+    usage: ':wq',
+    category: 'Files',
+    description: 'Save file and close active tab',
+    details: 'Saves the active buffer (applying init.lua or settings.json if open) and immediately closes the active editor tab.',
+    examples: [':wq', ':x'],
+  },
+  {
+    cmd: 'open',
+    aliases: ['project'],
+    usage: ':open',
+    category: 'Files',
+    description: 'Choose or switch project folder on disk',
+    details: 'Opens the Project Folder dialog to pick an existing folder or create a new project directory on disk. All files you create and edit sync directly to this folder.',
+    examples: [':open', ':project'],
+  },
+  {
+    cmd: 'new',
+    usage: ':new [path/file.ext]',
+    category: 'Files',
+    description: 'Create a new file (supports nested folder paths)',
+    details: 'Creates a file at the given relative path (creating parent folders automatically) and opens it. Run :new without arguments to open the file creation dialog.',
+    examples: [':new src/index.ts', ':new notes/todo.md', ':new'],
+  },
+  {
+    cmd: 'mkdir',
+    usage: ':mkdir [folder]',
+    category: 'Files',
+    description: 'Create a new directory in the workspace',
+    details: 'Creates a folder (supports nested paths like src/api/routes). Run :mkdir without arguments to open the folder dialog.',
+    examples: [':mkdir src/components', ':mkdir scripts'],
+  },
+  {
+    cmd: 'r',
+    aliases: ['rename'],
+    usage: ':r [newname]',
+    category: 'Files',
+    description: 'Rename the active file',
+    details: 'Renames the currently open file in place. Omit [newname] to open the interactive rename modal.',
+    examples: [':r main.py', ':rename utils.ts'],
+  },
+  {
+    cmd: 'd',
+    aliases: ['delete'],
+    usage: ':d',
+    category: 'Files',
+    description: 'Delete the active file',
+    details: 'Opens the confirmation dialog to permanently remove the currently open file from the workspace.',
+    examples: [':d', ':delete'],
+  },
+  {
+    cmd: 'export',
+    usage: ':export',
+    category: 'Files',
+    description: 'Download active file to disk',
+    details: 'Exports the active editor buffer as a downloadable file with its current filename.',
+    examples: [':export'],
+  },
+  {
+    cmd: 'backup',
+    usage: ':backup',
+    category: 'Files',
+    description: 'Download full IDE workspace JSON snapshot',
+    details: 'Exports every file, folder, and configuration in the current workspace as a single portable JSON archive.',
+    examples: [':backup'],
+  },
 
-  { cmd: 'lua', usage: ':lua', category: 'Neovim & Lua', description: 'Open .mindforge/init.lua configuration file' },
-  { cmd: 'source', usage: ':source', category: 'Neovim & Lua', description: 'Reload & apply .mindforge/init.lua live' },
-  { cmd: 'set nu', usage: ':set nu', category: 'Neovim & Lua', description: 'Show line numbers' },
-  { cmd: 'set rnu', usage: ':set rnu', category: 'Neovim & Lua', description: 'Toggle Neovim relative line numbers' },
-  { cmd: 'set nonu', usage: ':set nonu', category: 'Neovim & Lua', description: 'Hide line numbers' },
-  { cmd: 'set showcmd', usage: ':set showcmd', category: 'Neovim & Lua', description: 'Show floating keystroke HUD' },
-  { cmd: 'mode', usage: ':mode [vim|hybrid]', category: 'Neovim & Lua', description: 'Switch between Vim modal and Hybrid editing' },
-  { cmd: 'live', usage: ':live', category: 'Neovim & Lua', description: 'Inline Markdown rendering for .md files' },
-  { cmd: 'raw', usage: ':raw', category: 'Neovim & Lua', description: 'Raw syntax-highlighted mode for .md files' },
-  { cmd: 'noh', usage: ':noh', category: 'Neovim & Lua', description: 'Clear active search highlight' },
+  // Neovim & Lua
+  {
+    cmd: 'lua',
+    usage: ':lua',
+    category: 'Neovim & Lua',
+    description: 'Open .mindforge/init.lua configuration file',
+    details: 'Opens your live Neovim-compatible Lua config file in an editor tab. Saving (:w or Ctrl+S) hot-reloads every option.',
+    examples: [':lua'],
+  },
+  {
+    cmd: 'source',
+    usage: ':source',
+    category: 'Neovim & Lua',
+    description: 'Reload & apply .mindforge/init.lua live',
+    details: 'Re-evaluates .mindforge/init.lua (or .mindforge/settings.json if active) and applies themes, keymaps, plugins, and editor options immediately.',
+    examples: [':source'],
+  },
+  {
+    cmd: 'set nu',
+    usage: ':set nu',
+    category: 'Neovim & Lua',
+    description: 'Show line numbers in the editor gutter',
+    details: 'Enables standard absolute line numbering in the editor gutter.',
+    examples: [':set nu', ':set number'],
+  },
+  {
+    cmd: 'set rnu',
+    usage: ':set rnu',
+    category: 'Neovim & Lua',
+    description: 'Toggle Neovim relative line numbers',
+    details: 'Toggles relative line distances from the cursor line for fast vertical Vim motions like 5j or 12k.',
+    examples: [':set rnu', ':set relativenumber'],
+  },
+  {
+    cmd: 'set nonu',
+    usage: ':set nonu',
+    category: 'Neovim & Lua',
+    description: 'Hide line numbers',
+    details: 'Hides the line-number column in the editor gutter for a minimal writing view.',
+    examples: [':set nonu'],
+  },
+  {
+    cmd: 'set showcmd',
+    usage: ':set showcmd',
+    category: 'Neovim & Lua',
+    description: 'Show floating keystroke HUD',
+    details: 'Displays pending Vim operator keystrokes (like d, y, g, <leader>) in a floating HUD. Use :set noshowcmd to hide.',
+    examples: [':set showcmd', ':set noshowcmd'],
+  },
+  {
+    cmd: 'mode',
+    usage: ':mode [vim|hybrid]',
+    category: 'Neovim & Lua',
+    description: 'Switch between Vim modal and Hybrid editing',
+    details: 'Switches input handling between full Neovim modal editing (vim) and standard modeless editing (hybrid).',
+    examples: [':mode vim', ':mode hybrid'],
+  },
+  {
+    cmd: 'live',
+    usage: ':live',
+    category: 'Neovim & Lua',
+    description: 'Inline Markdown rendering for .md files',
+    details: 'Enables live formatted rendering for headings, links, checklists, and callouts while editing Markdown files.',
+    examples: [':live'],
+  },
+  {
+    cmd: 'raw',
+    usage: ':raw',
+    category: 'Neovim & Lua',
+    description: 'Raw syntax-highlighted mode for .md files',
+    details: 'Displays raw Markdown syntax tokens without inline preview rendering.',
+    examples: [':raw'],
+  },
+  {
+    cmd: 'noh',
+    usage: ':noh',
+    category: 'Neovim & Lua',
+    description: 'Clear active search highlight',
+    details: 'Clears the current Vim / search highlight across the active file.',
+    examples: [':noh'],
+  },
 
-  { cmd: 'theme', usage: ':theme [name]', category: 'Appearance', description: 'Switch theme (ayu, tokyonight, dracula, catppuccin, nord, gruvbox...)' },
-  { cmd: 'font', usage: ':font [name]', category: 'Appearance', description: 'Switch font (jetbrains, fira, victor)' },
-  { cmd: 'zoom', usage: ':zoom [in|out|reset|120]', category: 'Appearance', description: 'Zoom editor in/out while preserving autocomplete state' },
-  { cmd: 'caret', usage: ':caret [style]', category: 'Appearance', description: 'Switch animated caret (neon, fire, water, electric, matrix, block...)' },
-  { cmd: 'luna', usage: ':luna [style]', category: 'Appearance', description: 'Switch LunaLine style (pill, powerline, floating, minimal)' },
-  { cmd: 'sound', usage: ':sound [profile]', category: 'Appearance', description: 'Mechanical sound (off, thocky, clacky, creamy, marbly, poppy, clicky)' },
-  { cmd: 'settings', usage: ':settings', category: 'Appearance', description: 'Open IDE Settings & Lua Sync modal' },
-  { cmd: 'settings-json', usage: ':settings-json', category: 'Appearance', description: 'Open .mindforge/settings.json directly in the CodeEditor tab' },
-  { cmd: 'update', usage: ':update', category: 'Tools', description: 'Open guided MINDFORGE Updater & macOS Universal Installer' },
+  // Appearance
+  {
+    cmd: 'theme',
+    usage: ':theme [name]',
+    category: 'Appearance',
+    description: 'Switch color theme live',
+    details: 'Applies any built-in or plugin color palette immediately. Supports ayu, tokyonight, dracula, catppuccin, nord, gruvbox, kanagawa, everforest, monokai, onedark, rosepine, github_dark, and light themes.',
+    examples: [':theme dracula', ':theme tokyonight', ':theme ayu'],
+  },
+  {
+    cmd: 'font',
+    usage: ':font [jetbrains|fira|victor]',
+    category: 'Appearance',
+    description: 'Switch editor monospace font family',
+    details: 'Switches the active code editor and terminal font between JetBrains Mono, Fira Code, and Victor Mono.',
+    examples: [':font jetbrains', ':font fira', ':font victor'],
+  },
+  {
+    cmd: 'zoom',
+    usage: ':zoom [in|out|reset|70-200]',
+    category: 'Appearance',
+    description: 'Zoom editor in/out while preserving autocomplete',
+    details: 'Scales the editor typography smoothly between 70% and 200%, or resets to 100%.',
+    examples: [':zoom in', ':zoom out', ':zoom 120', ':zoom reset'],
+  },
+  {
+    cmd: 'caret',
+    usage: ':caret [style]',
+    category: 'Appearance',
+    description: 'Switch animated caret style',
+    details: 'Changes the cursor rendering style: block, beam, underline, neon, fire, water, electric, matrix, ice, glitch, comet, rainbow, snow, candle, heartbeat.',
+    examples: [':caret neon', ':caret block', ':caret beam'],
+  },
+  {
+    cmd: 'luna',
+    usage: ':luna [pill|powerline|floating|minimal]',
+    category: 'Appearance',
+    description: 'Switch LunaLine status bar style',
+    details: 'Changes the bottom status bar layout between pill, powerline, floating, and minimal.',
+    examples: [':luna pill', ':luna minimal', ':luna powerline'],
+  },
+  {
+    cmd: 'sound',
+    usage: ':sound [profile]',
+    category: 'Appearance',
+    description: 'Set mechanical keyboard sound profile',
+    details: 'Enables or disables synthesized mechanical switch audio: off, thocky, clacky, creamy, marbly, poppy, clicky.',
+    examples: [':sound off', ':sound thocky', ':sound creamy'],
+  },
+  {
+    cmd: 'settings',
+    usage: ':settings',
+    category: 'Appearance',
+    description: 'Open Settings Studio & Lua Sync',
+    details: 'Opens the full visual Settings Studio for appearance, editor behavior, databases, keybindings, exclusions, and Neovim Lua sync.',
+    examples: [':settings'],
+  },
+  {
+    cmd: 'settings-json',
+    aliases: ['json'],
+    usage: ':settings-json',
+    category: 'Appearance',
+    description: 'Open .mindforge/settings.json in the editor',
+    details: 'Opens the VS Code-compatible settings.json file directly in a code tab. Saving hot-reloads all settings.',
+    examples: [':settings-json', ':json'],
+  },
+  {
+    cmd: 'keys',
+    aliases: ['keybindings'],
+    usage: ':keys',
+    category: 'Appearance',
+    description: 'Open Keyboard Shortcuts editor',
+    details: 'Jumps directly to the Keybindings section in Settings Studio to customize IDE shortcuts.',
+    examples: [':keys', ':keybindings'],
+  },
+  {
+    cmd: 'exclude',
+    aliases: ['ignore', 'exclusions'],
+    usage: ':exclude',
+    category: 'Appearance',
+    description: 'Open File Exclusions & .gitignore rules',
+    details: 'Opens the Exclusions panel in Settings Studio to configure files.exclude globs and hidden paths.',
+    examples: [':exclude', ':ignore'],
+  },
 
-  { cmd: 'plugins', usage: ':plugins', category: 'Views', description: 'Open Plugin Marketplace to install & toggle IDE extensions' },
-  { cmd: 'graph', usage: ':graph', category: 'Views', description: 'Open interactive Code ↔ Docs Knowledge Graph' },
-  { cmd: 'preview', usage: ':preview', category: 'Views', description: 'Toggle Right Inspector Live Preview' },
-  { cmd: 'links', usage: ':links', category: 'Views', description: 'Open Comment & File Wikilinks panel' },
-  { cmd: 'outline', usage: ':outline', category: 'Views', description: 'Open Code Symbols & Headings outline' },
-  { cmd: 'ai', usage: ':ai', category: 'Views', description: 'Toggle AI Code & Vault Companion' },
-  { cmd: 'sidebar', usage: ':sidebar', category: 'Views', description: 'Toggle Directory Explorer sidebar' },
-  { cmd: 'term', usage: ':term', category: 'Views', description: 'Toggle Embedded Terminal & Python/JS Runner' },
-  { cmd: 'doc', usage: ':doc', category: 'Views', description: 'Open built-in reference guides' },
-  { cmd: 'help', usage: ':help', category: 'Views', description: 'Open shortcuts & command catalog' },
-  { cmd: 'zen', usage: ':zen', category: 'Views', description: 'Toggle distraction-free Zen mode' },
-  { cmd: 'stats', usage: ':stats', category: 'Views', description: 'Open workspace coding statistics' },
+  // Views
+  {
+    cmd: 'plugins',
+    aliases: ['marketplace'],
+    usage: ':plugins',
+    category: 'Views',
+    description: 'Open Plugin Marketplace (Extensions)',
+    details: 'Opens the Extensions Marketplace to install, enable, disable, or uninstall IDE plugins (.gitignore, GitHub, Markdown, Python, SQL, Neovim).',
+    examples: [':plugins', ':marketplace'],
+  },
+  {
+    cmd: 'graph',
+    usage: ':graph',
+    category: 'Views',
+    description: 'Open Code ↔ Docs Knowledge Graph',
+    details: 'Visualizes file relationships and comment [[wikilinks]] across your entire workspace as an interactive force graph.',
+    examples: [':graph'],
+  },
+  {
+    cmd: 'preview',
+    usage: ':preview',
+    category: 'Views',
+    description: 'Toggle Right Inspector Live Preview',
+    details: 'Opens the Right Inspector in Live Preview mode for Markdown rendering, Lua diagnostics, and comment wikilink cards.',
+    examples: [':preview'],
+  },
+  {
+    cmd: 'links',
+    aliases: ['backlinks'],
+    usage: ':links',
+    category: 'Views',
+    description: 'Open Comment & File Wikilinks panel',
+    details: 'Shows outgoing wikilinks and incoming backlinks for the currently open file.',
+    examples: [':links', ':backlinks'],
+  },
+  {
+    cmd: 'outline',
+    usage: ':outline',
+    category: 'Views',
+    description: 'Open Code Symbols & Headings outline',
+    details: 'Lists functions, classes, types, SQL tables, and Markdown headings in the active file for instant jump navigation.',
+    examples: [':outline'],
+  },
+  {
+    cmd: 'ai',
+    usage: ':ai',
+    category: 'Views',
+    description: 'Toggle AI Code & Vault Companion',
+    details: 'Opens or closes the AI Engineering Mentor sidebar with full workspace awareness.',
+    examples: [':ai'],
+  },
+  {
+    cmd: 'sidebar',
+    usage: ':sidebar',
+    category: 'Views',
+    description: 'Toggle Directory Explorer sidebar',
+    details: 'Shows or hides the left workspace explorer panel.',
+    examples: [':sidebar'],
+  },
+  {
+    cmd: 'term',
+    usage: ':term',
+    category: 'Views',
+    description: 'Toggle Integrated Terminal & SQL Panel',
+    details: 'Opens or closes the resizable bottom terminal drawer with multi-session support and SQL Results grid.',
+    examples: [':term'],
+  },
+  {
+    cmd: 'doc',
+    usage: ':doc',
+    category: 'Views',
+    description: 'Open built-in Reference Docs Hub',
+    details: 'Opens the IDE documentation hub covering Neovim bindings, Lua config, Python, SQL, and plugins.',
+    examples: [':doc'],
+  },
+  {
+    cmd: 'help',
+    usage: ':help',
+    category: 'Views',
+    description: 'Open Shortcuts & Command Catalog',
+    details: 'Displays the full reference sheet of keyboard shortcuts, Vim motions, and colon commands.',
+    examples: [':help'],
+  },
+  {
+    cmd: 'zen',
+    usage: ':zen',
+    category: 'Views',
+    description: 'Toggle distraction-free Zen mode',
+    details: 'Hides sidebars, tabs, and panels so only the active editor remains focused on screen.',
+    examples: [':zen'],
+  },
+  {
+    cmd: 'stats',
+    usage: ':stats',
+    category: 'Views',
+    description: 'Open workspace coding statistics',
+    details: 'Shows coding activity streaks, file/line breakdowns, and language metrics across your workspace.',
+    examples: [':stats'],
+  },
 
-  { cmd: 'run', usage: ':run', category: 'Tools', description: 'Execute active Python (.py), SQL (.sql), JavaScript, or Lua file' },
-  { cmd: 'debug', usage: ':debug', category: 'Tools', description: 'Launch step-by-step Python Debugger with breakpoints & locals' },
-  { cmd: 'db', usage: ':db', category: 'Tools', description: 'Open Database Connections (PostgreSQL, MariaDB, MySQL, SQLite)' },
-  { cmd: 'sql', usage: ':sql [postgresql|mariadb|mysql|sqlite]', category: 'Tools', description: 'Switch active SQL dialect & query engine' },
-  { cmd: 'format', usage: ':format', category: 'Tools', description: 'Format active Python (Black PEP 8) or SQL file' },
-  { cmd: 'scan', usage: ':scan <url> [--full]', category: 'Tools', description: 'Run live WebScan security audit on a URL' },
-  { cmd: 'scans', usage: ':scans', category: 'Tools', description: 'View WebScan history' },
+  // Tools
+  {
+    cmd: 'run',
+    usage: ':run',
+    category: 'Tools',
+    description: 'Execute active Python, SQL, JavaScript, or Lua file',
+    details: 'Runs the currently open file in the appropriate runtime (Python worker, live/sandbox SQL database, JS runner, or Lua config engine) and streams output to the terminal.',
+    examples: [':run'],
+  },
+  {
+    cmd: 'debug',
+    usage: ':debug',
+    category: 'Tools',
+    description: 'Launch step-by-step Python Debugger',
+    details: 'Starts the interactive Python debugger on the active .py file with breakpoints, call stack, and live local variable inspection.',
+    examples: [':debug'],
+  },
+  {
+    cmd: 'env',
+    aliases: ['python-env', 'venv', 'conda'],
+    usage: ':env',
+    category: 'Tools',
+    description: 'Select active Python / Conda / .venv interpreter',
+    details: 'Opens the searchable Python environment picker to switch between Anaconda/Miniconda environments, project .venv folders, and system Python.',
+    examples: [':env', ':conda', ':venv'],
+  },
+  {
+    cmd: 'nvim-init',
+    usage: ':nvim-init',
+    category: 'Neovim & Lua',
+    description: 'Scaffold standard .mindforge/nvim/ config folder',
+    details: 'Creates .mindforge/nvim/init.lua along with lua/options.lua, lua/keymaps.lua, and lua/plugins.lua mirroring standard ~/.config/nvim/ structure.',
+    examples: [':nvim-init'],
+  },
+  {
+    cmd: 'db',
+    aliases: ['database', 'databases'],
+    usage: ':db',
+    category: 'Tools',
+    description: 'Open Database Connections manager',
+    details: 'Opens Settings Studio > Databases to connect to real PostgreSQL, MariaDB, MySQL, or SQLite databases, test credentials, and inspect live schemas.',
+    examples: [':db', ':database'],
+  },
+  {
+    cmd: 'sql',
+    usage: ':sql [postgresql|mariadb|mysql|sqlite]',
+    category: 'Tools',
+    description: 'Switch active SQL dialect & query engine',
+    details: 'Sets the SQL syntax linter, autocomplete dialect, and formatter target. Run :sql with no argument to cycle dialects.',
+    examples: [':sql postgresql', ':sql mariadb', ':sql mysql', ':sql sqlite'],
+  },
+  {
+    cmd: 'format',
+    usage: ':format',
+    category: 'Tools',
+    description: 'Format active Python (PEP 8) or SQL file',
+    details: 'Runs Black-style formatting on .py files or SQL clause formatting on .sql files.',
+    examples: [':format'],
+  },
+  {
+    cmd: 'gitignore',
+    usage: ':gitignore [node|python|rust|tauri|all]',
+    category: 'Tools',
+    description: 'Generate or open .gitignore (requires .gitignore plugin)',
+    details: 'Creates or opens a project .gitignore with curated ignore patterns for Node, Python, Rust, Tauri, and OS files.',
+    examples: [':gitignore', ':gitignore rust', ':gitignore node'],
+  },
+  {
+    cmd: 'github',
+    usage: ':github',
+    category: 'Tools',
+    description: 'Open Git & GitHub workflow panel',
+    details: 'Opens the Source Control & GitHub panel to inspect changes, branches, and GitHub repository workflows.',
+    examples: [':github'],
+  },
+  {
+    cmd: 'md',
+    usage: ':md [new|preview|raw]',
+    category: 'Tools',
+    description: 'Markdown (.md) tools — preview, raw, or create note',
+    details: 'Quickly toggle Markdown live preview, switch to raw syntax, or create a new .md document.',
+    examples: [':md preview', ':md raw', ':md new'],
+  },
+  {
+    cmd: 'scan',
+    usage: ':scan <url> [--full]',
+    category: 'Tools',
+    description: 'Run live WebScan security audit on a URL',
+    details: 'Audits HTTP headers, cookies, TLS configuration, and server disclosures on a public URL. Add --full for deeper checks.',
+    examples: [':scan https://example.com', ':scan https://example.com --full'],
+  },
+  {
+    cmd: 'scans',
+    usage: ':scans',
+    category: 'Tools',
+    description: 'View WebScan history',
+    details: 'Opens the history of previous WebScan security audits.',
+    examples: [':scans'],
+  },
+  {
+    cmd: 'update',
+    aliases: ['updates'],
+    usage: ':update',
+    category: 'Tools',
+    description: 'Open MINDFORGE Updater',
+    details: 'Checks the current IDE version and opens the guided release updater modal.',
+    examples: [':update'],
+  },
 ];
 
 export interface CommandSuggestion {
   value: string;
   usage: string;
+  category: CommandCatalogItem['category'] | 'History';
   description: string;
+  details: string;
+  aliases?: string[];
+  examples: string[];
   fromHistory: boolean;
+}
+
+export function findCommandDoc(input: string): CommandCatalogItem | null {
+  const clean = input.replace(/^:/, '').trim().toLowerCase();
+  if (!clean) return null;
+  // Exact match (including multi-word commands like "set rnu")
+  const exact = COMMAND_CATALOG.find(
+    (c) => c.cmd.toLowerCase() === clean || c.aliases?.some((a) => a.toLowerCase() === clean)
+  );
+  if (exact) return exact;
+  // Base verb match (e.g. "theme dracula" -> "theme")
+  const firstWord = clean.split(/\s+/)[0];
+  return (
+    COMMAND_CATALOG.find(
+      (c) => c.cmd.toLowerCase() === firstWord || c.aliases?.some((a) => a.toLowerCase() === firstWord)
+    ) ?? null
+  );
 }
 
 export function getCommandSuggestions(input: string, history: string[]): CommandSuggestion[] {
   const q = input.replace(/^:/, '').trim();
+  const baseWord = q.split(/\s+/)[0]?.toLowerCase() ?? '';
   const seen = new Set<string>();
   const scored: Array<{ score: number; item: CommandSuggestion }> = [];
 
   for (const h of history) {
     const clean = h.replace(/^:/, '').trim();
     if (!clean || seen.has(clean)) continue;
-    const s = q ? fuzzyScore(q, clean) : 200;
+    const s = q ? fuzzyScore(q, clean) : 140;
     if (s !== null) {
       seen.add(clean);
+      const doc = findCommandDoc(clean);
       scored.push({
-        score: s + 40,
-        item: { value: clean, usage: `:${clean}`, description: 'Recent command', fromHistory: true },
+        score: s + 25,
+        item: {
+          value: clean,
+          usage: `:${clean}`,
+          category: doc?.category ?? 'History',
+          description: doc?.description ?? 'Recent command',
+          details: doc?.details ?? 'Previously executed command from your session history.',
+          aliases: doc?.aliases,
+          examples: doc?.examples ?? [`:${clean}`],
+          fromHistory: true,
+        },
       });
     }
   }
 
   for (const c of COMMAND_CATALOG) {
     if (seen.has(c.cmd)) continue;
-    const s = q ? fuzzyScore(q, `${c.cmd} ${c.description}`) : 100;
-    if (s !== null) {
+    const aliasStr = c.aliases?.join(' ') ?? '';
+    const exactBoost =
+      baseWord && (c.cmd.toLowerCase() === baseWord || c.aliases?.some((a) => a.toLowerCase() === baseWord))
+        ? 300
+        : 0;
+    const prefixBoost = baseWord && c.cmd.toLowerCase().startsWith(baseWord) ? 120 : 0;
+    const s = q ? fuzzyScore(q, `${c.cmd} ${aliasStr} ${c.description} ${c.category}`) : 100;
+    if (s !== null || exactBoost > 0) {
       seen.add(c.cmd);
       scored.push({
-        score: s,
-        item: { value: c.cmd, usage: c.usage, description: c.description, fromHistory: false },
+        score: (s ?? 0) + exactBoost + prefixBoost,
+        item: {
+          value: c.cmd,
+          usage: c.usage,
+          category: c.category,
+          description: c.description,
+          details: c.details,
+          aliases: c.aliases,
+          examples: c.examples,
+          fromHistory: false,
+        },
       });
     }
   }
 
   return scored
     .sort((a, b) => b.score - a.score)
-    .slice(0, 9)
+    .slice(0, 10)
     .map((x) => x.item);
 }

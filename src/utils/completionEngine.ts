@@ -659,7 +659,16 @@ function extractBufferSymbols(content: string, language: CodeLanguage, sourceTag
           cleanParams ? 1 : 0,
           sourceTag ? `Workspace Python function from ${sourceTag}.` : 'Function defined in current buffer.'
         );
-        continue;
+      }
+      // Extract function parameters as local variables inside the active buffer
+      if (!sourceTag && fn && fn[2].trim()) {
+        fn[2].split(',').forEach((rawParam) => {
+          const p = rawParam.trim().replace(/^\*+/, '');
+          const pm = p.match(/^([A-Za-z_][A-Za-z0-9_]*)(?:\s*:\s*([^=]+))?/);
+          if (pm && pm[1] !== 'self' && pm[1] !== 'cls') {
+            add(pm[1], 'variable', pm[2] ? `param: ${pm[2].trim()}` : 'Parameter');
+          }
+        });
       }
       const cls = line.match(/^\s*class\s+([A-Za-z_][A-Za-z0-9_]*)/);
       if (cls) {
@@ -674,10 +683,50 @@ function extractBufferSymbols(content: string, language: CodeLanguage, sourceTag
         continue;
       }
       if (!sourceTag) {
-        const v = line.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*(?::\s*([^=]+))?=\s*/);
-        if (v && v[1] !== 'self' && !v[1].startsWith('__')) {
-          add(v[1], 'variable', v[2] ? `var: ${v[2].trim()}` : 'Local variable');
+        // Variable assignments including tuple unpacking (`a, b = ...`), type annotations (`x: int = ...`),
+        // augmented assignment (`total += ...`), and `self.attr = ...`
+        const assign = line.match(/^\s*([A-Za-z_][A-Za-z0-9_,\s]*)\s*(?::\s*([^=]+))?(?:[+\-*/%]?=)(?!=)\s*/);
+        if (assign && !/^\s*(?:if|elif|while|for|return|assert|raise|def|class|with|except)\b/.test(line)) {
+          const targets = assign[1].split(',');
+          for (const t of targets) {
+            const name = t.trim();
+            if (name && name !== 'self' && name !== 'cls' && !name.startsWith('__') && /^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) {
+              add(name, 'variable', assign[2] ? `var: ${assign[2].trim()}` : 'Variable');
+            }
+          }
         }
+        // `self.attribute = ...`
+        const selfAttr = line.match(/^\s*self\.([A-Za-z_][A-Za-z0-9_]*)\s*(?::\s*([^=]+))?=\s*/);
+        if (selfAttr) {
+          add(`self.${selfAttr[1]}`, 'property', selfAttr[2] ? `attr: ${selfAttr[2].trim()}` : 'Instance attribute');
+        }
+        // `for x in ...:` / `for k, v in ...:` / comprehensions
+        const forVar = line.match(/\bfor\s+([A-Za-z_][A-Za-z0-9_,\s]*)\s+in\b/);
+        if (forVar) {
+          forVar[1].split(',').forEach((t) => {
+            const name = t.trim();
+            if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) && name !== '_') {
+              add(name, 'variable', 'Loop variable');
+            }
+          });
+        }
+        // `with ... as alias:` and `except Err as err:`
+        const asAlias = line.match(/\bas\s+([A-Za-z_][A-Za-z0-9_]*)\s*:/);
+        if (asAlias) {
+          add(asAlias[1], 'variable', 'Bound alias');
+        }
+        // `import module` / `import tkinter as tk`
+        const bareImp = line.match(/^\s*import\s+(.+)/);
+        if (bareImp) {
+          bareImp[1].split(',').forEach((s) => {
+            const parts = s.trim().split(/\s+as\s+/);
+            const alias = (parts[1] ?? parts[0]?.split('.')[0])?.trim();
+            if (alias && /^[A-Za-z_][A-Za-z0-9_]*$/.test(alias)) {
+              add(alias, 'module', `Imported module (${parts[0].trim()})`);
+            }
+          });
+        }
+        // `from pkg import Name as Alias`
         const imp = line.match(/^\s*from\s+(\S+)\s+import\s+(.+)/);
         if (imp) {
           imp[2].split(',').forEach((s) => {
@@ -1087,6 +1136,24 @@ export function getCodeCompletions(
   }
 
   // 3. Word token completion
+  // Suppress automatic code completions when typing inside a string literal (e.g. print('hello'))
+  if (!forceManual) {
+    let inQuote: string | null = null;
+    for (let i = 0; i < lineBefore.length; i++) {
+      const ch = lineBefore[i];
+      if (ch === '\\' && inQuote) {
+        i++;
+        continue;
+      }
+      if (!inQuote && (ch === '"' || ch === "'" || ch === '`')) {
+        inQuote = ch;
+      } else if (inQuote === ch) {
+        inQuote = null;
+      }
+    }
+    if (inQuote) return null;
+  }
+
   const wordMatch = lineBefore.match(/([@A-Za-z_][A-Za-z0-9_]*)$/);
   const query = wordMatch ? wordMatch[1] : '';
   if (!forceManual && query.length < 2) return null;

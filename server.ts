@@ -3,8 +3,13 @@ import { createServer as createViteServer } from 'vite';
 import { generateText, streamText } from 'ai';
 import { createGoogleGenerativeAI } from '@ai-sdk/google';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import dns from 'node:dns/promises';
+
+const execFileAsync = promisify(execFile);
 import net from 'node:net';
 import { fileURLToPath } from 'node:url';
 
@@ -473,6 +478,273 @@ async function startServer() {
     res.json({ ok: true, app: 'mindforge-web' });
   });
 
+  // Real Local Filesystem Workspace Endpoints
+  const FS_SKIP_DIRS = new Set(['node_modules', '.git', 'target', 'dist', '.next', '__pycache__', '.venv']);
+
+  async function scanDirRecursive(
+    root: string,
+    current: string,
+    out: Array<{ path: string; name: string; isDir: boolean; content: string | null }>,
+    maxEntries = 500
+  ) {
+    if (out.length >= maxEntries) return;
+    const items = await fs.readdir(current, { withFileTypes: true });
+    for (const item of items) {
+      if (out.length >= maxEntries) break;
+      const full = path.join(current, item.name);
+      const rel = path.relative(root, full).replace(/\\/g, '/');
+      if (item.isDirectory()) {
+        if (FS_SKIP_DIRS.has(item.name)) continue;
+        out.push({ path: rel, name: item.name, isDir: true, content: null });
+        await scanDirRecursive(root, full, out, maxEntries);
+      } else if (item.isFile()) {
+        try {
+          const stat = await fs.stat(full);
+          if (stat.size <= 512 * 1024) {
+            const content = await fs.readFile(full, 'utf-8');
+            out.push({ path: rel, name: item.name, isDir: false, content });
+          }
+        } catch {
+          // skip unreadable or binary files
+        }
+      }
+    }
+  }
+
+  app.get('/api/fs/info', (_req, res) => {
+    const homeDir = os.homedir();
+    const defaultProjectsDir = path.join(homeDir, 'Documents', 'MindForgeProjects');
+    res.json({ homeDir, defaultProjectsDir, cwd: process.cwd() });
+  });
+
+  app.post('/api/fs/pick-folder', async (_req, res) => {
+    try {
+      if (process.platform === 'win32') {
+        const script = [
+          'Add-Type -AssemblyName System.Windows.Forms',
+          '$dlg = New-Object System.Windows.Forms.FolderBrowserDialog',
+          "$dlg.Description = 'Choose a project folder for MindForge IDE'",
+          '$dlg.ShowNewFolderButton = $true',
+          'if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $dlg.SelectedPath }',
+        ].join('; ');
+        const { stdout } = await execFileAsync('powershell', ['-NoProfile', '-STA', '-Command', script], {
+          timeout: 120000,
+        });
+        res.json({ path: stdout.trim() || null });
+        return;
+      }
+      if (process.platform === 'darwin') {
+        const { stdout } = await execFileAsync('osascript', [
+          '-e',
+          'POSIX path of (choose folder with prompt "Choose a project folder for MindForge IDE")',
+        ]);
+        res.json({ path: stdout.trim() || null });
+        return;
+      }
+      const { stdout } = await execFileAsync('zenity', ['--file-selection', '--directory']);
+      res.json({ path: stdout.trim() || null });
+    } catch {
+      res.json({ path: null });
+    }
+  });
+
+  app.post('/api/fs/read-dir', async (req, res) => {
+    try {
+      const rootPath = typeof req.body?.rootPath === 'string' ? req.body.rootPath.trim() : '';
+      if (!rootPath) {
+        res.status(400).json({ error: 'rootPath is required' });
+        return;
+      }
+      await fs.mkdir(rootPath, { recursive: true });
+      const entries: Array<{ path: string; name: string; isDir: boolean; content: string | null }> = [];
+      await scanDirRecursive(rootPath, rootPath, entries, 500);
+      res.json({ entries });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed reading directory' });
+    }
+  });
+
+  app.post('/api/fs/write-file', async (req, res) => {
+    try {
+      const filePath = typeof req.body?.filePath === 'string' ? req.body.filePath.trim() : '';
+      const content = typeof req.body?.content === 'string' ? req.body.content : '';
+      if (!filePath) {
+        res.status(400).json({ error: 'filePath is required' });
+        return;
+      }
+      await fs.mkdir(path.dirname(filePath), { recursive: true });
+      await fs.writeFile(filePath, content, 'utf-8');
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed writing file' });
+    }
+  });
+
+  app.post('/api/fs/mkdir', async (req, res) => {
+    try {
+      const dirPath = typeof req.body?.dirPath === 'string' ? req.body.dirPath.trim() : '';
+      if (!dirPath) {
+        res.status(400).json({ error: 'dirPath is required' });
+        return;
+      }
+      await fs.mkdir(dirPath, { recursive: true });
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed creating directory' });
+    }
+  });
+
+  app.post('/api/fs/rename', async (req, res) => {
+    try {
+      const fromPath = typeof req.body?.fromPath === 'string' ? req.body.fromPath.trim() : '';
+      const toPath = typeof req.body?.toPath === 'string' ? req.body.toPath.trim() : '';
+      if (!fromPath || !toPath) {
+        res.status(400).json({ error: 'fromPath and toPath are required' });
+        return;
+      }
+      await fs.mkdir(path.dirname(toPath), { recursive: true });
+      await fs.rename(fromPath, toPath);
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed renaming path' });
+    }
+  });
+
+  app.post('/api/fs/delete', async (req, res) => {
+    try {
+      const targetPath = typeof req.body?.targetPath === 'string' ? req.body.targetPath.trim() : '';
+      if (!targetPath) {
+        res.status(400).json({ error: 'targetPath is required' });
+        return;
+      }
+      await fs.rm(targetPath, { recursive: true, force: true });
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed deleting path' });
+    }
+  });
+
+  // Real Conda / venv / system Python Environment Detection & Runner
+  const findPyExeInDir = async (dir: string): Promise<string | null> => {
+    const candidates =
+      process.platform === 'win32'
+        ? [path.join(dir, 'python.exe'), path.join(dir, 'Scripts', 'python.exe')]
+        : [path.join(dir, 'bin', 'python3'), path.join(dir, 'bin', 'python')];
+    for (const c of candidates) {
+      try {
+        await fs.access(c);
+        return c;
+      } catch {
+        // continue
+      }
+    }
+    return null;
+  };
+
+  const probePyVer = async (exe: string): Promise<string | null> => {
+    try {
+      const { stdout, stderr } = await execFileAsync(exe, ['--version'], { timeout: 4000 });
+      return (stdout || stderr).trim() || null;
+    } catch {
+      return null;
+    }
+  };
+
+  app.post('/api/python/envs', async (req, res) => {
+    const workspaceRoot = typeof req.body?.workspaceRoot === 'string' ? req.body.workspaceRoot.trim() : '';
+    const envs: Array<{ id: string; name: string; kind: 'conda' | 'venv' | 'system'; path: string; version: string | null }> = [];
+    const seen = new Set<string>();
+    const pushEnv = async (name: string, kind: 'conda' | 'venv' | 'system', exe: string) => {
+      const key = exe.toLowerCase();
+      if (seen.has(key)) return;
+      seen.add(key);
+      const version = await probePyVer(exe);
+      envs.push({ id: `${kind}:${name}`, name, kind, path: exe, version });
+    };
+
+    if (workspaceRoot) {
+      for (const folder of ['.venv', 'venv', 'env']) {
+        const exe = await findPyExeInDir(path.join(workspaceRoot, folder));
+        if (exe) await pushEnv(folder, 'venv', exe);
+      }
+    }
+
+    if (process.env.CONDA_PREFIX) {
+      const exe = await findPyExeInDir(process.env.CONDA_PREFIX);
+      if (exe) await pushEnv(path.basename(process.env.CONDA_PREFIX) || 'conda-active', 'conda', exe);
+    }
+
+    const home = os.homedir();
+    const condaRoots = [
+      path.join(home, 'anaconda3'),
+      path.join(home, 'miniconda3'),
+      path.join(home, 'miniforge3'),
+      path.join(home, 'mambaforge'),
+      ...(process.platform === 'win32'
+        ? ['C:\\ProgramData\\anaconda3', 'C:\\ProgramData\\miniconda3', 'C:\\Anaconda3', 'C:\\Miniconda3']
+        : []),
+    ];
+    for (const root of condaRoots) {
+      const baseExe = await findPyExeInDir(root);
+      if (baseExe) await pushEnv('base', 'conda', baseExe);
+      try {
+        const subdirs = await fs.readdir(path.join(root, 'envs'), { withFileTypes: true });
+        for (const d of subdirs) {
+          if (!d.isDirectory()) continue;
+          const exe = await findPyExeInDir(path.join(root, 'envs', d.name));
+          if (exe) await pushEnv(d.name, 'conda', exe);
+        }
+      } catch {
+        // ignore missing envs dir
+      }
+    }
+
+    for (const bin of process.platform === 'win32' ? ['python', 'py'] : ['python3', 'python']) {
+      const ver = await probePyVer(bin);
+      if (ver) {
+        await pushEnv(bin, 'system', bin);
+        break;
+      }
+    }
+
+    res.json({ envs });
+  });
+
+  app.post('/api/python/run', async (req, res) => {
+    const pythonPath =
+      typeof req.body?.pythonPath === 'string' && req.body.pythonPath.trim()
+        ? req.body.pythonPath.trim()
+        : process.platform === 'win32'
+          ? 'python'
+          : 'python3';
+    const scriptPath = typeof req.body?.scriptPath === 'string' ? req.body.scriptPath.trim() : '';
+    const code = typeof req.body?.code === 'string' ? req.body.code : '';
+    const cwd = typeof req.body?.cwd === 'string' && req.body.cwd.trim() ? req.body.cwd.trim() : undefined;
+
+    const args = scriptPath ? [scriptPath] : code ? ['-c', code] : [];
+    if (args.length === 0) {
+      res.status(400).json({ ok: false, exitCode: 1, stdout: '', stderr: 'No scriptPath or code provided.' });
+      return;
+    }
+
+    try {
+      const { stdout, stderr } = await execFileAsync(pythonPath, args, {
+        cwd,
+        timeout: 60000,
+        maxBuffer: 4 * 1024 * 1024,
+      });
+      res.json({ ok: true, exitCode: 0, stdout: stdout ?? '', stderr: stderr ?? '' });
+    } catch (err) {
+      const e = err as { code?: number; stdout?: string; stderr?: string; message?: string };
+      res.json({
+        ok: false,
+        exitCode: typeof e.code === 'number' ? e.code : 1,
+        stdout: e.stdout ?? '',
+        stderr: e.stderr || e.message || String(err),
+      });
+    }
+  });
+
   app.get('/api/release', async (_req, res) => {
     try {
       const [pkgRaw, manifestRaw] = await Promise.all([
@@ -704,6 +976,391 @@ async function startServer() {
     } catch (err) {
       const message = err instanceof Error ? err.message : 'AI request failed';
       res.status(500).json({ error: message });
+    }
+  });
+
+  // Real Database Connection Test & Query Endpoints (PostgreSQL, MariaDB, MySQL, SQLite)
+  interface DbConnPayload {
+    id?: string;
+    name?: string;
+    dialect: 'postgresql' | 'mariadb' | 'mysql' | 'sqlite';
+    host?: string;
+    port?: number;
+    database?: string;
+    username?: string;
+    password?: string;
+    sslMode?: 'disable' | 'prefer' | 'require' | 'verify-full';
+    filePath?: string;
+    timeoutMs?: number;
+    readOnly?: boolean;
+  }
+
+  function formatAsciiTable(columns: string[], rows: Array<Record<string, unknown>>): string {
+    if (columns.length === 0) return '(0 rows)';
+    const widths = columns.map((col) =>
+      Math.min(
+        40,
+        Math.max(col.length, ...rows.slice(0, 50).map((r) => String(r[col] ?? 'NULL').length))
+      )
+    );
+    const sep = '+' + widths.map((w) => '-'.repeat(w + 2)).join('+') + '+';
+    const fmtRow = (vals: string[]) =>
+      '|' +
+      vals
+        .map((v, i) => {
+          const s = v.length > widths[i] ? v.slice(0, widths[i] - 1) + '…' : v;
+          return ` ${s.padEnd(widths[i])} `;
+        })
+        .join('|') +
+      '|';
+    const lines = [sep, fmtRow(columns), sep];
+    for (const r of rows.slice(0, 50)) {
+      lines.push(fmtRow(columns.map((c) => (r[c] === null || r[c] === undefined ? 'NULL' : String(r[c])))));
+    }
+    lines.push(sep);
+    if (rows.length > 50) lines.push(`... (${rows.length - 50} more rows shown in SQL Results grid)`);
+    return lines.join('\n');
+  }
+
+  app.post('/api/db/test', async (req, res) => {
+    const conn = (req.body?.connection ?? req.body) as DbConnPayload | undefined;
+    if (!conn || !conn.dialect) {
+      res.status(400).json({ ok: false, message: 'Database connection configuration is required.' });
+      return;
+    }
+
+    const started = Date.now();
+    const timeoutMs = Math.max(1500, Math.min(30000, Number(conn.timeoutMs) || 8000));
+
+    try {
+      if (conn.dialect === 'postgresql') {
+        const { Client } = await import('pg');
+        const ssl =
+          conn.sslMode === 'disable'
+            ? false
+            : conn.sslMode === 'require' || conn.sslMode === 'verify-full'
+              ? { rejectUnauthorized: conn.sslMode === 'verify-full' }
+              : undefined;
+        const client = new Client({
+          host: conn.host || '127.0.0.1',
+          port: Number(conn.port) || 5432,
+          database: conn.database || 'postgres',
+          user: conn.username || 'postgres',
+          password: conn.password || undefined,
+          ssl,
+          connectionTimeoutMillis: timeoutMs,
+        });
+        await client.connect();
+        try {
+          const verRes = await client.query<{ version: string }>('SELECT version()');
+          const tblRes = await client.query<{ table_name: string }>(
+            `SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' ORDER BY table_name LIMIT 200`
+          );
+          const tables: Array<{ name: string; columns: Array<{ name: string; type: string }> }> = [];
+          for (const row of tblRes.rows.slice(0, 40)) {
+            const colRes = await client.query<{ column_name: string; data_type: string }>(
+              `SELECT column_name, data_type FROM information_schema.columns WHERE table_schema = 'public' AND table_name = $1 ORDER BY ordinal_position`,
+              [row.table_name]
+            );
+            tables.push({
+              name: row.table_name,
+              columns: colRes.rows.map((c) => ({ name: c.column_name, type: c.data_type.toUpperCase() })),
+            });
+          }
+          const latencyMs = Date.now() - started;
+          const banner = (verRes.rows[0]?.version ?? 'PostgreSQL').split(',')[0];
+          res.json({
+            ok: true,
+            latencyMs,
+            banner,
+            tables,
+            tableCount: tblRes.rows.length,
+            message: `Connected to ${banner} (${conn.host}:${conn.port}/${conn.database}) · ${tblRes.rows.length} tables · ${latencyMs}ms`,
+          });
+        } finally {
+          await client.end().catch(() => {});
+        }
+        return;
+      }
+
+      if (conn.dialect === 'mysql' || conn.dialect === 'mariadb') {
+        const mysql = await import('mysql2/promise');
+        const connection = await mysql.createConnection({
+          host: conn.host || '127.0.0.1',
+          port: Number(conn.port) || 3306,
+          database: conn.database || undefined,
+          user: conn.username || 'root',
+          password: conn.password || undefined,
+          connectTimeout: timeoutMs,
+          ssl: conn.sslMode === 'require' || conn.sslMode === 'verify-full' ? { rejectUnauthorized: conn.sslMode === 'verify-full' } : undefined,
+        });
+        try {
+          const [verRows] = await connection.query('SELECT VERSION() AS version');
+          const verArr = Array.isArray(verRows) ? (verRows as Array<{ version?: string }>) : [];
+          const rawVer = verArr[0]?.version ?? (conn.dialect === 'mariadb' ? 'MariaDB' : 'MySQL');
+          const banner = rawVer.toLowerCase().includes('mariadb') ? `MariaDB ${rawVer}` : `MySQL ${rawVer}`;
+          const [tblRows] = await connection.query('SHOW TABLES');
+          const tblArr = Array.isArray(tblRows) ? (tblRows as Array<Record<string, string>>) : [];
+          const tableNames = tblArr.map((r) => Object.values(r)[0]).filter(Boolean);
+          const tables: Array<{ name: string; columns: Array<{ name: string; type: string }> }> = [];
+          for (const tName of tableNames.slice(0, 40)) {
+            const [colRows] = await connection.query(`DESCRIBE \`${tName.replace(/`/g, '``')}\``);
+            const colArr = Array.isArray(colRows) ? (colRows as Array<{ Field: string; Type: string }>) : [];
+            tables.push({
+              name: tName,
+              columns: colArr.map((c) => ({ name: c.Field, type: String(c.Type).toUpperCase() })),
+            });
+          }
+          const latencyMs = Date.now() - started;
+          res.json({
+            ok: true,
+            latencyMs,
+            banner,
+            tables,
+            tableCount: tableNames.length,
+            message: `Connected to ${banner} (${conn.host}:${conn.port}/${conn.database}) · ${tableNames.length} tables · ${latencyMs}ms`,
+          });
+        } finally {
+          await connection.end().catch(() => {});
+        }
+        return;
+      }
+
+      if (conn.dialect === 'sqlite') {
+        const { DatabaseSync } = await import('node:sqlite');
+        const rawPath = (conn.filePath || conn.database || ':memory:').trim();
+        const resolvedPath =
+          rawPath === ':memory:'
+            ? ':memory:'
+            : path.isAbsolute(rawPath)
+              ? rawPath
+              : path.resolve(__dirname, rawPath);
+        if (resolvedPath !== ':memory:') {
+          await fs.mkdir(path.dirname(resolvedPath), { recursive: true });
+        }
+        const db = new DatabaseSync(resolvedPath);
+        try {
+          const verRow = db.prepare('SELECT sqlite_version() AS version').get() as { version?: string } | undefined;
+          const tblRows = db
+            .prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name`)
+            .all() as Array<{ name: string }>;
+          const tables = tblRows.slice(0, 40).map((t) => {
+            const cols = db.prepare(`PRAGMA table_info("${t.name.replace(/"/g, '""')}")`).all() as Array<{
+              name: string;
+              type: string;
+            }>;
+            return {
+              name: t.name,
+              columns: cols.map((c) => ({ name: c.name, type: (c.type || 'ANY').toUpperCase() })),
+            };
+          });
+          const latencyMs = Date.now() - started;
+          const banner = `SQLite ${verRow?.version ?? '3'}`;
+          res.json({
+            ok: true,
+            latencyMs,
+            banner,
+            tables,
+            tableCount: tblRows.length,
+            message: `Connected to ${banner} (${resolvedPath}) · ${tblRows.length} tables · ${latencyMs}ms`,
+          });
+        } finally {
+          db.close();
+        }
+        return;
+      }
+
+      res.status(400).json({ ok: false, message: `Unsupported dialect: ${conn.dialect}` });
+    } catch (err) {
+      const latencyMs = Date.now() - started;
+      const message = err instanceof Error ? err.message : String(err);
+      res.json({
+        ok: false,
+        latencyMs,
+        banner: null,
+        tables: [],
+        tableCount: 0,
+        message: `Connection failed (${conn.dialect}): ${message}`,
+      });
+    }
+  });
+
+  app.post('/api/db/query', async (req, res) => {
+    const conn = req.body?.connection as DbConnPayload | undefined;
+    const rawSql = typeof req.body?.sql === 'string' ? req.body.sql.trim() : '';
+    const autoLimit = typeof req.body?.autoLimit === 'number' ? req.body.autoLimit : 250;
+
+    if (!conn || !conn.dialect || !rawSql) {
+      res.status(400).json({ ok: false, output: 'Database connection and SQL query are required.', resultSets: [], rowCount: 0, elapsedMs: 0, dialect: conn?.dialect ?? 'postgresql' });
+      return;
+    }
+
+    if (conn.readOnly && /\b(INSERT|UPDATE|DELETE|DROP|ALTER|TRUNCATE|CREATE|REPLACE|GRANT|REVOKE)\b/i.test(rawSql)) {
+      res.json({
+        ok: false,
+        dialect: conn.dialect,
+        elapsedMs: 0,
+        output: 'Blocked: this connection is marked Read-Only.',
+        rowCount: 0,
+        resultSets: [],
+      });
+      return;
+    }
+
+    const started = Date.now();
+    const timeoutMs = Math.max(1500, Math.min(30000, Number(conn.timeoutMs) || 8000));
+    const statements = rawSql
+      .split(/;\s*(?=\n|$)/)
+      .map((s: string) => s.trim())
+      .filter(Boolean);
+
+    try {
+      const resultSets: Array<{
+        title: string;
+        statement: string;
+        columns: string[];
+        rows: Array<Record<string, unknown>>;
+        rowCount: number;
+      }> = [];
+      const outputChunks: string[] = [];
+
+      if (conn.dialect === 'postgresql') {
+        const { Client } = await import('pg');
+        const ssl =
+          conn.sslMode === 'disable'
+            ? false
+            : conn.sslMode === 'require' || conn.sslMode === 'verify-full'
+              ? { rejectUnauthorized: conn.sslMode === 'verify-full' }
+              : undefined;
+        const client = new Client({
+          host: conn.host || '127.0.0.1',
+          port: Number(conn.port) || 5432,
+          database: conn.database || 'postgres',
+          user: conn.username || 'postgres',
+          password: conn.password || undefined,
+          ssl,
+          connectionTimeoutMillis: timeoutMs,
+        });
+        await client.connect();
+        try {
+          for (let i = 0; i < statements.length; i++) {
+            const stmt = statements[i];
+            const r = await client.query(stmt);
+            const rows = (r.rows ?? []).slice(0, autoLimit) as Array<Record<string, unknown>>;
+            const columns = r.fields?.map((f: { name: string }) => f.name) ?? (rows[0] ? Object.keys(rows[0]) : []);
+            if (columns.length > 0) {
+              resultSets.push({
+                title: `Query ${i + 1}`,
+                statement: stmt,
+                columns,
+                rows,
+                rowCount: r.rowCount ?? rows.length,
+              });
+              outputChunks.push(formatAsciiTable(columns, rows));
+            } else {
+              outputChunks.push(`${r.command || 'OK'} (${r.rowCount ?? 0} rows affected)`);
+            }
+          }
+        } finally {
+          await client.end().catch(() => {});
+        }
+      } else if (conn.dialect === 'mysql' || conn.dialect === 'mariadb') {
+        const mysql = await import('mysql2/promise');
+        const connection = await mysql.createConnection({
+          host: conn.host || '127.0.0.1',
+          port: Number(conn.port) || 3306,
+          database: conn.database || undefined,
+          user: conn.username || 'root',
+          password: conn.password || undefined,
+          connectTimeout: timeoutMs,
+          ssl: conn.sslMode === 'require' || conn.sslMode === 'verify-full' ? { rejectUnauthorized: conn.sslMode === 'verify-full' } : undefined,
+        });
+        try {
+          for (let i = 0; i < statements.length; i++) {
+            const stmt = statements[i];
+            const [rawRows, fields] = await connection.query(stmt);
+            if (Array.isArray(rawRows)) {
+              const rows = (rawRows as Array<Record<string, unknown>>).slice(0, autoLimit);
+              const columns = Array.isArray(fields)
+                ? fields.map((f: { name?: string }) => f.name ?? '')
+                : rows[0]
+                  ? Object.keys(rows[0])
+                  : [];
+              resultSets.push({
+                title: `Query ${i + 1}`,
+                statement: stmt,
+                columns,
+                rows,
+                rowCount: rawRows.length,
+              });
+              outputChunks.push(formatAsciiTable(columns, rows));
+            } else {
+              const info = rawRows as { affectedRows?: number };
+              outputChunks.push(`OK (${info.affectedRows ?? 0} rows affected)`);
+            }
+          }
+        } finally {
+          await connection.end().catch(() => {});
+        }
+      } else if (conn.dialect === 'sqlite') {
+        const { DatabaseSync } = await import('node:sqlite');
+        const rawPath = (conn.filePath || conn.database || ':memory:').trim();
+        const resolvedPath =
+          rawPath === ':memory:'
+            ? ':memory:'
+            : path.isAbsolute(rawPath)
+              ? rawPath
+              : path.resolve(__dirname, rawPath);
+        if (resolvedPath !== ':memory:') {
+          await fs.mkdir(path.dirname(resolvedPath), { recursive: true });
+        }
+        const db = new DatabaseSync(resolvedPath);
+        try {
+          for (let i = 0; i < statements.length; i++) {
+            const stmt = statements[i];
+            const prepared = db.prepare(stmt);
+            const isRead = /^\s*(SELECT|PRAGMA|WITH|EXPLAIN)\b/i.test(stmt);
+            if (isRead) {
+              const allRows = prepared.all() as Array<Record<string, unknown>>;
+              const rows = allRows.slice(0, autoLimit);
+              const columns = rows[0] ? Object.keys(rows[0]) : [];
+              resultSets.push({
+                title: `Query ${i + 1}`,
+                statement: stmt,
+                columns,
+                rows,
+                rowCount: allRows.length,
+              });
+              outputChunks.push(formatAsciiTable(columns, rows));
+            } else {
+              const info = prepared.run();
+              outputChunks.push(`OK (${info.changes ?? 0} rows affected)`);
+            }
+          }
+        } finally {
+          db.close();
+        }
+      }
+
+      const totalRows = resultSets.reduce((sum, s) => sum + s.rows.length, 0);
+      res.json({
+        ok: true,
+        dialect: conn.dialect,
+        elapsedMs: Date.now() - started,
+        output: outputChunks.join('\n\n') || 'Query completed.',
+        rowCount: totalRows,
+        resultSets,
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      res.json({
+        ok: false,
+        dialect: conn.dialect,
+        elapsedMs: Date.now() - started,
+        output: `SQL Error (${conn.dialect}): ${message}`,
+        rowCount: 0,
+        resultSets: [],
+      });
     }
   });
 

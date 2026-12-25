@@ -2,7 +2,13 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   ChevronRight,
   Database,
+  GripHorizontal,
+  GripVertical,
   Loader2,
+  Maximize2,
+  Minimize2,
+  PanelLeft,
+  Plus,
   Sparkles,
   Square,
   Table2,
@@ -14,11 +20,19 @@ import { DatabaseConnection, FileWithPath, SqlDialect, ThemePalette } from '../t
 import { hexWithAlpha } from '../data/themes';
 import { SQL_DIALECT_META, SqlResultSet } from '../utils/sqlEngine';
 import { SqlResultGrid } from './SqlResultGrid';
+import { getPlainEnglishErrorHint } from '../features/learn/errorHints';
 
 export interface TerminalEntry {
   id: string;
   kind: 'output' | 'command' | 'error' | 'info';
   text: string;
+}
+
+interface TerminalSession {
+  id: string;
+  name: string;
+  shell: 'shell' | 'python' | 'sql';
+  localEntries: TerminalEntry[];
 }
 
 interface InteractiveTerminalProps {
@@ -50,7 +64,6 @@ function renderClickableTerminalLine(
   onJump: (path: string, lineNum: number) => void,
   accentColor: string
 ): React.ReactNode {
-  // Match Python tracebacks (`File "foo/bar.py", line 14`) or `path/file.ext:14`
   const tokenRe =
     /(File\s+"([^"]+)",\s+line\s+(\d+))|((?:[\w.-]+\/)*[\w.-]+\.(?:py|ts|tsx|js|jsx|sql|lua|md|json|css|html|rs):(\d+))/g;
 
@@ -129,14 +142,109 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
   const [input, setInput] = useState('');
   const [history, setHistory] = useState<string[]>([]);
   const [historyIdx, setHistoryIdx] = useState<number>(-1);
+
+  // Resizable panel height + maximize state
+  const [panelHeight, setPanelHeight] = useState<number>(264);
+  const [isMaximized, setIsMaximized] = useState(false);
+  const [isResizingHeight, setIsResizingHeight] = useState(false);
+
+  // Resizable left sessions sidebar
+  const [sessionsOpen, setSessionsOpen] = useState(true);
+  const [sessionsWidth, setSessionsWidth] = useState<number>(172);
+  const [isResizingSessions, setIsResizingSessions] = useState(false);
+  const [sessions, setSessions] = useState<TerminalSession[]>([
+    { id: 'sess_main', name: 'shell 1', shell: 'shell', localEntries: [] },
+  ]);
+  const [activeSessionId, setActiveSessionId] = useState<string>('sess_main');
+  const nextSessionNumRef = useRef(2);
+
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+
+  const activeSession = sessions.find((s) => s.id === activeSessionId) ?? sessions[0];
+  const isPrimarySession = activeSession.id === 'sess_main';
+  const visibleEntries = isPrimarySession ? entries : activeSession.localEntries;
 
   useEffect(() => {
     if (activeTab === 'console' && scrollRef.current) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
-  }, [entries, activeTab]);
+  }, [visibleEntries, activeTab, activeSessionId]);
+
+  // Vertical terminal height resize handler (top knob)
+  const startHeightResize = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const startY = e.clientY;
+    const startHeight = isMaximized ? Math.round(window.innerHeight * 0.62) : panelHeight;
+    setIsMaximized(false);
+    setIsResizingHeight(true);
+
+    const onMove = (ev: PointerEvent) => {
+      const delta = startY - ev.clientY;
+      const maxH = Math.max(260, Math.round(window.innerHeight * 0.78));
+      setPanelHeight(Math.max(140, Math.min(maxH, startHeight + delta)));
+    };
+    const onUp = () => {
+      setIsResizingHeight(false);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
+
+  // Horizontal left-sessions pane resize handler
+  const startSessionsResize = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startW = sessionsWidth;
+    setIsResizingSessions(true);
+
+    const onMove = (ev: PointerEvent) => {
+      const delta = ev.clientX - startX;
+      setSessionsWidth(Math.max(112, Math.min(340, startW + delta)));
+    };
+    const onUp = () => {
+      setIsResizingSessions(false);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
+
+  const handleAddSession = (shell: TerminalSession['shell'] = 'shell') => {
+    const n = nextSessionNumRef.current++;
+    const id = `sess_${Date.now().toString(36)}_${n}`;
+    const label = shell === 'python' ? `python ${n}` : shell === 'sql' ? `sql ${n}` : `shell ${n}`;
+    const next: TerminalSession = {
+      id,
+      name: label,
+      shell,
+      localEntries: [
+        {
+          id: `init_${id}`,
+          kind: 'info',
+          text: `Started ${label} session. Commands run in this tab; primary output stays in shell 1.`,
+        },
+      ],
+    };
+    setSessions((prev) => [...prev, next]);
+    setActiveSessionId(id);
+    if (shell === 'sql') onTabChange('sql');
+    else onTabChange('console');
+  };
+
+  const handleCloseSession = (id: string) => {
+    if (sessions.length <= 1) return;
+    setSessions((prev) => {
+      const filtered = prev.filter((s) => s.id !== id);
+      if (activeSessionId === id && filtered.length > 0) {
+        setActiveSessionId(filtered[filtered.length - 1].id);
+      }
+      return filtered;
+    });
+  };
 
   const submitCommand = () => {
     const trimmed = input.trim();
@@ -144,7 +252,40 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
     setHistory((prev) => [trimmed, ...prev.filter((c) => c !== trimmed)].slice(0, 60));
     setHistoryIdx(-1);
     setInput('');
+
+    if (!isPrimarySession) {
+      const cmdEntry: TerminalEntry = {
+        id: `cmd_${Date.now()}_${Math.random()}`,
+        kind: 'command',
+        text: `$ ${trimmed}`,
+      };
+      if (trimmed === 'clear' || trimmed === 'cls') {
+        setSessions((prev) =>
+          prev.map((s) => (s.id === activeSession.id ? { ...s, localEntries: [] } : s))
+        );
+        return;
+      }
+      setSessions((prev) =>
+        prev.map((s) =>
+          s.id === activeSession.id ? { ...s, localEntries: [...s.localEntries, cmdEntry] } : s
+        )
+      );
+      if (activeSession.shell === 'sql' && !trimmed.toLowerCase().startsWith('sql ')) {
+        onRunQuickSql(trimmed);
+        return;
+      }
+    }
     onExecuteCommand(trimmed);
+  };
+
+  const handleClearActive = () => {
+    if (isPrimarySession) {
+      onClear();
+    } else {
+      setSessions((prev) =>
+        prev.map((s) => (s.id === activeSession.id ? { ...s, localEntries: [] } : s))
+      );
+    }
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -169,7 +310,6 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
       }
     } else if (e.key === 'Tab') {
       e.preventDefault();
-      // Tab-complete workspace file paths for python/cat/ls commands
       const parts = input.split(/\s+/);
       const last = parts[parts.length - 1] ?? '';
       if (!last) return;
@@ -182,7 +322,7 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
       }
     } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'l') {
       e.preventDefault();
-      onClear();
+      handleClearActive();
     }
   };
 
@@ -191,18 +331,60 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
 
   return (
     <div
-      className="flex h-64 shrink-0 flex-col overflow-hidden"
+      className="relative flex shrink-0 flex-col overflow-hidden"
       style={{
+        height: isMaximized ? '62vh' : `${panelHeight}px`,
         backgroundColor: palette.sidebarBg,
-        borderTop: `1px solid ${palette.border}`,
+        borderTop: `1px solid ${isResizingHeight ? palette.accent : palette.border}`,
       }}
     >
-      {/* Top Bar: Console / SQL Results Tabs + Worker Stop Control */}
+      {/* Top Vertical Resize Bar + Centered Tactile Knob */}
+      <div
+        onPointerDown={startHeightResize}
+        onDoubleClick={() => {
+          setIsMaximized(false);
+          setPanelHeight(264);
+        }}
+        title="Drag to resize terminal height (double-click to reset)"
+        className="group relative flex h-2.5 shrink-0 cursor-ns-resize items-center justify-center select-none"
+        style={{
+          backgroundColor: isResizingHeight ? hexWithAlpha(palette.accent, 0.14) : 'transparent',
+        }}
+      >
+        <div
+          className="flex h-1.5 w-12 items-center justify-center rounded-full transition-colors"
+          style={{
+            backgroundColor: isResizingHeight
+              ? palette.accent
+              : hexWithAlpha(palette.border, 0.85),
+          }}
+        >
+          <GripHorizontal
+            className="h-3 w-3 opacity-75 group-hover:opacity-100"
+            style={{ color: isResizingHeight ? palette.bg : palette.muted }}
+          />
+        </div>
+      </div>
+
+      {/* Top Bar: Console / SQL Results Tabs + Controls */}
       <div
         className="flex h-8 shrink-0 items-center justify-between gap-2 px-3 text-[11px] select-none"
         style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.55)}` }}
       >
         <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => setSessionsOpen((v) => !v)}
+            data-tooltip={sessionsOpen ? 'Hide terminal sessions' : 'Show terminal sessions'}
+            className="flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 transition-colors"
+            style={{
+              backgroundColor: sessionsOpen ? hexWithAlpha(palette.accent, 0.12) : 'transparent',
+              color: sessionsOpen ? palette.accent : palette.muted,
+            }}
+          >
+            <PanelLeft className="h-3 w-3" />
+          </button>
+
           <button
             type="button"
             onClick={() => onTabChange('console')}
@@ -240,7 +422,7 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
           </span>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
           {isRunningPython && (
             <button
               type="button"
@@ -258,7 +440,7 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
           {activeTab === 'console' && (
             <button
               type="button"
-              onClick={onClear}
+              onClick={handleClearActive}
               data-tooltip="Clear console (Ctrl+L)"
               className="flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 opacity-70 transition-opacity hover:opacity-100"
               style={{ color: palette.muted }}
@@ -266,6 +448,16 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
               <Trash2 className="h-3 w-3" />
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={() => setIsMaximized((m) => !m)}
+            data-tooltip={isMaximized ? 'Restore terminal height' : 'Maximize terminal'}
+            className="flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 opacity-70 transition-opacity hover:opacity-100"
+            style={{ color: palette.muted }}
+          >
+            {isMaximized ? <Minimize2 className="h-3 w-3" /> : <Maximize2 className="h-3 w-3" />}
+          </button>
 
           <button
             type="button"
@@ -279,112 +471,226 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
         </div>
       </div>
 
-      {/* Body: Interactive Console REPL OR Interactive SQL Results Grid */}
-      {activeTab === 'sql' ? (
-        <SqlResultGrid
-          resultSets={sqlResultSets}
-          activeDatabase={activeDatabase}
-          sqlDialect={sqlDialect}
-          palette={palette}
-          onRunQuickQuery={onRunQuickSql}
-          onToast={onToast}
-        />
-      ) : (
-        <div
-          className="flex min-h-0 flex-1 flex-col overflow-hidden"
-          onClick={() => {
-            // Focus prompt when clicking empty terminal space (without breaking text selection)
-            if (window.getSelection()?.toString()) return;
-            inputRef.current?.focus();
-          }}
-        >
-          <div
-            ref={scrollRef}
-            className="min-h-0 flex-1 overflow-y-auto px-4 py-2.5 text-xs leading-relaxed"
-            style={{ fontFamily: `"${fontFamily}", monospace` }}
-          >
-            {entries.length === 0 ? (
-              <div style={{ color: palette.muted }}>
-                Interactive Console ready. Type{' '}
-                <span style={{ color: palette.accent }}>help</span>,{' '}
-                <span style={{ color: palette.accent }}>ls</span>,{' '}
-                <span style={{ color: palette.accent }}>py 2 ** 16</span>,{' '}
-                <span style={{ color: palette.accent }}>python &lt;file.py&gt;</span>, or{' '}
-                <span style={{ color: palette.accent }}>sql SELECT * FROM users;</span>.
-              </div>
-            ) : (
-              entries.map((entry) => (
-                <div
-                  key={entry.id}
-                  className="group mb-1.5 flex items-start justify-between gap-2 whitespace-pre-wrap break-words"
-                  style={{
-                    color:
-                      entry.kind === 'error'
-                        ? '#FB7185'
-                        : entry.kind === 'command'
-                          ? palette.accent
-                          : entry.kind === 'info'
-                            ? palette.muted
-                            : palette.text,
-                  }}
+      {/* Main Terminal Body: Resizable Left Sessions Pane + Output/SQL Area */}
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        {/* Left Resizable Sessions Sidebar */}
+        {sessionsOpen && (
+          <>
+            <div
+              className="flex shrink-0 flex-col overflow-hidden select-none"
+              style={{
+                width: `${sessionsWidth}px`,
+                backgroundColor: hexWithAlpha(palette.bg, 0.42),
+                borderRight: `1px solid ${hexWithAlpha(palette.border, 0.45)}`,
+              }}
+            >
+              <div
+                className="flex h-7 shrink-0 items-center justify-between px-2.5 text-[10px] font-semibold tracking-wider uppercase"
+                style={{
+                  color: palette.muted,
+                  borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.3)}`,
+                }}
+              >
+                <span>Sessions ({sessions.length})</span>
+                <button
+                  type="button"
+                  onClick={() => handleAddSession('shell')}
+                  title="New terminal session"
+                  className="flex h-4 w-4 cursor-pointer items-center justify-center rounded opacity-75 transition-opacity hover:opacity-100"
+                  style={{ color: palette.accent }}
                 >
-                  <div className="min-w-0 flex-1">
-                    {entry.text.split('\n').map((line, i) => (
-                      <div key={i}>
-                        {renderClickableTerminalLine(line, onJumpToFileLine, palette.accent)}
-                      </div>
-                    ))}
-                  </div>
-                  {entry.kind === 'error' && onAskMentorAboutError && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onAskMentorAboutError(entry.text);
+                  <Plus className="h-3 w-3" />
+                </button>
+              </div>
+              <div className="mf-no-scrollbar flex-1 space-y-0.5 overflow-y-auto p-1.5">
+                {sessions.map((sess) => {
+                  const isActive = sess.id === activeSession.id;
+                  return (
+                    <div
+                      key={sess.id}
+                      onClick={() => {
+                        setActiveSessionId(sess.id);
+                        if (sess.shell === 'sql') onTabChange('sql');
+                        else onTabChange('console');
                       }}
-                      className="mt-0.5 inline-flex shrink-0 cursor-pointer items-center gap-1 rounded px-2 py-0.5 font-sans text-[10.5px] font-medium transition-opacity hover:opacity-100"
+                      className="group flex cursor-pointer items-center justify-between gap-1.5 rounded-md px-2 py-1 text-[11px] transition-colors"
                       style={{
-                        backgroundColor: hexWithAlpha(palette.accent, 0.16),
-                        color: palette.accent,
+                        backgroundColor: isActive ? hexWithAlpha(palette.accent, 0.16) : 'transparent',
+                        color: isActive ? palette.text : palette.muted,
                       }}
-                      title="Ask Engineering Mentor to diagnose this error (guides you without vibe-coding)"
                     >
-                      <Sparkles className="h-3 w-3" />
-                      <span>Ask Mentor</span>
-                    </button>
-                  )}
-                </div>
-              ))
-            )}
-          </div>
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        <TerminalIcon
+                          className="h-3 w-3 shrink-0"
+                          style={{ color: isActive ? palette.accent : palette.muted }}
+                        />
+                        <span className="truncate font-mono text-[11px]">{sess.name}</span>
+                      </div>
+                      {sessions.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleCloseSession(sess.id);
+                          }}
+                          className="opacity-0 transition-opacity group-hover:opacity-75 hover:opacity-100"
+                          style={{ color: palette.muted }}
+                          title={`Close ${sess.name}`}
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
 
-          {/* Interactive Shell / Python REPL / SQL Input Prompt */}
+            {/* Vertical Resize Handle + Knob for Left Sessions Pane */}
+            <div
+              onPointerDown={startSessionsResize}
+              onDoubleClick={() => setSessionsWidth(172)}
+              title="Drag to resize sessions panel"
+              className="group flex w-2 shrink-0 cursor-ew-resize items-center justify-center select-none"
+              style={{
+                backgroundColor: isResizingSessions ? hexWithAlpha(palette.accent, 0.16) : 'transparent',
+              }}
+            >
+              <GripVertical
+                className="h-3.5 w-3.5 opacity-40 transition-opacity group-hover:opacity-100"
+                style={{ color: isResizingSessions ? palette.accent : palette.muted }}
+              />
+            </div>
+          </>
+        )}
+
+        {/* Right: Interactive Console REPL OR SQL Results Grid */}
+        {activeTab === 'sql' ? (
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+            <SqlResultGrid
+              resultSets={sqlResultSets}
+              activeDatabase={activeDatabase}
+              sqlDialect={sqlDialect}
+              palette={palette}
+              onRunQuickQuery={onRunQuickSql}
+              onToast={onToast}
+            />
+          </div>
+        ) : (
           <div
-            className="flex shrink-0 items-center gap-2 px-3.5 py-1.5 text-xs"
-            style={{
-              borderTop: `1px solid ${hexWithAlpha(palette.border, 0.4)}`,
-              backgroundColor: hexWithAlpha(palette.bg, 0.5),
-              fontFamily: `"${fontFamily}", monospace`,
+            className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+            onClick={() => {
+              if (window.getSelection()?.toString()) return;
+              inputRef.current?.focus();
             }}
           >
-            <ChevronRight className="h-3.5 w-3.5 shrink-0" style={{ color: palette.accent }} />
-            <input
-              ref={inputRef}
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              onKeyDown={handleKeyDown}
-              placeholder="help · ls · cat <file> · grep <text> · py <expr> · python <file> · sql <query>"
-              className="min-w-0 flex-1 bg-transparent text-xs outline-none placeholder:opacity-50"
-              style={{ color: palette.text }}
-              spellCheck={false}
-              autoComplete="off"
-            />
-            <span className="hidden text-[10px] sm:inline" style={{ color: palette.muted }}>
-              ↑↓ history · Tab complete
-            </span>
+            <div
+              ref={scrollRef}
+              className="min-h-0 flex-1 overflow-y-auto px-4 py-2.5 text-xs leading-relaxed"
+              style={{ fontFamily: `"${fontFamily}", monospace` }}
+            >
+              {visibleEntries.length === 0 ? (
+                <div style={{ color: palette.muted }}>
+                  Interactive Console ready ({activeSession.name}). Type{' '}
+                  <span style={{ color: palette.accent }}>help</span>,{' '}
+                  <span style={{ color: palette.accent }}>ls</span>,{' '}
+                  <span style={{ color: palette.accent }}>py 2 ** 16</span>,{' '}
+                  <span style={{ color: palette.accent }}>python &lt;file.py&gt;</span>, or{' '}
+                  <span style={{ color: palette.accent }}>sql SELECT 1;</span>.
+                </div>
+              ) : (
+                visibleEntries.map((entry) => {
+                  const hint = entry.kind === 'error' ? getPlainEnglishErrorHint(entry.text) : null;
+                  return (
+                  <div
+                    key={entry.id}
+                    className="group mb-1.5 space-y-1"
+                  >
+                    <div
+                      className="flex items-start justify-between gap-2 whitespace-pre-wrap break-words"
+                      style={{
+                        color:
+                          entry.kind === 'error'
+                            ? '#FB7185'
+                            : entry.kind === 'command'
+                              ? palette.accent
+                              : entry.kind === 'info'
+                                ? palette.muted
+                                : palette.text,
+                      }}
+                    >
+                      <div className="min-w-0 flex-1">
+                        {entry.text.split('\n').map((line, i) => (
+                          <div key={i}>
+                            {renderClickableTerminalLine(line, onJumpToFileLine, palette.accent)}
+                          </div>
+                        ))}
+                      </div>
+                      {entry.kind === 'error' && onAskMentorAboutError && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onAskMentorAboutError(entry.text);
+                          }}
+                          className="mt-0.5 inline-flex shrink-0 cursor-pointer items-center gap-1 rounded px-2 py-0.5 font-sans text-[10.5px] font-medium transition-opacity hover:opacity-100"
+                          style={{
+                            backgroundColor: hexWithAlpha(palette.accent, 0.16),
+                            color: palette.accent,
+                          }}
+                          title="Ask Engineering Mentor to diagnose this error"
+                        >
+                          <Sparkles className="h-3 w-3" />
+                          <span>Ask Mentor</span>
+                        </button>
+                      )}
+                    </div>
+                    {hint && (
+                      <div
+                        className="rounded-md px-2.5 py-1.5 font-sans text-[11px]"
+                        style={{
+                          backgroundColor: hexWithAlpha('#F59E0B', 0.1),
+                          border: `1px solid ${hexWithAlpha('#F59E0B', 0.28)}`,
+                          color: palette.text,
+                        }}
+                      >
+                        {hint}
+                      </div>
+                    )}
+                  </div>
+                  );
+                })
+              )}
+            </div>
+
+            {/* Interactive Shell / Python REPL / SQL Input Prompt */}
+            <div
+              className="flex shrink-0 items-center gap-2 px-3.5 py-1.5 text-xs"
+              style={{
+                borderTop: `1px solid ${hexWithAlpha(palette.border, 0.4)}`,
+                backgroundColor: hexWithAlpha(palette.bg, 0.5),
+                fontFamily: `"${fontFamily}", monospace`,
+              }}
+            >
+              <ChevronRight className="h-3.5 w-3.5 shrink-0" style={{ color: palette.accent }} />
+              <input
+                ref={inputRef}
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                onKeyDown={handleKeyDown}
+                placeholder="help · ls · cat <file> · grep <text> · py <expr> · python <file> · sql <query>"
+                className="min-w-0 flex-1 bg-transparent text-xs outline-none placeholder:opacity-50"
+                style={{ color: palette.text }}
+                spellCheck={false}
+                autoComplete="off"
+              />
+              <span className="hidden text-[10px] sm:inline" style={{ color: palette.muted }}>
+                ↑↓ history · Tab complete
+              </span>
+            </div>
           </div>
-        </div>
-      )}
+        )}
+      </div>
     </div>
   );
 };

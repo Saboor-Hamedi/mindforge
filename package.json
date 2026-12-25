@@ -13,6 +13,7 @@
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
     "tauri:build": "tauri build",
+    "make:icons": "tauri icon assets/icon.png && node -e \"const fs=require('fs');fs.mkdirSync('public',{recursive:true});fs.copyFileSync('src-tauri/icons/128x128.png','public/icon.png')\"",
     "publish": "tsx scripts/publish-release.ts",
     "release": "tsx scripts/publish-release.ts"
   },
@@ -21,9 +22,12 @@
     "@google/genai": "^3.12.0",
     "@tauri-apps/api": "^2.13.0",
     "@tauri-apps/cli": "^2.13.1",
+    "@types/pg": "^8.23.1",
     "ai": "^7.1.20",
     "express": "^5.1.0",
     "lucide-react": "^0.511.0",
+    "mysql2": "^3.27.0",
+    "pg": "^8.23.1",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"
   },

@@ -22,6 +22,69 @@ export interface NativeSystemInfo {
   cwd: string;
 }
 
+export interface PythonEnvInfo {
+  id: string;
+  name: string;
+  kind: 'conda' | 'venv' | 'system';
+  path: string;
+  version: string | null;
+}
+
+export async function detectPythonEnvs(workspaceRoot?: string | null): Promise<PythonEnvInfo[]> {
+  if (isTauriRuntime()) {
+    try {
+      return await invoke<PythonEnvInfo[]>('detect_python_envs', {
+        workspaceRoot: workspaceRoot ?? null,
+      });
+    } catch {
+      // fall through to HTTP bridge
+    }
+  }
+  try {
+    const resp = await fetch('/api/python/envs', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ workspaceRoot: workspaceRoot ?? null }),
+    });
+    if (!resp.ok) return [];
+    const data = (await resp.json()) as { envs?: PythonEnvInfo[] };
+    return Array.isArray(data.envs) ? data.envs : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function runRealPythonScript(opts: {
+  pythonPath?: string | null;
+  scriptPath?: string | null;
+  code?: string | null;
+  cwd?: string | null;
+}): Promise<ShellExecResult | null> {
+  if (isTauriRuntime()) {
+    try {
+      return await invoke<ShellExecResult>('run_python_script', {
+        pythonPath: opts.pythonPath ?? null,
+        scriptPath: opts.scriptPath ?? null,
+        code: opts.code ?? null,
+        cwd: opts.cwd ?? null,
+      });
+    } catch {
+      // fall through
+    }
+  }
+  try {
+    const resp = await fetch('/api/python/run', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(opts),
+    });
+    if (!resp.ok) return null;
+    return (await resp.json()) as ShellExecResult;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Returns true when running inside the compiled Tauri v2 native desktop webview.
  */
@@ -57,6 +120,148 @@ export async function tauriReadTextFile(filePath: string): Promise<string> {
 export async function tauriWriteTextFile(filePath: string, content: string): Promise<void> {
   if (!isTauriRuntime()) return;
   await invoke<void>('write_text_file', { filePath, content });
+}
+
+export async function tauriDeleteFsPath(targetPath: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke<void>('delete_fs_path', { targetPath });
+}
+
+export async function tauriCreateDirPath(dirPath: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke<void>('create_dir_path', { dirPath });
+}
+
+export async function tauriRenameFsPath(fromPath: string, toPath: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke<void>('rename_fs_path', { fromPath, toPath });
+}
+
+export async function tauriPickFolderDialog(): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<string | null>('pick_folder_dialog');
+}
+
+// Unified filesystem helpers (use Tauri IPC when available, otherwise local Express /api/fs bridge)
+export function joinDiskPath(root: string, relPath: string): string {
+  const sep = root.includes('\\') ? '\\' : '/';
+  const cleanRoot = root.replace(/[\\/]+$/, '');
+  const cleanRel = relPath.replace(/^[\\/]+/, '').replace(/[\\/]+/g, sep);
+  return cleanRel ? `${cleanRoot}${sep}${cleanRel}` : cleanRoot;
+}
+
+export async function fsGetInfo(): Promise<{ homeDir: string; defaultProjectsDir: string; cwd: string }> {
+  try {
+    const resp = await fetch('/api/fs/info');
+    if (resp.ok) {
+      return (await resp.json()) as { homeDir: string; defaultProjectsDir: string; cwd: string };
+    }
+  } catch {
+    // ignore
+  }
+  const sys = await tauriGetSystemInfo();
+  return {
+    homeDir: sys?.cwd ?? '.',
+    defaultProjectsDir: sys?.cwd ?? '.',
+    cwd: sys?.cwd ?? '.',
+  };
+}
+
+export async function fsPickFolder(): Promise<string | null> {
+  if (isTauriRuntime()) {
+    try {
+      return await tauriPickFolderDialog();
+    } catch {
+      // fall through to HTTP bridge
+    }
+  }
+  const resp = await fetch('/api/fs/pick-folder', { method: 'POST' });
+  if (!resp.ok) return null;
+  const data = (await resp.json()) as { path?: string | null };
+  return data.path ?? null;
+}
+
+export async function fsReadWorkspaceDir(rootPath: string): Promise<NativeFsEntry[]> {
+  if (isTauriRuntime()) {
+    try {
+      await tauriCreateDirPath(rootPath);
+      return await tauriReadWorkspaceDir(rootPath);
+    } catch {
+      // fall through to HTTP bridge
+    }
+  }
+  const resp = await fetch('/api/fs/read-dir', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ rootPath }),
+  });
+  const data = (await resp.json()) as { entries?: NativeFsEntry[]; error?: string };
+  if (!resp.ok || data.error) throw new Error(data.error || 'Failed to read directory');
+  return data.entries ?? [];
+}
+
+export async function fsWriteTextFile(filePath: string, content: string): Promise<void> {
+  if (isTauriRuntime()) {
+    try {
+      await tauriWriteTextFile(filePath, content);
+      return;
+    } catch {
+      // fall through to HTTP bridge
+    }
+  }
+  await fetch('/api/fs/write-file', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ filePath, content }),
+  });
+}
+
+export async function fsCreateDir(dirPath: string): Promise<void> {
+  if (isTauriRuntime()) {
+    try {
+      await tauriCreateDirPath(dirPath);
+      return;
+    } catch {
+      // fall through
+    }
+  }
+  await fetch('/api/fs/mkdir', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ dirPath }),
+  });
+}
+
+export async function fsRenamePath(fromPath: string, toPath: string): Promise<void> {
+  if (isTauriRuntime()) {
+    try {
+      await tauriRenameFsPath(fromPath, toPath);
+      return;
+    } catch {
+      // fall through
+    }
+  }
+  await fetch('/api/fs/rename', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ fromPath, toPath }),
+  });
+}
+
+export async function fsDeletePath(targetPath: string): Promise<void> {
+  if (isTauriRuntime()) {
+    try {
+      await tauriDeleteFsPath(targetPath);
+      return;
+    } catch {
+      // fall through
+    }
+  }
+  await fetch('/api/fs/delete', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ targetPath }),
+  });
 }
 
 export async function tauriRunShellCommand(

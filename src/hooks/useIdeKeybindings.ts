@@ -1,0 +1,440 @@
+import { useEffect } from 'react';
+import {
+  AppMode,
+  AppSettings,
+  FileWithPath,
+  KeybindingActionId,
+  OpenTab,
+  RightPaneTab,
+  SidebarView,
+  WorkspaceNode,
+} from '../types';
+import { SettingsSection } from '../components/SettingsStudio';
+import { eventToKeyCombo, normalizeKeyCombo } from '../utils/vscodeImport';
+import { saveWorkspace } from '../utils/storage';
+import { fsWriteTextFile, joinDiskPath } from '../utils/tauriBridge';
+import { PythonDebugSession } from './usePythonDebugger';
+import { extractStatementAtCursor, isDestructiveSql } from '../features/sql/sqlStatement';
+
+interface UseIdeKeybindingsOptions {
+  nodes: WorkspaceNode[];
+  settings: AppSettings;
+  appMode: AppMode;
+  activeFile: FileWithPath | null;
+  activeFileId: string | null;
+  splitFile: FileWithPath | null;
+  tabs: OpenTab[];
+  workspaceRootPath: string | null;
+  debugSession: PythonDebugSession | null;
+  navHistoryRef: React.MutableRefObject<Array<{ fileId: string; offset: number }>>;
+  setPaletteModal: React.Dispatch<
+    React.SetStateAction<{ open: boolean; mode: 'files' | 'commands' | 'symbols' | 'line' }>
+  >;
+  setSidebarView: React.Dispatch<React.SetStateAction<SidebarView>>;
+  setSavedBaselines: React.Dispatch<React.SetStateAction<Record<string, string>>>;
+  setCreateRequest: React.Dispatch<
+    React.SetStateAction<{ kind: 'file' | 'folder'; parentId: string | null; parentPath: string } | null>
+  >;
+  setAppMode: React.Dispatch<React.SetStateAction<AppMode>>;
+  setSettingsInitialSection: React.Dispatch<React.SetStateAction<SettingsSection>>;
+  setRightPaneOpen: React.Dispatch<React.SetStateAction<boolean>>;
+  setRightPaneTab: React.Dispatch<React.SetStateAction<RightPaneTab>>;
+  setSplitFileId: React.Dispatch<React.SetStateAction<string | null>>;
+  setTerminalOpen: React.Dispatch<React.SetStateAction<boolean>>;
+  setRenameTarget: React.Dispatch<React.SetStateAction<WorkspaceNode | null>>;
+  setCommandDockOpen: React.Dispatch<React.SetStateAction<boolean>>;
+  applyLuaConfig: (source?: string) => void;
+  applySettingsJsonConfig: (source: string) => void;
+  updateSettings: (patch: Partial<AppSettings>) => void;
+  handleAdjustZoom: (deltaOrReset: number | 'reset') => void;
+  closeTab: (fileId: string) => void;
+  reopenClosedTab: () => void;
+  openFileById: (fileId: string) => void;
+  executeCommand: (raw: string) => void;
+  runActiveCodeFile: () => void;
+  runQuickSql?: (sqlText: string, label?: string) => Promise<void> | void;
+  cursor?: number;
+  toggleSplitEditor: () => void;
+  recordFileSnapshot: (fileId: string, content: string, label: string) => void;
+  startPythonDebug: (targetFile?: FileWithPath | null) => void;
+  debugContinue: () => void;
+  debugStepOver: () => void;
+  debugStepInto: () => void;
+  debugStepOut: () => void;
+  handleGoToDefinition: () => void;
+  handleFindReferences: () => void;
+  handleNavigateBack: () => void;
+  showToast: (msg: string) => void;
+}
+
+export function useIdeKeybindings({
+  nodes,
+  settings,
+  appMode,
+  activeFile,
+  activeFileId,
+  splitFile,
+  tabs,
+  workspaceRootPath,
+  debugSession,
+  navHistoryRef,
+  setPaletteModal,
+  setSidebarView,
+  setSavedBaselines,
+  setCreateRequest,
+  setAppMode,
+  setSettingsInitialSection,
+  setRightPaneOpen,
+  setRightPaneTab,
+  setSplitFileId,
+  setTerminalOpen,
+  setRenameTarget,
+  setCommandDockOpen,
+  applyLuaConfig,
+  applySettingsJsonConfig,
+  updateSettings,
+  handleAdjustZoom,
+  closeTab,
+  reopenClosedTab,
+  openFileById,
+  executeCommand,
+  runActiveCodeFile,
+  runQuickSql,
+  cursor = 0,
+  toggleSplitEditor,
+  recordFileSnapshot,
+  startPythonDebug,
+  debugContinue,
+  debugStepOver,
+  debugStepInto,
+  debugStepOut,
+  handleGoToDefinition,
+  handleFindReferences,
+  handleNavigateBack,
+  showToast,
+}: UseIdeKeybindingsOptions) {
+  useEffect(() => {
+    const comboToAction = new Map<string, KeybindingActionId>();
+    for (const kb of settings.keybindings) {
+      const norm = normalizeKeyCombo(kb.keys);
+      if (norm && !comboToAction.has(norm)) {
+        comboToAction.set(norm, kb.id);
+      }
+    }
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
+
+      const mod = e.ctrlKey || e.metaKey;
+      const key = e.key.toLowerCase();
+
+      const pressedCombo = eventToKeyCombo(e);
+      const matchedAction = pressedCombo ? comboToAction.get(pressedCombo) : undefined;
+
+      if (matchedAction) {
+        e.preventDefault();
+        switch (matchedAction) {
+          case 'quickOpen':
+            setPaletteModal((prev) =>
+              prev.open && prev.mode === 'files'
+                ? { ...prev, open: false }
+                : { open: true, mode: 'files' }
+            );
+            return;
+          case 'commandPalette':
+            setPaletteModal((prev) =>
+              prev.open && prev.mode === 'commands'
+                ? { ...prev, open: false }
+                : { open: true, mode: 'commands' }
+            );
+            return;
+          case 'globalSearch':
+            setSidebarView('search');
+            updateSettings({ sidebarOpen: true });
+            return;
+          case 'saveFile':
+            saveWorkspace(nodes);
+            if (activeFile) {
+              setSavedBaselines((prev) => ({ ...prev, [activeFile.id]: activeFile.content }));
+              recordFileSnapshot(activeFile.id, activeFile.content, 'Saved');
+              if (workspaceRootPath && !activeFile.path.startsWith('.mindforge/')) {
+                void fsWriteTextFile(joinDiskPath(workspaceRootPath, activeFile.path), activeFile.content);
+              }
+            }
+            if (splitFile && splitFile.id !== activeFile?.id) {
+              setSavedBaselines((prev) => ({ ...prev, [splitFile.id]: splitFile.content }));
+              recordFileSnapshot(splitFile.id, splitFile.content, 'Saved');
+              if (workspaceRootPath && !splitFile.path.startsWith('.mindforge/')) {
+                void fsWriteTextFile(joinDiskPath(workspaceRootPath, splitFile.path), splitFile.content);
+              }
+            }
+            if (activeFile?.path.toLowerCase().endsWith('init.lua')) applyLuaConfig(activeFile.content);
+            else if (activeFile?.path.toLowerCase().endsWith('settings.json')) applySettingsJsonConfig(activeFile.content);
+            else
+              showToast(
+                activeFile && workspaceRootPath && !activeFile.path.startsWith('.mindforge/')
+                  ? `Saved to disk: ${joinDiskPath(workspaceRootPath, activeFile.path)}`
+                  : `Saved ${activeFile?.path ?? 'workspace'}`
+              );
+            return;
+          case 'newFile':
+            setCreateRequest({ kind: 'file', parentId: null, parentPath: '' });
+            return;
+          case 'closeTab':
+            if (appMode !== 'normal') {
+              setAppMode('normal');
+            } else if (activeFileId) {
+              closeTab(activeFileId);
+            }
+            return;
+          case 'openSettings':
+            setSettingsInitialSection('appearance');
+            setAppMode((m) => (m === 'settings' ? 'normal' : 'settings'));
+            return;
+          case 'toggleSidebar':
+            if (settings.zenMode) {
+              updateSettings({ zenMode: false, sidebarOpen: true });
+            } else if (appMode !== 'normal') {
+              setAppMode('normal');
+              updateSettings({ sidebarOpen: true });
+            } else {
+              updateSettings({ sidebarOpen: !settings.sidebarOpen });
+            }
+            return;
+          case 'toggleInspector':
+            setRightPaneOpen((v) => !v);
+            return;
+          case 'toggleTerminal':
+            setTerminalOpen((v) => !v);
+            return;
+          case 'toggleZen':
+            updateSettings({ zenMode: !settings.zenMode });
+            return;
+          case 'openMarketplace':
+            setAppMode((m) => (m === 'marketplace' ? 'normal' : 'marketplace'));
+            return;
+          case 'toggleInlineMd':
+            updateSettings({ inlineMode: !settings.inlineMode });
+            return;
+          case 'formatCode':
+            executeCommand(':format');
+            return;
+          case 'runCode':
+            runActiveCodeFile();
+            return;
+          case 'zoomIn':
+            handleAdjustZoom(0.1);
+            return;
+          case 'zoomOut':
+            handleAdjustZoom(-0.1);
+            return;
+          case 'zoomReset':
+            handleAdjustZoom('reset');
+            return;
+          case 'openAi':
+            setSplitFileId(null);
+            setRightPaneTab('ai');
+            setRightPaneOpen(true);
+            return;
+          case 'goToDefinition':
+            handleGoToDefinition();
+            return;
+          case 'findReferences':
+            handleFindReferences();
+            return;
+          case 'navigateBack':
+            handleNavigateBack();
+            return;
+        }
+      }
+
+      // Prevent browser/WebView2 page reload on Ctrl+R (which kicks users back to the Files tab).
+      // Dispatch a soft DB schema refresh event instead!
+      if (mod && !e.shiftKey && !e.altKey && key === 'r') {
+        const target = e.target as HTMLElement | null;
+        const inEditorInput = target && target.tagName === 'TEXTAREA';
+        if (!inEditorInput) {
+          e.preventDefault();
+          window.dispatchEvent(new CustomEvent('mindforge:db-refresh'));
+          return;
+        }
+      }
+
+      if (mod && !e.shiftKey && key === 'g') {
+        e.preventDefault();
+        setPaletteModal({ open: true, mode: 'line' });
+        return;
+      }
+      if (mod && e.shiftKey && key === 'o') {
+        e.preventDefault();
+        setPaletteModal({ open: true, mode: 'symbols' });
+        return;
+      }
+      if (mod && e.key === '+') {
+        e.preventDefault();
+        handleAdjustZoom(0.1);
+        return;
+      }
+      if (mod && e.shiftKey && key === 't') {
+        e.preventDefault();
+        reopenClosedTab();
+        return;
+      }
+      if (e.altKey && !mod && e.key === 'ArrowLeft' && navHistoryRef.current.length > 0) {
+        e.preventDefault();
+        handleNavigateBack();
+        return;
+      }
+      if (e.altKey && !mod && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && tabs.length > 1) {
+        const curIdx = tabs.findIndex((t) => t.fileId === activeFileId);
+        if (curIdx !== -1) {
+          e.preventDefault();
+          const delta = e.key === 'ArrowRight' ? 1 : -1;
+          const nextIdx = (curIdx + delta + tabs.length) % tabs.length;
+          openFileById(tabs[nextIdx].fileId);
+          return;
+        }
+      }
+      if (e.key === 'F12' && !mod && !e.altKey) {
+        e.preventDefault();
+        if (e.shiftKey) handleFindReferences();
+        else handleGoToDefinition();
+        return;
+      }
+      if (e.key === 'Escape' && appMode !== 'normal') {
+        const target = e.target as HTMLElement | null;
+        if (!target || (target.tagName !== 'INPUT' && target.tagName !== 'TEXTAREA')) {
+          setAppMode('normal');
+          return;
+        }
+      }
+      if (mod && !e.shiftKey && key >= '1' && key <= '9') {
+        const t = tabs[Number(key) - 1];
+        if (t) {
+          e.preventDefault();
+          openFileById(t.fileId);
+        }
+        return;
+      }
+      if (mod && !e.shiftKey && e.key === '\\') {
+        e.preventDefault();
+        toggleSplitEditor();
+        return;
+      }
+
+      // Ctrl/Cmd + Enter inside a .sql file executes highlighted SQL OR the statement at cursor!
+      if (mod && e.key === 'Enter' && activeFile?.language === 'sql' && runQuickSql) {
+        e.preventDefault();
+        const activeEl = document.activeElement;
+        let stmt = '';
+        if (activeEl instanceof HTMLTextAreaElement && activeEl.selectionEnd > activeEl.selectionStart) {
+          stmt = activeEl.value.slice(activeEl.selectionStart, activeEl.selectionEnd).trim();
+        }
+        if (!stmt) {
+          stmt = extractStatementAtCursor(activeFile.content, cursor);
+        }
+        if (!stmt) {
+          showToast('No SQL statement selected or under cursor');
+          return;
+        }
+        const warning = isDestructiveSql(stmt);
+        if (warning && !window.confirm(`${warning}\n\nRun this statement anyway?\n\n${stmt.slice(0, 240)}`)) {
+          showToast('Cancelled destructive SQL statement');
+          return;
+        }
+        void runQuickSql(stmt, `${activeFile.name} (query)`);
+        return;
+      }
+
+      if (e.key === 'F5') {
+        e.preventDefault();
+        if (e.shiftKey) {
+          if (activeFile?.language === 'python') startPythonDebug(activeFile);
+          else showToast('Open a .py file to start the Python debugger');
+        } else if (debugSession) {
+          debugContinue();
+        } else {
+          runActiveCodeFile();
+        }
+        return;
+      }
+      if (debugSession && e.key === 'F10') {
+        e.preventDefault();
+        debugStepOver();
+        return;
+      }
+      if (debugSession && e.key === 'F11') {
+        e.preventDefault();
+        if (e.shiftKey) debugStepOut();
+        else debugStepInto();
+        return;
+      }
+
+      if (e.key === 'F1') {
+        e.preventDefault();
+        setAppMode((m) => (m === 'help' ? 'normal' : 'help'));
+        return;
+      }
+      if (e.key === 'F2' && activeFile) {
+        const target = e.target as HTMLElement | null;
+        if (!target || target.tagName !== 'INPUT') {
+          e.preventDefault();
+          setRenameTarget(activeFile);
+        }
+        return;
+      }
+      if (e.key === ':' && !mod && !e.altKey) {
+        const target = e.target as HTMLElement | null;
+        if (!target || (target.tagName !== 'INPUT' && target.tagName !== 'TEXTAREA')) {
+          e.preventDefault();
+          setCommandDockOpen(true);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    nodes,
+    settings,
+    appMode,
+    activeFile,
+    activeFileId,
+    splitFile,
+    tabs,
+    workspaceRootPath,
+    debugSession,
+    navHistoryRef,
+    setPaletteModal,
+    setSidebarView,
+    setSavedBaselines,
+    setCreateRequest,
+    setAppMode,
+    setSettingsInitialSection,
+    setRightPaneOpen,
+    setRightPaneTab,
+    setSplitFileId,
+    setTerminalOpen,
+    setRenameTarget,
+    setCommandDockOpen,
+    applyLuaConfig,
+    applySettingsJsonConfig,
+    updateSettings,
+    handleAdjustZoom,
+    closeTab,
+    reopenClosedTab,
+    openFileById,
+    executeCommand,
+    runActiveCodeFile,
+    toggleSplitEditor,
+    recordFileSnapshot,
+    startPythonDebug,
+    debugContinue,
+    debugStepOver,
+    debugStepInto,
+    debugStepOut,
+    handleGoToDefinition,
+    handleFindReferences,
+    handleNavigateBack,
+    showToast,
+  ]);
+}

@@ -31,6 +31,16 @@ pub struct NativeSystemInfo {
     pub cwd: String,
 }
 
+#[derive(Debug, Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct PythonEnvInfo {
+    pub id: String,
+    pub name: String,
+    pub kind: String, // "conda" | "venv" | "system"
+    pub path: String,
+    pub version: Option<String>,
+}
+
 fn should_skip_dir(name: &str) -> bool {
     matches!(
         name,
@@ -144,34 +154,224 @@ fn delete_fs_path(target_path: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn run_shell_command(command: String, cwd: Option<String>) -> Result<ShellExecResult, String> {
+fn create_dir_path(dir_path: String) -> Result<(), String> {
+    fs::create_dir_all(&dir_path).map_err(|e| format!("Unable to create directory {}: {}", dir_path, e))
+}
+
+#[tauri::command]
+fn rename_fs_path(from_path: String, to_path: String) -> Result<(), String> {
+    let dest = PathBuf::from(&to_path);
+    if let Some(parent) = dest.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("Unable to create parent dir: {}", e))?;
+    }
+    fs::rename(&from_path, &dest).map_err(|e| format!("Unable to rename {} -> {}: {}", from_path, to_path, e))
+}
+
+#[tauri::command]
+fn pick_folder_dialog() -> Result<Option<String>, String> {
+    let picked = rfd::FileDialog::new()
+        .set_title("Select Project Folder")
+        .pick_folder();
+    Ok(picked.map(|p| p.to_string_lossy().to_string()))
+}
+
+fn python_exe_in_env(dir: &Path) -> Option<PathBuf> {
     #[cfg(target_os = "windows")]
-    let mut cmd = {
-        let mut c = Command::new("cmd");
-        c.args(["/C", &command]);
-        c
-    };
-
+    let candidates = [dir.join("python.exe"), dir.join("Scripts").join("python.exe")];
     #[cfg(not(target_os = "windows"))]
-    let mut cmd = {
-        let mut c = Command::new("sh");
-        c.args(["-lc", &command]);
-        c
-    };
+    let candidates = [dir.join("bin").join("python3"), dir.join("bin").join("python")];
+    candidates.into_iter().find(|p| p.exists())
+}
 
-    if let Some(dir) = cwd {
-        if !dir.trim().is_empty() {
+fn probe_python_version(exe: &Path) -> Option<String> {
+    let out = Command::new(exe).arg("--version").output().ok()?;
+    let text = if out.stdout.is_empty() {
+        String::from_utf8_lossy(&out.stderr).trim().to_string()
+    } else {
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    if text.is_empty() { None } else { Some(text) }
+}
+
+#[tauri::command]
+async fn detect_python_envs(workspace_root: Option<String>) -> Result<Vec<PythonEnvInfo>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut envs: Vec<PythonEnvInfo> = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+
+        let mut push_env = |name: String, kind: &str, exe: PathBuf| {
+            let key = exe.to_string_lossy().to_lowercase();
+            if seen.contains(&key) {
+                return;
+            }
+            seen.insert(key.clone());
+            let version = probe_python_version(&exe);
+            envs.push(PythonEnvInfo {
+                id: format!("{}:{}", kind, name),
+                name,
+                kind: kind.to_string(),
+                path: exe.to_string_lossy().to_string(),
+                version,
+            });
+        };
+
+        // 1. Project-local venvs (.venv, venv, env)
+        if let Some(root) = workspace_root {
+            let root_path = PathBuf::from(&root);
+            for folder in [".venv", "venv", "env"] {
+                if let Some(exe) = python_exe_in_env(&root_path.join(folder)) {
+                    push_env(folder.to_string(), "venv", exe);
+                }
+            }
+        }
+
+        // 2. Active CONDA_PREFIX
+        if let Ok(prefix) = std::env::var("CONDA_PREFIX") {
+            let p = PathBuf::from(&prefix);
+            if let Some(exe) = python_exe_in_env(&p) {
+                let name = p
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_else(|| "conda-active".to_string());
+                push_env(name, "conda", exe);
+            }
+        }
+
+        // 3. Common Anaconda / Miniconda / Miniforge install locations
+        let home = std::env::var("USERPROFILE")
+            .or_else(|_| std::env::var("HOME"))
+            .unwrap_or_default();
+        let mut conda_roots: Vec<PathBuf> = Vec::new();
+        if !home.is_empty() {
+            let h = PathBuf::from(&home);
+            for d in ["anaconda3", "miniconda3", "miniforge3", "mambaforge", "Anaconda3", "Miniconda3"] {
+                conda_roots.push(h.join(d));
+            }
+        }
+        #[cfg(target_os = "windows")]
+        {
+            for d in [r"C:\ProgramData\anaconda3", r"C:\ProgramData\miniconda3", r"C:\Anaconda3", r"C:\Miniconda3"] {
+                conda_roots.push(PathBuf::from(d));
+            }
+        }
+        for root in conda_roots {
+            if let Some(exe) = python_exe_in_env(&root) {
+                push_env("base".to_string(), "conda", exe);
+            }
+            let envs_dir = root.join("envs");
+            if let Ok(rd) = fs::read_dir(&envs_dir) {
+                for entry in rd.flatten() {
+                    let p = entry.path();
+                    if p.is_dir() {
+                        if let Some(exe) = python_exe_in_env(&p) {
+                            let name = entry.file_name().to_string_lossy().to_string();
+                            push_env(name, "conda", exe);
+                        }
+                    }
+                }
+            }
+        }
+
+        // 4. System Python fallback
+        #[cfg(target_os = "windows")]
+        let sys_bins = ["python", "py"];
+        #[cfg(not(target_os = "windows"))]
+        let sys_bins = ["python3", "python"];
+        for bin in sys_bins {
+            let p = PathBuf::from(bin);
+            if probe_python_version(&p).is_some() {
+                push_env(bin.to_string(), "system", p);
+                break;
+            }
+        }
+
+        Ok(envs)
+    })
+    .await
+    .map_err(|e| format!("Failed detecting Python environments: {}", e))?
+}
+
+#[tauri::command]
+async fn run_python_script(
+    python_path: Option<String>,
+    script_path: Option<String>,
+    code: Option<String>,
+    cwd: Option<String>,
+) -> Result<ShellExecResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(target_os = "windows")]
+        let exe = python_path.unwrap_or_else(|| "python".to_string());
+        #[cfg(not(target_os = "windows"))]
+        let exe = python_path.unwrap_or_else(|| "python3".to_string());
+
+        let mut cmd = Command::new(&exe);
+        if let Some(sp) = script_path.filter(|s| !s.trim().is_empty() && Path::new(s).exists()) {
+            cmd.arg(sp);
+        } else if let Some(src) = code {
+            cmd.args(["-c", &src]);
+        } else {
+            return Err("No Python script path or source code provided.".to_string());
+        }
+
+        if let Some(dir) = cwd.filter(|d| !d.trim().is_empty() && Path::new(d).is_dir()) {
             cmd.current_dir(dir);
         }
-    }
 
-    let output = cmd.output().map_err(|e| format!("Failed to spawn shell: {}", e))?;
-    Ok(ShellExecResult {
-        ok: output.status.success(),
-        exit_code: output.status.code().unwrap_or(-1),
-        stdout: String::from_utf8_lossy(&output.stdout).to_string(),
-        stderr: String::from_utf8_lossy(&output.stderr).to_string(),
+        let output = cmd.output().map_err(|e| format!("Failed to start Python ({}): {}", exe, e))?;
+        Ok(ShellExecResult {
+            ok: output.status.success(),
+            exit_code: output.status.code().unwrap_or(-1),
+            stdout: String::from_utf8_lossy(&output.stdout).to_string(),
+            stderr: String::from_utf8_lossy(&output.stderr).to_string(),
+        })
     })
+    .await
+    .map_err(|e| format!("Python task failed: {}", e))?
+}
+
+#[tauri::command]
+async fn run_shell_command(command: String, cwd: Option<String>) -> Result<ShellExecResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(target_os = "windows")]
+        let mut cmd = {
+            let git_bash_candidates = [
+                r"C:\Program Files\Git\bin\bash.exe",
+                r"C:\Program Files (x86)\Git\bin\bash.exe",
+            ];
+            if let Some(bash) = git_bash_candidates.iter().find(|p| Path::new(p).exists()) {
+                let mut c = Command::new(bash);
+                c.args(["-lc", &command]);
+                c
+            } else {
+                let mut c = Command::new("cmd");
+                c.args(["/C", &command]);
+                c
+            }
+        };
+
+        #[cfg(not(target_os = "windows"))]
+        let mut cmd = {
+            let mut c = Command::new("sh");
+            c.args(["-lc", &command]);
+            c
+        };
+
+        if let Some(dir) = cwd {
+            if !dir.trim().is_empty() && Path::new(&dir).is_dir() {
+                cmd.current_dir(dir);
+            }
+        }
+
+        let output = cmd.output().map_err(|e| format!("Failed to spawn shell: {}", e))?;
+        Ok(ShellExecResult {
+            ok: output.status.success(),
+            exit_code: output.status.code().unwrap_or(-1),
+            stdout: String::from_utf8_lossy(&output.stdout).to_string(),
+            stderr: String::from_utf8_lossy(&output.stderr).to_string(),
+        })
+    })
+    .await
+    .map_err(|e| format!("Shell task failed: {}", e))?
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -183,6 +383,11 @@ pub fn run() {
             read_text_file,
             write_text_file,
             delete_fs_path,
+            create_dir_path,
+            rename_fs_path,
+            pick_folder_dialog,
+            detect_python_envs,
+            run_python_script,
             run_shell_command
         ])
         .run(tauri::generate_context!())
