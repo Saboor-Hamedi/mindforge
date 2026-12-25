@@ -20,7 +20,7 @@ import { DatabaseConnection, FileWithPath, SqlDialect, ThemePalette } from '../t
 import { hexWithAlpha } from '../data/themes';
 import { SQL_DIALECT_META, SqlResultSet } from '../utils/sqlEngine';
 import { SqlResultGrid } from './SqlResultGrid';
-import { getPlainEnglishErrorHint } from '../features/learn/errorHints';
+import { extractMissingPythonPackage, getPlainEnglishErrorHint } from '../features/learn/errorHints';
 
 export interface TerminalEntry {
   id: string;
@@ -601,6 +601,7 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
               ) : (
                 visibleEntries.map((entry) => {
                   const hint = entry.kind === 'error' ? getPlainEnglishErrorHint(entry.text) : null;
+                  const missingPkg = entry.kind === 'error' ? extractMissingPythonPackage(entry.text) : null;
                   return (
                   <div
                     key={entry.id}
@@ -647,14 +648,31 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
                     </div>
                     {hint && (
                       <div
-                        className="rounded-md px-2.5 py-1.5 font-sans text-[11px]"
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-md px-2.5 py-1.5 font-sans text-[11px]"
                         style={{
                           backgroundColor: hexWithAlpha('#F59E0B', 0.1),
                           border: `1px solid ${hexWithAlpha('#F59E0B', 0.28)}`,
                           color: palette.text,
                         }}
                       >
-                        {hint}
+                        <span className="min-w-0 flex-1">{hint}</span>
+                        {missingPkg && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onExecuteCommand(`pip install ${missingPkg}`);
+                              onToast(`Installing ${missingPkg}…`);
+                            }}
+                            className="shrink-0 cursor-pointer rounded px-2 py-0.5 font-mono text-[10.5px] font-semibold transition-opacity hover:opacity-100"
+                            style={{
+                              backgroundColor: hexWithAlpha(palette.accent, 0.2),
+                              color: palette.accent,
+                            }}
+                          >
+                            pip install {missingPkg}
+                          </button>
+                        )}
                       </div>
                     )}
                   </div>

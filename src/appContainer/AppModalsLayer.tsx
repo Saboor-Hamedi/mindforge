@@ -11,7 +11,7 @@
  *  - src/features/python/PythonEnvPickerModal.tsx
  *  - src/features/sql/DatabaseSchemaDiagram.tsx
  */
-import React from 'react';
+import React, { Suspense } from 'react';
 import {
   AppMode,
   AppSettings,
@@ -28,10 +28,15 @@ import {
   DeleteConfirmModal,
   RenameModal,
 } from '../features/commandPalette';
-import { UpdateWizardModal } from '../components/UpdateWizardModal';
 import { GlobalTooltipLayer } from '../components/IdeTooltip';
 import { PythonEnvPickerModal } from '../features/python/PythonEnvPickerModal';
-import { DatabaseSchemaDiagram } from '../features/sql/DatabaseSchemaDiagram';
+
+const UpdateWizardModal = React.lazy(() =>
+  import('../components/UpdateWizardModal').then((m) => ({ default: m.UpdateWizardModal }))
+);
+const DatabaseSchemaDiagram = React.lazy(() =>
+  import('../features/sql/DatabaseSchemaDiagram').then((m) => ({ default: m.DatabaseSchemaDiagram }))
+);
 
 export interface AppModalsLayerProps {
   settings: AppSettings;
@@ -158,12 +163,16 @@ export const AppModalsLayer: React.FC<AppModalsLayerProps> = ({
         onClose={() => setDeleteTargets([])}
       />
 
-      <UpdateWizardModal
-        open={updateWizardOpen}
-        palette={palette}
-        onStatusToast={showToast}
-        onClose={() => setUpdateWizardOpen(false)}
-      />
+      {updateWizardOpen && (
+        <Suspense fallback={null}>
+          <UpdateWizardModal
+            open={updateWizardOpen}
+            palette={palette}
+            onStatusToast={showToast}
+            onClose={() => setUpdateWizardOpen(false)}
+          />
+        </Suspense>
+      )}
 
       <PythonEnvPickerModal
         open={pythonEnvPickerOpen}
@@ -202,20 +211,28 @@ export const AppModalsLayer: React.FC<AppModalsLayerProps> = ({
               border: `1px solid ${hexWithAlpha(palette.border, 0.7)}`,
             }}
           >
-            <DatabaseSchemaDiagram
-              connection={schemaDiagramConn}
-              palette={palette}
-              onRunQuery={(sql, label) => {
-                void runQuickSql(sql, label);
-                setSchemaDiagramConn(null);
-              }}
-              onCreateSqlEditor={(fileName, content) => {
-                createNodeByPath('file', null, fileName, content);
-                setAppMode('normal');
-                setSchemaDiagramConn(null);
-              }}
-              onClose={() => setSchemaDiagramConn(null)}
-            />
+            <Suspense
+              fallback={
+                <div className="flex flex-1 items-center justify-center text-xs" style={{ color: palette.muted }}>
+                  Loading schema diagram…
+                </div>
+              }
+            >
+              <DatabaseSchemaDiagram
+                connection={schemaDiagramConn}
+                palette={palette}
+                onRunQuery={(sql, label) => {
+                  void runQuickSql(sql, label);
+                  setSchemaDiagramConn(null);
+                }}
+                onCreateSqlEditor={(fileName, content) => {
+                  createNodeByPath('file', null, fileName, content);
+                  setAppMode('normal');
+                  setSchemaDiagramConn(null);
+                }}
+                onClose={() => setSchemaDiagramConn(null)}
+              />
+            </Suspense>
           </div>
         </div>
       )}

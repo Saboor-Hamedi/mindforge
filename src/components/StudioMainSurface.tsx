@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { Suspense } from 'react';
 import {
   AppDataIndexSnapshot,
   AppMode,
@@ -12,16 +12,34 @@ import {
   ThemePalette,
   WorkspaceNode,
 } from '../types';
-import { SettingsSection, SettingsStudio } from './SettingsStudio';
-import { MarketplaceView } from './MarketplaceView';
-import { KnowledgeGraphView } from './KnowledgeGraphView';
-import { DocsHubView } from './DocsHubView';
-import { HelpView, StatsView, WebScanView } from './SecondaryViews';
+import type { SettingsSection } from './SettingsStudio';
 import { serializeSettingsToLua } from '../utils/luaEngine';
 import { syncAppDataIndex } from '../utils/appDataIndex';
 import { SEED_WORKSPACE } from '../data/seedWorkspace';
 import { loadTabs } from '../utils/storage';
 import { hexWithAlpha } from '../data/themes';
+
+const SettingsStudio = React.lazy(() =>
+  import('./SettingsStudio').then((m) => ({ default: m.SettingsStudio }))
+);
+const MarketplaceView = React.lazy(() =>
+  import('./MarketplaceView').then((m) => ({ default: m.MarketplaceView }))
+);
+const KnowledgeGraphView = React.lazy(() =>
+  import('./KnowledgeGraphView').then((m) => ({ default: m.KnowledgeGraphView }))
+);
+const DocsHubView = React.lazy(() =>
+  import('./DocsHubView').then((m) => ({ default: m.DocsHubView }))
+);
+const HelpView = React.lazy(() =>
+  import('./SecondaryViews').then((m) => ({ default: m.HelpView }))
+);
+const StatsView = React.lazy(() =>
+  import('./SecondaryViews').then((m) => ({ default: m.StatsView }))
+);
+const WebScanView = React.lazy(() =>
+  import('./SecondaryViews').then((m) => ({ default: m.WebScanView }))
+);
 
 interface StudioMainSurfaceProps {
   appMode: AppMode;
@@ -120,7 +138,17 @@ export const StudioMainSurface: React.FC<StudioMainSurfaceProps> = ({
         border: settings.zenMode ? 'none' : `1px solid ${hexWithAlpha(palette.border, 0.42)}`,
       }}
     >
-      {appMode === 'settings' ? (
+      {appMode === 'normal' ? (
+        children
+      ) : (
+        <Suspense
+          fallback={
+            <div className="flex flex-1 items-center justify-center text-xs" style={{ color: palette.muted }}>
+              Loading view…
+            </div>
+          }
+        >
+          {appMode === 'settings' ? (
         <SettingsStudio
           settings={settings}
           palette={palette}
@@ -232,6 +260,8 @@ export const StudioMainSurface: React.FC<StudioMainSurfaceProps> = ({
         />
       ) : (
         children
+      )}
+        </Suspense>
       )}
     </main>
   );

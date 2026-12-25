@@ -1,6 +1,9 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
+  Check,
+  Copy,
   Database,
+  Download,
   FilePlus2,
   GitBranch,
   KeyRound,
@@ -10,6 +13,7 @@ import {
   Minus,
   Play,
   Plus,
+  Search,
   Table2,
   X,
 } from 'lucide-react';
@@ -125,6 +129,8 @@ export const DatabaseSchemaDiagram: React.FC<DatabaseSchemaDiagramProps> = ({
   const [pan, setPan] = useState<NodePos>({ x: 0, y: 0 });
   const [selectedTable, setSelectedTable] = useState<string | null>(tables[0]?.name ?? null);
   const [showInferred, setShowInferred] = useState(true);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [copiedDdl, setCopiedDdl] = useState(false);
 
   const dragRef = useRef<{
     kind: 'pan' | 'node';
@@ -222,6 +228,70 @@ export const DatabaseSchemaDiagram: React.FC<DatabaseSchemaDiagramProps> = ({
     return `-- Join ${rel.fromTable} ↔ ${rel.toTable}\nSELECT *\nFROM ${rel.fromTable}\nINNER JOIN ${rel.toTable}\n  ON ${rel.fromTable}.${rel.fromColumn} = ${rel.toTable}.${rel.toColumn}\nLIMIT 50;\n`;
   };
 
+  const focusTable = (tableName: string) => {
+    const pos = getCardPos(tableName);
+    setSelectedTable(tableName);
+    setPan({ x: Math.round(160 - pos.x * zoom), y: Math.round(100 - pos.y * zoom) });
+  };
+
+  const handleCopyDdl = (tbl: SqlTableSchema) => {
+    const colsSql = tbl.columns
+      .map((c) => `  ${c.name} ${c.type}${c.isPrimaryKey ? ' PRIMARY KEY' : ''}`)
+      .join(',\n');
+    const ddl = `CREATE TABLE ${tbl.name} (\n${colsSql}\n);\n`;
+    void navigator.clipboard?.writeText(ddl);
+    setCopiedDdl(true);
+    window.setTimeout(() => setCopiedDdl(false), 1500);
+  };
+
+  const handleExportSvg = () => {
+    let maxX = 800;
+    let maxY = 500;
+    for (const t of tables) {
+      const p = getCardPos(t.name);
+      maxX = Math.max(maxX, p.x + CARD_WIDTH + 64);
+      maxY = Math.max(maxY, p.y + HEADER_HEIGHT + t.columns.length * ROW_HEIGHT + 80);
+    }
+    const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const paths = visibleRels
+      .map((rel) => {
+        const fromTbl = tables.find((t) => t.name === rel.fromTable);
+        const toTbl = tables.find((t) => t.name === rel.toTable);
+        if (!fromTbl || !toTbl) return '';
+        const p1 = getCardPos(fromTbl.name);
+        const p2 = getCardPos(toTbl.name);
+        const y1 = p1.y + getColumnAnchorY(fromTbl, rel.fromColumn);
+        const y2 = p2.y + getColumnAnchorY(toTbl, rel.toColumn);
+        const rtl = p2.x + CARD_WIDTH < p1.x;
+        const x1 = rtl ? p1.x : p1.x + CARD_WIDTH;
+        const x2 = rtl ? p2.x + CARD_WIDTH : p2.x;
+        const dx = Math.max(54, Math.abs(x2 - x1) * 0.48);
+        return `<path d="M ${x1} ${y1} C ${rtl ? x1 - dx : x1 + dx} ${y1}, ${rtl ? x2 + dx : x2 - dx} ${y2}, ${x2} ${y2}" fill="none" stroke="${meta.color}" stroke-width="1.6"${rel.inferred ? ' stroke-dasharray="5 4"' : ''}/>`;
+      })
+      .join('\n');
+    const cards = tables
+      .map((tbl) => {
+        const p = getCardPos(tbl.name);
+        const h = HEADER_HEIGHT + tbl.columns.length * ROW_HEIGHT + CARD_PAD_Y * 2;
+        const rows = tbl.columns
+          .map(
+            (c, i) =>
+              `<text x="${p.x + 12}" y="${p.y + HEADER_HEIGHT + CARD_PAD_Y + i * ROW_HEIGHT + 16}" fill="${palette.text}" font-size="11" font-family="monospace">${esc(c.name)}</text><text x="${p.x + CARD_WIDTH - 12}" y="${p.y + HEADER_HEIGHT + CARD_PAD_Y + i * ROW_HEIGHT + 16}" fill="${palette.muted}" font-size="10" font-family="monospace" text-anchor="end">${esc(c.type)}</text>`
+          )
+          .join('');
+        return `<rect x="${p.x}" y="${p.y}" width="${CARD_WIDTH}" height="${h}" rx="10" fill="${palette.sidebarBg}" stroke="${palette.border}"/><rect x="${p.x}" y="${p.y}" width="${CARD_WIDTH}" height="${HEADER_HEIGHT}" rx="10" fill="${meta.color}" fill-opacity="0.16"/><text x="${p.x + 12}" y="${p.y + 23}" fill="${palette.text}" font-size="12" font-weight="600" font-family="monospace">${esc(tbl.name)}</text>${rows}`;
+      })
+      .join('\n');
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${maxX}" height="${maxY}" viewBox="0 0 ${maxX} ${maxY}"><rect width="100%" height="100%" fill="${palette.bg}"/>${paths}${cards}</svg>`;
+    const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${connection.name.replace(/[^a-z0-9_-]/gi, '_')}_schema.svg`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   return (
     <div
       className="flex min-h-0 flex-1 flex-col overflow-hidden"
@@ -263,6 +333,48 @@ export const DatabaseSchemaDiagram: React.FC<DatabaseSchemaDiagramProps> = ({
         </div>
 
         <div className="flex items-center gap-1.5 text-[11px]">
+          <div
+            className="hidden items-center gap-1.5 rounded-md px-2 py-1 sm:flex"
+            style={{
+              backgroundColor: hexWithAlpha(palette.bg, 0.6),
+              border: `1px solid ${hexWithAlpha(palette.border, 0.45)}`,
+            }}
+          >
+            <Search className="h-3 w-3 opacity-55" style={{ color: palette.muted }} />
+            <input
+              value={searchQuery}
+              onChange={(e) => {
+                const v = e.target.value;
+                setSearchQuery(v);
+                const match = tables.find((t) => t.name.toLowerCase().includes(v.trim().toLowerCase()));
+                if (v.trim() && match) setSelectedTable(match.name);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && searchQuery.trim()) {
+                  const match = tables.find((t) => t.name.toLowerCase().includes(searchQuery.trim().toLowerCase()));
+                  if (match) focusTable(match.name);
+                }
+              }}
+              placeholder="Find table..."
+              className="w-24 bg-transparent text-[11px] outline-none"
+              style={{ color: palette.text }}
+            />
+          </div>
+
+          <button
+            type="button"
+            onClick={handleExportSvg}
+            data-tooltip="Export ER diagram as SVG"
+            className="flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 hover:bg-white/5"
+            style={{
+              color: palette.text,
+              border: `1px solid ${hexWithAlpha(palette.border, 0.4)}`,
+            }}
+          >
+            <Download className="h-3 w-3" />
+            <span>SVG</span>
+          </button>
+
           <button
             type="button"
             onClick={() => setShowInferred((v) => !v)}
@@ -518,6 +630,19 @@ export const DatabaseSchemaDiagram: React.FC<DatabaseSchemaDiagramProps> = ({
             </span>
           </div>
           <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => handleCopyDdl(selectedObj)}
+              className="flex cursor-pointer items-center gap-1 rounded-md px-2.5 py-1 font-medium"
+              style={{
+                backgroundColor: hexWithAlpha(palette.surface, 0.7),
+                color: copiedDdl ? '#34D399' : palette.text,
+                border: `1px solid ${hexWithAlpha(palette.border, 0.45)}`,
+              }}
+            >
+              {copiedDdl ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+              {copiedDdl ? 'DDL Copied' : 'Copy DDL'}
+            </button>
             <button
               type="button"
               onClick={() => onRunQuery(formatSelectPreviewQuery(selectedObj.name, connection.dialect), `${selectedObj.name}.sql`)}

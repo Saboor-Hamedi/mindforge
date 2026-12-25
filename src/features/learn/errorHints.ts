@@ -1,6 +1,17 @@
 /**
- * Translates common Python & SQL runtime errors into one-line plain-English hints for learners.
+ * @file src/features/learn/errorHints.ts
+ * @description Translates common Python & SQL runtime errors into concise plain-English
+ * hints and extracts missing Python package names for one-click pip installation.
+ * @calledBy src/components/InteractiveTerminal.tsx
  */
+
+/** Extract the top-level package name from a Python ModuleNotFoundError traceback. */
+export function extractMissingPythonPackage(errorText: string): string | null {
+  const m = errorText.match(/ModuleNotFoundError:\s*No module named\s+['"]([A-Za-z0-9_.-]+)['"]/i);
+  if (!m?.[1]) return null;
+  return m[1].split('.')[0] || null;
+}
+
 export function getPlainEnglishErrorHint(errorText: string): string | null {
   const t = errorText;
 
