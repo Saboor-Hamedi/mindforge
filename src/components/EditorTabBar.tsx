@@ -12,7 +12,6 @@ import {
   Package,
   Plus,
   RotateCcw,
-  Search,
   Settings,
   Shield,
   X,
@@ -20,6 +19,7 @@ import {
 import { AppMode, FileWithPath, OpenTab, ThemePalette } from '../types';
 import { hexWithAlpha } from '../data/themes';
 import { getLanguageBadge, inferLanguageFromName } from '../utils/workspace';
+import { UnifiedDropdown } from '../features/breadcrumb';
 
 interface EditorTabBarProps {
   tabs: OpenTab[];
@@ -110,8 +110,8 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = ({
   const [canScrollRight, setCanScrollRight] = useState(false);
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [switcherQuery, setSwitcherQuery] = useState('');
+  const [switcherIdx, setSwitcherIdx] = useState(0);
   const switcherRef = useRef<HTMLDivElement | null>(null);
-  const switcherInputRef = useRef<HTMLInputElement | null>(null);
 
   // Smooth pointer-based drag-to-reorder state with guaranteed release cleanup
   const [draggingFileId, setDraggingFileId] = useState<string | null>(null);
@@ -319,23 +319,12 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = ({
     return () => window.clearTimeout(timer);
   }, [activeFileId, appMode, tabs.length, updateScrollFlags]);
 
-  // Dismiss context menu and switcher on outside click / Escape
+  // Dismiss context menu on outside click / Escape (UnifiedDropdown manages its own dismissal)
   useEffect(() => {
-    if (!ctxMenu && !switcherOpen) return;
-    const onPointerDown = (e: MouseEvent) => {
-      const target = e.target as Node;
-      if (ctxMenu) setCtxMenu(null);
-      if (switcherOpen && switcherRef.current && !switcherRef.current.contains(target)) {
-        setSwitcherOpen(false);
-        setSwitcherQuery('');
-      }
-    };
+    if (!ctxMenu) return;
+    const onPointerDown = () => setCtxMenu(null);
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setCtxMenu(null);
-        setSwitcherOpen(false);
-        setSwitcherQuery('');
-      }
+      if (e.key === 'Escape') setCtxMenu(null);
     };
     window.addEventListener('mousedown', onPointerDown);
     window.addEventListener('keydown', onKeyDown);
@@ -343,13 +332,7 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = ({
       window.removeEventListener('mousedown', onPointerDown);
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [ctxMenu, switcherOpen]);
-
-  useEffect(() => {
-    if (switcherOpen) {
-      window.requestAnimationFrame(() => switcherInputRef.current?.focus());
-    }
-  }, [switcherOpen]);
+  }, [ctxMenu]);
 
   const scrollByAmount = (dir: -1 | 1, jumpToEnd = false) => {
     const rail = scrollRailRef.current;
@@ -369,6 +352,12 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = ({
       (t) => t.title.toLowerCase().includes(q) || t.path.toLowerCase().includes(q)
     );
   }, [tabs, switcherQuery]);
+
+  // Keep switcher highlight index clamped cleanly as tabs are filtered/closed
+  useEffect(() => {
+    if (!switcherOpen) return;
+    setSwitcherIdx((prev) => Math.max(0, Math.min(prev, Math.max(0, filteredSwitcherTabs.length - 1))));
+  }, [switcherOpen, filteredSwitcherTabs.length]);
 
   const fileMap = useMemo(() => {
     const m = new Map<string, FileWithPath>();
@@ -703,41 +692,29 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = ({
             </button>
 
             {switcherOpen && (
-              <div
-                className="absolute top-9 right-0 z-50 w-72 overflow-hidden rounded-xl shadow-2xl"
-                style={{
-                  backgroundColor: palette.surface,
-                  border: `1px solid ${hexWithAlpha(palette.border, 0.6)}`,
-                  fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
+              <UnifiedDropdown
+                anchorRef={switcherRef}
+                palette={palette}
+                query={switcherQuery}
+                onQueryChange={setSwitcherQuery}
+                placeholder="Filter open tabs..."
+                itemCount={filteredSwitcherTabs.length}
+                highlightIdx={switcherIdx}
+                onHighlightChange={setSwitcherIdx}
+                onActivateHighlighted={() => {
+                  const target = filteredSwitcherTabs[switcherIdx];
+                  if (target) onSelectTab(target.fileId);
                 }}
-              >
-                <div
-                  className="flex items-center gap-2 px-3 py-2"
-                  style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.35)}` }}
-                >
-                  <Search className="h-3.5 w-3.5 shrink-0 opacity-55" style={{ color: palette.muted }} />
-                  <input
-                    ref={switcherInputRef}
-                    value={switcherQuery}
-                    onChange={(e) => setSwitcherQuery(e.target.value)}
-                    placeholder="Filter open tabs..."
-                    className="w-full bg-transparent text-xs outline-none"
-                    style={{ color: palette.text }}
-                  />
-                  {switcherQuery && (
-                    <button
-                      type="button"
-                      onClick={() => setSwitcherQuery('')}
-                      className="cursor-pointer opacity-60 hover:opacity-100"
-                      style={{ color: palette.muted }}
-                    >
-                      <X className="h-3 w-3" />
-                    </button>
-                  )}
-                </div>
-
-                <div className="mf-no-scrollbar max-h-64 overflow-y-auto py-1">
-                  {viewMeta && !switcherQuery.trim() && (
+                onClose={() => {
+                  setSwitcherOpen(false);
+                  setSwitcherQuery('');
+                }}
+                emptyLabel="No matching open tabs"
+                widthPx={300}
+                align="right"
+                focusKey="tab-switcher"
+                topSlot={
+                  viewMeta && !switcherQuery.trim() ? (
                     <div
                       className="group flex items-center justify-between gap-2 px-3 py-1.5 text-xs transition-colors"
                       style={{ backgroundColor: hexWithAlpha(palette.accent, 0.12) }}
@@ -755,10 +732,8 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = ({
                       </div>
                       <button
                         type="button"
-                        onClick={() => {
-                          onCloseAppMode();
-                          setSwitcherOpen(false);
-                        }}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => onCloseAppMode()}
                         className="flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded opacity-75 hover:opacity-100"
                         style={{ color: palette.text }}
                         title={`Close ${viewMeta.label}`}
@@ -766,107 +741,26 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = ({
                         <X className="h-3 w-3" />
                       </button>
                     </div>
-                  )}
-
-                  {filteredSwitcherTabs.length === 0 ? (
-                    <div className="px-3 py-4 text-center text-[11px]" style={{ color: palette.muted }}>
-                      No matching open tabs
-                    </div>
-                  ) : (
-                    filteredSwitcherTabs.map((tab) => {
-                      const active = appMode === 'normal' && tab.fileId === activeFileId;
-                      const tabLang = inferLanguageFromName(tab.title);
-                      const badge = getLanguageBadge(tabLang);
-                      const tabFile = fileMap.get(tab.fileId);
-                      const isTabDirty =
-                        tabFile !== undefined &&
-                        savedBaselines[tab.fileId] !== undefined &&
-                        savedBaselines[tab.fileId] !== tabFile.content;
-                      const folderPath = tab.path.includes('/')
-                        ? tab.path.slice(0, tab.path.lastIndexOf('/'))
-                        : '';
-
-                      return (
-                        <div
-                          key={tab.fileId}
-                          onClick={() => {
-                            onSelectTab(tab.fileId);
-                            setSwitcherOpen(false);
-                            setSwitcherQuery('');
-                          }}
-                          className="group flex cursor-pointer items-center justify-between gap-2 px-3 py-1.5 text-xs transition-colors"
-                          style={{
-                            backgroundColor: active ? hexWithAlpha(palette.accent, 0.12) : 'transparent',
-                            color: active ? palette.text : palette.muted,
-                          }}
-                        >
-                          <div className="flex min-w-0 items-center gap-2">
-                            <span
-                              className="h-1.5 w-1.5 shrink-0 rounded-full"
-                              style={{ backgroundColor: badge.color }}
-                            />
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-1.5">
-                                <span
-                                  className="truncate font-medium"
-                                  style={{ color: active ? palette.text : palette.text }}
-                                >
-                                  {tab.title}
-                                </span>
-                                {isTabDirty && (
-                                  <span
-                                    className="h-1.5 w-1.5 shrink-0 rounded-full"
-                                    style={{ backgroundColor: palette.accent }}
-                                  />
-                                )}
-                              </div>
-                              {folderPath && (
-                                <div className="truncate text-[10px] opacity-65">{folderPath}</div>
-                              )}
-                            </div>
-                          </div>
-
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onCloseTab(tab.fileId);
-                            }}
-                            className="flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded opacity-55 transition-opacity hover:opacity-100"
-                            style={{ color: palette.muted }}
-                            title={`Close ${tab.title}`}
-                          >
-                            <X className="h-3 w-3" />
-                          </button>
-                        </div>
-                      );
-                    })
-                  )}
-                </div>
-
-                <div
-                  className="flex items-center justify-between px-2.5 py-1.5 text-[11px]"
-                  style={{
-                    borderTop: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
-                    backgroundColor: hexWithAlpha(palette.bg, 0.45),
-                  }}
-                >
+                  ) : undefined
+                }
+                footerLeft={
                   <button
                     type="button"
                     disabled={closedTabsCount === 0}
-                    onClick={() => {
-                      onReopenClosedTab();
-                      setSwitcherOpen(false);
-                    }}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => onReopenClosedTab()}
                     className="flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 transition-opacity disabled:cursor-default disabled:opacity-35"
                     style={{ color: palette.text }}
                   >
                     <RotateCcw className="h-3 w-3" />
                     <span>Reopen</span>
                   </button>
-                  {tabs.length > 0 && (
+                }
+                footerRight={
+                  tabs.length > 0 ? (
                     <button
                       type="button"
+                      onMouseDown={(e) => e.preventDefault()}
                       onClick={() => {
                         onCloseAllTabs();
                         setSwitcherOpen(false);
@@ -876,9 +770,94 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = ({
                     >
                       Close all
                     </button>
-                  )}
-                </div>
-              </div>
+                  ) : undefined
+                }
+              >
+                {(registerRef) =>
+                  filteredSwitcherTabs.map((tab, idx) => {
+                    const active = appMode === 'normal' && tab.fileId === activeFileId;
+                    const highlighted = idx === switcherIdx;
+                    const tabLang = inferLanguageFromName(tab.title);
+                    const badge = getLanguageBadge(tabLang);
+                    const tabFile = fileMap.get(tab.fileId);
+                    const isTabDirty =
+                      tabFile !== undefined &&
+                      savedBaselines[tab.fileId] !== undefined &&
+                      savedBaselines[tab.fileId] !== tabFile.content;
+                    const folderPath = tab.path.includes('/')
+                      ? tab.path.slice(0, tab.path.lastIndexOf('/'))
+                      : '';
+
+                    return (
+                      <div
+                        key={tab.fileId}
+                        role="option"
+                        aria-selected={active}
+                        ref={(node) => registerRef(idx, node)}
+                        onMouseEnter={() => setSwitcherIdx(idx)}
+                        className="group flex items-center justify-between gap-1 px-2 py-0.5 text-xs transition-colors"
+                        style={{
+                          backgroundColor: highlighted
+                            ? hexWithAlpha(palette.accent, 0.18)
+                            : active
+                              ? hexWithAlpha(palette.accent, 0.09)
+                              : 'transparent',
+                          color: highlighted || active ? palette.text : palette.muted,
+                        }}
+                      >
+                        <button
+                          type="button"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSwitcherIdx(idx);
+                            onSelectTab(tab.fileId);
+                          }}
+                          className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-left"
+                        >
+                          <span
+                            className="h-1.5 w-1.5 shrink-0 rounded-full"
+                            style={{ backgroundColor: badge.color }}
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5">
+                              <span
+                                className={`truncate ${active ? 'font-semibold' : 'font-medium'}`}
+                                style={{ color: palette.text }}
+                              >
+                                {tab.title}
+                              </span>
+                              {isTabDirty && (
+                                <span
+                                  className="h-1.5 w-1.5 shrink-0 rounded-full"
+                                  style={{ backgroundColor: palette.accent }}
+                                />
+                              )}
+                            </div>
+                            {folderPath && (
+                              <div className="truncate text-[10px] opacity-65">{folderPath}</div>
+                            )}
+                          </div>
+                        </button>
+
+                        <button
+                          type="button"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onCloseTab(tab.fileId);
+                          }}
+                          className="flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded opacity-55 transition-opacity hover:bg-white/10 hover:opacity-100"
+                          style={{ color: palette.muted }}
+                          title={`Close ${tab.title}`}
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </div>
+                    );
+                  })
+                }
+              </UnifiedDropdown>
             )}
           </div>
         )}

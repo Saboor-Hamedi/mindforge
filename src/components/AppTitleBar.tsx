@@ -143,7 +143,7 @@ export const AppTitleBar: React.FC<AppTitleBarProps> = ({
         const target = e.target as HTMLElement | null;
         if (
           target?.closest(
-            'button, input, textarea, a, [role="button"], [role="tab"], [data-tab-item], [data-no-drag], [draggable="true"]'
+            'button, input, textarea, a, [role="button"], [role="tab"], [role="listbox"], [role="option"], [data-tab-item], [data-dropdown], [data-no-drag], [draggable="true"]'
           )
         ) {
           return;

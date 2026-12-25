@@ -1,0 +1,278 @@
+/**
+ * @file src/features/commandPalette/paletteItems.ts
+ * @description Pure item-building, fuzzy-matching, and Command Docs lookup helpers for
+ * the unified CommandPalette across Files, Commands (>), Neovim Colon (:), Symbols (@),
+ * and Go-to-Line modes.
+ * @calledBy src/features/commandPalette/CommandPalette.tsx
+ * @collaborators
+ *  - src/utils/commands.ts (COMMAND_CATALOG, findCommandDoc, getCommandSuggestions)
+ *  - src/utils/wikilinks.ts (fuzzyScore)
+ *  - src/utils/workspace.ts (extractFileSymbols, getLanguageBadge)
+ *  - src/utils/vscodeImport.ts (formatKeyComboDisplay)
+ */
+import { FileWithPath, IdeKeybinding, ThemePalette } from '../../types';
+import { COMMAND_CATALOG, findCommandDoc, getCommandSuggestions } from '../../utils/commands';
+import { fuzzyScore } from '../../utils/wikilinks';
+import { extractFileSymbols, getLanguageBadge } from '../../utils/workspace';
+import { formatKeyComboDisplay } from '../../utils/vscodeImport';
+
+export type PaletteMode = 'files' | 'commands' | 'colon' | 'symbols' | 'line';
+
+export interface PaletteDocInfo {
+  usage: string;
+  category: string;
+  description: string;
+  details: string;
+  aliases?: string[];
+  examples: string[];
+}
+
+export interface PaletteRow {
+  id: string;
+  badge: string;
+  badgeColor: string;
+  title: string;
+  subtitle: string;
+  shortcut?: string;
+  fromHistory?: boolean;
+  fillValue?: string;
+  needsArg?: boolean;
+  doc?: PaletteDocInfo;
+  action: () => void;
+}
+
+const SHORTCUT_LOOKUP: Record<string, string> = {
+  w: 'saveFile',
+  settings: 'openSettings',
+  plugins: 'openMarketplace',
+  term: 'toggleTerminal',
+  zen: 'toggleZen',
+  sidebar: 'toggleSidebar',
+  run: 'runCode',
+  format: 'formatCode',
+  inline: 'toggleInlineMd',
+  ai: 'openAi',
+  'zoom+': 'zoomIn',
+  'zoom-': 'zoomOut',
+};
+
+const EXTRA_COMMANDS = [
+  { cmd: 'sql postgres', usage: 'SQL: Switch Dialect to PostgreSQL', description: 'Set active SQL engine & linter to PostgreSQL', category: 'SQL' },
+  { cmd: 'sql mariadb', usage: 'SQL: Switch Dialect to MariaDB', description: 'Set active SQL engine & linter to MariaDB', category: 'SQL' },
+  { cmd: 'sql mysql', usage: 'SQL: Switch Dialect to MySQL', description: 'Set active SQL engine & linter to MySQL', category: 'SQL' },
+  { cmd: 'sql sqlite', usage: 'SQL: Switch Dialect to SQLite', description: 'Set active SQL engine & linter to SQLite', category: 'SQL' },
+  { cmd: 'db', usage: 'Databases: Manage Connections (PG / MariaDB / MySQL / SQLite)', description: 'Configure database profiles, schemas & read-only guard', category: 'SQL' },
+  { cmd: 'keys', usage: 'Preferences: Open Keyboard Shortcuts', description: 'Edit custom IDE shortcuts with duplicate detection', category: 'Settings' },
+  { cmd: 'vscode', usage: 'Preferences: Import VS Code Settings / Keys', description: 'Paste or upload VS Code settings.json & keybindings.json', category: 'Settings' },
+];
+
+export function buildShortcutMap(keybindings: IdeKeybinding[]): Map<string, string> {
+  const map = new Map<string, string>();
+  for (const [cmd, actionId] of Object.entries(SHORTCUT_LOOKUP)) {
+    const found = keybindings.find((k) => k.id === actionId);
+    if (found?.keys) map.set(cmd, formatKeyComboDisplay(found.keys));
+  }
+  return map;
+}
+
+interface BuildItemsArgs {
+  mode: PaletteMode;
+  cleanQuery: string;
+  files: FileWithPath[];
+  activeFile: FileWithPath | null;
+  history: string[];
+  kbByCmd: Map<string, string>;
+  palette: ThemePalette;
+  onSelectFile: (id: string, jumpOffset?: number) => void;
+  onCreateFileByPath: (path: string) => void;
+  onRunCommand: (cmd: string) => void;
+}
+
+export function buildPaletteItems({
+  mode,
+  cleanQuery,
+  files,
+  activeFile,
+  history,
+  kbByCmd,
+  palette,
+  onSelectFile,
+  onCreateFileByPath,
+  onRunCommand,
+}: BuildItemsArgs): PaletteRow[] {
+  if (mode === 'line') {
+    if (!activeFile) return [];
+    const lines = activeFile.content.split('\n');
+    const total = lines.length;
+    const parsed = parseInt(cleanQuery, 10);
+    const targetLine = Number.isFinite(parsed) ? Math.max(1, Math.min(total, parsed)) : 1;
+    const lineIdx = targetLine - 1;
+    let offset = 0;
+    for (let i = 0; i < lineIdx; i++) offset += (lines[i]?.length ?? 0) + 1;
+    const preview = (lines[lineIdx] ?? '').trim() || '(empty line)';
+    return [
+      {
+        id: `goto_line_${targetLine}`,
+        badge: `L${targetLine}`,
+        badgeColor: palette.accent,
+        title: `Go to Line ${targetLine} of ${total}`,
+        subtitle: preview.slice(0, 92),
+        shortcut: 'Enter',
+        action: () => onSelectFile(activeFile.id, offset),
+      },
+    ];
+  }
+
+  if (mode === 'symbols') {
+    if (!activeFile) return [];
+    const colorMap: Record<string, string> = {
+      class: '#F59E0B',
+      function: '#60A5FA',
+      interface: '#2DD4BF',
+      heading: '#FB7185',
+      selector: '#C084FC',
+      config: '#4ADE80',
+      variable: '#94A3B8',
+    };
+    const symbols = extractFileSymbols(activeFile.content, activeFile.language);
+    return symbols
+      .map((sym, idx) => ({
+        row: {
+          id: `sym_${sym.lineIndex}_${idx}`,
+          badge: sym.kind.slice(0, 3).toUpperCase(),
+          badgeColor: colorMap[sym.kind] ?? palette.accent,
+          title: sym.text,
+          subtitle: `${activeFile.name} · Line ${sym.lineIndex + 1}`,
+          shortcut: `L${sym.lineIndex + 1}`,
+          action: () => onSelectFile(activeFile.id, sym.charOffset),
+        } as PaletteRow,
+        score: cleanQuery ? fuzzyScore(cleanQuery, `${sym.text} ${sym.kind}`) : 1,
+      }))
+      .filter((x) => x.score !== null)
+      .sort((a, b) => (b.score ?? 0) - (a.score ?? 0))
+      .slice(0, 20)
+      .map((x) => x.row);
+  }
+
+  if (mode === 'colon') {
+    const suggestions = getCommandSuggestions(cleanQuery, history);
+    return suggestions.map((s, idx) => ({
+      id: `colon_${s.value}_${idx}`,
+      badge: s.fromHistory ? 'HIST' : 'VIM',
+      badgeColor: s.fromHistory ? palette.muted : palette.accent,
+      title: s.usage,
+      subtitle: s.description,
+      shortcut: kbByCmd.get(s.value),
+      fromHistory: s.fromHistory,
+      fillValue: s.value,
+      needsArg: /\[|<|\(/.test(s.usage) && !s.fromHistory,
+      doc: {
+        usage: s.usage,
+        category: s.category,
+        description: s.description,
+        details: s.details,
+        aliases: s.aliases,
+        examples: s.examples,
+      },
+      action: () => onRunCommand(`:${s.value.replace(/^:/, '').trim()}`),
+    }));
+  }
+
+  if (mode === 'commands') {
+    const base = COMMAND_CATALOG.map((c) => ({
+      row: {
+        id: `cmd_${c.cmd}`,
+        badge: 'CMD',
+        badgeColor: palette.accent,
+        title: c.description,
+        subtitle: `:${c.usage}`,
+        shortcut: kbByCmd.get(c.cmd),
+        fillValue: c.cmd,
+        doc: {
+          usage: c.usage,
+          category: c.category,
+          description: c.description,
+          details: c.details,
+          aliases: c.aliases,
+          examples: c.examples,
+        },
+        action: () => onRunCommand(`:${c.cmd}`),
+      } as PaletteRow,
+      score: cleanQuery ? fuzzyScore(cleanQuery, `${c.cmd} ${c.usage} ${c.description}`) : 1,
+    }));
+
+    const extras = EXTRA_COMMANDS.map((e) => ({
+      row: {
+        id: `extra_${e.cmd}`,
+        badge: e.category.toUpperCase(),
+        badgeColor: e.category === 'SQL' ? '#2DD4BF' : palette.highlight,
+        title: e.usage,
+        subtitle: e.description,
+        fillValue: e.cmd,
+        action: () => onRunCommand(`:${e.cmd}`),
+      } as PaletteRow,
+      score: cleanQuery ? fuzzyScore(cleanQuery, `${e.cmd} ${e.usage} ${e.description}`) : 1,
+    }));
+
+    return [...base, ...extras]
+      .filter((x) => x.score !== null)
+      .sort((a, b) => (b.score ?? 0) - (a.score ?? 0))
+      .slice(0, 20)
+      .map((x) => x.row);
+  }
+
+  // Default: Fuzzy Files Mode
+  const fileMatches = files
+    .map((f) => {
+      const b = getLanguageBadge(f.language);
+      const dir = f.path.includes('/') ? f.path.slice(0, f.path.lastIndexOf('/')) : 'root';
+      const s = cleanQuery ? fuzzyScore(cleanQuery, `${f.name} ${f.path}`) : 1;
+      return {
+        row: {
+          id: f.id,
+          badge: b.short,
+          badgeColor: b.color,
+          title: f.name,
+          subtitle: `${dir} · ${f.content.split('\n').length} lines`,
+          shortcut: activeFile?.id === f.id ? 'Active' : undefined,
+          action: () => onSelectFile(f.id),
+        } as PaletteRow,
+        score: s ?? -1,
+      };
+    })
+    .filter((x) => x.score >= 0)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 18)
+    .map((x) => x.row);
+
+  if (cleanQuery && !files.some((f) => f.path.toLowerCase() === cleanQuery.toLowerCase())) {
+    fileMatches.push({
+      id: '__create__',
+      badge: 'NEW',
+      badgeColor: palette.accent,
+      title: `Create "${cleanQuery}"`,
+      subtitle: 'Creates nested directories automatically when path contains "/"',
+      shortcut: 'Enter',
+      action: () => onCreateFileByPath(cleanQuery),
+    });
+  }
+  return fileMatches;
+}
+
+export function resolveActiveCommandDoc(
+  cleanQuery: string,
+  highlightedRow: PaletteRow | undefined
+): PaletteDocInfo | null {
+  const typedDoc = findCommandDoc(cleanQuery);
+  if (typedDoc) {
+    return {
+      usage: typedDoc.usage,
+      category: typedDoc.category,
+      description: typedDoc.description,
+      details: typedDoc.details,
+      aliases: typedDoc.aliases,
+      examples: typedDoc.examples,
+    };
+  }
+  return highlightedRow?.doc ?? null;
+}

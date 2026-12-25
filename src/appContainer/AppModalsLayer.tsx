@@ -22,13 +22,12 @@ import {
 } from '../types';
 import { PythonEnvInfo } from '../utils/tauriBridge';
 import { hexWithAlpha } from '../data/themes';
-import { CommandDock } from '../components/CommandDock';
 import {
+  CommandPalette,
   CreateNodeModal,
   DeleteConfirmModal,
-  QuickPaletteModal,
   RenameModal,
-} from '../components/Modals';
+} from '../features/commandPalette';
 import { UpdateWizardModal } from '../components/UpdateWizardModal';
 import { GlobalTooltipLayer } from '../components/IdeTooltip';
 import { PythonEnvPickerModal } from '../features/python/PythonEnvPickerModal';
@@ -116,27 +115,23 @@ export const AppModalsLayer: React.FC<AppModalsLayerProps> = ({
 }) => {
   return (
     <>
-      <CommandDock
-        open={commandDockOpen}
-        history={cmdHistory}
-        palette={palette}
-        fontFamily={settings.fontFamily}
-        onExecute={executeCommand}
-        onClose={() => setCommandDockOpen(false)}
-      />
-
-      <QuickPaletteModal
-        open={paletteModal.open}
-        initialMode={paletteModal.mode}
+      {/* Single Unified Command Palette (Files, Commands >, Neovim :, Symbols @, Line #) */}
+      <CommandPalette
+        open={commandDockOpen || paletteModal.open}
+        initialMode={commandDockOpen ? 'colon' : paletteModal.mode}
         files={visibleFiles}
         activeFile={activeFile}
+        history={cmdHistory}
         keybindings={settings.keybindings}
         palette={palette}
         fontFamily={settings.fontFamily}
         onSelectFile={openFileById}
         onCreateFileByPath={(path) => createNodeByPath('file', null, path)}
         onRunCommand={executeCommand}
-        onClose={() => setPaletteModal((p) => ({ ...p, open: false }))}
+        onClose={() => {
+          setCommandDockOpen(false);
+          setPaletteModal((p) => ({ ...p, open: false }));
+        }}
       />
 
       <CreateNodeModal

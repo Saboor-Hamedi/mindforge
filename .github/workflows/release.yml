@@ -42,7 +42,7 @@ jobs:
   package-macos-universal:
     name: Build macOS Universal (Apple Silicon arm64 + Intel x86_64)
     needs: verify
-    runs-on: macos-14
+    runs-on: macos-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4

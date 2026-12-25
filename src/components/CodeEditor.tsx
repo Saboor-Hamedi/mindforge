@@ -60,7 +60,7 @@ import {
 } from '../utils/codeFolding';
 import { FileSnapshot } from '../utils/fileHistory';
 import { getIdentifierAtOffset, SymbolLocation } from '../utils/symbolNav';
-import { EditorBreadcrumbBar } from '../features/editor/EditorBreadcrumbBar';
+import { BreadcrumbBar } from '../features/breadcrumb';
 
 interface CodeEditorProps {
   file: FileWithPath;
@@ -2512,8 +2512,8 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
         MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM
       </span>
 
-      {/* Interactive Breadcrumb Strip & Keyboard-Navigable Dropdown */}
-      <EditorBreadcrumbBar
+      {/* Interactive Breadcrumb Bar & Unified Dropdown */}
+      <BreadcrumbBar
         file={file}
         files={files}
         activeBreadcrumbChain={activeBreadcrumbChain}

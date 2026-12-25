@@ -96,9 +96,10 @@ This generates `.ico`, `.icns`, Linux PNGs, iOS, and Android icons inside `src-t
 ```text
 mindforge/
 ├── src/
+│   ├── appContainer/   # Modular app orchestrator, editor pane, modals, persistence
 │   ├── components/     # Core editor, tab bar, terminal, docs hub, modals
 │   ├── features/
-│   │   ├── editor/     # Interactive breadcrumb bar & dropdowns
+│   │   ├── breadcrumb/ # Interactive breadcrumb bar & portaled UnifiedDropdown
 │   │   ├── errors/     # Non-intrusive global error bell & boundary
 │   │   ├── learn/      # Beginner-friendly hints & practice snippets
 │   │   ├── nvim/       # Neovim Lua scaffold & config helpers
