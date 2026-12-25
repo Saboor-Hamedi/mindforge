@@ -1,50 +1,43 @@
+/**
+ * @file src/appContainer/AppContainer.tsx
+ * @description Top-level state and workflow orchestrator for MindForge IDE. Connects
+ * workspace state, persistence, IO helpers, custom IDE hooks, and renders the layout
+ * via AppWorkbenchLayout.
+ * @calledBy src/App.tsx
+ * @collaborators
+ *  - src/appContainer/AppWorkbenchLayout.tsx (visual workbench shell)
+ *  - src/appContainer/AppEditorPane.tsx (primary & split CodeEditor panes)
+ *  - src/appContainer/AppModalsLayer.tsx (global modals, ER diagram, overlays)
+ *  - src/appContainer/useAppPersistence.ts (debounced localStorage & telemetry)
+ *  - src/appContainer/appIoHelpers.ts (file import/export & WebScan API)
+ */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  ArrowLeftRight,
-  BarChart3,
-  BookOpen,
-  Braces,
-  Command,
-  Download,
-  EyeOff,
-  FileCode2,
-  Maximize2,
-  Minimize2,
-  Minus,
-  Network,
-  Package,
-  PanelLeftClose,
-  PanelLeftOpen,
-  Settings,
-  Shield,
-  SlidersHorizontal,
-  Sparkles,
-  Square,
-  Terminal as TerminalIcon,
-  X,
-} from 'lucide-react';
 import {
   AiMessage,
   AppDataIndexSnapshot,
   AppMode,
   AppSettings,
-  CaretKind,
   CustomKeymap,
   DailyActivity,
   DatabaseConnection,
-  EditorFont,
   FileWithPath,
   KeybindingActionId,
   LuaDiagnostic,
-  LunaStyle,
   OpenTab,
-  PluginManifest,
   RightPaneTab,
   ScanResult,
   SidebarView,
   SqlDialect,
   WorkspaceNode,
 } from '../types';
+import { AppWorkbenchLayout } from './AppWorkbenchLayout';
+import { useAppPersistence } from './useAppPersistence';
+import {
+  downloadTextFile,
+  downloadWorkspaceBackup,
+  postWebScan,
+  readImportedFilePayloads,
+} from './appIoHelpers';
 import { syncAppDataIndex } from '../utils/appDataIndex';
 import { getThemePalette, hexWithAlpha, PACK_THEME_KINDS, parseThemeKind } from '../data/themes';
 import { MARKETPLACE_PLUGINS, normalizePluginId } from '../data/plugins';
@@ -331,60 +324,25 @@ export function AppContainer() {
     pendingKeystrokesRef.current += 1;
   }, []);
 
-  // Persist IDE state (debounced for high-frequency edits so fast typing stays <1ms/frame)
-  useEffect(() => {
-    const id = window.setTimeout(() => saveWorkspace(nodes), 650);
-    return () => window.clearTimeout(id);
-  }, [nodes]);
-  useEffect(() => {
-    const flushOnUnload = () => saveWorkspace(latestNodesRef.current);
-    window.addEventListener('beforeunload', flushOnUnload);
-    return () => window.removeEventListener('beforeunload', flushOnUnload);
-  }, []);
-  useEffect(() => {
-    saveSettings(settings);
-    setAppDataIndex(syncAppDataIndex(settings));
-  }, [settings]);
-  useEffect(() => saveTabs(tabs), [tabs]);
-  useEffect(() => saveActiveFileId(activeFileId), [activeFileId]);
-  useEffect(() => {
-    if (activeFileId) cursorByFileRef.current[activeFileId] = cursor;
-  }, [activeFileId, cursor]);
-  useEffect(() => {
-    if (splitFileId) cursorByFileRef.current[splitFileId] = splitCursor;
-  }, [splitFileId, splitCursor]);
-
-  useEffect(() => {
-    const id = window.setTimeout(() => saveActivity(activity), 1500);
-    return () => window.clearTimeout(id);
-  }, [activity]);
-  useEffect(() => saveScans(scans), [scans]);
-  useEffect(() => saveCmdHistory(cmdHistory), [cmdHistory]);
-  useEffect(() => saveAiMessages(aiMessages), [aiMessages]);
-  useEffect(() => saveFileHistory(fileHistory), [fileHistory]);
-
-  // Flush batched keystrokes every 3s without re-rendering on individual keypresses
-  useEffect(() => {
-    const id = window.setInterval(() => {
-      const count = pendingKeystrokesRef.current;
-      if (count <= 0) return;
-      pendingKeystrokesRef.current = 0;
-      const key = todayKey();
-      const approxWords = Math.floor(count / 5);
-      setActivity((prev) => {
-        const exists = prev.some((d) => d.date === key);
-        if (!exists) {
-          return [...prev, { date: key, activeSeconds: 0, keystrokes: count, wordsWritten: approxWords, notesCreated: 0, notesEdited: 0 }];
-        }
-        return prev.map((d) =>
-          d.date === key
-            ? { ...d, keystrokes: d.keystrokes + count, wordsWritten: d.wordsWritten + approxWords }
-            : d
-        );
-      });
-    }, 3000);
-    return () => window.clearInterval(id);
-  }, []);
+  useAppPersistence({
+    nodes,
+    latestNodesRef,
+    settings,
+    tabs,
+    activeFileId,
+    splitFileId,
+    cursor,
+    splitCursor,
+    cursorByFileRef,
+    activity,
+    scans,
+    cmdHistory,
+    aiMessages,
+    fileHistory,
+    pendingKeystrokesRef,
+    setActivity,
+    setAppDataIndex,
+  });
 
   const files = useMemo(() => getAllFilesWithPaths(nodes), [nodes]);
 
@@ -1058,13 +1016,7 @@ export function AppContainer() {
       setScanning(true);
       setScanError(null);
       try {
-        const res = await fetch('/api/scan', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ url, ...opts }),
-        });
-        const data = (await res.json()) as ScanResult & { error?: string };
-        if (!res.ok) throw new Error(data.error || 'WebScan failed');
+        const data = await postWebScan(url, opts);
         setActiveScan(data);
         setScans((prev) => [data, ...prev.slice(0, 49)]);
         showToast(`Scan complete: ${data.findings.length} finding(s)`);
@@ -1081,41 +1033,20 @@ export function AppContainer() {
 
   const exportActiveFile = useCallback(() => {
     if (!activeFile) return;
-    const blob = new Blob([activeFile.content], { type: 'text/plain;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = activeFile.name;
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadTextFile(activeFile.name, activeFile.content);
     showToast(`Exported ${activeFile.name}`);
   }, [activeFile, showToast]);
 
   const exportVaultJson = useCallback(() => {
-    const blob = new Blob([JSON.stringify({ exportedAt: new Date().toISOString(), nodes, scans, settings }, null, 2)], {
-      type: 'application/json',
-    });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `mindforge-ide-backup-${todayKey()}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadWorkspaceBackup(nodes, scans, settings);
     showToast('Downloaded IDE workspace backup');
   }, [nodes, scans, settings, showToast]);
 
   const importFiles = useCallback(
     async (fileList: FileList | File[]) => {
-      const arr = Array.from(fileList);
-      if (arr.length === 0) return;
-      const now = new Date().toISOString();
-      const payloads: Array<{ name: string; content: string }> = [];
-      for (const f of arr) {
-        const clean = sanitizeNodeName(f.name);
-        if (!clean) continue;
-        payloads.push({ name: clean, content: await f.text() });
-      }
+      const payloads = await readImportedFilePayloads(fileList);
       if (payloads.length === 0) return;
+      const now = new Date().toISOString();
 
       let firstOpened: { id: string; name: string } | null = null;
       let addedCount = 0;
@@ -1436,502 +1367,422 @@ export function AppContainer() {
   const charCount = activeFile ? activeFile.content.length : 0;
 
   return (
-    <div
-      className="relative flex h-screen w-screen flex-col overflow-hidden"
-      style={{
-        backgroundColor: palette.sidebarBg,
-        color: palette.text,
-        fontFamily: `"${settings.fontFamily}", monospace`,
+    <AppWorkbenchLayout
+      zenMode={settings.zenMode}
+      terminalOpen={terminalOpen}
+      fontFamily={settings.fontFamily}
+      palette={palette}
+      workspaceRootPath={workspaceRootPath}
+      onExitZenMode={() => updateSettings({ zenMode: false })}
+      onSetDraggingFiles={setDraggingFiles}
+      onImportFiles={importFiles}
+      onLoadDiskRoot={loadDiskWorkspaceFromRoot}
+      showToast={showToast}
+      titleBarProps={{
+        settings,
+        palette,
+        appMode,
+        tabs,
+        files,
+        activeFileId,
+        splitFile,
+        savedBaselines,
+        closedTabsCount: closedTabsHistory.length,
+        rightPaneOpen,
+        rightPaneTab,
+        terminalOpen,
+        studioMenuOpen,
+        isWindowMaximized,
+        getShortcutLabel,
+        setAppMode,
+        updateSettings,
+        setPaletteModal,
+        setDebugSession: () => setDebugSession(null),
+        setRightPaneTab,
+        setRightPaneOpen,
+        setTerminalOpen,
+        setStudioMenuOpen,
+        setSettingsInitialSection,
+        setDocsInitialPageId,
+        setUpdateWizardOpen,
+        setCreateRequest,
+        openFileById,
+        closeTab,
+        closeOtherTabs,
+        closeTabsToRight,
+        closeSavedTabs,
+        closeAllTabs,
+        reopenClosedTab,
+        reorderTabs,
+        openInSplitPane,
+        toggleSplitEditor,
+        copyPathToClipboard,
+        handleOpenSettingsJson,
+        handleOpenInitLua,
+        handleToggleMaximizeWindow,
+        showToast,
       }}
-      onDragOver={(e) => {
-        if (e.dataTransfer.types.includes(MINDFORGE_DRAG_MIME)) return;
-        if (e.dataTransfer.types.includes('Files')) {
-          e.preventDefault();
-          setDraggingFiles(true);
-        }
+      explorerProps={{
+        open: settings.sidebarOpen && !settings.zenMode && appMode === 'normal',
+        width: settings.sidebarWidth,
+        view: sidebarView,
+        nodes,
+        files,
+        excludePatterns: settings.excludePatterns,
+        activeFileId,
+        palette,
+        fontFamily: settings.fontFamily,
+        onResizeWidth: handleResizeSidebar,
+        onChangeView: setSidebarView,
+        onSelectFile: openFileById,
+        onCreateNode: handleCreateSidebarNode,
+        onInlineRename: handleRenameNode,
+        onRequestDeleteNodes: setDeleteTargets,
+        onMoveNodes: handleMoveNodes,
+        onDuplicateNodes: handleDuplicateNodes,
+        onReplaceInFiles: handleReplaceInFiles,
+        gitChangedCount: gitStatuses.length,
+        testsFailedCount,
+        onOpenInitLua: handleOpenInitLua,
+        onOpenSettingsJson: handleOpenSettingsJson,
+        onOpenExcludeSettings: handleOpenExcludeSettings,
+        onRefreshFromDisk: () => {
+          if (!workspaceRootPath) return;
+          void loadDiskWorkspaceFromRoot(workspaceRootPath)
+            .then((loaded) => showToast(`Refreshed ${loaded.length - 3} items from ${workspaceRootPath}`))
+            .catch((err) => showToast(err instanceof Error ? err.message : 'Refresh failed'));
+        },
+        onOpenTerminal: () => setTerminalOpen(true),
+        onStatusToast: showToast,
       }}
-      onDragLeave={(e) => { if (e.currentTarget === e.target) setDraggingFiles(false); }}
-      onDrop={(e) => {
-        if (e.dataTransfer.types.includes(MINDFORGE_DRAG_MIME)) return;
-        e.preventDefault();
-        setDraggingFiles(false);
-        if (e.dataTransfer.files?.length) void importFiles(e.dataTransfer.files);
+      dbPanelProps={{
+        connections: settings.databaseConnections ?? [],
+        activeDatabaseId: settings.activeDatabaseId,
+        sqlDialect: settings.sqlDialect ?? 'postgresql',
+        palette,
+        onSelectActiveDatabase: (conn) => updateSettings({ activeDatabaseId: conn.id, sqlDialect: conn.dialect }),
+        onUpdateConnection: (id, patch) =>
+          updateSettings({
+            databaseConnections: (settings.databaseConnections ?? []).map((c) => (c.id === id ? { ...c, ...patch } : c)),
+          }),
+        onRunQuery: (sql, label) => void runQuickSql(sql, label),
+        onCreateSqlEditor: (fileName, content) => {
+          createNodeByPath('file', null, fileName, content);
+          setAppMode('normal');
+        },
+        onOpenSchemaDiagram: (conn) => setSchemaDiagramConn(conn),
+        onOpenDatabaseSettings: () => {
+          setSettingsInitialSection('databases');
+          setAppMode('settings');
+        },
+        onStatusToast: showToast,
       }}
-    >
-      {/* Frameless Custom Global Title Bar */}
-      {settings.showTitlebar && !settings.zenMode && (
-        <AppTitleBar
-          settings={settings}
-          palette={palette}
-          appMode={appMode}
-          tabs={tabs}
-          files={files}
-          activeFileId={activeFileId}
-          splitFile={splitFile}
-          savedBaselines={savedBaselines}
-          closedTabsCount={closedTabsHistory.length}
-          rightPaneOpen={rightPaneOpen}
-          rightPaneTab={rightPaneTab}
-          terminalOpen={terminalOpen}
-          studioMenuOpen={studioMenuOpen}
-          isWindowMaximized={isWindowMaximized}
-          getShortcutLabel={getShortcutLabel}
-          setAppMode={setAppMode}
-          updateSettings={updateSettings}
-          setPaletteModal={setPaletteModal}
-          setDebugSession={() => setDebugSession(null)}
-          setRightPaneTab={setRightPaneTab}
-          setRightPaneOpen={setRightPaneOpen}
-          setTerminalOpen={setTerminalOpen}
-          setStudioMenuOpen={setStudioMenuOpen}
-          setSettingsInitialSection={setSettingsInitialSection}
-          setDocsInitialPageId={setDocsInitialPageId}
-          setUpdateWizardOpen={setUpdateWizardOpen}
-          setCreateRequest={setCreateRequest}
-          openFileById={openFileById}
-          closeTab={closeTab}
-          closeOtherTabs={closeOtherTabs}
-          closeTabsToRight={closeTabsToRight}
-          closeSavedTabs={closeSavedTabs}
-          closeAllTabs={closeAllTabs}
-          reopenClosedTab={reopenClosedTab}
-          reorderTabs={reorderTabs}
-          openInSplitPane={openInSplitPane}
-          toggleSplitEditor={toggleSplitEditor}
-          copyPathToClipboard={copyPathToClipboard}
-          handleOpenSettingsJson={handleOpenSettingsJson}
-          handleOpenInitLua={handleOpenInitLua}
-          handleToggleMaximizeWindow={handleToggleMaximizeWindow}
-          showToast={showToast}
-        />
-      )}
-
-      {/* Zen Mode Exit Button */}
-      {settings.zenMode && (
-        <button
-          type="button"
-          onClick={() => updateSettings({ zenMode: false })}
-          className="fixed top-3 right-4 z-40 flex cursor-pointer items-center gap-1.5 rounded-full px-3 py-1 text-[11px] opacity-65 transition-opacity hover:opacity-100"
-          style={{ backgroundColor: palette.surface, color: palette.text }}
-        >
-          <Minimize2 className="h-3 w-3" />
-          Exit Zen
-        </button>
-      )}
-
-      {/* Sculpted Recessed Studio Canvas: Matte Sidebar + Floating Rounded Primary Sheet + Companion Drawer */}
-      <div className={`flex min-h-0 flex-1 overflow-hidden ${settings.zenMode ? '' : 'gap-2 px-2 pb-1'}`}>
-        <ExplorerSidebar
-          open={settings.sidebarOpen && !settings.zenMode && appMode === 'normal'}
-          width={settings.sidebarWidth}
-          view={sidebarView}
-          nodes={nodes}
-          files={files}
-          excludePatterns={settings.excludePatterns}
-          activeFileId={activeFileId}
-          palette={palette}
-          fontFamily={settings.fontFamily}
-          onResizeWidth={handleResizeSidebar}
-          onChangeView={setSidebarView}
-          onSelectFile={openFileById}
-          onCreateNode={handleCreateSidebarNode}
-          onInlineRename={handleRenameNode}
-          onRequestDeleteNodes={setDeleteTargets}
-          onMoveNodes={handleMoveNodes}
-          onDuplicateNodes={handleDuplicateNodes}
-          onReplaceInFiles={handleReplaceInFiles}
-          gitChangedCount={gitStatuses.length}
-          dbPanelNode={
-            <DatabaseExplorerPanel
-              connections={settings.databaseConnections ?? []}
-              activeDatabaseId={settings.activeDatabaseId}
-              sqlDialect={settings.sqlDialect ?? 'postgresql'}
-              palette={palette}
-              onSelectActiveDatabase={(conn) => {
-                updateSettings({
-                  activeDatabaseId: conn.id,
-                  sqlDialect: conn.dialect,
-                });
-              }}
-              onUpdateConnection={(id, patch) => {
-                updateSettings({
-                  databaseConnections: (settings.databaseConnections ?? []).map((c) =>
-                    c.id === id ? { ...c, ...patch } : c
-                  ),
-                });
-              }}
-              onRunQuery={(sql, label) => void runQuickSql(sql, label)}
-              onCreateSqlEditor={(fileName, content) => {
-                createNodeByPath('file', null, fileName, content);
-                setAppMode('normal');
-              }}
-              onOpenSchemaDiagram={(conn) => setSchemaDiagramConn(conn)}
-              onOpenDatabaseSettings={() => {
-                setSettingsInitialSection('databases');
-                setAppMode('settings');
-              }}
-              onStatusToast={showToast}
-            />
-          }
-          gitPanelNode={
-            <GitPanel
-              files={visibleFiles}
-              gitState={gitState}
-              palette={palette}
-              fontFamily={settings.fontFamily}
-              isNativeDesktop={isTauriRuntime()}
-              gitBusy={gitBusy}
-              onCreateRepo={handleCreateRepo}
-              onSetRemote={handleSetGitRemote}
-              onPush={handlePushGit}
-              onPull={handlePullGit}
-              onFetch={handleFetchGit}
-              onStagePath={handleStagePath}
-              onUnstagePath={handleUnstagePath}
-              onStageAll={handleStageAll}
-              onUnstageAll={handleUnstageAll}
-              onCommit={handleCommitGit}
-              onStash={handleStashGit}
-              onPopStash={handlePopStash}
-              onDropStash={handleDropStash}
-              onRevertFile={handleRevertGitFile}
-              onApplyHunkRevert={handleApplyHunkRevert}
-              onCreateBranch={handleCreateBranch}
-              onSwitchBranch={handleSwitchBranch}
-              onDeleteBranch={handleDeleteBranch}
-              onOpenFileById={openFileById}
-              onToast={showToast}
-            />
-          }
-          testsFailedCount={testsFailedCount}
-          testsPanelNode={
-            <TestRunnerPanel
-              tests={discoveredTests}
-              resultsById={testResultsById}
-              isRunningAll={isRunningTests}
-              palette={palette}
-              onRunAll={handleRunAllTests}
-              onRunFileTests={handleRunFileTests}
-              onRunSingleTest={(id) => void runSingleTest(id)}
-              onJumpToTest={(fileId, line) => {
-                const target = files.find((f) => f.id === fileId);
-                if (target) handleJumpToFileLine(target.path, line);
-              }}
-              onAskMentorAboutTestFailure={(test, errText) =>
-                triggerMentorPrompt(
-                  `My test \`${test.name}\` in \`${test.filePath}\` (line ${test.line}) failed with this error:\n\n\`\`\`\n${errText}\n\`\`\`\n\nExplain the root cause and guide me step-by-step on how to fix it myself without writing the full code for me.`
-                )
-              }
-              onCreateSampleTestFile={handleCreateSampleTestFile}
-            />
-          }
-          onOpenInitLua={handleOpenInitLua}
-          onOpenSettingsJson={handleOpenSettingsJson}
-          onOpenExcludeSettings={handleOpenExcludeSettings}
-          workspaceRootPath={workspaceRootPath}
-          onChooseProjectFolder={() => {
-            void fsPickFolder().then(async (picked) => {
-              if (!picked) return;
-              try {
-                await loadDiskWorkspaceFromRoot(picked);
-                showToast(`Opened folder: ${picked}`);
-              } catch (err) {
-                showToast(err instanceof Error ? err.message : 'Failed to open project folder');
-              }
-            });
-          }}
-          onRefreshFromDisk={() => {
-            if (!workspaceRootPath) return;
-            void loadDiskWorkspaceFromRoot(workspaceRootPath)
-              .then((loaded) => showToast(`Refreshed ${loaded.length - 3} items from ${workspaceRootPath}`))
-              .catch((err) => showToast(err instanceof Error ? err.message : 'Refresh failed'));
-          }}
-          onOpenTerminal={() => setTerminalOpen(true)}
-          onStatusToast={showToast}
-        />
-
-        {/* Sculpted Primary Studio Surface */}
-        <StudioMainSurface
-          appMode={appMode}
-          settings={settings}
-          palette={palette}
-          nodes={nodes}
-          files={files}
-          activeFileId={activeFileId}
-          initLuaFile={initLuaFile}
-          customKeymaps={customKeymaps}
-          activity={activity}
-          scans={scans}
-          activeScan={activeScan}
-          scanning={scanning}
-          scanError={scanError}
-          appDataIndex={appDataIndex}
-          settingsInitialSection={settingsInitialSection}
-          docsInitialPageId={docsInitialPageId}
-          setNodes={setNodes}
-          setTabs={setTabs}
-          setActiveFileId={setActiveFileId}
-          setScans={setScans}
-          setActiveScan={setActiveScan}
-          setAppDataIndex={setAppDataIndex}
-          setAppMode={setAppMode}
-          setSettingsInitialSection={setSettingsInitialSection}
-          setDocsInitialPageId={setDocsInitialPageId}
-          setUpdateWizardOpen={setUpdateWizardOpen}
-          updateSettings={updateSettings}
-          syncSettingsToLua={syncSettingsToLua}
-          handleOpenSettingsJson={handleOpenSettingsJson}
-          syncSettingsToJson={syncSettingsToJson}
-          importInitLuaSource={importInitLuaSource}
-          createNodeByPath={createNodeByPath}
-          exportVaultJson={exportVaultJson}
-          importFiles={importFiles}
-          handleInstallPlugin={handleInstallPlugin}
-          handleUninstallPlugin={handleUninstallPlugin}
-          handleTogglePluginEnabled={handleTogglePluginEnabled}
-          openFileById={openFileById}
-          executeCommand={executeCommand}
-          runWebScan={runWebScan}
-          showToast={showToast}
-        >
-          <AppEditorPane
-            activeFile={activeFile}
-            splitFile={splitFile}
-            files={files}
-            visibleFiles={visibleFiles}
-            settings={settings}
-            activePlugins={activePlugins}
-            palette={palette}
-            activePane={activePane}
-            setActivePane={setActivePane}
-            splitContainerRef={splitContainerRef}
-            splitRatio={splitRatio}
-            startSplitResize={startSplitResize}
-            swapSplitPanes={swapSplitPanes}
-            setSplitFileId={setSplitFileId}
-            cursor={cursor}
-            setCursor={setCursor}
-            setScrollPct={setScrollPct}
-            splitCursor={splitCursor}
-            setSplitCursor={setSplitCursor}
-            vim={vim}
-            setVim={setVim}
-            splitVim={splitVim}
-            setSplitVim={setSplitVim}
-            customKeymaps={customKeymaps}
-            luaDiagnostics={luaDiagnostics}
-            savedBaselines={savedBaselines}
-            breakpointsByFile={breakpointsByFile}
-            debugSession={debugSession}
-            fileHistory={fileHistory}
-            editorFocusSignal={editorFocusSignal}
-            splitFocusSignal={splitFocusSignal}
-            referencesPeek={referencesPeek}
-            activeFileGutterTests={activeFileGutterTests}
-            splitFileGutterTests={splitFileGutterTests}
-            activeDatabase={activeDatabase}
-            handleChangeContent={handleChangeContent}
-            handleChangeFileContent={handleChangeFileContent}
-            openWikilink={openWikilink}
-            openFileById={openFileById}
-            openInSplitPane={openInSplitPane}
-            setCommandDockOpen={setCommandDockOpen}
-            executeCommand={executeCommand}
-            applyLuaConfig={applyLuaConfig}
-            applySettingsJsonConfig={applySettingsJsonConfig}
-            runActiveCodeFile={runActiveCodeFile}
-            runPythonFileAsync={runPythonFileAsync}
-            runQuickSql={runQuickSql}
-            startPythonDebug={startPythonDebug}
-            updateSettings={updateSettings}
-            handleAdjustZoom={handleAdjustZoom}
-            recordKeystroke={recordKeystroke}
-            toggleBreakpoint={toggleBreakpoint}
-            recordFileSnapshot={recordFileSnapshot}
-            handleGoToDefinition={handleGoToDefinition}
-            handleFindReferences={handleFindReferences}
-            triggerMentorPrompt={triggerMentorPrompt}
-            setReferencesPeek={setReferencesPeek}
-            handleJumpToSymbolLocation={handleJumpToSymbolLocation}
-            runSingleTest={runSingleTest}
-            createNodeByPath={createNodeByPath}
-            setSettingsInitialSection={setSettingsInitialSection}
-            setAppMode={setAppMode}
-            showToast={showToast}
-          />
-
-          {terminalOpen && !settings.zenMode && (
-            <InteractiveTerminal
-              entries={terminalEntries}
-              activeTab={terminalTab}
-              onTabChange={setTerminalTab}
-              sqlResultSets={sqlResultSets}
-              activeDatabase={activeDatabase}
-              sqlDialect={settings.sqlDialect ?? 'postgresql'}
-              isRunningPython={isRunningPython}
-              onStopPython={handleStopPython}
-              onExecuteCommand={(cmd) => void handleTerminalCommand(cmd)}
-              onRunQuickSql={(sql) => runQuickSql(sql, 'schema-preview.sql')}
-              onJumpToFileLine={handleJumpToFileLine}
-              onAskMentorAboutError={(errorText) =>
-                triggerMentorPrompt(
-                  `I hit this error in the console${activeFile ? ` while working on \`${activeFile.path}\`` : ''}:\n\n\`\`\`\n${errorText}\n\`\`\`\n\nExplain the root cause and guide me step-by-step on how to debug and fix it myself without writing the full code for me.`
-                )
-              }
-              onClear={() => setTerminalEntries([])}
-              onClose={() => setTerminalOpen(false)}
-              files={files}
-              palette={palette}
-              fontFamily={settings.fontFamily}
-              onToast={showToast}
-            />
-          )}
-        </StudioMainSurface>
-
-        {!settings.zenMode && debugSession && (() => {
-          const debugFile = files.find((f) => f.id === debugSession.fileId);
-          return (
-            <div
-              className="flex h-full shrink-0 overflow-hidden rounded-xl"
-              style={{ border: `1px solid ${hexWithAlpha(palette.border, 0.42)}` }}
-            >
-              <PythonDebugPane
-                fileName={debugFile?.name ?? 'script.py'}
-                trace={debugSession.trace}
-                stepIndex={debugSession.stepIndex}
-                breakpoints={breakpointsByFile[debugSession.fileId] ?? []}
-                palette={palette}
-                fontFamily={settings.fontFamily}
-                onContinue={debugContinue}
-                onStepOver={debugStepOver}
-                onStepInto={debugStepInto}
-                onStepOut={debugStepOut}
-                onStepBack={debugStepBack}
-                onRestart={() => startPythonDebug(debugFile ?? activeFile)}
-                onStop={() => setDebugSession(null)}
-                onJumpToLine={debugJumpToLine}
-                onToggleBreakpoint={(ln) => toggleBreakpoint(debugSession.fileId, ln)}
-                onClearBreakpoints={() => clearBreakpointsForFile(debugSession.fileId)}
-              />
-            </div>
-          );
-        })()}
-
-        {!settings.zenMode && rightPaneOpen && !debugSession && (
-          <div
-            className="flex h-full shrink-0 overflow-hidden rounded-xl"
-            style={{ border: `1px solid ${hexWithAlpha(palette.border, 0.42)}` }}
-          >
-            <RightInspector
-              open={true}
-              activeTab={rightPaneTab}
-              splitFile={null}
-              onClearSplit={() => setSplitFileId(null)}
-              onSelectTab={setRightPaneTab}
-              onClose={() => {
-                setRightPaneOpen(false);
-              }}
-              activeFile={activeFile}
-              activeCursorLine={row}
-              files={files}
-              excludePatterns={settings.excludePatterns}
-              hiddenNodeCount={excludedInfo.hiddenFiles + excludedInfo.hiddenFolders}
-              sqlDialect={settings.sqlDialect}
-              appDataIndex={appDataIndex}
-              palette={palette}
-              fontFamily={settings.fontFamily}
-              fontSize={settings.fontSize}
-              customKeymaps={customKeymaps}
-              luaDiagnostics={luaDiagnostics}
-              aiMessages={aiMessages}
-              onAiMessagesChange={setAiMessages}
-              onOpenWikilink={openWikilink}
-              onOpenFileById={openFileById}
-              onJumpToOffset={(offset) => {
+      gitPanelProps={{
+        files: visibleFiles,
+        gitState,
+        palette,
+        fontFamily: settings.fontFamily,
+        isNativeDesktop: isTauriRuntime(),
+        gitBusy,
+        onCreateRepo: handleCreateRepo,
+        onSetRemote: handleSetGitRemote,
+        onPush: handlePushGit,
+        onPull: handlePullGit,
+        onFetch: handleFetchGit,
+        onStagePath: handleStagePath,
+        onUnstagePath: handleUnstagePath,
+        onStageAll: handleStageAll,
+        onUnstageAll: handleUnstageAll,
+        onCommit: handleCommitGit,
+        onStash: handleStashGit,
+        onPopStash: handlePopStash,
+        onDropStash: handleDropStash,
+        onRevertFile: handleRevertGitFile,
+        onApplyHunkRevert: handleApplyHunkRevert,
+        onCreateBranch: handleCreateBranch,
+        onSwitchBranch: handleSwitchBranch,
+        onDeleteBranch: handleDeleteBranch,
+        onOpenFileById: openFileById,
+        onToast: showToast,
+      }}
+      testsPanelProps={{
+        tests: discoveredTests,
+        resultsById: testResultsById,
+        isRunningAll: isRunningTests,
+        palette,
+        onRunAll: handleRunAllTests,
+        onRunFileTests: handleRunFileTests,
+        onRunSingleTest: (id) => void runSingleTest(id),
+        onJumpToTest: (fileId, line) => {
+          const target = files.find((f) => f.id === fileId);
+          if (target) handleJumpToFileLine(target.path, line);
+        },
+        onAskMentorAboutTestFailure: (test, errText) =>
+          triggerMentorPrompt(
+            `My test \`${test.name}\` in \`${test.filePath}\` (line ${test.line}) failed with this error:\n\n\`\`\`\n${errText}\n\`\`\`\n\nExplain the root cause and guide me step-by-step on how to fix it myself without writing the full code for me.`
+          ),
+        onCreateSampleTestFile: handleCreateSampleTestFile,
+      }}
+      studioSurfaceProps={{
+        appMode,
+        settings,
+        palette,
+        nodes,
+        files,
+        activeFileId,
+        initLuaFile,
+        customKeymaps,
+        activity,
+        scans,
+        activeScan,
+        scanning,
+        scanError,
+        appDataIndex,
+        settingsInitialSection,
+        docsInitialPageId,
+        setNodes,
+        setTabs,
+        setActiveFileId,
+        setScans,
+        setActiveScan,
+        setAppDataIndex,
+        setAppMode,
+        setSettingsInitialSection,
+        setDocsInitialPageId,
+        setUpdateWizardOpen,
+        updateSettings,
+        syncSettingsToLua,
+        handleOpenSettingsJson,
+        syncSettingsToJson,
+        importInitLuaSource,
+        createNodeByPath,
+        exportVaultJson,
+        importFiles,
+        handleInstallPlugin,
+        handleUninstallPlugin,
+        handleTogglePluginEnabled,
+        openFileById,
+        executeCommand,
+        runWebScan,
+        showToast,
+      }}
+      editorPaneProps={{
+        activeFile,
+        splitFile,
+        files,
+        visibleFiles,
+        settings,
+        activePlugins,
+        palette,
+        activePane,
+        setActivePane,
+        splitContainerRef,
+        splitRatio,
+        startSplitResize,
+        swapSplitPanes,
+        setSplitFileId,
+        cursor,
+        setCursor,
+        setScrollPct,
+        splitCursor,
+        setSplitCursor,
+        vim,
+        setVim,
+        splitVim,
+        setSplitVim,
+        customKeymaps,
+        luaDiagnostics,
+        savedBaselines,
+        breakpointsByFile,
+        debugSession,
+        fileHistory,
+        editorFocusSignal,
+        splitFocusSignal,
+        referencesPeek,
+        activeFileGutterTests,
+        splitFileGutterTests,
+        activeDatabase,
+        handleChangeContent,
+        handleChangeFileContent,
+        openWikilink,
+        openFileById,
+        openInSplitPane,
+        setCommandDockOpen,
+        executeCommand,
+        applyLuaConfig,
+        applySettingsJsonConfig,
+        runActiveCodeFile,
+        runPythonFileAsync,
+        runQuickSql,
+        startPythonDebug,
+        updateSettings,
+        handleAdjustZoom,
+        recordKeystroke,
+        toggleBreakpoint,
+        recordFileSnapshot,
+        handleGoToDefinition,
+        handleFindReferences,
+        triggerMentorPrompt,
+        setReferencesPeek,
+        handleJumpToSymbolLocation,
+        runSingleTest,
+        createNodeByPath,
+        setSettingsInitialSection,
+        setAppMode,
+        showToast,
+      }}
+      terminalProps={{
+        entries: terminalEntries,
+        activeTab: terminalTab,
+        onTabChange: setTerminalTab,
+        sqlResultSets,
+        activeDatabase,
+        sqlDialect: settings.sqlDialect ?? 'postgresql',
+        isRunningPython,
+        onStopPython: handleStopPython,
+        onExecuteCommand: (cmd) => void handleTerminalCommand(cmd),
+        onRunQuickSql: (sql) => runQuickSql(sql, 'schema-preview.sql'),
+        onJumpToFileLine: handleJumpToFileLine,
+        onAskMentorAboutError: (errorText) =>
+          triggerMentorPrompt(
+            `I hit this error in the console${activeFile ? ` while working on \`${activeFile.path}\`` : ''}:\n\n\`\`\`\n${errorText}\n\`\`\`\n\nExplain the root cause and guide me step-by-step on how to debug and fix it myself without writing the full code for me.`
+          ),
+        onClear: () => setTerminalEntries([]),
+        onClose: () => setTerminalOpen(false),
+        files,
+        palette,
+        fontFamily: settings.fontFamily,
+        onToast: showToast,
+      }}
+      debugPaneProps={
+        debugSession
+          ? (() => {
+              const debugFile = files.find((f) => f.id === debugSession.fileId);
+              return {
+                fileName: debugFile?.name ?? 'script.py',
+                trace: debugSession.trace,
+                stepIndex: debugSession.stepIndex,
+                breakpoints: breakpointsByFile[debugSession.fileId] ?? [],
+                palette,
+                fontFamily: settings.fontFamily,
+                onContinue: debugContinue,
+                onStepOver: debugStepOver,
+                onStepInto: debugStepInto,
+                onStepOut: debugStepOut,
+                onStepBack: debugStepBack,
+                onRestart: () => startPythonDebug(debugFile ?? activeFile),
+                onStop: () => setDebugSession(null),
+                onJumpToLine: debugJumpToLine,
+                onToggleBreakpoint: (ln: number) => toggleBreakpoint(debugSession.fileId, ln),
+                onClearBreakpoints: () => clearBreakpointsForFile(debugSession.fileId),
+              };
+            })()
+          : null
+      }
+      rightInspectorProps={
+        rightPaneOpen && !debugSession
+          ? {
+              open: true,
+              activeTab: rightPaneTab,
+              splitFile: null,
+              onClearSplit: () => setSplitFileId(null),
+              onSelectTab: setRightPaneTab,
+              onClose: () => setRightPaneOpen(false),
+              activeFile,
+              activeCursorLine: row,
+              files,
+              excludePatterns: settings.excludePatterns,
+              hiddenNodeCount: excludedInfo.hiddenFiles + excludedInfo.hiddenFolders,
+              sqlDialect: settings.sqlDialect,
+              appDataIndex,
+              palette,
+              fontFamily: settings.fontFamily,
+              fontSize: settings.fontSize,
+              customKeymaps,
+              luaDiagnostics,
+              aiMessages,
+              onAiMessagesChange: setAiMessages,
+              onOpenWikilink: openWikilink,
+              onOpenFileById: openFileById,
+              onJumpToOffset: (offset) => {
                 setAppMode('normal');
                 setCursor(offset);
                 setEditorFocusSignal((s) => s + 1);
-              }}
-              onToggleCheckbox={toggleCheckboxAtLine}
-              onApplyLuaConfig={() => applyLuaConfig()}
-              onOpenExcludeSettings={handleOpenExcludeSettings}
-              externalPromptRequest={externalMentorPrompt}
-              onConsumeExternalPrompt={() => setExternalMentorPrompt(null)}
-            />
-          </div>
-        )}
-      </div>
-
-      {!settings.zenMode && (
-        <LunaLine
-          settings={settings}
-          palette={palette}
-          vimSubMode={vim.subMode}
-          activeTitle={activeFile?.path ?? 'Welcome'}
-          activeLanguage={activeFile?.language ?? null}
-          isDirty={
-            activeFile !== null &&
-            savedBaselines[activeFile.id] !== undefined &&
-            savedBaselines[activeFile.id] !== activeFile.content
-          }
-          wordCount={wordCount}
-          charCount={charCount}
-          row={row}
-          col={col}
-          scrollPct={scrollPct}
-          statusToast={statusToast}
-          onClickMode={() => {
-            const next = settings.editorInputMode === 'vim' ? 'hybrid' : 'vim';
-            updateSettings({ editorInputMode: next });
-            showToast(`Switched to ${next.toUpperCase()} mode`);
-          }}
-          onOpenCommandDock={() => setCommandDockOpen(true)}
-          onCycleSqlDialect={cycleSqlDialect}
-          activePythonEnvLabel={activePythonEnv ? `${activePythonEnv.kind}:${activePythonEnv.name}` : null}
-          onPickPythonEnv={() => setPythonEnvPickerOpen(true)}
-          onGoToLine={() => setPaletteModal({ open: true, mode: 'line' })}
-          onResetZoom={() => {
-            handleAdjustZoom('reset');
-            showToast('Zoom reset to 100%');
-          }}
-        />
-      )}
-
-      <AppModalsLayer
-        settings={settings}
-        palette={palette}
-        commandDockOpen={commandDockOpen}
-        setCommandDockOpen={setCommandDockOpen}
-        cmdHistory={cmdHistory}
-        paletteModal={paletteModal}
-        setPaletteModal={setPaletteModal}
-        visibleFiles={visibleFiles}
-        activeFile={activeFile}
-        createRequest={createRequest}
-        setCreateRequest={setCreateRequest}
-        renameTarget={renameTarget}
-        setRenameTarget={setRenameTarget}
-        deleteTargets={deleteTargets}
-        setDeleteTargets={setDeleteTargets}
-        updateWizardOpen={updateWizardOpen}
-        setUpdateWizardOpen={setUpdateWizardOpen}
-        pythonEnvPickerOpen={pythonEnvPickerOpen}
-        setPythonEnvPickerOpen={setPythonEnvPickerOpen}
-        workspaceRootPath={workspaceRootPath}
-        activePythonEnv={activePythonEnv}
-        setActivePythonEnv={setActivePythonEnv}
-        schemaDiagramConn={schemaDiagramConn}
-        setSchemaDiagramConn={setSchemaDiagramConn}
-        draggingFiles={draggingFiles}
-        executeCommand={executeCommand}
-        openFileById={openFileById}
-        createNodeByPath={createNodeByPath}
-        handleRenameNode={handleRenameNode}
-        handleDeleteNodes={handleDeleteNodes}
-        runQuickSql={runQuickSql}
-        setAppMode={setAppMode}
-        showToast={showToast}
-      />
-    </div>
+              },
+              onToggleCheckbox: toggleCheckboxAtLine,
+              onApplyLuaConfig: () => applyLuaConfig(),
+              onOpenExcludeSettings: handleOpenExcludeSettings,
+              externalPromptRequest: externalMentorPrompt,
+              onConsumeExternalPrompt: () => setExternalMentorPrompt(null),
+            }
+          : null
+      }
+      lunaLineProps={{
+        settings,
+        palette,
+        vimSubMode: vim.subMode,
+        activeTitle: activeFile?.path ?? 'Welcome',
+        activeLanguage: activeFile?.language ?? null,
+        isDirty:
+          activeFile !== null &&
+          savedBaselines[activeFile.id] !== undefined &&
+          savedBaselines[activeFile.id] !== activeFile.content,
+        wordCount,
+        charCount,
+        row,
+        col,
+        scrollPct,
+        statusToast,
+        onClickMode: () => {
+          const next = settings.editorInputMode === 'vim' ? 'hybrid' : 'vim';
+          updateSettings({ editorInputMode: next });
+          showToast(`Switched to ${next.toUpperCase()} mode`);
+        },
+        onOpenCommandDock: () => setCommandDockOpen(true),
+        onCycleSqlDialect: cycleSqlDialect,
+        activePythonEnvLabel: activePythonEnv ? `${activePythonEnv.kind}:${activePythonEnv.name}` : null,
+        onPickPythonEnv: () => setPythonEnvPickerOpen(true),
+        onGoToLine: () => setPaletteModal({ open: true, mode: 'line' }),
+        onResetZoom: () => {
+          handleAdjustZoom('reset');
+          showToast('Zoom reset to 100%');
+        },
+      }}
+      modalsProps={{
+        settings,
+        palette,
+        commandDockOpen,
+        setCommandDockOpen,
+        cmdHistory,
+        paletteModal,
+        setPaletteModal,
+        visibleFiles,
+        activeFile,
+        createRequest,
+        setCreateRequest,
+        renameTarget,
+        setRenameTarget,
+        deleteTargets,
+        setDeleteTargets,
+        updateWizardOpen,
+        setUpdateWizardOpen,
+        pythonEnvPickerOpen,
+        setPythonEnvPickerOpen,
+        workspaceRootPath,
+        activePythonEnv,
+        setActivePythonEnv,
+        schemaDiagramConn,
+        setSchemaDiagramConn,
+        draggingFiles,
+        executeCommand,
+        openFileById,
+        createNodeByPath,
+        handleRenameNode,
+        handleDeleteNodes,
+        runQuickSql,
+        setAppMode,
+        showToast,
+      }}
+    />
   );
 }

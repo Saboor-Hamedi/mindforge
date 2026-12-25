@@ -1,3 +1,16 @@
+/**
+ * @file src/appContainer/AppModalsLayer.tsx
+ * @description Centralizes all global overlays, modals, and floating layers for the IDE:
+ * CommandDock, QuickPaletteModal, Create/Rename/Delete dialogs, UpdateWizardModal,
+ * PythonEnvPickerModal, interactive DatabaseSchemaDiagram overlay, tooltips, and drop zone.
+ * @calledBy src/appContainer/AppWorkbenchLayout.tsx
+ * @collaborators
+ *  - src/components/CommandDock.tsx
+ *  - src/components/Modals.tsx
+ *  - src/components/UpdateWizardModal.tsx
+ *  - src/features/python/PythonEnvPickerModal.tsx
+ *  - src/features/sql/DatabaseSchemaDiagram.tsx
+ */
 import React from 'react';
 import {
   AppMode,

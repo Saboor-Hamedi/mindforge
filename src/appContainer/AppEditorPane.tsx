@@ -1,3 +1,13 @@
+/**
+ * @file src/appContainer/AppEditorPane.tsx
+ * @description Renders the primary code editor surface, optional side-by-side split pane
+ * with drag-resizing and pane-swap controls, and the learner welcome empty state when no
+ * file tab is open.
+ * @calledBy src/appContainer/AppWorkbenchLayout.tsx (mounted inside StudioMainSurface)
+ * @collaborators
+ *  - src/components/CodeEditor.tsx (editor surface, syntax, Vim, breadcrumbs)
+ *  - src/features/learn/LearnerWelcomeCard.tsx (empty workspace onboarding)
+ */
 import React from 'react';
 import { ArrowLeftRight, X } from 'lucide-react';
 import {

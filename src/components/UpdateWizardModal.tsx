@@ -134,7 +134,7 @@ export const UpdateWizardModal: React.FC<UpdateWizardModalProps> = ({
   };
 
   const handleDownloadInstallerScript = () => {
-    const version = manifest?.version ?? '0.1.14';
+    const version = manifest?.version ?? '1.2.1';
     const scriptContent = [
       '#!/usr/bin/env bash',
       `# MINDFORGE IDE v${version} — Universal macOS Guided Installer (Apple Silicon + Intel)`,
@@ -198,8 +198,17 @@ export const UpdateWizardModal: React.FC<UpdateWizardModalProps> = ({
           }}
         >
           <div className="flex items-center gap-2.5">
-            <Download className="h-4 w-4" style={{ color: palette.accent }} />
-            <span className="text-sm font-semibold">MINDFORGE Updater</span>
+            <img
+              src="/icon.png"
+              alt="MF IDE"
+              className="h-6 w-6 rounded-md object-contain shadow-sm"
+            />
+            <div className="flex items-baseline gap-2">
+              <span className="text-sm font-semibold">MF IDE</span>
+              <span className="text-[11px]" style={{ color: palette.muted }}>
+                Updater
+              </span>
+            </div>
             {manifest && (
               <span className="font-mono text-xs tabular-nums" style={{ color: palette.muted }}>
                 v{manifest.version}
@@ -267,14 +276,26 @@ export const UpdateWizardModal: React.FC<UpdateWizardModalProps> = ({
             </div>
           ) : step === 1 && manifest ? (
             <div className="space-y-4">
-              <div className="flex items-baseline justify-between">
-                <div>
-                  <h3 className="text-base font-semibold">
-                    MINDFORGE {manifest.version} Ready
-                  </h3>
-                  <p className="mt-0.5 text-xs" style={{ color: palette.muted }}>
-                    Channel: {manifest.channel} · macOS {manifest.minMacOsVersion}+ Universal (Apple Silicon & Intel)
-                  </p>
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <img
+                    src="/icon.png"
+                    alt="MF IDE"
+                    className="h-11 w-11 shrink-0 rounded-xl object-contain shadow-md"
+                    style={{
+                      backgroundColor: hexWithAlpha(palette.surface, 0.7),
+                      border: `1px solid ${hexWithAlpha(palette.border, 0.5)}`,
+                      padding: '4px',
+                    }}
+                  />
+                  <div>
+                    <h3 className="text-base font-semibold">
+                      MF IDE {manifest.version} Ready
+                    </h3>
+                    <p className="mt-0.5 text-xs" style={{ color: palette.muted }}>
+                      Channel: {manifest.channel} · macOS {manifest.minMacOsVersion}+ Universal (Apple Silicon & Intel)
+                    </p>
+                  </div>
                 </div>
                 <span className="font-mono text-xs tabular-nums" style={{ color: '#34D399' }}>
                   Verified
@@ -409,10 +430,25 @@ export const UpdateWizardModal: React.FC<UpdateWizardModalProps> = ({
             </div>
           ) : (
             <div className="flex flex-col items-center justify-center py-6 text-center">
-              <CheckCircle2 className="h-10 w-10 text-emerald-400" />
-              <h3 className="mt-3 text-base font-semibold">You’re All Set</h3>
+              <div className="relative">
+                <img
+                  src="/icon.png"
+                  alt="MF IDE"
+                  className="h-14 w-14 rounded-2xl object-contain shadow-lg"
+                  style={{
+                    backgroundColor: hexWithAlpha(palette.surface, 0.7),
+                    border: `1px solid ${hexWithAlpha(palette.border, 0.55)}`,
+                    padding: '6px',
+                  }}
+                />
+                <CheckCircle2
+                  className="absolute -right-1.5 -bottom-1.5 h-5 w-5 rounded-full text-emerald-400"
+                  style={{ backgroundColor: palette.bg }}
+                />
+              </div>
+              <h3 className="mt-3.5 text-base font-semibold">MF IDE Is Ready</h3>
               <p className="mt-1 max-w-sm text-xs leading-relaxed" style={{ color: palette.muted }}>
-                MINDFORGE v{manifest?.version ?? '0.1.14'} is verified for all macOS versions. Launch anywhere from Terminal with{' '}
+                MF IDE v{manifest?.version ?? '1.2.1'} is verified for all macOS versions. Launch anywhere from Terminal with{' '}
                 <code className="font-mono" style={{ color: palette.accent }}>mindforge .</code>
               </p>
             </div>

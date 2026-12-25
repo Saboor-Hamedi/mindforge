@@ -1,3 +1,13 @@
+/**
+ * @file src/features/editor/EditorBreadcrumbBar.tsx
+ * @description Interactive file path and symbol breadcrumb strip shown above the editor.
+ * Clicking any folder, file, or symbol opens a filterable dropdown with full keyboard
+ * navigation (ArrowUp/Down, ArrowLeft/Right, Enter, Esc) without prematurely closing.
+ * @calledBy src/components/CodeEditor.tsx
+ * @collaborators
+ *  - src/utils/workspace.ts (getLanguageBadge)
+ *  - src/data/themes.ts (hexWithAlpha)
+ */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronDown,
