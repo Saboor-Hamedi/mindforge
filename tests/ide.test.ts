@@ -819,5 +819,24 @@ describe('Dim Inactive Lines, /brain FTS5 & SQLite Agent Sessions', () => {
     const d2 = handleVimKey('d', false, d1.text, d1.cursor, d1.vim, []);
     assert.equal(d2.text, 'second line data\nthird line');
     assert.equal(d2.cursor, 0);
+
+    // cc preserves leading indentation and enters Insert mode
+    const indented = '    const x = 10\n    return x';
+    const c1 = handleVimKey('c', false, indented, 6, vim0, []);
+    const c2 = handleVimKey('c', false, c1.text, c1.cursor, c1.vim, []);
+    assert.equal(c2.text, '    \n    return x');
+    assert.equal(c2.cursor, 4);
+    assert.equal(c2.vim.subMode, 'insert');
+
+    // x at end of line clamps back inside the line (never sits on \n)
+    const xRes = handleVimKey('x', false, 'ab\ncd', 1, vim0, []);
+    assert.equal(xRes.text, 'a\ncd');
+    assert.equal(xRes.cursor, 0);
+
+    // Ctrl+A / Ctrl+X increment & decrement numbers on the current line
+    const inc = handleVimKey('a', true, 'port = 8000', 0, vim0, []);
+    assert.equal(inc.text, 'port = 8001');
+    const dec = handleVimKey('x', true, inc.text, inc.cursor, inc.vim, []);
+    assert.equal(dec.text, 'port = 8000');
   });
 });

@@ -1,8 +1,8 @@
 {
   "name": "MINDFORGE IDE",
-  "version": "1.2.6",
+  "version": "1.3.0",
   "channel": "stable",
-  "releasedAt": "2026-12-26T10:13:31.101Z",
+  "releasedAt": "2026-12-26T16:46:00.000Z",
   "repository": "Saboor-Hamedi/mindforge",
   "minMacOsVersion": "12.0",
   "supportedMacOs": [
@@ -12,24 +12,25 @@
     "macOS 12 Monterey (Apple Silicon & Intel)"
   ],
   "notes": [
-    "Unified CodeEditor tab for .mindforge/settings.json with live VS Code JSONC IntelliSense & diagnostics",
-    "Expanded Neovim init.lua compatibility (local opt = vim.opt, vim.cmd.colorscheme, mindforge.ui, graceful compat notices)",
-    "GPU-locked caret & scroll synchronization with zero visual-mode line gaps",
-    "One-command npm run publish release CLI & universal macOS CI/CD auto-packaging"
+    "Pure Neovim-first IDE: removed Hybrid mode & settings.json dual-config friction; .mindforge/init.lua is the single editor config",
+    "Real disk-backed AppData store (~/.mindforge/appData/app_config.json) via native Rust Tauri & Express — zero browser localStorage",
+    "VS Code-style live Color Theme Picker in Command Palette (Ctrl+Shift+P -> Preferences: Color Theme) with real-time ArrowUp/Down preview",
+    "Authentic Neovim engine fixes: empty-first-line dd/yy/cc, indent-preserving cc/S, Ctrl+A/Ctrl+X numbers, x/p clamping, and static gutter width",
+    "Knowledge Graph single-click open for files & folders, transparent floating zoom HUD, and Windows CRLF caret sync fix"
   ],
   "artifacts": {
     "macosUniversalDmg": {
       "label": "macOS Universal Installer (.dmg)",
       "arch": "universal (arm64 + x86_64)",
-      "filename": "MINDFORGE-1.2.6-universal.dmg",
-      "url": "https://github.com/Saboor-Hamedi/mindforge/releases/download/v1.2.6/MINDFORGE-1.2.6-universal.dmg",
+      "filename": "MINDFORGE-1.3.0-universal.dmg",
+      "url": "https://github.com/Saboor-Hamedi/mindforge/releases/download/v1.3.0/MINDFORGE-1.3.0-universal.dmg",
       "sha256": "auto-generated-by-ci-release-workflow"
     },
     "macosUniversalPkg": {
       "label": "macOS Guided Package (.pkg)",
       "arch": "universal (arm64 + x86_64)",
-      "filename": "MINDFORGE-1.2.6-universal.pkg",
-      "url": "https://github.com/Saboor-Hamedi/mindforge/releases/download/v1.2.6/MINDFORGE-1.2.6-universal.pkg",
+      "filename": "MINDFORGE-1.3.0-universal.pkg",
+      "url": "https://github.com/Saboor-Hamedi/mindforge/releases/download/v1.3.0/MINDFORGE-1.3.0-universal.pkg",
       "sha256": "auto-generated-by-ci-release-workflow"
     },
     "homebrew": {

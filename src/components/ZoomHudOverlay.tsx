@@ -45,18 +45,17 @@ export const ZoomHudOverlay: React.FC<ZoomHudOverlayProps> = ({ zoomLevel, palet
       className="pointer-events-none fixed inset-0 z-[960] flex items-center justify-center select-none transition-opacity duration-300"
       style={{ opacity: visible ? 1 : 0 }}
     >
-      <div
-        className="rounded-2xl px-6 py-3 font-mono text-3xl font-semibold tracking-tight tabular-nums backdrop-blur-md"
+      <span
+        className="font-mono text-7xl font-light tracking-tight tabular-nums"
         style={{
-          backgroundColor: hexWithAlpha(palette.bg, palette.isLight ? 0.42 : 0.36),
-          color: hexWithAlpha(palette.text, 0.82),
+          color: hexWithAlpha(palette.text, palette.isLight ? 0.24 : 0.22),
           textShadow: palette.isLight
-            ? '0 2px 12px rgba(15, 23, 42, 0.14)'
-            : '0 2px 16px rgba(0, 0, 0, 0.55)',
+            ? '0 2px 18px rgba(15, 23, 42, 0.08)'
+            : '0 2px 24px rgba(0, 0, 0, 0.35)',
         }}
       >
-        {pct}%
-      </div>
+        {pct}
+      </span>
     </div>
   );
 };

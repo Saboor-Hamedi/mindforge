@@ -113,7 +113,6 @@ export const LunaLine: React.FC<LunaLineProps> = React.memo(
         ? '#A855F7'
         : palette.accent;
 
-    const zoomPct = Math.round((settings.zoomLevel ?? 1) * 100);
     const dialectMeta = DIALECT_DISPLAY[settings.sqlDialect ?? 'postgresql'];
     const barStyle = cfg.style ?? 'minimal';
     const isPowerline = barStyle === 'powerline';
@@ -333,25 +332,6 @@ export const LunaLine: React.FC<LunaLineProps> = React.memo(
                 {LANG_LABEL[activeLanguage]}
               </span>
             )
-          )}
-
-          {zoomPct !== 100 && (
-            <>
-              {sep}
-              <button
-                type="button"
-                onClick={onResetZoom}
-                data-tooltip="Reset zoom to 100%"
-                data-shortcut="Ctrl+0"
-                data-tooltip-pos="top"
-                className={`cursor-pointer font-medium transition-colors hover:bg-white/6 ${
-                  isPowerline ? 'h-full px-2.5' : chipClass
-                }`}
-                style={{ color: palette.accent, ...chipSurfaceStyle }}
-              >
-                {zoomPct}%
-              </button>
-            </>
           )}
 
           {cfg.showCursorPos && (

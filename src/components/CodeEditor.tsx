@@ -1065,10 +1065,11 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     return map;
   }, [gutterTests]);
 
+  // Always reserve the 12px folding lane (like Neovim signcolumn=yes) so writing functions never expands/shifts the gutter
   const gutterExtra =
     (isPythonFile && onToggleBreakpoint ? 14 : 0) +
     (testByLine.size > 0 ? 14 : 0) +
-    (foldRanges.size > 0 ? 12 : 0);
+    12;
   const gutterWidth = settings.showLineNumbers
     ? Math.max(54, Math.ceil(lineDigits * charWidth + 24 + gutterExtra))
     : 0;
@@ -3473,31 +3474,29 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
 
                     <span>{displayNum}</span>
 
-                    {/* Collapsible Code Folding Chevron */}
-                    {foldRanges.size > 0 && (
-                      <span className="flex w-3 shrink-0 items-center justify-center">
-                        {canFold ? (
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              toggleFoldAtRealLine(realLine);
-                            }}
-                            title={isFoldedHere ? 'Unfold block' : 'Fold block'}
-                            className={`flex h-3.5 w-3.5 items-center justify-center rounded hover:bg-white/10 transition-opacity ${
-                              isFoldedHere ? 'opacity-95' : 'opacity-0 group-hover:opacity-75 hover:!opacity-100'
-                            }`}
-                            style={{ color: isFoldedHere ? palette.accent : palette.muted }}
-                          >
-                            {isFoldedHere ? (
-                              <ChevronRight className="h-3 w-3" />
-                            ) : (
-                              <ChevronDown className="h-3 w-3" />
-                            )}
-                          </button>
-                        ) : null}
-                      </span>
-                    )}
+                    {/* Collapsible Code Folding Chevron (fixed 12px lane prevents gutter jump) */}
+                    <span className="flex w-3 shrink-0 items-center justify-center">
+                      {canFold ? (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            toggleFoldAtRealLine(realLine);
+                          }}
+                          title={isFoldedHere ? 'Unfold block' : 'Fold block'}
+                          className={`flex h-3.5 w-3.5 items-center justify-center rounded hover:bg-white/10 transition-opacity ${
+                            isFoldedHere ? 'opacity-95' : 'opacity-0 group-hover:opacity-75 hover:!opacity-100'
+                          }`}
+                          style={{ color: isFoldedHere ? palette.accent : palette.muted }}
+                        >
+                          {isFoldedHere ? (
+                            <ChevronRight className="h-3 w-3" />
+                          ) : (
+                            <ChevronDown className="h-3 w-3" />
+                          )}
+                        </button>
+                      ) : null}
+                    </span>
                   </div>
                 );
               })}

@@ -110,6 +110,39 @@ export function handleVimKey(
     );
   }
 
+  // Neovim Ctrl+A (increment) / Ctrl+X (decrement) integer on or after cursor on the current line
+  if (ctrlKey && vim.subMode === 'normal' && (key.toLowerCase() === 'a' || key.toLowerCase() === 'x')) {
+    const countMatch = vim.pending.match(/^([1-9]\d*)$/);
+    const step = (countMatch ? Math.min(999, parseInt(countMatch[1], 10)) : 1) * (key.toLowerCase() === 'a' ? 1 : -1);
+    const { start: ls, end: le } = getLineBounds(text, cursor);
+    const lineText = text.slice(ls, le);
+    const col = cursor - ls;
+    const numRe = /-?\d+/g;
+    let match: RegExpExecArray | null = null;
+    let chosen: { start: number; end: number; raw: string } | null = null;
+    while ((match = numRe.exec(lineText)) !== null) {
+      const mStart = match.index;
+      const mEnd = mStart + match[0].length;
+      if (mEnd > col) {
+        chosen = { start: ls + mStart, end: ls + mEnd, raw: match[0] };
+        break;
+      }
+    }
+    if (!chosen) return noOp({ ...vim, pending: '', lastHudKey: step > 0 ? 'Ctrl+A' : 'Ctrl+X' }, cursor, true);
+    const nextVal = String(parseInt(chosen.raw, 10) + step);
+    const nextText = text.slice(0, chosen.start) + nextVal + text.slice(chosen.end);
+    const nextCur = chosen.start + nextVal.length - 1;
+    const nextVim = pushUndo(vim, text, cursor);
+    return {
+      handled: true,
+      text: nextText,
+      cursor: nextCur,
+      selectionStart: nextCur,
+      selectionEnd: nextCur,
+      vim: { ...nextVim, pending: '', desiredCol: null, lastHudKey: step > 0 ? 'Ctrl+A' : 'Ctrl+X' },
+    };
+  }
+
   if (ctrlKey) return noOp(vim, cursor, false);
 
   // Check Lua custom keymaps for both Normal ('n') and Visual ('v') modes (supporting <leader> prefix!)
@@ -525,9 +558,10 @@ export function handleVimKey(
       }
       const nextVim = pushUndo(vim, text, cursor);
       if (seq === 'cc') {
-        const remaining = [...allLines.slice(0, startLine), '', ...allLines.slice(endLine + 1)];
+        const leadingIndent = allLines[startLine]?.match(/^[ \t]*/)?.[0] ?? '';
+        const remaining = [...allLines.slice(0, startLine), leadingIndent, ...allLines.slice(endLine + 1)];
         const nextText = remaining.join('\n');
-        const nextCursor = getLineOffset(nextText, startLine);
+        const nextCursor = getLineOffset(nextText, startLine) + leadingIndent.length;
         return {
           handled: true,
           text: nextText,
@@ -539,14 +573,15 @@ export function handleVimKey(
       }
       const remaining = [...allLines.slice(0, startLine), ...allLines.slice(endLine + 1)];
       const nextText = remaining.join('\n');
-      const nextCursor = getLineOffset(nextText, Math.min(startLine, Math.max(0, remaining.length - 1)));
+      const targetLineIdx = Math.min(startLine, Math.max(0, remaining.length - 1));
+      const nextCursor = firstNonBlankOnLine(nextText, getLineOffset(nextText, targetLineIdx));
       return {
         handled: true,
         text: nextText,
         cursor: nextCursor,
         selectionStart: nextCursor,
         selectionEnd: nextCursor,
-        vim: { ...nextVim, pending: '', register: lineContent, registerLinewise: true, lastHudKey: hasExplicitCount ? `${countPrefix}dd` : 'dd' },
+        vim: { ...nextVim, pending: '', desiredCol: null, register: lineContent, registerLinewise: true, lastHudKey: hasExplicitCount ? `${countPrefix}dd` : 'dd' },
         statusMessage: `${sliceLines.length} ${sliceLines.length === 1 ? 'line' : 'lines'} deleted`,
       };
     }
@@ -738,7 +773,9 @@ export function handleVimKey(
       return move(Math.max(start, end - (vim.subMode === 'normal' ? 1 : 0)), '$', Number.MAX_SAFE_INTEGER);
     }
     case 'G': {
-      const targetPos = hasExplicitCount ? getLineOffset(text, countPrefix - 1) : Math.max(0, text.length - 1);
+      const lastLineIdx = text.split('\n').length - 1;
+      const targetLineIdx = hasExplicitCount ? Math.max(0, Math.min(lastLineIdx, countPrefix - 1)) : lastLineIdx;
+      const targetPos = firstNonBlankOnLine(text, getLineOffset(text, targetLineIdx));
       return noOp(
         { ...vim, pending: '', desiredCol: null, lastJumpCursor: cursor, lastHudKey: hasExplicitCount ? `${countPrefix}G` : 'G' },
         targetPos,
@@ -850,36 +887,41 @@ export function handleVimKey(
       case 'r': case '>': case '<':
         return noOp({ ...vim, pending: `${hasExplicitCount ? countPrefix : ''}${key}`, lastHudKey: key }, cursor, true);
       case '~': {
-        if (cursor >= text.length || text[cursor] === '\n') return noOp({ ...vim, lastHudKey: '~' }, cursor, true);
-        const ch = text[cursor];
-        const toggled = ch === ch.toLowerCase() ? ch.toUpperCase() : ch.toLowerCase();
+        const { start: ls, end: le } = getLineBounds(text, cursor);
+        if (cursor >= le) return noOp({ ...vim, pending: '', lastHudKey: '~' }, cursor, true);
+        const toggleLen = Math.min(countPrefix, le - cursor);
+        const flipped = text
+          .slice(cursor, cursor + toggleLen)
+          .split('')
+          .map((ch) => (ch === ch.toLowerCase() ? ch.toUpperCase() : ch.toLowerCase()))
+          .join('');
         const nextVim = pushUndo(vim, text, cursor);
-        const nextText = text.slice(0, cursor) + toggled + text.slice(cursor + 1);
-        const { start, end } = getLineBounds(nextText, cursor);
-        const nextCur = Math.min(Math.max(start, end - 1), cursor + 1);
+        const nextText = text.slice(0, cursor) + flipped + text.slice(cursor + toggleLen);
+        const nextCur = Math.min(Math.max(ls, le - 1), cursor + toggleLen);
         return {
           handled: true,
           text: nextText,
           cursor: nextCur,
           selectionStart: nextCur,
           selectionEnd: nextCur,
-          vim: { ...nextVim, desiredCol: null, lastHudKey: '~' },
+          vim: { ...nextVim, pending: '', desiredCol: null, lastHudKey: hasExplicitCount ? `${countPrefix}~` : '~' },
         };
       }
       case 'X': {
         const { start } = getLineBounds(text, cursor);
-        if (cursor <= start) return noOp({ ...vim, lastHudKey: 'X' }, cursor, true);
+        if (cursor <= start) return noOp({ ...vim, pending: '', lastHudKey: 'X' }, cursor, true);
+        const delLen = Math.min(countPrefix, cursor - start);
         const nextVim = pushUndo(vim, text, cursor);
-        const deleted = text[cursor - 1];
-        const nextText = text.slice(0, cursor - 1) + text.slice(cursor);
-        const nextCur = cursor - 1;
+        const deleted = text.slice(cursor - delLen, cursor);
+        const nextText = text.slice(0, cursor - delLen) + text.slice(cursor);
+        const nextCur = cursor - delLen;
         return {
           handled: true,
           text: nextText,
           cursor: nextCur,
           selectionStart: nextCur,
           selectionEnd: nextCur,
-          vim: { ...nextVim, desiredCol: null, register: deleted, registerLinewise: false, lastHudKey: 'X' },
+          vim: { ...nextVim, pending: '', desiredCol: null, register: deleted, registerLinewise: false, lastHudKey: hasExplicitCount ? `${countPrefix}X` : 'X' },
         };
       }
       case 'o': {
@@ -913,20 +955,21 @@ export function handleVimKey(
         };
       }
       case 'x': {
-        const { end: le } = getLineBounds(text, cursor);
+        const { start: ls, end: le } = getLineBounds(text, cursor);
         if (cursor >= le) return noOp({ ...vim, pending: '', lastHudKey: 'x' }, cursor, true);
         const delLen = Math.min(countPrefix, le - cursor);
         const nextVim = pushUndo(vim, text, cursor);
         const removed = text.slice(cursor, cursor + delLen);
         const nextText = text.slice(0, cursor) + text.slice(cursor + delLen);
-        const nextCur = Math.min(cursor, Math.max(0, nextText.length - 1));
+        const newLineEnd = le - delLen;
+        const nextCur = Math.min(cursor, Math.max(ls, newLineEnd - 1));
         return {
           handled: true,
           text: nextText,
           cursor: nextCur,
           selectionStart: nextCur,
           selectionEnd: nextCur,
-          vim: { ...nextVim, pending: '', register: removed, registerLinewise: false, lastHudKey: hasExplicitCount ? `${countPrefix}x` : 'x' },
+          vim: { ...nextVim, pending: '', desiredCol: null, register: removed, registerLinewise: false, lastHudKey: hasExplicitCount ? `${countPrefix}x` : 'x' },
         };
       }
       case 'd': case 'c': case 'y':
@@ -969,80 +1012,102 @@ export function handleVimKey(
       }
       case 's': {
         const { end } = getLineBounds(text, cursor);
-        if (cursor >= end) return noOp({ ...vim, subMode: 'insert', lastHudKey: 's' }, cursor, true);
+        if (cursor >= end) return noOp({ ...vim, subMode: 'insert', pending: '', lastHudKey: 's' }, cursor, true);
+        const delLen = Math.min(countPrefix, end - cursor);
         const nextVim = pushUndo(vim, text, cursor);
         return {
           handled: true,
-          text: text.slice(0, cursor) + text.slice(cursor + 1),
+          text: text.slice(0, cursor) + text.slice(cursor + delLen),
           cursor,
           selectionStart: cursor,
           selectionEnd: cursor,
-          vim: { ...nextVim, subMode: 'insert', register: text[cursor], registerLinewise: false, lastHudKey: 's' },
+          vim: { ...nextVim, subMode: 'insert', pending: '', register: text.slice(cursor, cursor + delLen), registerLinewise: false, lastHudKey: hasExplicitCount ? `${countPrefix}s` : 's' },
         };
       }
       case 'S': {
         const { start, end } = getLineBounds(text, cursor);
+        const leadingIndent = text.slice(start, end).match(/^[ \t]*/)?.[0] ?? '';
         const nextVim = pushUndo(vim, text, cursor);
+        const nextCur = start + leadingIndent.length;
         return {
           handled: true,
-          text: text.slice(0, start) + text.slice(end),
-          cursor: start,
-          selectionStart: start,
-          selectionEnd: start,
-          vim: { ...nextVim, subMode: 'insert', register: text.slice(start, end) + '\n', registerLinewise: true, lastHudKey: 'S' },
+          text: text.slice(0, start) + leadingIndent + text.slice(end),
+          cursor: nextCur,
+          selectionStart: nextCur,
+          selectionEnd: nextCur,
+          vim: { ...nextVim, subMode: 'insert', pending: '', register: text.slice(start, end) + '\n', registerLinewise: true, lastHudKey: 'S' },
         };
       }
       case 'J': {
-        const { end } = getLineBounds(text, cursor);
-        if (end >= text.length) return noOp({ ...vim, lastHudKey: 'J' }, cursor, true);
-        let nextStart = end + 1;
-        while (nextStart < text.length && (text[nextStart] === ' ' || text[nextStart] === '\t')) nextStart++;
+        const joins = Math.max(1, hasExplicitCount ? countPrefix - 1 : 1);
+        let curText = text;
+        let lastJoinPos = cursor;
+        let didJoin = false;
+        for (let j = 0; j < joins; j++) {
+          const { end } = getLineBounds(curText, lastJoinPos);
+          if (end >= curText.length) break;
+          let nextStart = end + 1;
+          while (nextStart < curText.length && (curText[nextStart] === ' ' || curText[nextStart] === '\t')) nextStart++;
+          const prevChar = end > 0 ? curText[end - 1] : '';
+          const nextChar = curText[nextStart] ?? '';
+          const needsSpace = prevChar !== '' && prevChar !== '\n' && prevChar !== ' ' && prevChar !== '\t' && nextChar !== '' && nextChar !== '\n';
+          curText = curText.slice(0, end) + (needsSpace ? ' ' : '') + curText.slice(nextStart);
+          lastJoinPos = end;
+          didJoin = true;
+        }
+        if (!didJoin) return noOp({ ...vim, pending: '', lastHudKey: 'J' }, cursor, true);
         const nextVim = pushUndo(vim, text, cursor);
-        const nextText = text.slice(0, end) + ' ' + text.slice(nextStart);
         return {
           handled: true,
-          text: nextText,
-          cursor: end,
-          selectionStart: end,
-          selectionEnd: end,
-          vim: { ...nextVim, lastHudKey: 'J' },
+          text: curText,
+          cursor: lastJoinPos,
+          selectionStart: lastJoinPos,
+          selectionEnd: lastJoinPos,
+          vim: { ...nextVim, pending: '', desiredCol: null, lastHudKey: hasExplicitCount ? `${countPrefix}J` : 'J' },
         };
       }
       case 'p': case 'P': {
-        if (!vim.register) return noOp({ ...vim, lastHudKey: key }, cursor, true);
+        if (!vim.register) return noOp({ ...vim, pending: '', lastHudKey: key }, cursor, true);
         const nextVim = pushUndo(vim, text, cursor);
+        const { start, end } = getLineBounds(text, cursor);
         if (vim.registerLinewise) {
-          const { start, end } = getLineBounds(text, cursor);
           const clean = vim.register.endsWith('\n') ? vim.register.slice(0, -1) : vim.register;
+          const block = Array(countPrefix).fill(clean).join('\n');
           if (key === 'p') {
+            const nextText = text.slice(0, end) + '\n' + block + text.slice(end);
+            const nextCur = firstNonBlankOnLine(nextText, end + 1);
             return {
               handled: true,
-              text: text.slice(0, end) + '\n' + clean + text.slice(end),
-              cursor: end + 1,
-              selectionStart: end + 1,
-              selectionEnd: end + 1,
-              vim: { ...nextVim, lastHudKey: 'p' },
+              text: nextText,
+              cursor: nextCur,
+              selectionStart: nextCur,
+              selectionEnd: nextCur,
+              vim: { ...nextVim, pending: '', desiredCol: null, lastHudKey: hasExplicitCount ? `${countPrefix}p` : 'p' },
             };
           }
+          const nextText = text.slice(0, start) + block + '\n' + text.slice(start);
+          const nextCur = firstNonBlankOnLine(nextText, start);
           return {
             handled: true,
-            text: text.slice(0, start) + clean + '\n' + text.slice(start),
-            cursor: start,
-            selectionStart: start,
-            selectionEnd: start,
-            vim: { ...nextVim, lastHudKey: 'P' },
+            text: nextText,
+            cursor: nextCur,
+            selectionStart: nextCur,
+            selectionEnd: nextCur,
+            vim: { ...nextVim, pending: '', desiredCol: null, lastHudKey: hasExplicitCount ? `${countPrefix}P` : 'P' },
           };
         }
-        const insertAt = key === 'p' ? Math.min(text.length, cursor + 1) : cursor;
-        const nextText = text.slice(0, insertAt) + vim.register + text.slice(insertAt);
-        const nextCursor = insertAt + Math.max(0, vim.register.length - 1);
+        const repeated = vim.register.repeat(countPrefix);
+        // Clamp `p` to current line end so pasting on an empty line never spills onto the next line
+        const insertAt = key === 'p' ? Math.min(end, cursor + 1) : cursor;
+        const nextText = text.slice(0, insertAt) + repeated + text.slice(insertAt);
+        const nextCursor = insertAt + Math.max(0, repeated.length - 1);
         return {
           handled: true,
           text: nextText,
           cursor: nextCursor,
           selectionStart: nextCursor,
           selectionEnd: nextCursor,
-          vim: { ...nextVim, lastHudKey: key },
+          vim: { ...nextVim, pending: '', desiredCol: null, lastHudKey: hasExplicitCount ? `${countPrefix}${key}` : key },
         };
       }
       case 'u': {
