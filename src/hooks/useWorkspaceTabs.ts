@@ -52,12 +52,40 @@ export function useWorkspaceTabs({
         const next = prev.filter((t) => t.fileId !== fileId);
         if (activeFileId === fileId) {
           const fallback = next[Math.min(idx, next.length - 1)]?.fileId ?? null;
-          setActiveFileId(fallback);
+          if (fallback) {
+            setActiveFileId(fallback);
+          } else if (splitFileId && splitFileId !== fileId) {
+            // Promote the surviving split pane cleanly to be the sole primary tab (never close both!)
+            const splitNode = files.find((f) => f.id === splitFileId);
+            setActiveFileId(splitFileId);
+            setSplitFileId(null);
+            setActivePane('primary');
+            setEditorFocusSignal((s) => s + 1);
+            if (splitNode) {
+              return [{ fileId: splitNode.id, title: splitNode.name, path: splitNode.path, isDirty: false }];
+            }
+          } else {
+            setActiveFileId(null);
+            if (splitFileId) {
+              setSplitFileId(null);
+              setActivePane('primary');
+            }
+          }
         }
         return next;
       });
     },
-    [activeFileId, setClosedTabsHistory, setTabs, setActiveFileId]
+    [
+      activeFileId,
+      splitFileId,
+      files,
+      setClosedTabsHistory,
+      setTabs,
+      setActiveFileId,
+      setSplitFileId,
+      setActivePane,
+      setEditorFocusSignal,
+    ]
   );
 
   const closeOtherTabs = useCallback(
@@ -123,7 +151,9 @@ export function useWorkspaceTabs({
       return [];
     });
     setActiveFileId(null);
-  }, [setTabs, setClosedTabsHistory, setActiveFileId]);
+    setSplitFileId(null);
+    setActivePane('primary');
+  }, [setTabs, setClosedTabsHistory, setActiveFileId, setSplitFileId, setActivePane]);
 
   const reopenClosedTab = useCallback(() => {
     const validTarget = closedTabsHistory.find(

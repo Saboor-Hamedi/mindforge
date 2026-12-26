@@ -7,7 +7,7 @@ MF IDE is a pure **Neovim-first** modal IDE (`Normal`, `Insert`, `Visual`, `Visu
 - **Editor & Keymap Config** lives in `.mindforge/init.lua` (`:lua` to open, `:w` or `:source` to hot-reload):
   - `vim.opt.number = true` / `vim.opt.relativenumber = true`
   - `vim.opt.cursorline = true` (active line highlight)
-  - `vim.opt.twilight = false` (dim inactive lines — off by default, never dims during Visual selection `ggVG`)
+  - `vim.opt.twilight = false` (Twilight focus mode — dims inactive lines; off by default, never dims during Visual selection `ggVG`; toggle anytime with **`Alt+T`**, `:twilight`, or customize the shortcut in **Settings → Keyboard Shortcuts** or `vim.keymap.set("n", "<leader>tw", ":twilight")` in `init.lua`)
   - `vim.opt.wrap = false`, `vim.opt.tabstop = 4`, `vim.opt.showcmd = true`
 - **Themes, UI state, Extensions, DB profiles, and AI Agent keys** persist automatically in internal AppData (`~/.mindforge/appData/`) and can be managed visually in **Settings (`Ctrl+,`)** or **Extensions**.
 
@@ -27,7 +27,15 @@ MF IDE is a pure **Neovim-first** modal IDE (`Normal`, `Insert`, `Visual`, `Visu
 - **Python Static Diagnostics**: Always-on inline virtual-text diagnostics (`■ F401`, `F841`, `F821`, `W0101`, `E722`, `B006`) without popups or bloat.
 
 ## 3. Split Screen, Tabs & Drag-and-Drop
-- **4-Way Split Screen**: Drag any open tab out of the tab bar — or drag any file from Explorer — onto the **Left**, **Right**, **Top**, or **Bottom** edge of the editor to split into that side, or drop in the **Center** to open in a tab.
+- **4-Way & Multi-Instance Split Screen**: Drag any open tab out of the tab bar — or drag any file from Explorer — onto the **Left**, **Right**, **Top**, or **Bottom** edge of the editor to split into that side, or drop in the **Center** to open in a tab. You can split even a **single file** into multiple live horizontal or vertical instances (drag again or click **`+`** in the split header). Press **`Ctrl+\`** to toggle split editor directly.
+- **Moving Focus Between Split Panes (Horizontal & Vertical)**:
+  - **`Alt+W`**: Instantly cycle focus between Primary and Split panes (works in both side-by-side and top/bottom splits).
+  - **`Ctrl+Alt+H` / `Ctrl+Alt+ArrowLeft`** or **`Ctrl+Alt+K` / `Ctrl+Alt+ArrowUp`**: Focus the Primary (Left / Top) editor pane.
+  - **`Ctrl+Alt+L` / `Ctrl+Alt+ArrowRight`** or **`Ctrl+Alt+J` / `Ctrl+Alt+ArrowDown`**: Focus the Split (Right / Bottom) editor pane.
+  - The currently focused pane displays a sleek top accent hairline glow so you always know which editor has keyboard focus without clunky box borders.
+- **Pane-Aware Closing (`Ctrl+W`) & Close All**:
+  - **`Ctrl+W`** closes **only the currently focused pane** (if the Split pane is focused, only the split closes; if the last Primary tab closes while a different Split file is open, the Split file promotes cleanly into the Primary pane).
+  - **Close All Tabs** cleanly resets both Primary and Split panes so opening a new file starts single-pane.
 - **Explorer → Tab Bar**: Dragging a file onto the tab bar shows a glowing ghost tab placeholder at the exact insertion slot.
 - **Split Controls**: Every split tab has a direct close (`×`) button, middle-click close, orientation toggle (side-by-side ↔ top/bottom), pane swap, and smooth drag-resize divider (double-click to reset 50/50).
 

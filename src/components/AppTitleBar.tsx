@@ -10,6 +10,7 @@ import {
   EyeOff,
   FileCode2,
   KeyRound,
+  Loader2,
   Maximize2,
   Minimize2,
   Minus,
@@ -17,6 +18,7 @@ import {
   Package,
   PanelLeftClose,
   PanelLeftOpen,
+  RotateCw,
   Settings,
   Shield,
   SlidersHorizontal,
@@ -46,7 +48,9 @@ import {
 } from '../utils/tauriBridge';
 import {
   detectHostPlatform,
+  downloadUpdateAsset,
   fetchLiveReleaseInfo,
+  launchDownloadedUpdate,
   LiveReleaseInfo,
 } from '../features/updater/releaseClient';
 
@@ -143,7 +147,8 @@ export const AppTitleBar: React.FC<AppTitleBarProps> = ({
 }) => {
   const studioMenuBtnRef = useRef<HTMLButtonElement | null>(null);
   const [availableUpdate, setAvailableUpdate] = useState<LiveReleaseInfo | null>(null);
-  const [downloadingUpdate, setDownloadingUpdate] = useState(false);
+  const [updateStage, setUpdateStage] = useState<'idle' | 'downloading' | 'ready'>('idle');
+  const [downloadedInstallerPath, setDownloadedInstallerPath] = useState<string | null>(null);
 
   void setUpdateWizardOpen;
 
@@ -159,31 +164,39 @@ export const AppTitleBar: React.FC<AppTitleBarProps> = ({
     };
   }, []);
 
-  const handleHeaderDownloadUpdate = () => {
-    if (!availableUpdate) return;
+  const handleHeaderUpdateClick = async () => {
+    if (!availableUpdate || updateStage === 'downloading') return;
+
+    if (updateStage === 'ready' && downloadedInstallerPath) {
+      showToast(`Launching MF IDE v${availableUpdate.version} installer…`);
+      const res = await launchDownloadedUpdate(downloadedInstallerPath);
+      if (!res.ok) {
+        showToast(res.error ?? 'Could not launch update installer');
+      }
+      return;
+    }
+
     const platform = detectHostPlatform();
     const asset =
       availableUpdate.assets.find((a) => a.platform === platform) ??
       availableUpdate.assets[0] ??
       null;
-    const url = asset?.url ?? availableUpdate.releaseUrl;
-    setDownloadingUpdate(true);
-    try {
-      const link = document.createElement('a');
-      link.href = url;
-      link.target = '_blank';
-      link.rel = 'noopener noreferrer';
-      if (asset?.name) link.download = asset.name;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      showToast(
-        asset
-          ? `Downloading MF IDE v${availableUpdate.version} (${asset.name})…`
-          : `Opening MF IDE v${availableUpdate.version} download…`
-      );
-    } finally {
-      window.setTimeout(() => setDownloadingUpdate(false), 2400);
+    if (!asset) {
+      window.open(availableUpdate.releaseUrl, '_blank', 'noopener,noreferrer');
+      showToast(`Opened GitHub Releases for v${availableUpdate.version}`);
+      return;
+    }
+
+    setUpdateStage('downloading');
+    showToast(`Downloading MF IDE v${availableUpdate.version}…`);
+    const res = await downloadUpdateAsset(asset.url, asset.name);
+    if (res.ok && res.path) {
+      setDownloadedInstallerPath(res.path);
+      setUpdateStage('ready');
+      showToast(`MF IDE v${availableUpdate.version} ready — click Restart to install`);
+    } else {
+      setUpdateStage('idle');
+      showToast(res.error ?? `Download failed for v${availableUpdate.version}`);
     }
   };
 
@@ -300,20 +313,37 @@ export const AppTitleBar: React.FC<AppTitleBarProps> = ({
         {availableUpdate && (
           <button
             type="button"
-            onClick={handleHeaderDownloadUpdate}
-            data-tooltip={`Download MF IDE v${availableUpdate.version} (current v${availableUpdate.currentVersion})`}
-            className="mr-1 flex h-6 cursor-pointer items-center gap-1.5 rounded-[5px] px-2.5 text-[11px] font-semibold transition-opacity hover:opacity-90"
+            disabled={updateStage === 'downloading'}
+            onClick={() => void handleHeaderUpdateClick()}
+            data-tooltip={
+              updateStage === 'ready'
+                ? `Restart to install MF IDE v${availableUpdate.version}`
+                : updateStage === 'downloading'
+                  ? `Downloading MF IDE v${availableUpdate.version}…`
+                  : `Update to MF IDE v${availableUpdate.version}`
+            }
+            className={`mr-1 flex h-6 cursor-pointer items-center gap-1.5 rounded-[5px] px-2.5 text-[11px] font-semibold transition-all hover:opacity-90 ${
+              updateStage === 'downloading' ? 'animate-pulse cursor-wait' : ''
+            }`}
             style={{
-              backgroundColor: palette.accent,
+              backgroundColor: updateStage === 'ready' ? '#10B981' : palette.accent,
               color: palette.bg,
             }}
           >
-            {downloadingUpdate ? (
-              <Check className="h-3 w-3" />
+            {updateStage === 'downloading' ? (
+              <Loader2 className="h-3 w-3 animate-spin" />
+            ) : updateStage === 'ready' ? (
+              <RotateCw className="h-3 w-3" />
             ) : (
               <Download className="h-3 w-3" />
             )}
-            <span>{downloadingUpdate ? 'Downloading…' : `Update v${availableUpdate.version}`}</span>
+            <span>
+              {updateStage === 'downloading'
+                ? 'Updating…'
+                : updateStage === 'ready'
+                  ? 'Restart'
+                  : 'Update'}
+            </span>
           </button>
         )}
 

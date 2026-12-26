@@ -48,6 +48,7 @@ const SHORTCUT_LOOKUP: Record<string, string> = {
   plugins: 'openMarketplace',
   term: 'toggleTerminal',
   zen: 'toggleZen',
+  twilight: 'toggleTwilight',
   sidebar: 'toggleSidebar',
   run: 'runCode',
   format: 'formatCode',

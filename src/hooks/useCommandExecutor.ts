@@ -56,6 +56,7 @@ interface UseCommandExecutorOptions {
   setVim: React.Dispatch<React.SetStateAction<VimState>>;
   loadDiskWorkspaceFromRoot: (rootPath: string) => Promise<WorkspaceNode[]>;
   applyLuaConfig: (source?: string) => void;
+  syncLuaBoolOption?: (optKey: string, enabled: boolean) => void;
   closeTab: (fileId: string) => void;
   createNodeByPath: (kind: 'file' | 'folder', parentId: string | null, rawName: string, initialContent?: string) => void;
   handleRenameNode: (id: string, rawNewName: string) => void;
@@ -101,6 +102,7 @@ export function useCommandExecutor({
   setVim,
   loadDiskWorkspaceFromRoot,
   applyLuaConfig,
+  syncLuaBoolOption,
   closeTab,
   createNodeByPath,
   handleRenameNode,
@@ -322,6 +324,13 @@ export function useCommandExecutor({
           }
           showToast('Created .mindforge/nvim/ config folder (init.lua + lua/)');
           break;
+        case 'twilight': {
+          const next = arg === 'on' ? true : arg === 'off' ? false : !settings.dimInactiveLines;
+          updateSettings({ dimInactiveLines: next });
+          syncLuaBoolOption?.('twilight', next);
+          showToast(`Twilight (dim inactive lines): ${next ? 'ON' : 'OFF'}`);
+          break;
+        }
         case 'debug':
           if (activeFile?.language === 'python') {
             startPythonDebug(activeFile);
@@ -593,27 +602,44 @@ export function useCommandExecutor({
         case 'set':
           if (arg === 'nu' || arg === 'number') {
             updateSettings({ showLineNumbers: true });
+            syncLuaBoolOption?.('number', true);
             showToast('Line numbers: ON');
-          } else if (arg === 'nonu') {
+          } else if (arg === 'nonu' || arg === 'nonumber') {
             updateSettings({ showLineNumbers: false });
+            syncLuaBoolOption?.('number', false);
             showToast('Line numbers: OFF');
           } else if (arg === 'rnu' || arg === 'relativenumber') {
             const nextRnu = !settings.relativeLineNumbers;
             updateSettings({ relativeLineNumbers: nextRnu });
+            syncLuaBoolOption?.('relativenumber', nextRnu);
             showToast(`Relative line numbers: ${nextRnu ? 'ON' : 'OFF'}`);
+          } else if (arg === 'nornu' || arg === 'norelativenumber') {
+            updateSettings({ relativeLineNumbers: false });
+            syncLuaBoolOption?.('relativenumber', false);
+            showToast('Relative line numbers: OFF');
+          } else if (arg === 'wrap') {
+            updateSettings({ wordWrap: true });
+            syncLuaBoolOption?.('wrap', true);
+            showToast('Word wrap: ON');
+          } else if (arg === 'nowrap') {
+            updateSettings({ wordWrap: false });
+            syncLuaBoolOption?.('wrap', false);
+            showToast('Word wrap: OFF');
           } else if (arg === 'showcmd') {
             const nextHud = !settings.showCmdHud;
             updateSettings({ showCmdHud: nextHud });
+            syncLuaBoolOption?.('showcmd', nextHud);
             showToast(
               nextHud
-                ? 'Vim Keystroke HUD (showcmd): ON — shows pending Vim keys (dd, yy, gg) at bottom-right'
-                : 'Vim Keystroke HUD (showcmd): OFF'
+                ? 'Vim Keystroke HUD (showcmd): ON'
+                : 'Vim Keystroke HUD (showcmd): OFF (commented in init.lua)'
             );
           } else if (arg === 'noshowcmd') {
             updateSettings({ showCmdHud: false });
-            showToast('Vim Keystroke HUD (showcmd): OFF');
+            syncLuaBoolOption?.('showcmd', false);
+            showToast('Vim Keystroke HUD (showcmd): OFF (commented in init.lua)');
           } else {
-            showToast('Usage: :set nu | nonu | rnu | showcmd | noshowcmd');
+            showToast('Usage: :set nu | nonu | rnu | nornu | wrap | nowrap | showcmd | noshowcmd');
           }
           break;
         case 'scans':
@@ -659,6 +685,7 @@ export function useCommandExecutor({
       setVim,
       loadDiskWorkspaceFromRoot,
       applyLuaConfig,
+      syncLuaBoolOption,
       closeTab,
       createNodeByPath,
       handleRenameNode,

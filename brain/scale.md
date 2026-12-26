@@ -22,7 +22,8 @@ When diagnosing a bug or architectural issue:
 - **Unified Config Ownership**:
   - Editor & Neovim options → `.mindforge/init.lua` (e.g., `vim.opt.twilight = false`, `vim.opt.relativenumber = true`, `vim.cmd.colorscheme("tokyonight")`).
   - Themes, UI state, DB profiles, Extensions, & AI keys → internal AppData (`~/.mindforge/appData/`) via Settings (`Ctrl+,`).
-- **Neovim Engine**: Full modal editing with count prefixes (`3j`, `2dd`, `15G`), WORD motions (`W`/`B`/`E`), character find & repeat (`f`/`t` + `;`/`,`), text objects (`ciw`, `ci"`, `di(`, `ca{`), operator+motions (`dG`, `dgg`, `dj`, `d%`), `Ctrl+D`/`Ctrl+U`, marks (`ma`/`'a`), macros (`qa`/`@a`), and per-file undo (`u`/`Ctrl+R`) across Insert mode.
+- **Neovim Engine**: Full modal editing with count prefixes (`3j`, `2dd`, `15G`), WORD motions (`W`/`B`/`E`), character find & repeat (`f`/`t` + `;`/`,`), text objects (`ciw`, `ci"`, `di(`, `ca{`), operator+motions (`dG`, `dgg`, `dj`, `d%`), `Ctrl+D`/`Ctrl+U`, `Ctrl+A`/`Ctrl+X` number inc/dec, marks (`ma`/`'a`), macros (`qa`/`@a`), and per-file undo (`u`/`Ctrl+R`) across Insert mode.
+- **Split-Pane Navigation & Twilight**: Toggle split with `Ctrl+\`, split a single file into multiple horizontal/vertical instances via drag-drop or `+`, switch panes with `Alt+W` or `Ctrl+Alt+H/J/K/L` (`Ctrl+Alt+Arrows`), close only the focused pane with `Ctrl+W`, toggle Twilight focus dimming with **`Alt+T`** or `:twilight` (customizable in Settings → Keyboard Shortcuts or `init.lua`), and open Color Theme Picker via `Ctrl+Shift+P` → `Preferences: Color Theme`.
 - **LSP & IntelliSense**:
   - Mason LSP Manager (`:Mason`, `:LspInstall pyright`, `:LspInfo`, `:LspRestart`) installs real language servers into `~/.mindforge/lsp/<serverId>`.
   - Built-in Smart Path IntelliSense, Emmet expansion, Auto-Imports (Python & TS/JS), and `Ctrl+.` Quick Fixes.

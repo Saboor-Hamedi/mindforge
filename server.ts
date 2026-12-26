@@ -1491,6 +1491,56 @@ async function startServer() {
     }
   });
 
+  // Download & launch GitHub Release update installer (~/.mindforge/updates/)
+  app.post('/api/update/download', async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as { url?: string; filename?: string };
+      const url = typeof body.url === 'string' ? body.url.trim() : '';
+      if (!url || !/^https:\/\//i.test(url)) {
+        return res.status(400).json({ error: 'Valid https download URL required' });
+      }
+      const rawName = typeof body.filename === 'string' && body.filename.trim() ? body.filename.trim() : 'MF-IDE-update';
+      const safeName = rawName.replace(/[^a-zA-Z0-9._-]/g, '_');
+      const updatesDir = path.join(os.homedir(), '.mindforge', 'updates');
+      await fs.mkdir(updatesDir, { recursive: true });
+      const destPath = path.join(updatesDir, safeName);
+
+      const dlResp = await fetch(url, { redirect: 'follow' });
+      if (!dlResp.ok) {
+        return res.status(502).json({ error: `Download HTTP ${dlResp.status}` });
+      }
+      const buf = Buffer.from(await dlResp.arrayBuffer());
+      if (buf.length < 1024) {
+        return res.status(502).json({ error: 'Downloaded installer was empty or invalid' });
+      }
+      await fs.writeFile(destPath, buf);
+      res.json({ ok: true, path: destPath, sizeBytes: buf.length });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Update download failed' });
+    }
+  });
+
+  app.post('/api/update/launch', async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as { path?: string };
+      const installerPath = typeof body.path === 'string' ? body.path.trim() : '';
+      if (!installerPath) {
+        return res.status(400).json({ error: 'Installer path required' });
+      }
+      await fs.access(installerPath);
+      const child =
+        process.platform === 'win32'
+          ? spawn('cmd', ['/C', 'start', '', installerPath], { detached: true, stdio: 'ignore', windowsHide: true })
+          : process.platform === 'darwin'
+            ? spawn('open', [installerPath], { detached: true, stdio: 'ignore' })
+            : spawn('xdg-open', [installerPath], { detached: true, stdio: 'ignore' });
+      child.unref();
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to launch installer' });
+    }
+  });
+
   // AppData persistence for full IDE configuration & workspace state (~/.mindforge/appData/app_config.json)
   app.get('/api/appdata/config', async (_req, res) => {
     try {

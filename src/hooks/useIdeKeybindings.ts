@@ -23,6 +23,10 @@ interface UseIdeKeybindingsOptions {
   activeFile: FileWithPath | null;
   activeFileId: string | null;
   splitFile: FileWithPath | null;
+  activePane?: 'primary' | 'split';
+  setActivePane?: React.Dispatch<React.SetStateAction<'primary' | 'split'>>;
+  setEditorFocusSignal?: React.Dispatch<React.SetStateAction<number>>;
+  setSplitFocusSignal?: React.Dispatch<React.SetStateAction<number>>;
   tabs: OpenTab[];
   workspaceRootPath: string | null;
   debugSession: PythonDebugSession | null;
@@ -73,6 +77,10 @@ export function useIdeKeybindings({
   activeFile,
   activeFileId,
   splitFile,
+  activePane = 'primary',
+  setActivePane,
+  setEditorFocusSignal,
+  setSplitFocusSignal,
   tabs,
   workspaceRootPath,
   debugSession,
@@ -216,6 +224,11 @@ export function useIdeKeybindings({
           case 'closeTab':
             if (appMode !== 'normal') {
               setAppMode('normal');
+            } else if (activePane === 'split' && splitFile) {
+              // Only close the focused split pane, leaving primary tabs untouched
+              setSplitFileId(null);
+              setActivePane?.('primary');
+              setEditorFocusSignal?.((s) => s + 1);
             } else if (activeFileId) {
               closeTab(activeFileId);
             }
@@ -242,6 +255,9 @@ export function useIdeKeybindings({
             return;
           case 'toggleZen':
             updateSettings({ zenMode: !settings.zenMode });
+            return;
+          case 'toggleTwilight':
+            executeCommand(':twilight');
             return;
           case 'openMarketplace':
             setAppMode((m) => (m === 'marketplace' ? 'normal' : 'marketplace'));
@@ -410,6 +426,35 @@ export function useIdeKeybindings({
         return;
       }
 
+      // Split-pane focus navigation (horizontal & vertical):
+      // Alt+W cycles panes; Ctrl+Alt+H/J/K/L or Ctrl+Alt+Arrow moves directly to Primary or Split pane
+      if (splitFile && setActivePane) {
+        if (e.altKey && !mod && !e.shiftKey && key === 'w') {
+          e.preventDefault();
+          const next = activePane === 'primary' ? 'split' : 'primary';
+          setActivePane(next);
+          if (next === 'primary') setEditorFocusSignal?.((s) => s + 1);
+          else setSplitFocusSignal?.((s) => s + 1);
+          return;
+        }
+        if (mod && e.altKey && !e.shiftKey) {
+          const goPrimary = key === 'h' || key === 'k' || e.key === 'ArrowLeft' || e.key === 'ArrowUp';
+          const goSplit = key === 'l' || key === 'j' || e.key === 'ArrowRight' || e.key === 'ArrowDown';
+          if (goPrimary) {
+            e.preventDefault();
+            setActivePane('primary');
+            setEditorFocusSignal?.((s) => s + 1);
+            return;
+          }
+          if (goSplit) {
+            e.preventDefault();
+            setActivePane('split');
+            setSplitFocusSignal?.((s) => s + 1);
+            return;
+          }
+        }
+      }
+
       // Ctrl/Cmd + Enter inside a .sql file executes highlighted SQL OR the statement at cursor!
       if (mod && e.key === 'Enter' && activeFile?.language === 'sql' && runQuickSql) {
         e.preventDefault();
@@ -488,6 +533,10 @@ export function useIdeKeybindings({
     activeFile,
     activeFileId,
     splitFile,
+    activePane,
+    setActivePane,
+    setEditorFocusSignal,
+    setSplitFocusSignal,
     tabs,
     workspaceRootPath,
     debugSession,

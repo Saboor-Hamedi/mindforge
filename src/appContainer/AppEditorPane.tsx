@@ -16,9 +16,11 @@ import {
   PanelLeft,
   PanelRight,
   PanelTop,
+  Plus,
   Rows2,
   X,
 } from 'lucide-react';
+import { createInitialVimState } from '../utils/vimEngine';
 import {
   MINDFORGE_DRAG_MIME,
   SPLIT_DRAG_EVENT,
@@ -218,9 +220,33 @@ export const AppEditorPane: React.FC<AppEditorPaneProps> = ({
   const [splitLayout, setSplitLayout] = useState<SplitLayout>('row');
   const [localRatio, setLocalRatio] = useState<number>(splitRatio);
   const [resizingSplit, setResizingSplit] = useState(false);
+  const [extraSplits, setExtraSplits] = useState<
+    Array<{ id: string; fileId: string; cursor: number; vim: VimState; focusSignal: number }>
+  >([]);
+  const [focusedExtraId, setFocusedExtraId] = useState<string | null>(null);
 
   const isVerticalSplit = splitLayout === 'column' || splitLayout === 'column-reverse';
   const isReversedSplit = splitLayout === 'row-reverse' || splitLayout === 'column-reverse';
+
+  // Clear extra split instances whenever primary split closes (e.g. Close All Tabs)
+  useEffect(() => {
+    if (!splitFile) {
+      setExtraSplits([]);
+      setFocusedExtraId(null);
+    }
+  }, [splitFile]);
+
+  const addExtraSplitInstance = useCallback((fileId: string) => {
+    const newId = `extra_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    setExtraSplits((prev) => {
+      if (prev.length >= 2) {
+        return [...prev.slice(1), { id: newId, fileId, cursor: 0, vim: createInitialVimState(), focusSignal: 1 }];
+      }
+      return [...prev, { id: newId, fileId, cursor: 0, vim: createInitialVimState(), focusSignal: 1 }];
+    });
+    setFocusedExtraId(newId);
+    setActivePane('split');
+  }, [setActivePane]);
 
   useEffect(() => {
     setLocalRatio(splitRatio);
@@ -294,13 +320,19 @@ export const AppEditorPane: React.FC<AppEditorPaneProps> = ({
               ? 'column'
               : 'column-reverse';
       setSplitLayout(nextLayout);
-      setLocalRatio(0.5);
-      openInSplitPane(validIds[0]);
+      if (splitFile) {
+        // Already split: add another live split instance (supports splitting a single file into 3–4 vertical/horizontal instances!)
+        addExtraSplitInstance(validIds[0]);
+      } else {
+        setLocalRatio(0.5);
+        setFocusedExtraId(null);
+        openInSplitPane(validIds[0]);
+      }
       if (validIds.length > 1) {
         for (const id of validIds.slice(1)) openFileById(id);
       }
     },
-    [files, activeFile, openFileById, setActivePane, openInSplitPane, showToast]
+    [files, activeFile, splitFile, openFileById, setActivePane, openInSplitPane, addExtraSplitInstance, showToast]
   );
 
   // Listen to pointer-based tab-to-split drag events from EditorTabBar (100% reliable in Tauri v2)
@@ -515,13 +547,27 @@ export const AppEditorPane: React.FC<AppEditorPaneProps> = ({
     >
       {/* Primary Editor Pane — owns its own h-9 EditorTabBar so breadcrumbs & code align 1:1 with split pane */}
       <div
-        className="flex min-h-0 min-w-0 flex-col overflow-hidden"
+        onMouseDown={() => {
+          setFocusedExtraId(null);
+          if (splitFile && activePane !== 'primary') setActivePane('primary');
+        }}
+        className="relative flex min-h-0 min-w-0 flex-col overflow-hidden"
         style={{
-          width: splitFile && !isVerticalSplit ? `${localRatio * 100}%` : '100%',
-          height: splitFile && isVerticalSplit ? `${localRatio * 100}%` : '100%',
-          flexShrink: splitFile ? 0 : undefined,
+          width: splitFile && !isVerticalSplit && extraSplits.length === 0 ? `${localRatio * 100}%` : undefined,
+          height: splitFile && isVerticalSplit && extraSplits.length === 0 ? `${localRatio * 100}%` : undefined,
+          flex: splitFile && extraSplits.length > 0 ? '1 1 0%' : splitFile ? '0 0 auto' : '1 1 0%',
         }}
       >
+        {/* Sleek subtle top focus hairline when split (zero harsh box borders) */}
+        {splitFile && activePane === 'primary' && !focusedExtraId && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute top-0 right-4 left-4 z-30 h-[2px] rounded-full"
+            style={{
+              background: `linear-gradient(90deg, transparent, ${hexWithAlpha(palette.accent, 0.85)}, transparent)`,
+            }}
+          />
+        )}
         {tabBarNode}
         <CodeEditor
           key={activeFile.id}
@@ -619,7 +665,22 @@ export const AppEditorPane: React.FC<AppEditorPaneProps> = ({
             />
           </div>
 
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+          <div
+            onMouseDown={() => {
+              setFocusedExtraId(null);
+              if (activePane !== 'split') setActivePane('split');
+            }}
+            className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+          >
+            {activePane === 'split' && !focusedExtraId && (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute top-0 right-4 left-4 z-30 h-[2px] rounded-full"
+                style={{
+                  background: `linear-gradient(90deg, transparent, ${hexWithAlpha(palette.accent, 0.85)}, transparent)`,
+                }}
+              />
+            )}
             {/* Exact h-9 (36px) height matching EditorTabBar so BreadcrumbBar & line 1 align pixel-for-pixel */}
             <div
               className="flex h-9 shrink-0 items-center justify-between gap-2 px-1.5 text-[11.5px] select-none"
@@ -698,6 +759,15 @@ export const AppEditorPane: React.FC<AppEditorPaneProps> = ({
               </div>
 
               <div className="flex shrink-0 items-center gap-0.5">
+                <button
+                  type="button"
+                  onClick={() => addExtraSplitInstance(splitFile.id)}
+                  data-tooltip="Split into another instance"
+                  className="flex h-6 w-6 cursor-pointer items-center justify-center rounded opacity-65 transition-opacity hover:opacity-100"
+                  style={{ color: palette.muted }}
+                >
+                  <Plus className="h-3 w-3" />
+                </button>
                 <button
                   type="button"
                   onClick={() =>
@@ -818,6 +888,138 @@ export const AppEditorPane: React.FC<AppEditorPaneProps> = ({
               onRunSingleTest={(id) => void runSingleTest(id)}
             />
           </div>
+
+          {/* Additional Multi-Instance Split Panes (same file or different files, horizontal or vertical) */}
+          {extraSplits.map((ex) => {
+            const exFile = files.find((f) => f.id === ex.fileId);
+            if (!exFile) return null;
+            const isExFocused = focusedExtraId === ex.id;
+            return (
+              <React.Fragment key={ex.id}>
+                <div
+                  className={isVerticalSplit ? 'h-px w-full shrink-0' : 'h-full w-px shrink-0'}
+                  style={{ backgroundColor: hexWithAlpha(palette.border, 0.55) }}
+                />
+                <div
+                  onMouseDown={() => {
+                    setFocusedExtraId(ex.id);
+                    setActivePane('split');
+                  }}
+                  className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+                >
+                  {isExFocused && (
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute top-0 right-4 left-4 z-30 h-[2px] rounded-full"
+                      style={{
+                        background: `linear-gradient(90deg, transparent, ${hexWithAlpha(palette.accent, 0.85)}, transparent)`,
+                      }}
+                    />
+                  )}
+                  <div
+                    className="flex h-9 shrink-0 items-center justify-between gap-2 px-1.5 text-[11.5px] select-none"
+                    style={{
+                      backgroundColor: hexWithAlpha(palette.sidebarBg, 0.38),
+                      fontFamily: `"${settings.fontFamily}", monospace`,
+                    }}
+                  >
+                    <div
+                      className="group relative flex h-7 max-w-[220px] min-w-0 items-center gap-1.5 rounded-[5px] px-2.5 text-[11.5px]"
+                      style={{
+                        backgroundColor: isExFocused ? palette.bg : 'transparent',
+                        color: isExFocused ? palette.text : hexWithAlpha(palette.muted, 0.72),
+                        boxShadow: isExFocused ? '0 1px 4px rgba(0, 0, 0, 0.28)' : 'none',
+                      }}
+                    >
+                      <span
+                        className="h-1.5 w-1.5 shrink-0 rounded-full"
+                        style={{ backgroundColor: getLanguageBadge(exFile.language).color }}
+                      />
+                      <span className="truncate">{exFile.name}</span>
+                      <button
+                        type="button"
+                        aria-label={`Close ${exFile.name}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setExtraSplits((prev) => prev.filter((item) => item.id !== ex.id));
+                          if (focusedExtraId === ex.id) setFocusedExtraId(null);
+                        }}
+                        className="flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded opacity-65 hover:bg-white/10 hover:opacity-100"
+                        style={{ color: palette.muted }}
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </div>
+                  </div>
+                  <CodeEditor
+                    key={`extra:${ex.id}:${exFile.id}`}
+                    file={exFile}
+                    files={files}
+                    settings={settings}
+                    activePlugins={activePlugins}
+                    palette={palette}
+                    cursor={ex.cursor}
+                    vim={ex.vim}
+                    customKeymaps={customKeymaps}
+                    luaDiagnostics={luaDiagnostics}
+                    savedContentBaseline={savedBaselines[exFile.id] ?? exFile.content}
+                    onChangeContent={(nextContent, nextCur) => {
+                      handleChangeFileContent(exFile.id, nextContent, nextCur, 'split');
+                      if (nextCur !== undefined) {
+                        setExtraSplits((prev) =>
+                          prev.map((item) => (item.id === ex.id ? { ...item, cursor: nextCur } : item))
+                        );
+                      }
+                    }}
+                    onCursorChange={(c) =>
+                      setExtraSplits((prev) =>
+                        prev.map((item) => (item.id === ex.id ? { ...item, cursor: c } : item))
+                      )
+                    }
+                    onVimChange={(nextVim) =>
+                      setExtraSplits((prev) =>
+                        prev.map((item) => (item.id === ex.id ? { ...item, vim: nextVim } : item))
+                      )
+                    }
+                    onOpenWikilink={openWikilink}
+                    onOpenFileById={openFileById}
+                    onSplitFile={(f) => addExtraSplitInstance(f.id)}
+                    onOpenCommandDock={() => setCommandDockOpen(true)}
+                    onDispatchCommand={executeCommand}
+                    onApplyLuaConfig={() => applyLuaConfig(exFile.content)}
+                    onRunCodeFile={runActiveCodeFile}
+                    onDebugCodeFile={() => startPythonDebug(exFile)}
+                    onChangeSqlDialect={(dialect: SqlDialect) => {
+                      updateSettings({ sqlDialect: dialect });
+                      showToast(`SQL Dialect: ${dialect.toUpperCase()}`);
+                    }}
+                    onAdjustZoom={handleAdjustZoom}
+                    onStatusToast={showToast}
+                    onRecordKeystroke={recordKeystroke}
+                    editorFocusSignal={ex.focusSignal}
+                    breakpoints={breakpointsByFile[exFile.id] ?? []}
+                    onToggleBreakpoint={(ln) => toggleBreakpoint(exFile.id, ln)}
+                    snapshots={fileHistory[exFile.id] ?? []}
+                    onSaveSnapshot={(label) => {
+                      recordFileSnapshot(exFile.id, exFile.content, label || 'Manual snapshot');
+                      showToast(`Snapshot saved for ${exFile.name}`);
+                    }}
+                    onRestoreSnapshot={(restoredContent, label) => {
+                      recordFileSnapshot(exFile.id, exFile.content, 'Before restore');
+                      handleChangeFileContent(exFile.id, restoredContent, 0, 'split');
+                      showToast(`Restored "${label}"`);
+                    }}
+                    onFocusPane={() => {
+                      setFocusedExtraId(ex.id);
+                      setActivePane('split');
+                    }}
+                    onGoToDefinition={handleGoToDefinition}
+                    onFindReferences={handleFindReferences}
+                  />
+                </div>
+              </React.Fragment>
+            );
+          })}
         </>
       )}
 

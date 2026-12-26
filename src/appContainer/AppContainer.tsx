@@ -301,6 +301,23 @@ export function AppContainer() {
   const preModalFocusRef = useRef<{ pane: 'primary' | 'split'; fileId: string | null; cursor: number } | null>(null);
   const wasModalOpenRef = useRef(false);
   const prevAppModeRef = useRef<AppMode>(appMode);
+  const prevRightPaneOpenRef = useRef<boolean>(rightPaneOpen);
+
+  // When toggling the AI Agent / Right Inspector OFF, immediately return focus & caret to the active editor pane
+  useEffect(() => {
+    if (prevRightPaneOpenRef.current && !rightPaneOpen && appMode === 'normal') {
+      const rafId = window.requestAnimationFrame(() => {
+        if (activePane === 'split' && splitFileId) {
+          setSplitFocusSignal((s) => s + 1);
+        } else if (activeFileId) {
+          setEditorFocusSignal((s) => s + 1);
+        }
+      });
+      prevRightPaneOpenRef.current = rightPaneOpen;
+      return () => window.cancelAnimationFrame(rafId);
+    }
+    prevRightPaneOpenRef.current = rightPaneOpen;
+  }, [rightPaneOpen, appMode, activePane, activeFileId, splitFileId]);
 
   const activeDatabase = useMemo(() => {
     const list = settings.databaseConnections ?? [];
@@ -536,6 +553,7 @@ export function AppContainer() {
     handleTogglePluginEnabled,
     applyLuaConfig,
     syncSettingsToLua,
+    syncLuaBoolOption,
     importInitLuaSource,
   } = useConfigSync({
     nodes,
@@ -1203,6 +1221,7 @@ export function AppContainer() {
     setVim,
     loadDiskWorkspaceFromRoot,
     applyLuaConfig,
+    syncLuaBoolOption,
     closeTab,
     createNodeByPath,
     handleRenameNode,
@@ -1370,6 +1389,10 @@ export function AppContainer() {
     activeFile,
     activeFileId,
     splitFile,
+    activePane,
+    setActivePane,
+    setEditorFocusSignal,
+    setSplitFocusSignal,
     tabs,
     workspaceRootPath,
     debugSession,

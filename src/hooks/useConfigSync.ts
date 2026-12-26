@@ -9,7 +9,7 @@ import {
 } from '../types';
 import { MARKETPLACE_PLUGINS, normalizePluginId } from '../data/plugins';
 import { PACK_THEME_KINDS } from '../data/themes';
-import { serializeSettingsToLua } from '../utils/luaEngine';
+import { serializeSettingsToLua, syncLuaBoolOptionInSource } from '../utils/luaEngine';
 import {
   TrackedLuaBoolMap,
   extractTrackedLuaBools,
@@ -63,16 +63,39 @@ export function useConfigSync({
 
   const handleAdjustZoom = useCallback(
     (deltaOrReset: number | 'reset') => {
-      setSettings((prev) => {
-        const nextZoom =
-          deltaOrReset === 'reset'
-            ? 1
-            : Math.min(2.0, Math.max(0.7, Math.round((prev.zoomLevel + deltaOrReset) * 10) / 10));
-        if (nextZoom === prev.zoomLevel) return prev;
-        return { ...prev, zoomLevel: nextZoom };
-      });
+      const nextZoom =
+        deltaOrReset === 'reset'
+          ? 1
+          : Math.min(2.0, Math.max(0.7, Math.round((settings.zoomLevel + deltaOrReset) * 10) / 10));
+      if (nextZoom === settings.zoomLevel) return;
+
+      setSettings((prev) => (prev.zoomLevel === nextZoom ? prev : { ...prev, zoomLevel: nextZoom }));
+
+      // Dynamically keep `vim.opt.zoom = <pct>` in .mindforge/init.lua in sync with Ctrl+0 / Ctrl+= / Ctrl+-
+      // so saving init.lua later never snaps zoom back to an old hardcoded value.
+      if (initLuaFile) {
+        const nextPct = Math.round(nextZoom * 100);
+        const zoomLineRe = /^([ \t]*(?:vim\.opt|opt)\.zoom\s*=\s*)\d+(.*)$/m;
+        if (zoomLineRe.test(initLuaFile.content)) {
+          const updatedLua = initLuaFile.content.replace(zoomLineRe, `$1${nextPct}$2`);
+          if (updatedLua !== initLuaFile.content) {
+            const luaId = initLuaFile.id;
+            const prevLua = initLuaFile.content;
+            setNodes((prev) =>
+              prev.map((n) =>
+                n.id === luaId ? { ...n, content: updatedLua, updatedAt: new Date().toISOString() } : n
+              )
+            );
+            setSavedBaselines((prev) =>
+              prev[luaId] === undefined || prev[luaId] === prevLua
+                ? { ...prev, [luaId]: updatedLua }
+                : prev
+            );
+          }
+        }
+      }
     },
-    [setSettings]
+    [settings.zoomLevel, initLuaFile, setSettings, setNodes, setSavedBaselines]
   );
 
   const handleInstallPlugin = useCallback(
@@ -262,6 +285,25 @@ export function useConfigSync({
     [initLuaFile, nodes, setNodes, setSavedBaselines, applyLuaConfig]
   );
 
+  const syncLuaBoolOption = useCallback(
+    (optKey: string, enabled: boolean) => {
+      if (!initLuaFile) return;
+      const updated = syncLuaBoolOptionInSource(initLuaFile.content, optKey, enabled);
+      if (updated === initLuaFile.content) return;
+      const luaId = initLuaFile.id;
+      const prevLua = initLuaFile.content;
+      setNodes((prev) =>
+        prev.map((n) =>
+          n.id === luaId ? { ...n, content: updated, updatedAt: new Date().toISOString() } : n
+        )
+      );
+      setSavedBaselines((prev) =>
+        prev[luaId] === undefined || prev[luaId] === prevLua ? { ...prev, [luaId]: updated } : prev
+      );
+    },
+    [initLuaFile, setNodes, setSavedBaselines]
+  );
+
   return {
     updateSettings,
     handleAdjustZoom,
@@ -270,6 +312,7 @@ export function useConfigSync({
     handleTogglePluginEnabled,
     applyLuaConfig,
     syncSettingsToLua,
+    syncLuaBoolOption,
     importInitLuaSource,
   };
 }

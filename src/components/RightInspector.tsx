@@ -306,19 +306,31 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
     [activeFile]
   );
 
-  // Preserve exact scroll position when toggling Agent (Ctrl+Shift+B) — never jump to top and slide down!
+  // Preserve exact scroll position & auto-focus composer when toggling Agent (Ctrl+Shift+B)
   useEffect(() => {
     const isVisible = open && activeTab === 'ai';
     const el = chatScrollRef.current;
-    if (isVisible && el) {
+    if (isVisible) {
       if (!wasAgentVisibleRef.current) {
-        // Just opened/switched back -> restore instantaneously (zero visible top-to-bottom sweep)
-        if (pinnedToBottomRef.current) {
-          el.scrollTop = el.scrollHeight;
-        } else {
-          el.scrollTop = savedAgentScrollTopRef.current;
+        if (el) {
+          // Just opened/switched back -> restore instantaneously (zero visible top-to-bottom sweep)
+          if (pinnedToBottomRef.current) {
+            el.scrollTop = el.scrollHeight;
+          } else {
+            el.scrollTop = savedAgentScrollTopRef.current;
+          }
         }
-      } else if (pinnedToBottomRef.current) {
+        // Focus composer right away without shifting scroll position
+        const raf = window.requestAnimationFrame(() => {
+          const comp = composerRef.current;
+          if (!comp) return;
+          comp.focus({ preventScroll: true });
+          const len = comp.value.length;
+          comp.setSelectionRange(len, len);
+        });
+        wasAgentVisibleRef.current = isVisible;
+        return () => window.cancelAnimationFrame(raf);
+      } else if (el && pinnedToBottomRef.current) {
         el.scrollTop = el.scrollHeight;
       }
     }

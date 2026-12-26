@@ -103,6 +103,7 @@ export type KeybindingActionId =
   | 'toggleInspector'
   | 'toggleTerminal'
   | 'toggleZen'
+  | 'toggleTwilight'
   | 'openMarketplace'
   | 'toggleInlineMd'
   | 'formatCode'

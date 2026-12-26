@@ -2694,8 +2694,8 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       return;
     }
 
-    // Modal Neovim engine
-    if (liveVimStateRef.current.subMode !== 'insert' || e.key === 'Escape') {
+    // Modal Neovim engine (never intercept Alt+<key> IDE shortcuts like Alt+T, Alt+W, Alt+Shift+F)
+    if (!e.altKey && (liveVimStateRef.current.subMode !== 'insert' || e.key === 'Escape')) {
         const prevRegister = liveVimStateRef.current.register;
         const res = handleVimKey(
           e.key,

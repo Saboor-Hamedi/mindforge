@@ -40,12 +40,29 @@ export const NvimCmdlinePopup: React.FC<NvimCmdlinePopupProps> = ({
 
   const suggestions = useMemo(() => getCommandSuggestions(input, history).slice(0, 12), [input, history]);
 
+  const cleanInput = input.replace(/^:/, '').trim();
+
+  // Visually highlight the explicitly navigated row, or row 0 when the user's typed text matches it
+  const highlightedIdx = useMemo(() => {
+    if (selectedIdx >= 0 && selectedIdx < suggestions.length) return selectedIdx;
+    if (suggestions.length === 0) return -1;
+    if (!cleanInput) return 0;
+    const top = suggestions[0];
+    if (
+      top.value.toLowerCase().startsWith(cleanInput.toLowerCase()) ||
+      top.usage.toLowerCase().includes(cleanInput.toLowerCase())
+    ) {
+      return 0;
+    }
+    return -1;
+  }, [selectedIdx, suggestions, cleanInput]);
+
   const activeDoc = useMemo(() => {
     const typed = findCommandDoc(input);
     if (typed) return typed;
-    if (selectedIdx >= 0) return suggestions[selectedIdx] ?? null;
+    if (highlightedIdx >= 0) return suggestions[highlightedIdx] ?? null;
     return suggestions[0] ?? null;
-  }, [input, suggestions, selectedIdx]);
+  }, [input, suggestions, highlightedIdx]);
 
   // Inline ghost-text completion (like Neovim wildmenu / fish shell)
   const ghostSuffix = useMemo(() => {
@@ -150,7 +167,7 @@ export const NvimCmdlinePopup: React.FC<NvimCmdlinePopupProps> = ({
         >
           <div ref={listRef} className="mf-no-scrollbar max-h-44 overflow-y-auto p-1">
             {suggestions.map((s, idx) => {
-              const active = idx === selectedIdx;
+              const active = idx === highlightedIdx;
               return (
                 <button
                   key={`${s.value}_${idx}`}
@@ -168,13 +185,15 @@ export const NvimCmdlinePopup: React.FC<NvimCmdlinePopupProps> = ({
                   }}
                   className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors"
                   style={{
-                    backgroundColor: active ? hexWithAlpha(palette.accent, 0.14) : 'transparent',
-                    borderLeft: `2px solid ${active ? palette.accent : 'transparent'}`,
+                    backgroundColor: active
+                      ? hexWithAlpha(palette.accent, palette.isLight ? 0.2 : 0.24)
+                      : 'transparent',
+                    boxShadow: active ? `inset 2.5px 0 0 ${palette.accent}` : 'none',
                   }}
                 >
                   <span className="flex min-w-0 items-center gap-2">
                     {s.fromHistory ? (
-                      <Clock className="h-3 w-3 shrink-0 opacity-60" style={{ color: palette.muted }} />
+                      <Clock className="h-3 w-3 shrink-0 opacity-70" style={{ color: active ? palette.accent : palette.muted }} />
                     ) : (
                       <Terminal className="h-3 w-3 shrink-0" style={{ color: palette.accent }} />
                     )}
@@ -182,11 +201,24 @@ export const NvimCmdlinePopup: React.FC<NvimCmdlinePopupProps> = ({
                       :{s.usage}
                     </span>
                   </span>
-                  <span
-                    className="truncate font-sans text-[11px]"
-                    style={{ color: palette.muted }}
-                  >
-                    {s.description}
+                  <span className="flex min-w-0 items-center gap-2">
+                    <span
+                      className="truncate font-sans text-[11px]"
+                      style={{ color: active ? palette.text : palette.muted }}
+                    >
+                      {s.description}
+                    </span>
+                    {active && (
+                      <span
+                        className="shrink-0 rounded px-1 py-0.5 font-mono text-[9.5px] opacity-80"
+                        style={{
+                          backgroundColor: hexWithAlpha(palette.bg, 0.5),
+                          color: palette.accent,
+                        }}
+                      >
+                        ↵
+                      </span>
+                    )}
                   </span>
                 </button>
               );
@@ -285,7 +317,7 @@ export const NvimCmdlinePopup: React.FC<NvimCmdlinePopupProps> = ({
                 handleEnter();
               }
             }}
-            placeholder="w · q · reload · defaults · theme · db · run · set rnu..."
+            placeholder="w · q · reload · twilight · theme · db · run · set showcmd..."
             className="relative z-10 min-w-0 flex-1 bg-transparent text-xs outline-none"
             style={{ color: palette.text }}
           />

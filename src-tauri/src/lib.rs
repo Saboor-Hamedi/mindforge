@@ -413,6 +413,99 @@ fn write_app_config(app: tauri::AppHandle, json: String) -> Result<String, Strin
     Ok(path.to_string_lossy().to_string())
 }
 
+#[tauri::command]
+async fn download_update_installer(
+    app: tauri::AppHandle,
+    url: String,
+    filename: String,
+) -> Result<String, String> {
+    let updates_dir = app
+        .path()
+        .home_dir()
+        .unwrap_or_else(|_| PathBuf::from("."))
+        .join(".mindforge")
+        .join("updates");
+    let safe_name: String = filename
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') { c } else { '_' })
+        .collect();
+    let target_name = if safe_name.is_empty() {
+        String::from("MF-IDE-update-installer.exe")
+    } else {
+        safe_name
+    };
+    let dest = updates_dir.join(&target_name);
+    let dest_clone = dest.clone();
+
+    tauri::async_runtime::spawn_blocking(move || {
+        fs::create_dir_all(&updates_dir)
+            .map_err(|e| format!("Failed creating updates dir: {}", e))?;
+        #[cfg(target_os = "windows")]
+        let curl_bin = "curl.exe";
+        #[cfg(not(target_os = "windows"))]
+        let curl_bin = "curl";
+
+        let status = Command::new(curl_bin)
+            .args([
+                "-fSL",
+                "--retry",
+                "2",
+                "--connect-timeout",
+                "15",
+                "-o",
+                &dest_clone.to_string_lossy(),
+                &url,
+            ])
+            .status()
+            .map_err(|e| format!("Failed to start download: {}", e))?;
+
+        if !status.success() {
+            let _ = fs::remove_file(&dest_clone);
+            return Err(format!("Download failed with exit code {:?}", status.code()));
+        }
+        let meta = fs::metadata(&dest_clone)
+            .map_err(|e| format!("Downloaded file missing: {}", e))?;
+        if meta.len() < 1024 {
+            let _ = fs::remove_file(&dest_clone);
+            return Err(String::from("Downloaded installer was empty or invalid"));
+        }
+        Ok(dest_clone.to_string_lossy().to_string())
+    })
+    .await
+    .map_err(|e| format!("Download task failed: {}", e))?
+}
+
+#[tauri::command]
+fn launch_update_installer(app: tauri::AppHandle, installer_path: String) -> Result<(), String> {
+    let p = Path::new(&installer_path);
+    if !p.exists() {
+        return Err(format!("Installer not found at {}", installer_path));
+    }
+    #[cfg(target_os = "windows")]
+    {
+        Command::new("cmd")
+            .args(["/C", "start", "", &installer_path])
+            .spawn()
+            .map_err(|e| format!("Failed to launch installer: {}", e))?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        Command::new("open")
+            .arg(&installer_path)
+            .spawn()
+            .map_err(|e| format!("Failed to open installer: {}", e))?;
+    }
+    #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
+    {
+        Command::new("xdg-open")
+            .arg(&installer_path)
+            .spawn()
+            .map_err(|e| format!("Failed to open installer: {}", e))?;
+    }
+    app.exit(0);
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -420,6 +513,8 @@ pub fn run() {
             get_system_info,
             read_app_config,
             write_app_config,
+            download_update_installer,
+            launch_update_installer,
             read_workspace_dir,
             read_text_file,
             write_text_file,

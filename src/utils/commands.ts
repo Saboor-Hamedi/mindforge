@@ -287,6 +287,14 @@ export const COMMAND_CATALOG: CommandCatalogItem[] = [
     examples: [':settings'],
   },
   {
+    cmd: 'twilight',
+    usage: ':twilight [on|off]',
+    category: 'Appearance',
+    description: 'Toggle Twilight focus mode (dim inactive lines)',
+    details: 'Dims code lines far from your cursor for distraction-free focus (automatically pauses during Visual selection). Shortcut Alt+T is customizable in Settings → Keyboard Shortcuts or init.lua.',
+    examples: [':twilight', ':twilight on', ':twilight off'],
+  },
+  {
     cmd: 'newwin',
     usage: ':newwin',
     category: 'Files',

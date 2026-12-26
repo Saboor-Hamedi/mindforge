@@ -58,7 +58,6 @@ vim.keymap.set("n", "<leader>p", ":preview", { desc = "Toggle Live Preview Pane"
 vim.keymap.set("n", "<leader>e", ":sidebar", { desc = "Toggle Directory Explorer" })
 
 mindforge.setup({
-  show_cmd_hud = true,
   inline_markdown = true,
 })
 `,

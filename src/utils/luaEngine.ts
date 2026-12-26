@@ -399,7 +399,8 @@ export function evaluateLuaConfig(source: string): LuaEvalResult {
             }
           } else if (lowK === 'show_cmd_hud') {
             const b = parseBool(v);
-            if (b !== null) {
+            // Respect explicit vim.opt.showcmd if already set earlier in init.lua
+            if (b !== null && settingsPatch.showCmdHud === undefined) {
               settingsPatch.showCmdHud = b;
               appliedCount++;
             }
@@ -708,7 +709,6 @@ export function serializeSettingsToLua(settings: AppSettings, keymaps: CustomKey
     '',
     '-- Customizable IDE Layout, Status Bar & Behavior',
     'mindforge.setup({',
-    `  show_cmd_hud = ${settings.showCmdHud},`,
     `  inline_markdown = ${settings.inlineMode},`,
     `  caret_animations = ${settings.caretAnimations},`,
     `  caret_blink = ${settings.caretBlink},`,
@@ -727,4 +727,39 @@ export function serializeSettingsToLua(settings: AppSettings, keymaps: CustomKey
     '})',
     '',
   ].join('\n');
+}
+
+/**
+ * Synchronizes a boolean `vim.opt.<key>` directive inside `.mindforge/init.lua` when toggled
+ * from the Neovim command line (`Shift + :` / NvimCmdlinePopup):
+ * - Turning OFF comments out an active `vim.opt.<key> = true` line (`-- vim.opt.<key> = true`).
+ * - Turning ON uncomments `-- vim.opt.<key> = true`, flips `= false` to `= true`, or appends it.
+ */
+export function syncLuaBoolOptionInSource(
+  luaSource: string,
+  optKey: string,
+  enabled: boolean
+): string {
+  const escaped = optKey.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const activeRe = new RegExp(`^([ \\t]*)((?:vim\\.opt|opt)\\.${escaped}\\s*=\\s*)(true|false)(.*)$`, 'm');
+  const commentedRe = new RegExp(`^([ \\t]*)--[ \\t]*((?:vim\\.opt|opt)\\.${escaped}\\s*=\\s*)(true|false)(.*)$`, 'm');
+
+  if (!enabled) {
+    if (activeRe.test(luaSource)) {
+      return luaSource.replace(activeRe, (_m, indent: string, lhs: string, val: string, tail: string) =>
+        val === 'true' ? `${indent}-- ${lhs}true${tail}` : `${indent}${lhs}false${tail}`
+      );
+    }
+    return luaSource;
+  }
+
+  // Enabling -> uncomment if commented out, or flip false -> true, or append cleanly
+  if (commentedRe.test(luaSource)) {
+    return luaSource.replace(commentedRe, `$1$2true$4`);
+  }
+  if (activeRe.test(luaSource)) {
+    return luaSource.replace(activeRe, `$1$2true$4`);
+  }
+  const suffix = luaSource.endsWith('\n') ? '' : '\n';
+  return `${luaSource}${suffix}vim.opt.${optKey} = true\n`;
 }

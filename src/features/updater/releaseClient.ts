@@ -182,3 +182,60 @@ export function buildInstallCommand(platform: TargetPlatform, asset: ReleaseAsse
   }
   return `curl -fLO "${asset.url}" && chmod +x "${asset.name}" && "./${asset.name}"`;
 }
+
+/** Downloads the release installer to `~/.mindforge/updates/<filename>` via Tauri Rust or Express backend. */
+export async function downloadUpdateAsset(
+  url: string,
+  filename: string
+): Promise<{ ok: boolean; path?: string; error?: string }> {
+  try {
+    const isTauri =
+      typeof window !== 'undefined' &&
+      ('__TAURI_INTERNALS__' in window || '__TAURI__' in window);
+    if (isTauri) {
+      const { invoke } = await import('@tauri-apps/api/core');
+      const savedPath = await invoke<string>('download_update_installer', { url, filename });
+      return { ok: true, path: savedPath };
+    }
+    const resp = await fetch('/api/update/download', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url, filename }),
+    });
+    const data = await safeParseJson<{ ok?: boolean; path?: string; error?: string }>(resp);
+    if (!resp.ok || !data?.ok || !data.path) {
+      return { ok: false, error: data?.error ?? `Download failed (HTTP ${resp.status})` };
+    }
+    return { ok: true, path: data.path };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Download failed' };
+  }
+}
+
+/** Launches the downloaded update installer and restarts/closes the app. */
+export async function launchDownloadedUpdate(
+  installerPath: string
+): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const isTauri =
+      typeof window !== 'undefined' &&
+      ('__TAURI_INTERNALS__' in window || '__TAURI__' in window);
+    if (isTauri) {
+      const { invoke } = await import('@tauri-apps/api/core');
+      await invoke('launch_update_installer', { installerPath });
+      return { ok: true };
+    }
+    const resp = await fetch('/api/update/launch', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: installerPath }),
+    });
+    const data = await safeParseJson<{ ok?: boolean; error?: string }>(resp);
+    if (!resp.ok || !data?.ok) {
+      return { ok: false, error: data?.error ?? 'Failed to launch installer' };
+    }
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Failed to launch installer' };
+  }
+}
