@@ -213,3 +213,43 @@ export async function syncLspDocument(opts: {
     return { ok: false, diagnostics: [] };
   }
 }
+
+/** Reads `~/.mindforge/lsp/mason.log` (for Neovim `:MasonLog`). */
+export async function fetchMasonLog(): Promise<string> {
+  if (isTauriRuntime()) {
+    try {
+      const { invoke } = await import('@tauri-apps/api/core');
+      return await invoke<string>('mason_read_log');
+    } catch (err) {
+      return `# Mason Log\nFailed reading mason.log: ${err instanceof Error ? err.message : String(err)}\n`;
+    }
+  }
+  try {
+    const resp = await fetch('/api/lsp/log');
+    const data = await safeJson<{ content?: string }>(resp);
+    if (data?.content) return data.content;
+  } catch {
+    // fallback
+  }
+  return '# Mason Log\n(No Mason installs logged yet — run :MasonInstall <package>)\n';
+}
+
+/** Runs live environment & Mason diagnostics (for Neovim `:checkhealth`). */
+export async function fetchCheckHealth(): Promise<string> {
+  if (isTauriRuntime()) {
+    try {
+      const { invoke } = await import('@tauri-apps/api/core');
+      return await invoke<string>('run_checkhealth');
+    } catch (err) {
+      return `MF IDE :checkhealth error: ${err instanceof Error ? err.message : String(err)}\n`;
+    }
+  }
+  try {
+    const resp = await fetch('/api/health/check');
+    const data = await safeJson<{ content?: string }>(resp);
+    if (data?.content) return data.content;
+  } catch {
+    // fallback
+  }
+  return 'MF IDE :checkhealth\n- OK Web runtime active\n';
+}

@@ -1491,6 +1491,56 @@ async function startServer() {
     }
   });
 
+  // Mason log & :checkhealth endpoints for web dev mode
+  app.get('/api/lsp/log', async (_req, res) => {
+    const logPath = path.join(os.homedir(), '.mindforge', 'lsp', 'mason.log');
+    try {
+      const text = await fs.readFile(logPath, 'utf8');
+      res.json({ ok: true, content: text, path: logPath });
+    } catch {
+      res.json({
+        ok: true,
+        content: `# Mason Log (${logPath})\n(No Mason installs logged yet — run :MasonInstall <package>)\n`,
+        path: logPath,
+      });
+    }
+  });
+
+  app.get('/api/health/check', async (_req, res) => {
+    const cfgPath = getAppConfigJsonPath();
+    const lspRoot = path.join(os.homedir(), '.mindforge', 'lsp');
+    let cfgExists = false;
+    try {
+      await fs.access(cfgPath);
+      cfgExists = true;
+    } catch {
+      cfgExists = false;
+    }
+    const lines = [
+      '==============================================================================',
+      'MF IDE: :checkhealth',
+      '==============================================================================',
+      '',
+      'mindforge: runtime & storage',
+      `- OK OS / Node: ${process.platform} (${process.arch}) · Node ${process.version}`,
+      `- ${cfgExists ? 'OK' : 'WARNING'} AppData config: ${cfgPath}`,
+      '',
+      `mason: LSP root (${lspRoot})`,
+    ];
+    try {
+      const entries = await fs.readdir(lspRoot, { withFileTypes: true });
+      const dirs = entries.filter((e) => e.isDirectory()).map((e) => e.name);
+      if (dirs.length === 0) {
+        lines.push('- WARNING No Mason packages installed yet. Run :MasonInstall html-lsp css-lsp emmet-language-server prettier');
+      } else {
+        for (const d of dirs) lines.push(`- OK ${d} -> ${path.join(lspRoot, d)}`);
+      }
+    } catch {
+      lines.push('- WARNING No Mason packages installed yet. Run :MasonInstall html-lsp css-lsp emmet-language-server prettier');
+    }
+    res.json({ ok: true, content: `${lines.join('\n')}\n` });
+  });
+
   // Download & launch GitHub Release update installer (~/.mindforge/updates/)
   app.post('/api/update/download', async (req, res) => {
     try {

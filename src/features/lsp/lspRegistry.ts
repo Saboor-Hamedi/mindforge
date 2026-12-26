@@ -10,8 +10,11 @@ export type LspServerId =
   | 'ruff'
   | 'typescript-language-server'
   | 'vscode-langservers-extracted'
+  | 'emmet-language-server'
+  | 'prettier'
   | 'lua-language-server'
-  | 'rust-analyzer';
+  | 'rust-analyzer'
+  | (string & {});
 
 export interface LspServerSpec {
   id: LspServerId;
@@ -83,8 +86,8 @@ export const MASON_LSP_SERVERS: LspServerSpec[] = [
   {
     id: 'vscode-langservers-extracted',
     name: 'HTML / CSS / JSON LSP',
-    masonName: 'html / cssls / jsonls',
-    aliases: ['html', 'css', 'cssls', 'json', 'jsonls', 'web'],
+    masonName: 'html-lsp / css-lsp / json-lsp',
+    aliases: ['html', 'html-lsp', 'css', 'css-lsp', 'cssls', 'json', 'json-lsp', 'jsonls', 'eslint-lsp', 'web'],
     languages: ['html', 'css', 'json'],
     monogram: 'Web',
     color: '#F59E0B',
@@ -93,6 +96,34 @@ export const MASON_LSP_SERVERS: LspServerSpec[] = [
     description:
       'Official VS Code language servers for HTML, CSS, and JSON schema validation & completions.',
     homepage: 'https://github.com/hrsh7th/vscode-langservers-extracted',
+  },
+  {
+    id: 'emmet-language-server',
+    name: 'Emmet Language Server',
+    masonName: 'emmet-language-server',
+    aliases: ['emmet', 'emmet-ls', 'emmet-language-server'],
+    languages: ['html', 'css', 'typescript', 'javascript'],
+    monogram: 'Em',
+    color: '#10B981',
+    installer: 'npm',
+    packages: ['@olrtg/emmet-language-server'],
+    description:
+      'Full Emmet LSP for HTML, CSS, and JSX/TSX abbreviation expansion and completions.',
+    homepage: 'https://github.com/olrtg/emmet-language-server',
+  },
+  {
+    id: 'prettier',
+    name: 'Prettier Formatter',
+    masonName: 'prettier',
+    aliases: ['prettier', 'prettierd'],
+    languages: ['html', 'css', 'javascript', 'typescript', 'json', 'markdown'],
+    monogram: 'Pr',
+    color: '#EC4899',
+    installer: 'npm',
+    packages: ['prettier'],
+    description:
+      'Opinionated code formatter for HTML, CSS, JavaScript, TypeScript, JSON, and Markdown.',
+    homepage: 'https://prettier.io',
   },
   {
     id: 'lua-language-server',

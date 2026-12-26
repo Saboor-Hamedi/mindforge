@@ -284,20 +284,91 @@ export function useCommandExecutor({
           });
           break;
         }
-        case 'lspinstall': {
+        case 'lspinstall':
+        case 'masoninstall': {
+          const rawTokens = arg.split(/\s+/).map((t) => t.trim()).filter(Boolean);
+          if (rawTokens.length === 0) {
+            showToast('Usage: :MasonInstall <pkg1> [pkg2...] (e.g. :MasonInstall html-lsp css-lsp emmet-language-server prettier)');
+            break;
+          }
           void Promise.all([
             import('../features/lsp/lspRegistry'),
             import('../features/lsp/lspClient'),
-          ]).then(async ([{ findLspServerByQuery, MASON_LSP_SERVERS }, { installLspServer }]) => {
-            const target = findLspServerByQuery(arg);
-            if (!target) {
-              const list = MASON_LSP_SERVERS.map((s) => s.id).join(', ');
-              showToast(`Usage: :LspInstall <server> (${list})`);
-              return;
+          ]).then(async ([{ findLspServerByQuery }, { installLspServer }]) => {
+            // Resolve known aliases & deduplicate shared bundles, while allowing ANY dynamic npm package!
+            const seen = new Set<string>();
+            const targets: Array<{ id: string; label: string }> = [];
+            for (const tok of rawTokens) {
+              const matched = findLspServerByQuery(tok);
+              const id = matched ? matched.id : tok.toLowerCase();
+              if (seen.has(id)) continue;
+              seen.add(id);
+              targets.push({ id, label: matched ? matched.name : tok });
             }
-            showToast(`Installing ${target.name} into ~/.mindforge/lsp/${target.id}…`);
-            const res = await installLspServer(target.id);
-            showToast(res.message);
+            const okList: string[] = [];
+            const errList: string[] = [];
+            for (let idx = 0; idx < targets.length; idx++) {
+              const t = targets[idx];
+              showToast(`MasonInstall (${idx + 1}/${targets.length}): Installing ${t.label}…`);
+              const res = await installLspServer(t.id);
+              if (res.ok) okList.push(t.label);
+              else errList.push(`${t.label}: ${res.message}`);
+            }
+            if (errList.length === 0) {
+              showToast(`Mason installed: ${okList.join(', ')}`);
+            } else {
+              showToast(`Mason: ${okList.length} installed · ${errList[0]}`);
+            }
+          });
+          break;
+        }
+        case 'masonuninstall':
+        case 'lspuninstall': {
+          const rawTokens = arg.split(/\s+/).map((t) => t.trim()).filter(Boolean);
+          if (rawTokens.length === 0) {
+            showToast('Usage: :MasonUninstall <pkg1> [pkg2...]');
+            break;
+          }
+          void Promise.all([
+            import('../features/lsp/lspRegistry'),
+            import('../features/lsp/lspClient'),
+          ]).then(async ([{ findLspServerByQuery }, { uninstallLspServer }]) => {
+            const removed: string[] = [];
+            for (const tok of rawTokens) {
+              const matched = findLspServerByQuery(tok);
+              const id = matched ? matched.id : tok.toLowerCase();
+              const res = await uninstallLspServer(id);
+              if (res.ok) removed.push(id);
+            }
+            showToast(removed.length ? `Mason uninstalled: ${removed.join(', ')}` : 'Nothing uninstalled');
+          });
+          break;
+        }
+        case 'masonlog': {
+          void import('../features/lsp/lspClient').then(async ({ fetchMasonLog }) => {
+            const logText = await fetchMasonLog();
+            const existing = files.find((f) => f.path === '.mindforge/mason.log');
+            if (existing) {
+              handleChangeContent(logText);
+              openFileById(existing.id);
+            } else {
+              createNodeByPath('file', null, '.mindforge/mason.log', logText);
+            }
+            showToast('Opened :MasonLog');
+          });
+          break;
+        }
+        case 'checkhealth':
+        case 'health': {
+          void import('../features/lsp/lspClient').then(async ({ fetchCheckHealth }) => {
+            const report = await fetchCheckHealth();
+            const existing = files.find((f) => f.path === '.mindforge/checkhealth.txt');
+            if (existing) {
+              openFileById(existing.id);
+            } else {
+              createNodeByPath('file', null, '.mindforge/checkhealth.txt', report);
+            }
+            showToast('Opened :checkhealth report');
           });
           break;
         }

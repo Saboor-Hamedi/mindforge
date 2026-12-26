@@ -528,41 +528,79 @@ fn find_on_path(bin_name: &str) -> Option<String> {
     text.lines().next().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
 }
 
-fn resolve_mason_status(lsp_root: &Path, id: &str) -> NativeMasonStatus {
-    let dir = lsp_root.join(id);
-    let bin_dir = dir.join("node_modules").join(".bin");
-    let expected_bin = match id {
-        "pyright" => Some(if cfg!(target_os = "windows") { "pyright-langserver.cmd" } else { "pyright-langserver" }),
-        "typescript-language-server" => Some(if cfg!(target_os = "windows") { "typescript-language-server.cmd" } else { "typescript-language-server" }),
-        "vscode-langservers-extracted" => Some(if cfg!(target_os = "windows") { "vscode-html-language-server.cmd" } else { "vscode-html-language-server" }),
-        _ => None,
-    };
+fn append_mason_log(lsp_root: &Path, line: &str) {
+    let _ = fs::create_dir_all(lsp_root);
+    let log_path = lsp_root.join("mason.log");
+    let mut existing = fs::read_to_string(&log_path).unwrap_or_default();
+    if existing.len() > 64 * 1024 {
+        let keep_from = existing.len() - 32 * 1024;
+        existing = existing[keep_from..].to_string();
+    }
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    existing.push_str(&format!("[{}] {}\n", secs, line));
+    let _ = fs::write(&log_path, existing);
+}
 
-    if let Some(bin) = expected_bin {
-        let local_bin = bin_dir.join(bin);
-        if local_bin.exists() {
-            return NativeMasonStatus {
-                id: id.to_string(),
-                installed: true,
-                source: String::from("mason"),
-                binary_path: Some(local_bin.to_string_lossy().to_string()),
-                install_dir: dir.to_string_lossy().to_string(),
-            };
+fn canonical_mason_id(raw: &str) -> String {
+    let clean = raw.trim().to_lowercase();
+    match clean.as_str() {
+        "html-lsp" | "css-lsp" | "json-lsp" | "eslint-lsp" | "html" | "css" | "cssls" | "json" | "jsonls" => {
+            String::from("vscode-langservers-extracted")
+        }
+        "ts_ls" | "tsserver" | "ts" | "typescript" | "javascript" => {
+            String::from("typescript-language-server")
+        }
+        "emmet-ls" | "emmet" => String::from("emmet-language-server"),
+        "prettierd" => String::from("prettier"),
+        "lua_ls" | "lua" => String::from("lua-language-server"),
+        "rust_analyzer" | "rust" => String::from("rust-analyzer"),
+        "py" | "python" => String::from("pyright"),
+        _ => clean
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '@' | '/') { c } else { '-' })
+            .collect(),
+    }
+}
+
+fn dir_safe_name(id: &str) -> String {
+    id.replace('/', "__").replace('@', "")
+}
+
+fn resolve_mason_status(lsp_root: &Path, id: &str) -> NativeMasonStatus {
+    let canon = canonical_mason_id(id);
+    let dir = lsp_root.join(dir_safe_name(&canon));
+    let bin_dir = dir.join("node_modules").join(".bin");
+    if bin_dir.is_dir() {
+        if let Ok(mut entries) = fs::read_dir(&bin_dir) {
+            if let Some(Ok(first)) = entries.next() {
+                return NativeMasonStatus {
+                    id: canon,
+                    installed: true,
+                    source: String::from("mason"),
+                    binary_path: Some(first.path().to_string_lossy().to_string()),
+                    install_dir: dir.to_string_lossy().to_string(),
+                };
+            }
         }
     }
 
-    let sys_name = match id {
+    let sys_name = match canon.as_str() {
         "pyright" => "pyright-langserver",
         "ruff" => "ruff",
         "typescript-language-server" => "typescript-language-server",
         "vscode-langservers-extracted" => "vscode-html-language-server",
         "lua-language-server" => "lua-language-server",
         "rust-analyzer" => "rust-analyzer",
-        _ => id,
+        "prettier" => "prettier",
+        "emmet-language-server" => "emmet-language-server",
+        other => other,
     };
     if let Some(sys_bin) = find_on_path(sys_name) {
         return NativeMasonStatus {
-            id: id.to_string(),
+            id: canon,
             installed: true,
             source: String::from("system"),
             binary_path: Some(sys_bin),
@@ -571,7 +609,7 @@ fn resolve_mason_status(lsp_root: &Path, id: &str) -> NativeMasonStatus {
     }
 
     NativeMasonStatus {
-        id: id.to_string(),
+        id: canon,
         installed: false,
         source: String::from("none"),
         binary_path: None,
@@ -587,14 +625,31 @@ fn mason_list_installed(app: tauri::AppHandle) -> Result<Vec<NativeMasonStatus>,
         .unwrap_or_else(|_| PathBuf::from("."))
         .join(".mindforge")
         .join("lsp");
-    let ids = [
+    let mut ids: Vec<String> = vec![
         "pyright",
         "ruff",
         "typescript-language-server",
         "vscode-langservers-extracted",
+        "emmet-language-server",
+        "prettier",
         "lua-language-server",
         "rust-analyzer",
-    ];
+    ]
+    .into_iter()
+    .map(String::from)
+    .collect();
+
+    // Dynamically discover any extra user-installed Mason packages in ~/.mindforge/lsp/*
+    if let Ok(entries) = fs::read_dir(&lsp_root) {
+        for entry in entries.flatten() {
+            if entry.path().is_dir() {
+                let name = entry.file_name().to_string_lossy().to_string();
+                if !ids.contains(&name) {
+                    ids.push(name);
+                }
+            }
+        }
+    }
     Ok(ids.iter().map(|id| resolve_mason_status(&lsp_root, id)).collect())
 }
 
@@ -606,22 +661,62 @@ async fn mason_install_server(app: tauri::AppHandle, server_id: String) -> Resul
         .unwrap_or_else(|_| PathBuf::from("."))
         .join(".mindforge")
         .join("lsp");
-    let id = server_id.clone();
+    let id = canonical_mason_id(&server_id);
 
     tauri::async_runtime::spawn_blocking(move || {
-        let dir = lsp_root.join(&id);
+        append_mason_log(&lsp_root, &format!("INFO  [MasonInstall] Installing '{}'...", id));
+        let dir = lsp_root.join(dir_safe_name(&id));
         match id.as_str() {
-            "pyright" | "typescript-language-server" | "vscode-langservers-extracted" => {
+            "ruff" => {
+                #[cfg(target_os = "windows")]
+                let py = "python";
+                #[cfg(not(target_os = "windows"))]
+                let py = "python3";
+                let out = Command::new(py)
+                    .args(["-m", "pip", "install", "--upgrade", "ruff"])
+                    .output()
+                    .map_err(|e| format!("pip install ruff failed: {}", e))?;
+                if !out.status.success() {
+                    let err_txt = String::from_utf8_lossy(&out.stderr);
+                    append_mason_log(&lsp_root, &format!("ERROR [MasonInstall] ruff: {}", err_txt.trim()));
+                    return Err(format!("pip install ruff failed: {}", err_txt.trim()));
+                }
+            }
+            "rust-analyzer" => {
+                if find_on_path("rust-analyzer").is_none() {
+                    let out = Command::new("rustup")
+                        .args(["component", "add", "rust-analyzer"])
+                        .output()
+                        .map_err(|e| format!("rustup failed: {}", e))?;
+                    if !out.status.success() {
+                        append_mason_log(&lsp_root, "ERROR [MasonInstall] rust-analyzer requires rustup");
+                        return Err(String::from("Install rust-analyzer via `rustup component add rust-analyzer`"));
+                    }
+                }
+            }
+            "lua-language-server" => {
+                if find_on_path("lua-language-server").is_none() {
+                    append_mason_log(&lsp_root, "WARN  [MasonInstall] lua-language-server not found on PATH");
+                    return Err(String::from("Install lua-language-server via winget/scoop/brew and reopen MF IDE"));
+                }
+            }
+            _ => {
+                // Data-driven dynamic npm installer: works for pyright, ts_ls, html-lsp/css-lsp,
+                // emmet-language-server, prettier, tailwindcss, yaml-language-server, bash-language-server, etc.!
                 fs::create_dir_all(&dir).map_err(|e| format!("Failed creating LSP dir: {}", e))?;
                 let pkg = dir.join("package.json");
                 if !pkg.exists() {
                     fs::write(&pkg, "{\"name\":\"mf-lsp\",\"private\":true}\n")
                         .map_err(|e| format!("Failed writing package.json: {}", e))?;
                 }
-                let pkgs: Vec<&str> = match id.as_str() {
-                    "pyright" => vec!["pyright"],
-                    "typescript-language-server" => vec!["typescript-language-server", "typescript"],
-                    _ => vec!["vscode-langservers-extracted"],
+                let pkgs: Vec<String> = match id.as_str() {
+                    "typescript-language-server" => vec![
+                        String::from("typescript-language-server"),
+                        String::from("typescript"),
+                    ],
+                    "emmet-language-server" => vec![String::from("@olrtg/emmet-language-server")],
+                    "tailwindcss-language-server" => vec![String::from("@tailwindcss/language-server")],
+                    other => vec![other.to_string()],
                 };
                 #[cfg(target_os = "windows")]
                 let mut cmd = {
@@ -643,41 +738,12 @@ async fn mason_install_server(app: tauri::AppHandle, server_id: String) -> Resul
                     .map_err(|e| format!("npm install failed (ensure Node.js is installed): {}", e))?;
                 if !out.status.success() {
                     let err_txt = String::from_utf8_lossy(&out.stderr);
-                    return Err(format!("npm install failed: {}", err_txt.trim()));
+                    append_mason_log(&lsp_root, &format!("ERROR [MasonInstall] {}: {}", id, err_txt.trim()));
+                    return Err(format!("npm install failed for {}: {}", id, err_txt.trim()));
                 }
             }
-            "ruff" => {
-                #[cfg(target_os = "windows")]
-                let py = "python";
-                #[cfg(not(target_os = "windows"))]
-                let py = "python3";
-                let out = Command::new(py)
-                    .args(["-m", "pip", "install", "--upgrade", "ruff"])
-                    .output()
-                    .map_err(|e| format!("pip install ruff failed: {}", e))?;
-                if !out.status.success() {
-                    let err_txt = String::from_utf8_lossy(&out.stderr);
-                    return Err(format!("pip install ruff failed: {}", err_txt.trim()));
-                }
-            }
-            "rust-analyzer" => {
-                if find_on_path("rust-analyzer").is_none() {
-                    let out = Command::new("rustup")
-                        .args(["component", "add", "rust-analyzer"])
-                        .output()
-                        .map_err(|e| format!("rustup failed: {}", e))?;
-                    if !out.status.success() {
-                        return Err(String::from("Install rust-analyzer via `rustup component add rust-analyzer`"));
-                    }
-                }
-            }
-            "lua-language-server" => {
-                if find_on_path("lua-language-server").is_none() {
-                    return Err(String::from("Install lua-language-server via winget/scoop/brew and reopen MF IDE"));
-                }
-            }
-            _ => return Err(format!("Unknown LSP server: {}", id)),
         }
+        append_mason_log(&lsp_root, &format!("OK    [MasonInstall] '{}' installed successfully.", id));
         Ok(resolve_mason_status(&lsp_root, &id))
     })
     .await
@@ -692,11 +758,88 @@ fn mason_uninstall_server(app: tauri::AppHandle, server_id: String) -> Result<Na
         .unwrap_or_else(|_| PathBuf::from("."))
         .join(".mindforge")
         .join("lsp");
-    let dir = lsp_root.join(&server_id);
+    let canon = canonical_mason_id(&server_id);
+    let dir = lsp_root.join(dir_safe_name(&canon));
     if dir.exists() {
-        fs::remove_dir_all(&dir).map_err(|e| format!("Failed removing {}: {}", server_id, e))?;
+        fs::remove_dir_all(&dir).map_err(|e| format!("Failed removing {}: {}", canon, e))?;
     }
-    Ok(resolve_mason_status(&lsp_root, &server_id))
+    append_mason_log(&lsp_root, &format!("INFO  [MasonUninstall] Removed '{}'.", canon));
+    Ok(resolve_mason_status(&lsp_root, &canon))
+}
+
+#[tauri::command]
+fn mason_read_log(app: tauri::AppHandle) -> Result<String, String> {
+    let log_path = app
+        .path()
+        .home_dir()
+        .unwrap_or_else(|_| PathBuf::from("."))
+        .join(".mindforge")
+        .join("lsp")
+        .join("mason.log");
+    match fs::read_to_string(&log_path) {
+        Ok(content) if !content.trim().is_empty() => Ok(content),
+        _ => Ok(format!(
+            "# Mason Log ({})\n(No Mason installs logged yet — run :MasonInstall <package>)\n",
+            log_path.to_string_lossy()
+        )),
+    }
+}
+
+#[tauri::command]
+fn run_checkhealth(app: tauri::AppHandle) -> Result<String, String> {
+    let home = app.path().home_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let app_cfg = home.join(".mindforge").join("appData").join("app_config.json");
+    let lsp_root = home.join(".mindforge").join("lsp");
+    let mut lines: Vec<String> = vec![
+        String::from("=============================================================================="),
+        String::from("MF IDE: :checkhealth"),
+        String::from("=============================================================================="),
+        String::new(),
+        String::from("mindforge: runtime & storage"),
+        format!("- OK OS / Arch: {} / {}", std::env::consts::OS, std::env::consts::ARCH),
+        format!(
+            "- {} AppData config: {}",
+            if app_cfg.exists() { "OK" } else { "WARNING" },
+            app_cfg.to_string_lossy()
+        ),
+        String::new(),
+        String::from("mason: external toolchains"),
+    ];
+
+    for (label, bin) in [
+        ("node", "node"),
+        ("npm", "npm"),
+        ("python", if cfg!(target_os = "windows") { "python" } else { "python3" }),
+        ("git", "git"),
+        ("cargo", "cargo"),
+        ("curl", if cfg!(target_os = "windows") { "curl.exe" } else { "curl" }),
+    ] {
+        match find_on_path(bin) {
+            Some(p) => lines.push(format!("- OK {}: {}", label, p)),
+            None => lines.push(format!("- WARNING {}: not found on PATH", label)),
+        }
+    }
+
+    lines.push(String::new());
+    lines.push(format!("mason: installed packages ({})", lsp_root.to_string_lossy()));
+    let installed = mason_list_installed(app)?;
+    let mut any_installed = false;
+    for st in &installed {
+        if st.installed {
+            any_installed = true;
+            lines.push(format!(
+                "- OK {} ({}) -> {}",
+                st.id,
+                st.source,
+                st.binary_path.as_deref().unwrap_or(&st.install_dir)
+            ));
+        }
+    }
+    if !any_installed {
+        lines.push(String::from("- WARNING No Mason packages installed yet. Run :MasonInstall html-lsp css-lsp emmet-language-server prettier"));
+    }
+
+    Ok(lines.join("\n") + "\n")
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -711,6 +854,8 @@ pub fn run() {
             mason_list_installed,
             mason_install_server,
             mason_uninstall_server,
+            mason_read_log,
+            run_checkhealth,
             read_workspace_dir,
             read_text_file,
             write_text_file,
