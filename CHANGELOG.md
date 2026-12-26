@@ -1,5 +1,16 @@
 # Changelog
 
+## v1.2.5 (2026-12-26)
+
+### Highlights
+- feat: dimInactiveLines config, SQLite FTS5 Agent sessions & /brain, Windows LSP fix, Installed tab, Alt+J/K history
+- Mason-Style LSP Manager have addeds
+- this is the most clenest update.
+- setting and marketplace has improve.
+- setting improves more, the marketplace is getting way good.
+- Hybrid and nvim has totally change.
+- IDE has became more clean. The setting and keys more making sense .
+
 ## v1.2.4 (2026-12-25)
 
 ### Highlights
