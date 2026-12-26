@@ -359,7 +359,7 @@ export const AppTitleBar: React.FC<AppTitleBarProps> = ({
           }}
           data-tooltip="AI & Inspector"
           data-shortcut-action="openAi"
-          data-shortcut={getShortcutLabel('openAi') ?? 'Ctrl+Shift+A'}
+          data-shortcut={getShortcutLabel('openAi') ?? 'Ctrl+Shift+B'}
           className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg transition-all hover:opacity-100"
           style={{
             backgroundColor: rightPaneOpen ? hexWithAlpha(palette.accent, 0.14) : 'transparent',
@@ -434,7 +434,7 @@ export const AppTitleBar: React.FC<AppTitleBarProps> = ({
                 id: 'agent-keys',
                 section: 'Workspace',
                 label: 'AI Agent & Keys',
-                shortcut: getShortcutLabel('openAi') ?? 'Ctrl+Shift+A',
+                shortcut: getShortcutLabel('openAi') ?? 'Ctrl+Shift+B',
                 icon: <KeyRound className="h-3.5 w-3.5" />,
                 onClick: () => {
                   setSettingsInitialSection('agent');

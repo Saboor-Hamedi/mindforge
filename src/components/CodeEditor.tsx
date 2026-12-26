@@ -351,8 +351,47 @@ interface BreadcrumbSymbol {
 const EMPTY_MULTI_SLICES: MultiLineSlice[] = [];
 const EMPTY_SEARCH_SLICES: SearchMatchSlice[] = [];
 
-const VIRTUALIZE_THRESHOLD = 160;
-const VIRTUALIZE_OVERSCAN = 32;
+/**
+ * Write text reliably to the OS system clipboard so users can paste outside MF IDE.
+ * Uses `navigator.clipboard.writeText` first and falls back to a hidden `<textarea>`
+ * + `document.execCommand('copy')` (works in WebView2/Tauri & non-HTTPS contexts).
+ */
+function writeToSystemClipboard(text: string): void {
+  if (!text) return;
+  try {
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(text).catch(() => {
+        fallbackExecCopy(text);
+      });
+      return;
+    }
+  } catch {
+    // fall through to execCommand fallback
+  }
+  fallbackExecCopy(text);
+}
+
+function fallbackExecCopy(text: string): void {
+  if (typeof document === 'undefined') return;
+  try {
+    const tmp = document.createElement('textarea');
+    tmp.value = text;
+    tmp.setAttribute('readonly', '');
+    tmp.style.position = 'fixed';
+    tmp.style.left = '-9999px';
+    tmp.style.top = '-9999px';
+    tmp.style.opacity = '0';
+    document.body.appendChild(tmp);
+    tmp.select();
+    document.execCommand('copy');
+    document.body.removeChild(tmp);
+  } catch {
+    // ignore clipboard errors
+  }
+}
+
+const VIRTUALIZE_THRESHOLD = 100;
+const VIRTUALIZE_OVERSCAN = 14;
 
 function extractBreadcrumbSymbols(lines: string[], language: FileWithPath['language']): BreadcrumbSymbol[] {
   const out: BreadcrumbSymbol[] = [];
@@ -993,6 +1032,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   const commentWikilinksEnabled =
     settings.wikilinksInComments && activePlugins.has('mindforge.comment-wikilinks');
   const lines = useMemo(() => file.content.split('\n'), [file.content]);
+  const deferredLines = useMemo(() => deferredContent.split('\n'), [deferredContent]);
   const lineDigits = String(Math.max(99, lines.length)).length;
   const isLuaConfig = file.path.toLowerCase().endsWith('init.lua');
   const isSettingsJson = file.path.toLowerCase().endsWith('settings.json');
@@ -1002,8 +1042,8 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   const isRunnableJs = file.language === 'javascript' || file.language === 'typescript';
 
   const foldRanges = useMemo(
-    () => computeFoldRanges(lines, file.language),
-    [lines, file.language]
+    () => computeFoldRanges(deferredLines, file.language),
+    [deferredLines, file.language]
   );
   const foldProjection = useMemo(
     () => buildFoldProjection(file.content, lines, foldRanges, foldedStarts),
@@ -1230,16 +1270,15 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
 
   const diffLines = useMemo(() => {
     if (!showGitGutter) return new Map<number, 'added' | 'modified'>();
-    if (file.content === savedContentBaseline) return new Map<number, 'added' | 'modified'>();
+    if (deferredContent === savedContentBaseline) return new Map<number, 'added' | 'modified'>();
     const baseLines = savedContentBaseline.split('\n');
-    const currentLines = file.content.split('\n');
     const map = new Map<number, 'added' | 'modified'>();
-    for (let i = 0; i < currentLines.length; i++) {
+    for (let i = 0; i < deferredLines.length; i++) {
       if (i >= baseLines.length) map.set(i, 'added');
-      else if (currentLines[i] !== baseLines[i]) map.set(i, 'modified');
+      else if (deferredLines[i] !== baseLines[i]) map.set(i, 'modified');
     }
     return map;
-  }, [showGitGutter, file.id, file.content, savedContentBaseline]);
+  }, [showGitGutter, file.id, deferredContent, deferredLines, savedContentBaseline]);
 
   const allWikilinks = useMemo(
     () => extractFileWikilinks(deferredContent, file.language, commentWikilinksEnabled),
@@ -1264,15 +1303,6 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     return map;
   }, [allWikilinks]);
 
-  const { activeLineIdx } = useMemo(() => {
-    const clamped = Math.max(0, Math.min(cursor, file.content.length));
-    let lineIdx = 0;
-    for (let i = 0; i < clamped; i++) {
-      if (file.content.charCodeAt(i) === 10) lineIdx++;
-    }
-    return { activeLineIdx: lineIdx };
-  }, [file.content, cursor]);
-
   const lineStartOffsets = useMemo(() => {
     const offsets: number[] = [];
     let acc = 0;
@@ -1282,6 +1312,19 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     }
     return offsets;
   }, [lines]);
+
+  // O(log N) binary search for activeLineIdx (eliminates 40,000+ char scan on 1,000-line files)
+  const activeLineIdx = useMemo(() => {
+    const clamped = Math.max(0, Math.min(cursor, file.content.length));
+    let lo = 0;
+    let hi = lineStartOffsets.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (lineStartOffsets[mid] <= clamped) lo = mid;
+      else hi = mid - 1;
+    }
+    return lo;
+  }, [cursor, file.content.length, lineStartOffsets]);
 
   const isBlockCursor = settings.editorInputMode === 'vim' && vim.subMode !== 'insert';
 
@@ -2198,8 +2241,19 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       return;
     }
 
-    // Allow native Copy cleanly even in Vim Normal mode when using mouse / Ctrl+A selection
+    // Copy selected text (or current line when nothing selected in Vim Normal mode) to OS system clipboard
     if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'c') {
+      const targetTa = e.currentTarget;
+      const selStart = targetTa.selectionStart ?? 0;
+      const selEnd = targetTa.selectionEnd ?? 0;
+      if (selEnd > selStart) {
+        writeToSystemClipboard(targetTa.value.slice(selStart, selEnd));
+      } else if (mouseSelection && mouseSelection.end > mouseSelection.start) {
+        writeToSystemClipboard(file.content.slice(mouseSelection.start, mouseSelection.end));
+      } else if (settings.editorInputMode === 'vim' && liveVimStateRef.current.subMode === 'normal') {
+        const lineText = lines[activeLineIdx] ?? '';
+        if (lineText) writeToSystemClipboard(lineText + '\n');
+      }
       return;
     }
 
@@ -2615,6 +2669,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     // Modal Neovim engine
     if (settings.editorInputMode === 'vim') {
       if (liveVimStateRef.current.subMode !== 'insert' || e.key === 'Escape') {
+        const prevRegister = liveVimStateRef.current.register;
         const res = handleVimKey(
           e.key,
           mod,
@@ -2626,6 +2681,10 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
         );
         if (res.handled) {
           e.preventDefault();
+          // Mirror every Vim yank / delete register update to the OS system clipboard
+          if (res.vim.register && res.vim.register !== prevRegister) {
+            writeToSystemClipboard(res.vim.register);
+          }
           if (e.key === 'Escape') setAutocomplete(null);
           if (mouseSelection) {
             setMouseSelection(null);

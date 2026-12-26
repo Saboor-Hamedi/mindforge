@@ -526,21 +526,26 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
       }
       sidebarBody={
         <>
-          {/* Browse | Installed Tab Strip */}
+          {/* Browse | Installed Tab Strip — High-Contrast MF IDE Segmented Switch */}
           <div
-            className="flex shrink-0 items-center px-2 pt-1"
-            style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.28)}` }}
+            className="flex shrink-0 items-center gap-1 px-2 py-1.5"
+            style={{
+              borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.42)}`,
+              backgroundColor: hexWithAlpha(palette.bg, 0.35),
+            }}
           >
             <button
               type="button"
               onClick={() => setActiveRailTab('browse')}
-              className="flex flex-1 cursor-pointer items-center justify-center gap-1.5 py-1.5 text-[11px] font-medium transition-colors"
+              className="flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-[5px] py-1.5 text-[11.5px] font-semibold transition-all"
               style={{
                 color: activeRailTab === 'browse' ? palette.text : palette.muted,
-                borderBottom:
+                backgroundColor:
+                  activeRailTab === 'browse' ? hexWithAlpha(palette.accent, 0.18) : 'transparent',
+                boxShadow:
                   activeRailTab === 'browse'
-                    ? `2px solid ${palette.accent}`
-                    : '2px solid transparent',
+                    ? `inset 0 0 0 1px ${hexWithAlpha(palette.accent, 0.48)}`
+                    : 'none',
               }}
             >
               <span>Browse</span>
@@ -548,24 +553,26 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
             <button
               type="button"
               onClick={() => setActiveRailTab('installed')}
-              className="flex flex-1 cursor-pointer items-center justify-center gap-1.5 py-1.5 text-[11px] font-medium transition-colors"
+              className="flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-[5px] py-1.5 text-[11.5px] font-semibold transition-all"
               style={{
                 color: activeRailTab === 'installed' ? palette.text : palette.muted,
-                borderBottom:
+                backgroundColor:
+                  activeRailTab === 'installed' ? hexWithAlpha(palette.accent, 0.18) : 'transparent',
+                boxShadow:
                   activeRailTab === 'installed'
-                    ? `2px solid ${palette.accent}`
-                    : '2px solid transparent',
+                    ? `inset 0 0 0 1px ${hexWithAlpha(palette.accent, 0.48)}`
+                    : 'none',
               }}
             >
               <span>Installed</span>
               <span
-                className="rounded px-1 font-mono text-[9.5px] tabular-nums"
+                className="rounded px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums"
                 style={{
                   backgroundColor:
                     activeRailTab === 'installed'
-                      ? hexWithAlpha(palette.accent, 0.18)
-                      : hexWithAlpha(palette.surface, 0.7),
-                  color: activeRailTab === 'installed' ? palette.accent : palette.muted,
+                      ? hexWithAlpha(palette.accent, 0.32)
+                      : hexWithAlpha(palette.surface, 0.9),
+                  color: activeRailTab === 'installed' ? palette.text : palette.muted,
                 }}
               >
                 {installedCount}
@@ -804,14 +811,14 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
               <button
                 type="button"
                 onClick={() => setLspOpen((v) => !v)}
-                className="flex w-full cursor-pointer items-center justify-between px-3 py-1.5 text-[10.5px] font-semibold uppercase tracking-wider hover:bg-white/5"
-                style={{ color: palette.muted }}
+                className="flex w-full cursor-pointer items-center justify-between px-3 py-2 text-[11px] font-bold uppercase tracking-wider hover:bg-white/6"
+                style={{ color: palette.text, opacity: 0.85 }}
               >
-                <span className="flex items-center gap-1">
-                  {lspOpen ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+                <span className="flex items-center gap-1.5">
+                  {lspOpen ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
                   LSP Servers (Mason)
                 </span>
-                <span className="font-mono text-[10px] tabular-nums opacity-75">
+                <span className="rounded px-1.5 py-0.5 font-mono text-[10px] tabular-nums" style={{ backgroundColor: hexWithAlpha(palette.surface, 0.75), color: palette.muted }}>
                   {lspStatuses.filter((s) => s.installed).length}/{MASON_LSP_SERVERS.length}
                 </span>
               </button>
@@ -826,9 +833,10 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                       <div
                         key={srv.id}
                         onClick={() => setSelected({ kind: 'lsp', id: srv.id })}
-                        className="flex cursor-pointer items-center gap-2.5 px-3 py-2 transition-colors hover:bg-white/5"
+                        className="flex cursor-pointer items-center gap-2.5 px-3 py-2.5 transition-all hover:bg-white/[0.06]"
                         style={{
-                          backgroundColor: isSel ? hexWithAlpha(palette.accent, 0.14) : 'transparent',
+                          backgroundColor: isSel ? hexWithAlpha(palette.accent, 0.17) : 'transparent',
+                          borderLeft: isSel ? `3px solid ${palette.accent}` : '3px solid transparent',
                         }}
                       >
                         <div
@@ -883,17 +891,18 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
           <button
             type="button"
             onClick={() => setInstalledOpen((v) => !v)}
-            className="flex w-full cursor-pointer items-center justify-between px-3 py-1.5 text-[10.5px] font-semibold uppercase tracking-wider hover:bg-white/5"
+            className="flex w-full cursor-pointer items-center justify-between px-3 py-2 text-[11px] font-bold uppercase tracking-wider hover:bg-white/6"
             style={{
-              color: palette.muted,
-              borderTop: `1px solid ${hexWithAlpha(palette.border, 0.25)}`,
+              color: palette.text,
+              opacity: 0.85,
+              borderTop: `1px solid ${hexWithAlpha(palette.border, 0.4)}`,
             }}
           >
-            <span className="flex items-center gap-1">
-              {installedOpen ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+            <span className="flex items-center gap-1.5">
+              {installedOpen ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
               Installed
             </span>
-            <span className="font-mono text-[10px] tabular-nums opacity-75">{installedCount}</span>
+            <span className="rounded px-1.5 py-0.5 font-mono text-[10px] tabular-nums" style={{ backgroundColor: hexWithAlpha(palette.surface, 0.75), color: palette.muted }}>{installedCount}</span>
           </button>
 
           {installedOpen && (
@@ -978,18 +987,19 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
               <button
                 type="button"
                 onClick={() => setMarketplaceOpen((v) => !v)}
-                className="flex w-full cursor-pointer items-center justify-between px-3 py-1.5 text-[10.5px] font-semibold uppercase tracking-wider hover:bg-white/5"
+                className="flex w-full cursor-pointer items-center justify-between px-3 py-2 text-[11px] font-bold uppercase tracking-wider hover:bg-white/6"
                 style={{
-                  color: palette.muted,
-                  borderTop: `1px solid ${hexWithAlpha(palette.border, 0.25)}`,
+                  color: palette.text,
+                  opacity: 0.85,
+                  borderTop: `1px solid ${hexWithAlpha(palette.border, 0.4)}`,
                 }}
               >
-                <span className="flex items-center gap-1">
-                  {marketplaceOpen ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+                <span className="flex items-center gap-1.5">
+                  {marketplaceOpen ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
                   Marketplace
                 </span>
                 {vsxTotal > 0 && !onlyBuiltin && (
-                  <span className="font-mono text-[10px] tabular-nums opacity-75">
+                  <span className="rounded px-1.5 py-0.5 font-mono text-[10px] tabular-nums" style={{ backgroundColor: hexWithAlpha(palette.surface, 0.75), color: palette.muted }}>
                     {vsxTotal.toLocaleString()}
                   </span>
                 )}
@@ -1250,10 +1260,11 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                 Neovim Command &amp; Binary Path
               </div>
               <pre
-                className="overflow-x-auto rounded-[5px] p-3.5 font-mono text-[11.5px] leading-relaxed"
+                className="overflow-x-auto rounded-[7px] p-4 font-mono text-[12px] leading-relaxed"
                 style={{
                   backgroundColor: palette.sidebarBg,
                   color: palette.text,
+                  boxShadow: `inset 0 0 0 1px ${hexWithAlpha(palette.border, 0.45)}`,
                 }}
               >
                 {`:LspInstall ${selectedLsp.id}\n:LspInfo\n\nBinary: ${st?.binaryPath ?? '(not installed yet)'}\nDir:    ${st?.installDir ?? `~/.mindforge/lsp/${selectedLsp.id}`}`}

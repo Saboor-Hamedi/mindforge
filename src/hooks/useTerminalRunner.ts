@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { DatabaseConnection, FileWithPath, SqlDialect } from '../types';
 import { TerminalEntry } from '../components/InteractiveTerminal';
 import {
@@ -24,9 +24,51 @@ import {
   joinDiskPath,
   PythonEnvInfo,
   runRealPythonScript,
+  stopRealPythonScript,
+  streamRealPythonScript,
   tauriGetSystemInfo,
   tauriRunShellCommand,
 } from '../utils/tauriBridge';
+
+export interface TerminalProfileInfo {
+  user: string;
+  host: string;
+  shellLabel: string;
+  gitBranch: string;
+  bashrcExists: boolean;
+  bashrcPath: string;
+}
+
+const DEFAULT_TERMINAL_PROFILE: TerminalProfileInfo = {
+  user: 'dev',
+  host: 'mindforge',
+  shellLabel: typeof navigator !== 'undefined' && navigator.platform.toLowerCase().includes('win') ? 'MINGW64' : 'bash',
+  gitBranch: '',
+  bashrcExists: false,
+  bashrcPath: '~/.bashrc',
+};
+
+function normalizeRelPosix(p: string): string {
+  return p.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+}
+
+function resolvePosixPath(baseRel: string, targetRaw: string): string {
+  const cleaned = targetRaw.trim().replace(/\\/g, '/');
+  if (!cleaned || cleaned === '~' || cleaned === '~/') return '';
+  const startParts =
+    cleaned.startsWith('/') || cleaned.startsWith('~/')
+      ? []
+      : baseRel
+        ? normalizeRelPosix(baseRel).split('/').filter(Boolean)
+        : [];
+  const rel = cleaned.startsWith('~/') ? cleaned.slice(2) : cleaned.replace(/^\/+/, '');
+  for (const seg of rel.split('/')) {
+    if (!seg || seg === '.') continue;
+    if (seg === '..') startParts.pop();
+    else startParts.push(seg);
+  }
+  return startParts.join('/');
+}
 
 interface UseTerminalRunnerOptions {
   files: FileWithPath[];
@@ -58,6 +100,40 @@ export function useTerminalRunner({
   const [terminalEntries, setTerminalEntries] = useState<TerminalEntry[]>([]);
   const [sqlResultSets, setSqlResultSets] = useState<SqlResultSet[]>([]);
   const [isRunningPython, setIsRunningPython] = useState(false);
+  const [terminalCwd, setTerminalCwd] = useState<string>('');
+  const [terminalProfile, setTerminalProfile] = useState<TerminalProfileInfo>(DEFAULT_TERMINAL_PROFILE);
+  const activeRunIdRef = useRef<string | null>(null);
+  const activeAbortRef = useRef<AbortController | null>(null);
+
+  // Load real user/host/shell/.bashrc/git-branch profile for Git Bash-style prompt
+  useEffect(() => {
+    let alive = true;
+    const qs = workspaceRootPath ? `?cwd=${encodeURIComponent(workspaceRootPath)}` : '';
+    void fetch(`/api/terminal/profile${qs}`)
+      .then(async (resp) => {
+        if (!resp.ok) return null;
+        const ct = (resp.headers.get('content-type') ?? '').toLowerCase();
+        if (!ct.includes('application/json')) return null;
+        return (await resp.json()) as Partial<TerminalProfileInfo>;
+      })
+      .then((data) => {
+        if (!alive || !data) return;
+        setTerminalProfile({
+          user: data.user || 'dev',
+          host: data.host || 'mindforge',
+          shellLabel: data.shellLabel || DEFAULT_TERMINAL_PROFILE.shellLabel,
+          gitBranch: data.gitBranch || '',
+          bashrcExists: Boolean(data.bashrcExists),
+          bashrcPath: data.bashrcPath || '~/.bashrc',
+        });
+      })
+      .catch(() => {
+        // offline fallback keeps DEFAULT_TERMINAL_PROFILE
+      });
+    return () => {
+      alive = false;
+    };
+  }, [workspaceRootPath]);
   const [activePythonEnv, setActivePythonEnv] = useState<PythonEnvInfo | null>(() => {
     try {
       const raw = window.localStorage.getItem('mindforge_active_python_env_v1');
@@ -78,26 +154,124 @@ export function useTerminalRunner({
   );
 
   const handleStopPython = useCallback(() => {
-    const stopped = cancelActivePythonRun();
-    if (stopped) {
-      setIsRunningPython(false);
-      showToast('Python execution stopped');
+    const runId = activeRunIdRef.current;
+    activeRunIdRef.current = null;
+    if (activeAbortRef.current) {
+      activeAbortRef.current.abort();
+      activeAbortRef.current = null;
     }
-  }, [showToast]);
+    if (runId) {
+      void stopRealPythonScript(runId);
+    } else {
+      void stopRealPythonScript();
+    }
+    cancelActivePythonRun();
+    setIsRunningPython(false);
+    appendTerminalEntry('■ Process stopped by user.', 'info');
+    showToast('Python process stopped');
+  }, [appendTerminalEntry, showToast]);
 
   const runPythonFileAsync = useCallback(
     async (source: string, filePath: string) => {
+      // Stop any previous running process before launching a new one
+      if (activeRunIdRef.current || activeAbortRef.current) {
+        const prevId = activeRunIdRef.current;
+        activeAbortRef.current?.abort();
+        activeAbortRef.current = null;
+        activeRunIdRef.current = null;
+        if (prevId) void stopRealPythonScript(prevId);
+      }
+
       setTerminalOpen(true);
       setTerminalTab('console');
       setIsRunningPython(true);
+
+      const isDiskScript =
+        Boolean(workspaceRootPath) &&
+        filePath !== '<repl>' &&
+        !filePath.startsWith('.mindforge/');
+      const diskPath = isDiskScript ? joinDiskPath(workspaceRootPath!, filePath) : null;
+      const runStartMs = performance.now();
+      const envTag = activePythonEnv
+        ? `${activePythonEnv.kind}:${activePythonEnv.name}`
+        : 'python';
+      const runId = `py_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      const entryId = `term_${runId}`;
+      const controller = new AbortController();
+      activeRunIdRef.current = runId;
+      activeAbortRef.current = controller;
+
       try {
-        // Prefer real local Python/Conda/venv interpreter (supports tkinter, numpy, pandas, GUIs)
-        const isDiskScript =
-          Boolean(workspaceRootPath) &&
-          filePath !== '<repl>' &&
-          !filePath.startsWith('.mindforge/');
-        const diskPath = isDiskScript ? joinDiskPath(workspaceRootPath!, filePath) : null;
-        const runStartMs = performance.now();
+        // 1. Live SSE streaming runner (essential for FastAPI / Uvicorn / Flask / long-running servers)
+        if (!isTauriRuntime()) {
+          let accumulated = '';
+          let exitCode = 0;
+          let stopped = false;
+
+          setTerminalEntries((prev) => [
+            ...prev.slice(-180),
+            { id: entryId, kind: 'output', text: `▶ ${envTag} ${filePath} (live stream)…` },
+          ]);
+
+          const updateEntry = (kind: TerminalEntry['kind'], text: string) => {
+            setTerminalEntries((prev) =>
+              prev.map((e) => (e.id === entryId ? { ...e, kind, text } : e))
+            );
+          };
+
+          const streamed = await streamRealPythonScript(
+            {
+              runId,
+              pythonPath: activePythonEnv?.path ?? null,
+              scriptPath: diskPath,
+              code: diskPath ? null : source,
+              cwd: workspaceRootPath ?? null,
+              signal: controller.signal,
+            },
+            {
+              onStart: ({ pid }) => {
+                const pidLabel = pid ? ` · pid ${pid}` : '';
+                updateEntry(
+                  'output',
+                  accumulated
+                    ? `▶ ${envTag} ${filePath}${pidLabel}\n${accumulated}`
+                    : `▶ ${envTag} ${filePath}${pidLabel} (running…)`
+                );
+              },
+              onStdout: (chunk) => {
+                accumulated += chunk;
+                updateEntry('output', `▶ ${envTag} ${filePath}\n${accumulated.trimEnd()}`);
+              },
+              onStderr: (chunk) => {
+                accumulated += chunk;
+                updateEntry('output', `▶ ${envTag} ${filePath}\n${accumulated.trimEnd()}`);
+              },
+              onExit: (info) => {
+                exitCode = info.exitCode;
+                stopped = info.stopped;
+              },
+            }
+          );
+
+          if (streamed) {
+            const elapsedMs = Math.max(1, Math.round(performance.now() - runStartMs));
+            const status = stopped
+              ? `■ ${envTag} ${filePath} · ${elapsedMs}ms · stopped`
+              : exitCode === 0
+                ? `▶ ${envTag} ${filePath} · ${elapsedMs}ms · exit 0`
+                : `✖ ${envTag} ${filePath} · ${elapsedMs}ms · exit ${exitCode}`;
+            updateEntry(
+              stopped ? 'info' : exitCode === 0 ? 'output' : 'error',
+              accumulated.trimEnd() ? `${status}\n${accumulated.trimEnd()}` : status
+            );
+            return;
+          }
+
+          // Streaming endpoint unavailable -> remove placeholder entry and fall back below
+          setTerminalEntries((prev) => prev.filter((e) => e.id !== entryId));
+        }
+
+        // 2. Tauri native runner
         const realRes = await runRealPythonScript({
           pythonPath: activePythonEnv?.path ?? null,
           scriptPath: diskPath,
@@ -106,9 +280,6 @@ export function useTerminalRunner({
         });
         if (realRes) {
           const elapsedMs = Math.max(1, Math.round(performance.now() - runStartMs));
-          const envTag = activePythonEnv
-            ? `${activePythonEnv.kind}:${activePythonEnv.name}`
-            : 'python';
           const body = [realRes.stdout.trimEnd(), realRes.stderr.trimEnd()].filter(Boolean).join('\n');
           const header = realRes.ok
             ? `▶ ${envTag} ${filePath} · ${elapsedMs}ms · exit 0`
@@ -116,10 +287,12 @@ export function useTerminalRunner({
           appendTerminalEntry(body ? `${header}\n${body}` : header, realRes.ok ? 'output' : 'error');
           return;
         }
-        // Fallback to in-browser Web Worker Python emulator only if no native Python is reachable
+        // 3. Fallback to in-browser Web Worker Python emulator only if no native Python is reachable
         const result = await runPythonInWorker(source, filePath, files, activeDatabase);
         appendTerminalEntry(result.output, result.ok ? 'output' : 'error');
       } finally {
+        if (activeRunIdRef.current === runId) activeRunIdRef.current = null;
+        if (activeAbortRef.current === controller) activeAbortRef.current = null;
         setIsRunningPython(false);
       }
     },
@@ -353,18 +526,97 @@ export function useTerminalRunner({
       }
 
       if (verb === 'pwd') {
-        appendTerminalEntry('/workspace (MF Virtual Workspace)', 'info');
+        const rootName = workspaceRootPath
+          ? workspaceRootPath.replace(/\\/g, '/').replace(/\/+$/, '').split('/').pop() || 'workspace'
+          : 'workspace';
+        appendTerminalEntry(
+          terminalCwd ? `~/${rootName}/${terminalCwd}` : `~/${rootName}`,
+          'info'
+        );
+        return;
+      }
+
+      if (verb === 'cd') {
+        const targetRaw = arg.replace(/^["']|["']$/g, '').trim();
+        if (!targetRaw || targetRaw === '~' || targetRaw === '/' || targetRaw === '~/') {
+          setTerminalCwd('');
+          return;
+        }
+        const resolved = resolvePosixPath(terminalCwd, targetRaw);
+        if (!resolved) {
+          setTerminalCwd('');
+          return;
+        }
+        const normLower = resolved.toLowerCase();
+        const isDir = files.some((f) => f.path.toLowerCase().startsWith(`${normLower}/`));
+        if (isDir) {
+          setTerminalCwd(resolved);
+          return;
+        }
+        // If user accidentally typed `cd blog/main.py`, step into `blog` and tell them cleanly
+        const matchedFile = files.find((f) => f.path.toLowerCase() === normLower);
+        if (matchedFile) {
+          const parent = matchedFile.path.includes('/')
+            ? matchedFile.path.slice(0, matchedFile.path.lastIndexOf('/'))
+            : '';
+          setTerminalCwd(parent);
+          appendTerminalEntry(
+            `bash: cd: ${targetRaw}: Not a directory — switched to ${parent ? `${parent}/` : '/'}`,
+            'info'
+          );
+          return;
+        }
+        appendTerminalEntry(`bash: cd: ${targetRaw}: No such file or directory`, 'error');
+        return;
+      }
+
+      if ((verb === 'source' || verb === '.') && arg.includes('.bashrc')) {
+        appendTerminalEntry(
+          terminalProfile.bashrcExists
+            ? `Loaded profile: ${terminalProfile.bashrcPath} (${terminalProfile.user}@${terminalProfile.host} ${terminalProfile.shellLabel})`
+            : `No ~/.bashrc found at ${terminalProfile.bashrcPath} — using MF IDE Git Bash profile defaults.`,
+          'info'
+        );
         return;
       }
 
       if (verb === 'ls') {
-        const prefix = arg.toLowerCase();
-        const matching = files.filter((f) => !prefix || f.path.toLowerCase().includes(prefix));
+        const lsTarget =
+          arg && !arg.startsWith('-') ? resolvePosixPath(terminalCwd, arg) : terminalCwd;
+        const prefix = lsTarget ? `${lsTarget.toLowerCase()}/` : '';
+        const dirs = new Set<string>();
+        const directFiles: Array<{ path: string; name: string; lines: number }> = [];
+
+        for (const f of files) {
+          const low = f.path.toLowerCase();
+          if (prefix && !low.startsWith(prefix)) continue;
+          const restPath = prefix ? f.path.slice(prefix.length) : f.path;
+          if (!restPath) continue;
+          const slashIdx = restPath.indexOf('/');
+          if (slashIdx !== -1) {
+            dirs.add(`${restPath.slice(0, slashIdx)}/`);
+          } else {
+            directFiles.push({
+              path: f.path,
+              name: restPath,
+              lines: f.content.split('\n').length,
+            });
+          }
+        }
+
+        const dirLines = Array.from(dirs).sort();
+        const fileLines = directFiles
+          .sort((a, b) => a.name.localeCompare(b.name))
+          .map((f) => `${f.path}:1  (${f.lines}L)`);
+        const out = [...dirLines, ...fileLines];
+
         appendTerminalEntry(
-          matching.length > 0
-            ? matching.map((f) => `${f.path}:1  (${f.content.split('\n').length}L)`).join('\n')
-            : `No files matching "${arg}".`,
-          'output'
+          out.length > 0
+            ? out.join('\n')
+            : lsTarget
+              ? `ls: cannot access '${lsTarget}': No such file or directory`
+              : '(empty directory)',
+          out.length > 0 ? 'output' : 'info'
         );
         return;
       }
@@ -374,8 +626,10 @@ export function useTerminalRunner({
           appendTerminalEntry('Usage: cat <file-path>', 'error');
           return;
         }
+        const resolved = resolvePosixPath(terminalCwd, arg).toLowerCase();
         const norm = arg.toLowerCase();
         const found =
+          files.find((f) => f.path.toLowerCase() === resolved) ??
           files.find((f) => f.path.toLowerCase() === norm) ??
           files.find((f) => f.name.toLowerCase() === norm) ??
           files.find((f) => f.path.toLowerCase().includes(norm));
@@ -458,8 +712,10 @@ export function useTerminalRunner({
 
       if (verb === 'python' || verb === 'python3') {
         const target = rest.join(' ').trim();
+        const resolved = target ? resolvePosixPath(terminalCwd, target).toLowerCase() : '';
         const found = target
-          ? files.find((f) => f.path.toLowerCase() === target.toLowerCase()) ??
+          ? files.find((f) => f.path.toLowerCase() === resolved) ??
+            files.find((f) => f.path.toLowerCase() === target.toLowerCase()) ??
             files.find((f) => f.name.toLowerCase() === target.toLowerCase())
           : activeFile?.language === 'python'
             ? activeFile
@@ -616,9 +872,14 @@ export function useTerminalRunner({
       activeFile,
       activeDatabase,
       sqlDialect,
+      terminalCwd,
+      terminalProfile,
+      workspaceRootPath,
+      activePythonEnv,
       runQuickSql,
       runPythonFileAsync,
       setTestResultsById,
+      showToast,
     ]
   );
 
@@ -632,6 +893,8 @@ export function useTerminalRunner({
     sqlResultSets,
     setSqlResultSets,
     isRunningPython,
+    terminalCwd,
+    terminalProfile,
     activePythonEnv,
     setActivePythonEnv,
     appendTerminalEntry,

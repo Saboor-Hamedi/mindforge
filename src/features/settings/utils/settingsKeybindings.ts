@@ -33,7 +33,7 @@ export const DEFAULT_KEYBINDINGS: IdeKeybinding[] = [
   { id: 'zoomIn', label: 'Zoom In Editor', category: 'View', keys: 'ctrl+=', vscodeCommand: 'workbench.action.zoomIn' },
   { id: 'zoomOut', label: 'Zoom Out Editor', category: 'View', keys: 'ctrl+-', vscodeCommand: 'workbench.action.zoomOut' },
   { id: 'zoomReset', label: 'Reset Editor Zoom', category: 'View', keys: 'ctrl+0', vscodeCommand: 'workbench.action.zoomReset' },
-  { id: 'openAi', label: 'Toggle AI Mentor', category: 'Tools', keys: 'ctrl+shift+a', vscodeCommand: 'workbench.panel.chat.view.copilot.focus' },
+  { id: 'openAi', label: 'Toggle AI Mentor', category: 'Tools', keys: 'ctrl+shift+b', vscodeCommand: 'workbench.panel.chat.view.copilot.focus' },
   { id: 'goToDefinition', label: 'Go to Definition', category: 'Navigation', keys: 'f12', vscodeCommand: 'editor.action.revealDefinition' },
   { id: 'findReferences', label: 'Find All References', category: 'Navigation', keys: 'shift+f12', vscodeCommand: 'editor.action.goToReferences' },
   { id: 'navigateBack', label: 'Navigate Back', category: 'Navigation', keys: 'alt+arrowleft', vscodeCommand: 'workbench.action.navigateBack' },

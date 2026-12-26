@@ -253,6 +253,10 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
   const hasAgentKey = Boolean(activeProviderEntry?.apiKey?.trim());
 
   const chatEndRef = useRef<HTMLDivElement | null>(null);
+  const chatScrollRef = useRef<HTMLDivElement | null>(null);
+  const savedAgentScrollTopRef = useRef<number>(0);
+  const pinnedToBottomRef = useRef<boolean>(true);
+  const wasAgentVisibleRef = useRef<boolean>(false);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const lastExternalPromptIdRef = useRef<number | null>(null);
@@ -302,9 +306,24 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
     [activeFile]
   );
 
+  // Preserve exact scroll position when toggling Agent (Ctrl+Shift+B) — never jump to top and slide down!
   useEffect(() => {
-    if (activeTab === 'ai') chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [aiMessages, activeTab, loading, streamingContent]);
+    const isVisible = open && activeTab === 'ai';
+    const el = chatScrollRef.current;
+    if (isVisible && el) {
+      if (!wasAgentVisibleRef.current) {
+        // Just opened/switched back -> restore instantaneously (zero visible top-to-bottom sweep)
+        if (pinnedToBottomRef.current) {
+          el.scrollTop = el.scrollHeight;
+        } else {
+          el.scrollTop = savedAgentScrollTopRef.current;
+        }
+      } else if (pinnedToBottomRef.current) {
+        el.scrollTop = el.scrollHeight;
+      }
+    }
+    wasAgentVisibleRef.current = isVisible;
+  }, [open, activeTab, aiMessages, loading, streamingContent]);
 
   // Auto-resize composer textarea cleanly up to 148px
   useEffect(() => {
@@ -1230,7 +1249,15 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
           </div>
 
           {/* Conversation Viewport or Polished Project-Aware Empty State */}
-          <div className="flex-1 overflow-y-auto px-4 py-4">
+          <div
+            ref={chatScrollRef}
+            onScroll={(e) => {
+              const el = e.currentTarget;
+              savedAgentScrollTopRef.current = el.scrollTop;
+              pinnedToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+            }}
+            className="flex-1 overflow-y-auto px-4 py-4"
+          >
             {aiMessages.length === 0 ? (
               <div className="flex min-h-full flex-col justify-between gap-6 py-2">
                 <div className="space-y-2.5">

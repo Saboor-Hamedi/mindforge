@@ -23,6 +23,7 @@ export interface VimState {
   searchQuery: string;
   lastHudKey: string;
   desiredCol?: number | null;
+  lastFind?: { motion: 'f' | 'F' | 't' | 'T'; char: string } | null;
   marks?: Record<string, number>;
   lastJumpCursor?: number | null;
   recordingMacro?: string | null;
@@ -42,6 +43,7 @@ export function createInitialVimState(): VimState {
     searchQuery: '',
     lastHudKey: '',
     desiredCol: null,
+    lastFind: null,
     ...createInitialMarkMacroState(),
   };
 }
@@ -126,6 +128,74 @@ export function wordEnd(text: string, pos: number): number {
     while (i + 1 < text.length && !isWordChar(text[i + 1]) && !/\s/.test(text[i + 1])) i++;
   }
   return Math.min(i, Math.max(0, text.length - 1));
+}
+
+/** Whitespace-delimited WORD motions (`W`, `B`, `E`). */
+export function nextBigWordStart(text: string, pos: number): number {
+  let i = pos;
+  const n = text.length;
+  if (i >= n) return n;
+  while (i < n && !/\s/.test(text[i])) i++;
+  while (i < n && /\s/.test(text[i])) i++;
+  return Math.min(i, Math.max(0, n - 1));
+}
+
+export function prevBigWordStart(text: string, pos: number): number {
+  let i = Math.max(0, pos - 1);
+  while (i > 0 && /\s/.test(text[i])) i--;
+  while (i > 0 && !/\s/.test(text[i - 1])) i--;
+  return i;
+}
+
+export function bigWordEnd(text: string, pos: number): number {
+  let i = Math.min(text.length - 1, pos + 1);
+  while (i < text.length && /\s/.test(text[i])) i++;
+  while (i + 1 < text.length && !/\s/.test(text[i + 1])) i++;
+  return Math.min(i, Math.max(0, text.length - 1));
+}
+
+export function findMatchingBracket(text: string, cursor: number): number | null {
+  const pairMap: Record<string, { match: string; dir: 1 | -1 }> = {
+    '(': { match: ')', dir: 1 },
+    '[': { match: ']', dir: 1 },
+    '{': { match: '}', dir: 1 },
+    ')': { match: '(', dir: -1 },
+    ']': { match: '[', dir: -1 },
+    '}': { match: '{', dir: -1 },
+  };
+  let startPos = cursor;
+  if (!pairMap[text[startPos]]) {
+    // Neovim `%` searches forward on the current line for the next bracket if not standing on one
+    const { end } = getLineBounds(text, cursor);
+    let found = -1;
+    for (let i = cursor + 1; i < end; i++) {
+      if (pairMap[text[i]]) {
+        found = i;
+        break;
+      }
+    }
+    if (found === -1) return null;
+    startPos = found;
+  }
+  const ch = text[startPos];
+  const { match, dir } = pairMap[ch];
+  let depth = 0;
+  for (let i = startPos; i >= 0 && i < text.length; i += dir) {
+    if (text[i] === ch) depth++;
+    else if (text[i] === match) {
+      depth--;
+      if (depth === 0) return i;
+    }
+  }
+  return null;
+}
+
+export function getLineOffset(text: string, targetLineIdx: number): number {
+  const lines = text.split('\n');
+  const clamped = Math.max(0, Math.min(lines.length - 1, targetLineIdx));
+  let offset = 0;
+  for (let i = 0; i < clamped; i++) offset += lines[i].length + 1;
+  return offset;
 }
 
 export function findTextObjectRange(text: string, cursor: number, around: boolean, obj: string): [number, number] | null {

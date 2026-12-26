@@ -36,12 +36,23 @@ MF IDE supports two editing modes (`Settings → Editor → Editing mode`, or `:
 - **Explorer → Tab Bar**: Dragging a file onto the tab bar shows a glowing ghost tab placeholder at the exact insertion slot.
 - **Split Controls**: Every split tab has a direct close (`×`) button, middle-click close, orientation toggle (side-by-side ↔ top/bottom), pane swap, and smooth drag-resize divider (double-click to reset 50/50).
 
-## 4. Databases, Graphs & Terminal
+## 4. Databases, Graphs & Git Bash Terminal
 - **Databases (`Settings → Databases` or Sidebar → DB)**: Supports PostgreSQL, MariaDB, MySQL, and SQLite with live schema inspection, SQL Results grid, `Ctrl+Enter` query execution, and **Schema Graph** (opens in a tab).
 - **Project Graph**: Opens directly in the tab bar (`Ctrl+G` or title bar Graph icon) showing file relationships, wikilinks, and folder clusters.
-- **Integrated Terminal (`Ctrl+J`)**: Runs Python scripts (`F5` / `Ctrl+Enter`), shell commands, and Conda/`.venv` environment switching (`:env`).
+- **Git Bash-Style Terminal (`Ctrl+J` / `Ctrl+\``)**:
+  - Displays your real profile prompt (`(.venv) user@host MINGW64 ~/dir (branch) $`), loaded from `/api/terminal/profile` (`~/.bashrc` aware).
+  - Supports stateful **`cd <dir>`**, **`cd ..`**, **`cd ~`**, **`pwd`**, directory-scoped **`ls`**, **`cat`**, **`grep`**, **`source ~/.bashrc`**, and Conda/`.venv` switching (`conda env list`, `conda activate <env>`).
+  - **Focus switching**: Press **`Esc`** in the terminal to return focus straight to the active editor! Press **`Ctrl+J`** to toggle the terminal panel.
+  - **Live Python / FastAPI Streaming**: `F5` / `:run` runs Python with `PYTHONUNBUFFERED=1` SSE streaming so FastAPI / Uvicorn logs appear immediately; click **Stop** in the Console header to kill the full process tree and free the port.
 
-## 5. AI Engineering Mentor & SQLite FTS5 Sessions
+## 5. Deep Documentation & Agent Brain
+- **Individual Official `.doc` Namespaces** (`:doc`, `:Learn`, `:python.doc`, `:sqlite.doc`, `:postgresql.doc`, `:sql.doc`, `:neovim.doc`): Structured deep-dive lessons with syntax-highlighted code blocks, Big-O/comparison tables, Gotcha & Tip callouts, completion tracking, and Quick Check quizzes — plus optional live upstream docs (CPython, PostgreSQL, Neovim `:Tutor`).
+- **Reading Shortcuts in Docs**: Press **`j` / `k`** to scroll smoothly down/up, **`Ctrl+D` / `Ctrl+U`** for half-page jumps, and **`gg` / `G`** for top/bottom.
+- **OS Clipboard Sync**: All Vim yanks/deletes (`y`, `yy`, `d`, `dd`, `x`) and `Ctrl+C` automatically sync to your OS system clipboard so you can paste freely outside MF IDE.
+- **Code History (`Alt+J` / `Alt+K` / `Alt+H`)**: Opens the seamless History & Diff switcher with `Current` pinned at the top, `ArrowUp`/`ArrowDown` navigation, and `Enter` to checkout (auto-saving a `"Before checkout"` checkpoint).
+
+## 6. AI Engineering Mentor & SQLite FTS5 Sessions
+- **Toggle Shortcut**: Press **`Ctrl+Shift+B`** to toggle the AI Mentor panel open/closed (just like **`Ctrl+B`** toggles the left sidebar) while preserving your exact scroll position!
 - **Providers (`Settings → AI Agent`)**: Supports Gemini, AI Studio, OpenAI, DeepSeek, and OpenCode, stored securely in `~/.mindforge/appData/app.json` (never inside your project repo).
 - **Persistent SQLite FTS5 Sessions**: Every chat session and message is saved in `~/.mindforge/appData/mindforge_agent.db` with SQLite FTS5 full-text search (BM25 ranking) so you can create, switch, pin, rename, delete, and search across all past conversations instantly.
-- **`/brain` Knowledge Grounding**: The agent indexes every Markdown file in `/brain/` into SQLite FTS5 and can call `search_brain` to answer any question about MF IDE features, commands, or workflows.
+- **`/brain` Knowledge Grounding**: The agent always loads `brain/scale.md` + top SQLite FTS5 matches from `/brain/*.md` and can call `search_brain` to answer any question about MF IDE features, commands, or workflows.

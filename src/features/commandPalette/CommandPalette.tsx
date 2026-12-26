@@ -9,7 +9,7 @@
  *  - src/utils/commands.ts (findCommandDoc)
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AtSign, Clock, CornerDownLeft, FileCode2, Hash, Search, Terminal, X } from 'lucide-react';
+import { AtSign, Clock, FileCode2, Hash, Search, Terminal, X } from 'lucide-react';
 import { FileWithPath, IdeKeybinding, ThemePalette } from '../../types';
 import { hexWithAlpha } from '../../data/themes';
 import { findCommandDoc } from '../../utils/commands';
@@ -17,7 +17,6 @@ import {
   buildPaletteItems,
   buildShortcutMap,
   PaletteMode,
-  resolveActiveCommandDoc,
 } from './paletteItems';
 
 export interface CommandPaletteProps {
@@ -108,11 +107,6 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       }),
     [effectiveMode, query, files, activeFile, history, kbByCmd, palette, onSelectFile, onCreateFileByPath, onRunCommand]
   );
-
-  const activeDoc = useMemo(() => {
-    if (effectiveMode !== 'colon' && effectiveMode !== 'commands') return null;
-    return resolveActiveCommandDoc(query.trim(), items[selectedIdx] ?? items[0]);
-  }, [effectiveMode, query, items, selectedIdx]);
 
   useEffect(() => {
     setSelectedIdx(0);
@@ -296,179 +290,101 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       aria-label="Command Palette"
       data-no-drag="true"
       data-dropdown="true"
-      className={`mf-tooltip-pop fixed left-1/2 z-[999] flex w-[92%] max-w-xl -translate-x-1/2 flex-col overflow-hidden rounded-xl shadow-2xl ${
-        isBottomCmdline ? 'bottom-9' : 'top-11'
+      className={`mf-tooltip-pop fixed left-1/2 z-[999] flex w-[94%] max-w-[580px] -translate-x-1/2 flex-col overflow-hidden rounded-[7px] ${
+        isBottomCmdline ? 'bottom-9' : 'top-2'
       }`}
       style={{
-        backgroundColor: palette.surface,
-        border: `1px solid ${hexWithAlpha(palette.border, 0.72)}`,
-        boxShadow: `0 18px 48px -8px ${hexWithAlpha('#000000', 0.58)}`,
+        backgroundColor: palette.sidebarBg,
+        boxShadow: palette.isLight
+          ? `0 10px 30px rgba(15, 23, 42, 0.2), 0 0 0 1px ${hexWithAlpha(palette.border, 0.72)}`
+          : `0 14px 40px rgba(0, 0, 0, 0.65), 0 0 0 1px ${hexWithAlpha(palette.border, 0.55)}`,
         fontFamily: '"Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif',
       }}
       onMouseDown={(e) => e.stopPropagation()}
     >
-      {/* Top Input Row (for Files / Commands / Symbols / Line) */}
+      {/* Top Input Row (VS Code Quick Open style — no mode-tab clutter) */}
       {!isBottomCmdline && inputRow}
 
-        {/* Minimal Mode Switcher Strip */}
-        <div
-          className="flex items-center justify-between px-3.5 py-1.5 text-[11px]"
-          style={{
-            backgroundColor: hexWithAlpha(palette.bg, 0.35),
-            borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
-          }}
-        >
-          <div className="flex items-center gap-0.5">
-            {MODE_TABS.map((t) => {
-              const active = effectiveMode === t.id;
-              return (
-                <button
-                  key={t.id}
-                  type="button"
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => switchMode(t.id)}
-                  className="flex cursor-pointer items-center gap-1 rounded-md px-2 py-0.5 font-medium transition-colors"
-                  style={{
-                    backgroundColor: active ? hexWithAlpha(palette.accent, 0.14) : 'transparent',
-                    color: active ? palette.accent : palette.muted,
-                  }}
-                >
-                  {t.prefix && <span className="font-mono text-[10px] opacity-70">{t.prefix}</span>}
-                  <span>{t.label}</span>
-                </button>
-              );
-            })}
+      {/* Compact Single-Line VS Code List (zero badge soup, zero verbose descriptions) */}
+      <div ref={listRef} className="mf-no-scrollbar max-h-[320px] overflow-y-auto py-1">
+        {items.length === 0 ? (
+          <div className="px-3 py-4 text-[12px]" style={{ color: palette.muted }}>
+            No matching results
           </div>
-          <span className="text-[10px] tabular-nums opacity-70" style={{ color: palette.muted }}>
-            {items.length}
-          </span>
-        </div>
-
-        {/* Unified Airy List (Identical Layout Across Files, Commands, Neovim, Symbols, Line) */}
-        <div ref={listRef} className="mf-no-scrollbar max-h-[340px] overflow-y-auto p-1.5">
-          {items.length === 0 ? (
-            <div className="py-10 text-center text-xs" style={{ color: palette.muted }}>
-              No matching {effectiveMode}
-            </div>
-          ) : (
-            items.map((item, idx) => {
-              const active = idx === selectedIdx;
-              return (
-                <button
-                  key={item.id}
-                  data-pal-idx={idx}
-                  type="button"
-                  onMouseEnter={() => setSelectedIdx(idx)}
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => {
-                    if (effectiveMode === 'colon' && item.needsArg && item.fillValue) {
-                      setQuery(`${item.fillValue} `);
-                      inputRef.current?.focus();
-                    } else {
-                      item.action();
-                      onClose();
-                    }
-                  }}
-                  className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-lg px-3 py-2 text-left transition-colors"
-                  style={{
-                    backgroundColor: active ? hexWithAlpha(palette.accent, 0.14) : 'transparent',
-                  }}
-                >
-                  <div className="flex min-w-0 items-center gap-2.5">
-                    {effectiveMode === 'colon' ? (
-                      item.fromHistory ? (
-                        <Clock className="h-3.5 w-3.5 shrink-0 opacity-60" style={{ color: palette.muted }} />
-                      ) : (
-                        <Terminal className="h-3.5 w-3.5 shrink-0 opacity-80" style={{ color: palette.accent }} />
-                      )
-                    ) : effectiveMode === 'files' ? (
-                      <FileCode2 className="h-3.5 w-3.5 shrink-0" style={{ color: item.badgeColor }} />
+        ) : (
+          items.map((item, idx) => {
+            const active = idx === selectedIdx;
+            return (
+              <button
+                key={item.id}
+                data-pal-idx={idx}
+                type="button"
+                onMouseEnter={() => setSelectedIdx(idx)}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  if (effectiveMode === 'colon' && item.needsArg && item.fillValue) {
+                    setQuery(`${item.fillValue} `);
+                    inputRef.current?.focus();
+                  } else {
+                    item.action();
+                    onClose();
+                  }
+                }}
+                className="flex h-7 w-full cursor-pointer items-center justify-between gap-3 px-3 text-left transition-colors"
+                style={{
+                  backgroundColor: active ? hexWithAlpha(palette.accent, 0.22) : 'transparent',
+                }}
+              >
+                <div className="flex min-w-0 items-center gap-2">
+                  {effectiveMode === 'colon' ? (
+                    item.fromHistory ? (
+                      <Clock className="h-3 w-3 shrink-0 opacity-60" style={{ color: palette.muted }} />
                     ) : (
-                      <span
-                        className="h-1.5 w-1.5 shrink-0 rounded-full"
-                        style={{ backgroundColor: item.badgeColor }}
-                      />
-                    )}
-                    <div className="min-w-0">
-                      <div
-                        className="truncate text-[12.5px] font-medium"
-                        style={{
-                          color: active ? palette.text : hexWithAlpha(palette.text, 0.9),
-                          fontFamily: effectiveMode === 'colon' ? `"${fontFamily}", monospace` : undefined,
-                        }}
-                      >
-                        {item.title}
-                      </div>
-                      <div className="truncate text-[11px] opacity-70" style={{ color: palette.muted }}>
-                        {item.subtitle}
-                      </div>
-                    </div>
-                  </div>
-                  {item.shortcut && (
+                      <Terminal className="h-3 w-3 shrink-0" style={{ color: active ? palette.accent : palette.muted }} />
+                    )
+                  ) : effectiveMode === 'files' ? (
+                    <FileCode2 className="h-3.5 w-3.5 shrink-0" style={{ color: item.badgeColor }} />
+                  ) : null}
+                  <span
+                    className="truncate text-[12.5px]"
+                    style={{
+                      color: active ? palette.text : hexWithAlpha(palette.text, 0.9),
+                      fontWeight: active ? 500 : 400,
+                      fontFamily: effectiveMode === 'colon' ? `"${fontFamily}", monospace` : undefined,
+                    }}
+                  >
+                    {item.title}
+                  </span>
+                  {effectiveMode === 'files' && item.subtitle && (
                     <span
-                      className="shrink-0 font-mono text-[10px] opacity-65"
-                      style={{ color: active ? palette.accent : palette.muted }}
+                      className="truncate text-[11px]"
+                      style={{ color: palette.muted }}
                     >
-                      {item.shortcut}
+                      {item.subtitle}
                     </span>
                   )}
-                </button>
-              );
-            })
-          )}
-        </div>
-
-        {/* Subtle Single-Line Contextual Doc Strip in Command / Neovim Mode */}
-        {activeDoc && (
-          <div
-            className="flex items-center justify-between gap-3 px-4 py-2 text-[11px]"
-            style={{
-              backgroundColor: hexWithAlpha(palette.bg, 0.42),
-              borderTop: `1px solid ${hexWithAlpha(palette.border, 0.3)}`,
-              color: palette.muted,
-            }}
-          >
-            <span className="truncate">{activeDoc.details}</span>
-            {activeDoc.examples[0] && (
-              <button
-                type="button"
-                onMouseDown={(e) => {
-                  e.preventDefault();
-                  const ex = activeDoc.examples[0];
-                  onRunCommand(ex.startsWith(':') ? ex : `:${ex}`);
-                  onClose();
-                }}
-                className="shrink-0 cursor-pointer rounded px-1.5 py-0.5 font-mono text-[10px] hover:bg-white/5"
-                style={{ color: palette.accent }}
-              >
-                {activeDoc.examples[0]}
+                </div>
+                {item.shortcut && (
+                  <kbd
+                    className="shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px]"
+                    style={{
+                      backgroundColor: active
+                        ? hexWithAlpha(palette.bg, 0.5)
+                        : hexWithAlpha(palette.surface, 0.7),
+                      color: active ? palette.text : palette.muted,
+                    }}
+                  >
+                    {item.shortcut}
+                  </kbd>
+                )}
               </button>
-            )}
-          </div>
-        )}
-
-        {/* Bottom Neovim Command Line Input (smart menu appears ABOVE it!) */}
-        {isBottomCmdline ? (
-          inputRow
-        ) : (
-          <div
-            className="flex items-center justify-between px-4 py-2 text-[10.5px]"
-            style={{
-              backgroundColor: hexWithAlpha(palette.bg, 0.5),
-              borderTop: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
-              color: hexWithAlpha(palette.muted, 0.8),
-            }}
-          >
-            <div className="flex items-center gap-3">
-              <span>↑↓ Navigate</span>
-              <span className="inline-flex items-center gap-1">
-                <CornerDownLeft className="h-3 w-3" /> Select
-              </span>
-              <span>Tab Mode</span>
-            </div>
-            <span>Esc Close</span>
-          </div>
+            );
+          })
         )}
       </div>
+
+      {/* Bottom Neovim Command Line Input (smart menu appears ABOVE it!) */}
+      {isBottomCmdline && inputRow}
+    </div>
   );
 };

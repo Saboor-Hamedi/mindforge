@@ -487,6 +487,11 @@ export function AppContainer() {
 
   // Initialize Lua keymaps & diagnostics on mount
   useEffect(() => {
+    const onOpenMarketplace = () => setAppMode('marketplace');
+    window.addEventListener('mindforge:open-marketplace', onOpenMarketplace);
+    return () => window.removeEventListener('mindforge:open-marketplace', onOpenMarketplace);
+  }, []);
+  useEffect(() => {
     if (!initLuaFile) return;
     const res = evaluateLuaConfig(initLuaFile.content);
     setCustomKeymaps(res.keymaps);
@@ -1033,6 +1038,8 @@ export function AppContainer() {
     sqlResultSets,
     setSqlResultSets,
     isRunningPython,
+    terminalCwd,
+    terminalProfile,
     activePythonEnv,
     setActivePythonEnv,
     appendTerminalEntry,
@@ -1758,6 +1765,9 @@ export function AppContainer() {
         sqlDialect: settings.sqlDialect ?? 'postgresql',
         isRunningPython,
         onStopPython: handleStopPython,
+        terminalCwd,
+        terminalProfile,
+        activePythonEnvName: activePythonEnv?.name ?? null,
         onExecuteCommand: (cmd) => void handleTerminalCommand(cmd),
         onRunQuickSql: (sql) => runQuickSql(sql, 'schema-preview.sql'),
         onJumpToFileLine: handleJumpToFileLine,

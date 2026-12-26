@@ -10,7 +10,7 @@
  */
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, Settings, SlidersHorizontal, TerminalSquare } from 'lucide-react';
+import { Check, Blocks, Settings, SlidersHorizontal, TerminalSquare } from 'lucide-react';
 import { EditorInputMode, ThemePalette } from '../../types';
 import { hexWithAlpha } from '../../data/themes';
 
@@ -155,7 +155,7 @@ export const ModeSwitcherDropdown: React.FC<ModeSwitcherDropdownProps> = ({
         })}
       </div>
 
-      <div className="mt-1.5 pt-1.5">
+      <div className="mt-1.5 space-y-0.5 pt-1.5" style={{ borderTop: `1px solid ${hexWithAlpha(palette.border, 0.25)}` }}>
         <button
           type="button"
           role="menuitem"
@@ -163,14 +163,28 @@ export const ModeSwitcherDropdown: React.FC<ModeSwitcherDropdownProps> = ({
             onOpenSettings();
             onClose();
           }}
-          className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11px] font-medium transition-colors hover:bg-white/8"
+          className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11.5px] font-medium transition-colors hover:bg-white/8"
           style={{
-            backgroundColor: hexWithAlpha(palette.bg, 0.45),
-            color: hexWithAlpha(palette.text, 0.88),
+            color: hexWithAlpha(palette.text, 0.9),
           }}
         >
           <Settings className="h-3.5 w-3.5" style={{ color: palette.muted }} />
-          <span>Open Settings</span>
+          <span>Settings</span>
+        </button>
+        <button
+          type="button"
+          role="menuitem"
+          onClick={() => {
+            window.dispatchEvent(new CustomEvent('mindforge:open-marketplace'));
+            onClose();
+          }}
+          className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11.5px] font-medium transition-colors hover:bg-white/8"
+          style={{
+            color: hexWithAlpha(palette.text, 0.9),
+          }}
+        >
+          <Blocks className="h-3.5 w-3.5" style={{ color: palette.muted }} />
+          <span>Extensions</span>
         </button>
       </div>
     </div>,

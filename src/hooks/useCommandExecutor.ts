@@ -243,6 +243,45 @@ export function useCommandExecutor({
           if (activeFile?.path.toLowerCase().endsWith('settings.json')) applySettingsJsonConfig(activeFile.content);
           else applyLuaConfig();
           break;
+        case 'tutor': {
+          showToast('Loading official Neovim :Tutor…');
+          void import('../features/tutorials/tutorialFetcher').then(async ({ fetchNeovimTutorBuffer }) => {
+            const { content, source } = await fetchNeovimTutorBuffer();
+            const existing = files.find((f) => f.path === 'tutorials/neovim-tutor.txt');
+            if (existing) {
+              openFileById(existing.id);
+            } else {
+              createNodeByPath('file', null, 'tutorials/neovim-tutor.txt', content);
+            }
+            if (settings.editorInputMode !== 'vim') {
+              updateSettings({ editorInputMode: 'vim' });
+            }
+            showToast(`Neovim :Tutor ready (${source}) — press Esc & practice!`);
+          });
+          break;
+        }
+        case 'learn':
+        case 'tutorial':
+        case 'tutorials':
+        case 'doc':
+        case 'docs':
+        case 'python.doc':
+        case 'sqlite.doc':
+        case 'postgresql.doc':
+        case 'postgres.doc':
+        case 'sql.doc':
+        case 'neovim.doc':
+        case 'nvim.doc': {
+          const targetDoc =
+            cmd.endsWith('.doc') ? (cmd === 'postgres.doc' ? 'postgresql.doc' : cmd === 'nvim.doc' ? 'neovim.doc' : cmd) : arg;
+          setAppMode('doc');
+          if (targetDoc) {
+            window.setTimeout(() => {
+              window.dispatchEvent(new CustomEvent('mf:open-doc', { detail: targetDoc }));
+            }, 40);
+          }
+          break;
+        }
         case 'plugins':
         case 'marketplace':
         case 'mason':
@@ -551,9 +590,6 @@ export function useCommandExecutor({
           break;
         case 'term':
           setTerminalOpen((v) => !v);
-          break;
-        case 'doc':
-          setAppMode('doc');
           break;
         case 'help':
           setAppMode('help');

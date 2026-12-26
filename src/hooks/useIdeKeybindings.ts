@@ -270,9 +270,7 @@ export function useIdeKeybindings({
             handleAdjustZoom('reset');
             return;
           case 'openAi':
-            setSplitFileId(null);
-            setRightPaneTab('ai');
-            setRightPaneOpen(true);
+            executeCommand(':ai');
             return;
           case 'goToDefinition':
             handleGoToDefinition();
@@ -337,6 +335,13 @@ export function useIdeKeybindings({
           window.dispatchEvent(new CustomEvent('mindforge:db-refresh'));
           return;
         }
+      }
+
+      // Ctrl+Shift+B -> toggle AI Mentor Agent panel (works even if saved keybindings predate new default)
+      if (mod && e.shiftKey && !e.altKey && key === 'b') {
+        e.preventDefault();
+        executeCommand(':ai');
+        return;
       }
 
       // Ctrl+Shift+G -> open Git / Source Control panel (blocks WebView2 browser find-previous)

@@ -707,4 +707,110 @@ describe('Dim Inactive Lines, /brain FTS5 & SQLite Agent Sessions', () => {
       }
     }
   });
+
+  it('supports Neovim count prefixes (3j, 2dd, 3G), WORD motions (W/B/E), ;/, repeat-find, dG, and o auto-indent', async () => {
+    const { createInitialVimState, handleVimKey } = await import('../src/utils/vimEngine.ts');
+    const lines = ['line0', 'line1', 'line2', 'line3', 'line4'].join('\n');
+
+    // 3j moves down 3 lines -> line3
+    let v = createInitialVimState();
+    let step = handleVimKey('3', false, lines, 0, v);
+    step = handleVimKey('j', false, step.text, step.cursor, step.vim);
+    assert.equal(step.text.slice(step.cursor, step.cursor + 5), 'line3');
+
+    // 2G jumps to line 2 (1-indexed -> 'line1')
+    step = handleVimKey('2', false, step.text, step.cursor, step.vim);
+    step = handleVimKey('G', false, step.text, step.cursor, step.vim);
+    assert.equal(step.text.slice(step.cursor, step.cursor + 5), 'line1');
+
+    // 2dd deletes 2 lines (line1 + line2)
+    step = handleVimKey('2', false, step.text, step.cursor, step.vim);
+    step = handleVimKey('d', false, step.text, step.cursor, step.vim);
+    step = handleVimKey('d', false, step.text, step.cursor, step.vim);
+    assert.equal(step.text, ['line0', 'line3', 'line4'].join('\n'));
+
+    // W/B WORD motions jump over punctuation-joined tokens
+    const code = 'foo.bar_baz(1) next_tok';
+    step = handleVimKey('W', false, code, 0, createInitialVimState());
+    assert.equal(code.slice(step.cursor, step.cursor + 8), 'next_tok');
+    step = handleVimKey('B', false, code, step.cursor, step.vim);
+    assert.equal(step.cursor, 0);
+
+    // f + ; repeat forward + , repeat backward
+    const findLine = 'a_x_b_x_c_x';
+    step = handleVimKey('f', false, findLine, 0, createInitialVimState());
+    step = handleVimKey('x', false, findLine, step.cursor, step.vim);
+    assert.equal(step.cursor, 2);
+    step = handleVimKey(';', false, findLine, step.cursor, step.vim);
+    assert.equal(step.cursor, 6);
+    step = handleVimKey(',', false, findLine, step.cursor, step.vim);
+    assert.equal(step.cursor, 2);
+
+    // o copies leading indentation
+    const indented = '    def run():\n        pass';
+    step = handleVimKey('o', false, indented, 6, createInitialVimState());
+    assert.equal(step.vim.subMode, 'insert');
+    assert.equal(step.text, '    def run():\n    \n        pass');
+  });
+
+  it('converts official Neovim .tutor, CPython .rst, and PostgreSQL .sgml tutorials cleanly', async () => {
+    const {
+      convertNeovimTutorToMarkdown,
+      convertRstToMarkdown,
+      convertSgmlToMarkdown,
+      resolveOfficialDocNamespace,
+      TUTORIAL_LESSONS,
+    } = await import('../src/features/tutorials/tutorialFetcher.ts');
+    const { getCommandSuggestions } = await import('../src/utils/commands.ts');
+
+    const tutorMd = convertNeovimTutorToMarkdown('Press {dd} to delete a line.');
+    assert.ok(tutorMd.includes('`dd`'));
+
+    const rstMd = convertRstToMarkdown('Lists\n=====\n\nUse :func:`len` here::\n\n    x = [1, 2]\n');
+    assert.ok(rstMd.includes('## Lists'));
+    assert.ok(rstMd.includes('`len`'));
+    assert.ok(rstMd.includes('```python'));
+
+    const sgmlMd = convertSgmlToMarkdown('<title>Joins</title><para>Use <literal>JOIN</literal>.</para><programlisting>SELECT 1;</programlisting>');
+    assert.ok(sgmlMd.includes('## Joins'));
+    assert.ok(sgmlMd.includes('`JOIN`'));
+    assert.ok(sgmlMd.includes('```sql'));
+
+    assert.equal(resolveOfficialDocNamespace('python.doc')?.id, 'python.doc');
+    assert.equal(resolveOfficialDocNamespace('sqlite.doc')?.id, 'sqlite.doc');
+    assert.equal(resolveOfficialDocNamespace('postgresql.doc')?.id, 'postgresql.doc');
+    assert.equal(resolveOfficialDocNamespace('neovim.doc')?.id, 'neovim.doc');
+    assert.ok(TUTORIAL_LESSONS.some((l) => l.track === 'sqlite'));
+    assert.ok(getCommandSuggestions('tutor', []).some((s) => s.value === 'Tutor'));
+  });
+
+  it('accepts real-world user init.lua configs cleanly with zero noisy notices and catches real syntax errors', async () => {
+    const { evaluateLuaConfig } = await import('../src/utils/luaEngine.ts');
+
+    const realUserLua = [
+      'local opt = vim.opt',
+      'local map = vim.keymap.set',
+      'vim.g.mapleader = " "',
+      'opt.number = true',
+      'opt.relativenumber = true',
+      'opt.guifont = "Fira Code:h15"',
+      'opt.twilight = false',
+      'vim.opt.clipboard:append("unnamedplus")',
+      'vim.cmd.colorscheme("dracula")',
+      'vim.api.nvim_create_autocmd("TextYankPost", { callback = function() end })',
+      'map("n", "<leader>w", ":w", { desc = "Save" })',
+    ].join('\n');
+
+    const okRes = evaluateLuaConfig(realUserLua);
+    assert.equal(okRes.diagnostics.length, 0, `Expected 0 diagnostics, got ${JSON.stringify(okRes.diagnostics)}`);
+    assert.equal(okRes.settingsPatch.fontFamily, 'Fira Code');
+    assert.equal(okRes.settingsPatch.fontSize, 15);
+    assert.equal(okRes.settingsPatch.themeKind, 'ayu');
+    assert.equal(okRes.settingsPatch.dimInactiveLines, false);
+    assert.equal(okRes.keymaps.length, 1);
+
+    const brokenLua = 'vim.g.theme = "dracula\n';
+    const errRes = evaluateLuaConfig(brokenLua);
+    assert.ok(errRes.diagnostics.some((d) => d.severity === 'error' && d.line === 1));
+  });
 });

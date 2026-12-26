@@ -5,7 +5,7 @@ import { createGoogleGenerativeAI } from '@ai-sdk/google';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { execFile } from 'node:child_process';
+import { execFile, spawn, ChildProcess } from 'node:child_process';
 import { promisify } from 'node:util';
 import dns from 'node:dns/promises';
 
@@ -1012,6 +1012,55 @@ async function startServer() {
     }
   };
 
+  app.get('/api/terminal/profile', async (req, res) => {
+    const requestedCwd =
+      typeof req.query.cwd === 'string' && req.query.cwd.trim() ? req.query.cwd.trim() : process.cwd();
+    const user = (() => {
+      try {
+        return os.userInfo().username || 'user';
+      } catch {
+        return 'user';
+      }
+    })();
+    const host = os.hostname() || 'localhost';
+    const homeDir = os.homedir();
+    const bashrcPath = path.join(homeDir, '.bashrc');
+    let bashrcExists = false;
+    try {
+      await fs.access(bashrcPath);
+      bashrcExists = true;
+    } catch {
+      bashrcExists = false;
+    }
+    let gitBranch = '';
+    try {
+      const { stdout } = await execFileAsync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], {
+        cwd: requestedCwd,
+        timeout: 2500,
+      });
+      gitBranch = (stdout || '').trim();
+    } catch {
+      gitBranch = '';
+    }
+    const shellLabel =
+      process.platform === 'win32'
+        ? 'MINGW64'
+        : process.platform === 'darwin'
+          ? 'zsh'
+          : 'bash';
+    res.json({
+      ok: true,
+      user,
+      host,
+      homeDir,
+      bashrcPath,
+      bashrcExists,
+      gitBranch,
+      shellLabel,
+      cwd: requestedCwd,
+    });
+  });
+
   app.post('/api/python/envs', async (req, res) => {
     const workspaceRoot = typeof req.body?.workspaceRoot === 'string' ? req.body.workspaceRoot.trim() : '';
     const envs: Array<{ id: string; name: string; kind: 'conda' | 'venv' | 'system'; path: string; version: string | null }> = [];
@@ -1070,6 +1119,141 @@ async function startServer() {
     }
 
     res.json({ envs });
+  });
+
+  // Track active long-running Python / FastAPI / Uvicorn processes so Stop kills the whole tree cleanly
+  const activePythonProcs = new Map<string, ChildProcess>();
+
+  const killProcessTree = (proc: ChildProcess) => {
+    const pid = proc.pid;
+    if (!pid) return;
+    try {
+      if (process.platform === 'win32') {
+        spawn('taskkill', ['/PID', String(pid), '/T', '/F'], {
+          windowsHide: true,
+          stdio: 'ignore',
+        });
+      } else {
+        proc.kill('SIGTERM');
+        setTimeout(() => {
+          try {
+            if (!proc.killed) proc.kill('SIGKILL');
+          } catch {
+            // ignore
+          }
+        }, 800);
+      }
+    } catch {
+      try {
+        proc.kill();
+      } catch {
+        // ignore
+      }
+    }
+  };
+
+  app.post('/api/python/stream', (req, res) => {
+    const pythonPath =
+      typeof req.body?.pythonPath === 'string' && req.body.pythonPath.trim()
+        ? req.body.pythonPath.trim()
+        : process.platform === 'win32'
+          ? 'python'
+          : 'python3';
+    const scriptPath = typeof req.body?.scriptPath === 'string' ? req.body.scriptPath.trim() : '';
+    const code = typeof req.body?.code === 'string' ? req.body.code : '';
+    const cwd =
+      typeof req.body?.cwd === 'string' && req.body.cwd.trim() ? req.body.cwd.trim() : undefined;
+    const runId =
+      typeof req.body?.runId === 'string' && req.body.runId.trim()
+        ? req.body.runId.trim()
+        : `py_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+
+    const args = scriptPath ? ['-u', scriptPath] : code ? ['-u', '-c', code] : [];
+    if (args.length === 0) {
+      res.status(400).json({ ok: false, error: 'No scriptPath or code provided.' });
+      return;
+    }
+
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+
+    const sendEvent = (payload: Record<string, unknown>) => {
+      if (res.writableEnded) return;
+      res.write(`data: ${JSON.stringify(payload)}\n\n`);
+    };
+
+    const proc = spawn(pythonPath, args, {
+      cwd,
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: {
+        ...process.env,
+        PYTHONUNBUFFERED: '1',
+        PYTHONIOENCODING: 'utf-8',
+      },
+    });
+    activePythonProcs.set(runId, proc);
+    sendEvent({ type: 'start', runId, pid: proc.pid ?? null });
+
+    let ended = false;
+    let stoppedByUser = false;
+
+    const finish = (exitCode: number | null) => {
+      if (ended) return;
+      ended = true;
+      activePythonProcs.delete(runId);
+      sendEvent({
+        type: 'exit',
+        runId,
+        exitCode: typeof exitCode === 'number' ? exitCode : stoppedByUser ? 130 : 1,
+        stopped: stoppedByUser,
+      });
+      if (!res.writableEnded) res.end();
+    };
+
+    proc.stdout?.on('data', (chunk: Buffer) => {
+      sendEvent({ type: 'stdout', runId, text: chunk.toString('utf8') });
+    });
+    proc.stderr?.on('data', (chunk: Buffer) => {
+      sendEvent({ type: 'stderr', runId, text: chunk.toString('utf8') });
+    });
+    proc.on('error', (err) => {
+      sendEvent({ type: 'stderr', runId, text: `Failed to start Python: ${err.message}\n` });
+      finish(1);
+    });
+    proc.on('close', (code) => {
+      finish(code);
+    });
+
+    req.on('close', () => {
+      if (!ended) {
+        stoppedByUser = true;
+        killProcessTree(proc);
+      }
+    });
+  });
+
+  app.post('/api/python/stop', (req, res) => {
+    const runId = typeof req.body?.runId === 'string' ? req.body.runId.trim() : '';
+    let killed = 0;
+    if (runId) {
+      const proc = activePythonProcs.get(runId);
+      if (proc) {
+        killProcessTree(proc);
+        activePythonProcs.delete(runId);
+        killed++;
+      }
+    } else {
+      for (const [id, proc] of activePythonProcs.entries()) {
+        killProcessTree(proc);
+        activePythonProcs.delete(id);
+        killed++;
+      }
+    }
+    res.json({ ok: true, killed });
   });
 
   app.post('/api/python/run', async (req, res) => {
@@ -1269,15 +1453,19 @@ async function startServer() {
         )
       : [];
 
-    // Retrieve top-ranked `/brain/*.md` IDE documentation via SQLite FTS5 BM25 so the agent
-    // understands every single IDE feature, shortcut, setting, Neovim command, and LSP workflow.
-    const brainHits = searchBrainFts(userPrompt, 3);
-    const brainContextBlock =
-      brainHits.length > 0
-        ? brainHits
-            .map((h) => `### [${h.relPath}] ${h.title}\n${h.content.slice(0, 1400)}`)
-            .join('\n\n')
-        : '';
+    // Always include brain/scale.md (Agent reasoning & IDE playbook) + top-ranked `/brain/*.md`
+    // matches via SQLite FTS5 BM25 so the agent understands the entire IDE at scale.
+    const scalePlaybook = await fs
+      .readFile(path.join(__dirname, 'brain', 'scale.md'), 'utf-8')
+      .then((s) => s.slice(0, 1800))
+      .catch(() => '');
+    const brainHits = searchBrainFts(userPrompt, 3).filter((h) => !h.relPath.endsWith('scale.md'));
+    const brainContextBlock = [
+      scalePlaybook ? `### [brain/scale.md] Agent Scale & Playbook\n${scalePlaybook}` : '',
+      ...brainHits.map((h) => `### [${h.relPath}] ${h.title}\n${h.content.slice(0, 1200)}`),
+    ]
+      .filter(Boolean)
+      .join('\n\n');
 
     const combinedIdeKnowledge = [
       typeof ideKnowledgeContext === 'string' ? ideKnowledgeContext.slice(0, 2600) : '',

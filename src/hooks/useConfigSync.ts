@@ -169,9 +169,16 @@ export function useConfigSync({
         return;
       }
       const res = resolveLuaPatchWithReverts(luaText, prevLuaBoolKeysRef.current);
+      setLuaDiagnostics(res.diagnostics);
+      const blockingError = res.diagnostics.find((d) => d.severity === 'error');
+      if (blockingError) {
+        if (!silent) {
+          showToast(`init.lua error (line ${blockingError.line}): ${blockingError.message}`);
+        }
+        return;
+      }
       prevLuaBoolKeysRef.current = res.nextTracked;
       setCustomKeymaps(res.keymaps);
-      setLuaDiagnostics(res.diagnostics);
 
       const validCatalogIds = new Set(MARKETPLACE_PLUGINS.map((p) => p.id));
       const requestedPlugins = res.plugins
@@ -291,26 +298,17 @@ export function useConfigSync({
     [settingsJsonFile, settings, setSettings, showToast]
   );
 
-  // Instant live hot-reload respecting clean mode ownership from modeConfigController
-  const lastJsonContentRef = useRef<string | undefined>(settingsJsonFile?.content);
-  const lastLuaContentRef = useRef<string | undefined>(initLuaFile?.content);
-
-  useEffect(() => {
-    const content = settingsJsonFile?.content;
-    if (!content || content === lastJsonContentRef.current) return;
-    lastJsonContentRef.current = content;
-    const timer = window.setTimeout(() => applySettingsJsonConfig(content, true), 320);
-    return () => window.clearTimeout(timer);
-  }, [settingsJsonFile?.content, applySettingsJsonConfig]);
-
+  // Validate init.lua syntax diagnostics in the gutter while typing,
+  // but NEVER mutate live IDE settings until the user explicitly saves (Ctrl+S / :w / :source).
   useEffect(() => {
     const content = initLuaFile?.content;
-    if (!content || content === lastLuaContentRef.current) return;
-    lastLuaContentRef.current = content;
-    if (settings.editorInputMode !== 'vim') return;
-    const timer = window.setTimeout(() => applyLuaConfig(content, true), 320);
+    if (!content) return;
+    const timer = window.setTimeout(() => {
+      const check = resolveLuaPatchWithReverts(content, prevLuaBoolKeysRef.current);
+      setLuaDiagnostics(check.diagnostics);
+    }, 350);
     return () => window.clearTimeout(timer);
-  }, [initLuaFile?.content, settings.editorInputMode, applyLuaConfig]);
+  }, [initLuaFile?.content, setLuaDiagnostics]);
 
   const syncSettingsToJson = useCallback(() => {
     const generated = serializeSettingsToVsCodeJson(settings);

@@ -138,15 +138,18 @@ const Switch: React.FC<{
     role="switch"
     aria-checked={checked}
     onClick={() => onChange(!checked)}
-    className="relative inline-flex h-[18px] w-[32px] shrink-0 cursor-pointer items-center rounded-full transition-colors duration-150"
+    className="relative inline-flex h-[22px] w-[40px] shrink-0 cursor-pointer items-center rounded-full transition-all duration-150 focus-visible:outline-2 focus-visible:outline-offset-2"
     style={{
-      backgroundColor: checked ? accent : hexWithAlpha(surface, 0.9),
-      boxShadow: !checked && border ? `inset 0 0 0 1px ${hexWithAlpha(border, 0.45)}` : 'none',
+      backgroundColor: checked ? accent : hexWithAlpha(surface, 1),
+      boxShadow: checked
+        ? `0 0 10px ${hexWithAlpha(accent, 0.42)}, inset 0 1px 0 rgba(255,255,255,0.22)`
+        : `inset 0 0 0 1.5px ${hexWithAlpha(border ?? '#94a3b8', 0.72)}`,
+      outlineColor: accent,
     }}
   >
     <span
-      className="inline-block h-3 w-3 rounded-full bg-white shadow-xs transition-transform duration-150"
-      style={{ transform: checked ? 'translateX(16px)' : 'translateX(3px)' }}
+      className="inline-block h-4 w-4 rounded-full bg-white shadow-sm transition-transform duration-150"
+      style={{ transform: checked ? 'translateX(21px)' : 'translateX(3px)' }}
     />
   </button>
 );
@@ -160,31 +163,38 @@ const PrefRow: React.FC<{
   children: React.ReactNode;
 }> = ({ label, hint, border, text, muted, children }) => (
   <div
-    className="flex items-center justify-between gap-6 py-3 transition-colors"
+    className="flex items-center justify-between gap-6 rounded-[6px] px-3 py-3.5 transition-colors hover:bg-white/[0.04]"
     style={{
-      borderBottom: border ? `1px solid ${hexWithAlpha(border, 0.18)}` : undefined,
+      borderBottom: border ? `1px solid ${hexWithAlpha(border, 0.36)}` : undefined,
     }}
   >
     <div className="min-w-0">
-      <div className="text-[12.5px] font-medium leading-snug" style={{ color: text }}>
+      <div className="text-[13.5px] font-semibold leading-snug" style={{ color: text }}>
         {label}
       </div>
       {hint && (
-        <div className="mt-0.5 text-[11px] leading-snug" style={{ color: hexWithAlpha(muted, 0.8) }}>
+        <div className="mt-1 text-[12px] leading-relaxed" style={{ color: muted }}>
           {hint}
         </div>
       )}
     </div>
-    <div className="flex shrink-0 items-center gap-2">{children}</div>
+    <div className="flex shrink-0 items-center gap-2.5">{children}</div>
   </div>
 );
 
 const GroupHeading: React.FC<{ label: string; muted: string }> = ({ label, muted }) => (
-  <div
-    className="pt-6 pb-1.5 text-[10.5px] font-semibold tracking-wider uppercase"
-    style={{ color: hexWithAlpha(muted, 0.78) }}
-  >
-    {label}
+  <div className="flex items-center gap-2 pt-7 pb-2.5">
+    <span
+      aria-hidden="true"
+      className="h-3.5 w-[3px] rounded-full"
+      style={{ backgroundColor: muted }}
+    />
+    <span
+      className="text-[11.5px] font-bold tracking-wider uppercase"
+      style={{ color: muted }}
+    >
+      {label}
+    </span>
   </div>
 );
 
@@ -203,10 +213,10 @@ function Segmented<T extends string | number>({
 }) {
   return (
     <div
-      className="inline-flex items-center rounded-[5px] p-0.5"
+      className="inline-flex items-center rounded-[6px] p-0.5"
       style={{
-        backgroundColor: hexWithAlpha(palette.surface, 0.7),
-        boxShadow: `inset 0 0 0 1px ${hexWithAlpha(palette.border, 0.28)}`,
+        backgroundColor: palette.sidebarBg,
+        boxShadow: `inset 0 0 0 1px ${hexWithAlpha(palette.border, 0.56)}`,
       }}
     >
       {options.map((opt) => {
@@ -216,14 +226,16 @@ function Segmented<T extends string | number>({
             key={String(opt.value)}
             type="button"
             onClick={() => onChange(opt.value)}
-            className={`cursor-pointer rounded-[4px] px-2.5 py-1 text-[11px] font-medium transition-colors ${
+            className={`cursor-pointer rounded-[4px] px-3 py-1.5 text-[11.5px] font-semibold transition-all ${
               mono ? 'font-mono tabular-nums' : ''
             }`}
             style={{
               fontFamily: opt.fontFamily,
-              backgroundColor: active ? palette.bg : 'transparent',
+              backgroundColor: active ? hexWithAlpha(palette.accent, 0.2) : 'transparent',
               color: active ? palette.text : palette.muted,
-              boxShadow: active ? `0 1px 2px ${hexWithAlpha('#000000', 0.25)}` : 'none',
+              boxShadow: active
+                ? `inset 0 0 0 1px ${hexWithAlpha(palette.accent, 0.6)}, 0 1px 3px rgba(0,0,0,0.28)`
+                : 'none',
             }}
           >
             {opt.label}
@@ -819,10 +831,11 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
             ).map((group, gIdx) => (
               <div key={group.heading}>
                 <div
-                  className="px-3 py-1.5 text-[10.5px] font-semibold tracking-wider uppercase"
+                  className="px-3 py-2 text-[10.5px] font-bold tracking-wider uppercase"
                   style={{
-                    color: palette.muted,
-                    borderTop: gIdx > 0 ? `1px solid ${hexWithAlpha(palette.border, 0.25)}` : undefined,
+                    color: palette.text,
+                    opacity: 0.78,
+                    borderTop: gIdx > 0 ? `1px solid ${hexWithAlpha(palette.border, 0.4)}` : undefined,
                   }}
                 >
                   {group.heading}
@@ -855,9 +868,13 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
                           setQuickSearch('');
                           setTab(item.id);
                         }}
-                        className="relative flex w-full cursor-pointer items-center gap-2.5 px-3 py-2 text-left transition-colors hover:bg-white/5"
+                        className="relative flex w-full cursor-pointer items-center gap-2.5 px-3 py-2.5 text-left transition-all hover:bg-white/[0.06]"
                         style={{
-                          backgroundColor: active ? hexWithAlpha(palette.accent, 0.14) : 'transparent',
+                          backgroundColor: active ? hexWithAlpha(palette.accent, 0.17) : 'transparent',
+                          borderLeft: active ? `3px solid ${palette.accent}` : '3px solid transparent',
+                          boxShadow: active
+                            ? `inset 0 0 0 1px ${hexWithAlpha(palette.accent, 0.22)}`
+                            : undefined,
                         }}
                       >
                         {active && (

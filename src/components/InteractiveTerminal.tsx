@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  ChevronRight,
   Database,
   GripVertical,
   Loader2,
@@ -42,6 +41,15 @@ interface InteractiveTerminalProps {
   sqlDialect: SqlDialect;
   isRunningPython: boolean;
   onStopPython: () => void;
+  terminalCwd?: string;
+  terminalProfile?: {
+    user: string;
+    host: string;
+    shellLabel: string;
+    gitBranch: string;
+    bashrcExists: boolean;
+  };
+  activePythonEnvName?: string | null;
   onExecuteCommand: (rawCmd: string) => void;
   onRunQuickSql: (sql: string) => void;
   onJumpToFileLine: (filePathOrName: string, line1Based: number) => void;
@@ -126,6 +134,9 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
   sqlDialect,
   isRunningPython,
   onStopPython,
+  terminalCwd = '',
+  terminalProfile,
+  activePythonEnvName = null,
   onExecuteCommand,
   onRunQuickSql,
   onJumpToFileLine,
@@ -321,6 +332,11 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
     } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'l') {
       e.preventDefault();
       handleClearActive();
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      inputRef.current?.blur();
+      const editorTa = document.querySelector<HTMLTextAreaElement>('textarea[data-editor-input="true"], main textarea');
+      editorTa?.focus({ preventScroll: true });
     }
   };
 
@@ -415,7 +431,7 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
               onClick={onStopPython}
               className="flex cursor-pointer items-center gap-1 rounded px-2 py-0.5 text-[10.5px] font-semibold text-rose-200 transition-colors hover:bg-rose-500/30"
               style={{ backgroundColor: 'rgba(244, 63, 94, 0.2)' }}
-              title="Terminate background Python worker"
+              title="Stop running Python / FastAPI process"
             >
               <Loader2 className="h-3 w-3 animate-spin text-rose-400" />
               <Square className="h-2.5 w-2.5 fill-rose-400 text-rose-400" />
@@ -602,28 +618,52 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
               )}
             </div>
 
-            {/* Interactive Shell / Python REPL / SQL Input Prompt */}
+            {/* Git Bash-Style Interactive Shell Input Prompt */}
             <div
-              className="flex shrink-0 items-center gap-2 px-3.5 py-1.5 text-xs"
+              className="flex shrink-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 px-3.5 py-1.5 text-xs"
               style={{
-                backgroundColor: hexWithAlpha(palette.bg, 0.4),
+                backgroundColor: hexWithAlpha(palette.bg, 0.45),
+                borderTop: `1px solid ${hexWithAlpha(palette.border, 0.2)}`,
                 fontFamily: `"${fontFamily}", monospace`,
               }}
             >
-              <ChevronRight className="h-3.5 w-3.5 shrink-0" style={{ color: palette.accent }} />
+              <span className="shrink-0 select-none text-[11px] leading-snug">
+                {activePythonEnvName && (
+                  <span className="mr-1.5" style={{ color: palette.muted }}>
+                    ({activePythonEnvName})
+                  </span>
+                )}
+                <span className="font-semibold" style={{ color: '#34D399' }}>
+                  {terminalProfile?.user ?? 'dev'}@{terminalProfile?.host ?? 'mindforge'}
+                </span>
+                <span className="mx-1.5 font-medium" style={{ color: '#C084FC' }}>
+                  {terminalProfile?.shellLabel ?? 'MINGW64'}
+                </span>
+                <span style={{ color: '#FBBF24' }}>
+                  ~{terminalCwd ? `/${terminalCwd}` : ''}
+                </span>
+                {terminalProfile?.gitBranch && (
+                  <span className="ml-1.5" style={{ color: '#38BDF8' }}>
+                    ({terminalProfile.gitBranch})
+                  </span>
+                )}
+                <span className="ml-1.5 font-semibold" style={{ color: palette.accent }}>
+                  $
+                </span>
+              </span>
               <input
                 ref={inputRef}
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 onKeyDown={handleKeyDown}
-                placeholder="help · ls · cat <file> · grep <text> · py <expr> · python <file> · sql <query>"
-                className="min-w-0 flex-1 bg-transparent text-xs outline-none placeholder:opacity-50"
+                placeholder="cd <dir> · ls · python <file.py> · sql <query> · help"
+                className="min-w-[140px] flex-1 bg-transparent text-xs outline-none placeholder:opacity-45"
                 style={{ color: palette.text }}
                 spellCheck={false}
                 autoComplete="off"
               />
               <span className="hidden text-[10px] sm:inline" style={{ color: palette.muted }}>
-                ↑↓ history · Tab complete
+                ↑↓ history · Tab
               </span>
             </div>
           </div>

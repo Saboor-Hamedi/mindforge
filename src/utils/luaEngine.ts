@@ -571,13 +571,8 @@ export function evaluateLuaConfig(source: string): LuaEvalResult {
       continue;
     }
 
-    // vim.opt.foo:append(...) — standard Neovim method call, gracefully accepted
+    // vim.opt.foo:append(...) — standard Neovim list option modifier, silently accepted
     if (/^vim\.opt\.[a-zA-Z0-9_]+:(?:append|prepend|remove)\s*\(/.test(clean)) {
-      diagnostics.push({
-        line: lineNo,
-        severity: 'info',
-        message: `Neovim list option modifier accepted in compatibility mode.`,
-      });
       continue;
     }
 
@@ -588,15 +583,63 @@ export function evaluateLuaConfig(source: string): LuaEvalResult {
       continue;
     }
 
-    // vim.api.nvim_create_autocmd / vim.api.nvim_create_augroup / vim.diagnostic.config — graceful compat notice
-    if (/^vim\.(?:api|diagnostic|lsp|fn|treesitter|cmd)\b/.test(clean)) {
-      diagnostics.push({
-        line: lineNo,
-        severity: 'info',
-        message: `Neovim API directive preserved in compatibility mode.`,
-      });
+    // Standard Neovim API directives (autocmds, highlights, lsp, diagnostics, require) — silently preserved
+    if (/^(?:vim\.(?:api|diagnostic|lsp|fn|treesitter|cmd|loop|uv|schedule|defer_fn)|pcall|require)\b/.test(clean)) {
       continue;
     }
+  }
+
+  // Lightweight syntax sanity check (unclosed quotes & unbalanced braces/parens)
+  // so broken edits are caught clearly on save without false-positiving valid Lua configs.
+  const rawLines = source.split('\n');
+  let parenDepth = 0;
+  let braceDepth = 0;
+  let inLongComment = false;
+  for (let i = 0; i < rawLines.length; i++) {
+    const ln = rawLines[i];
+    if (inLongComment) {
+      if (ln.includes(']]')) inLongComment = false;
+      continue;
+    }
+    if (ln.trimStart().startsWith('--[[')) {
+      if (!ln.includes(']]')) inLongComment = true;
+      continue;
+    }
+    let inSingle = false;
+    let inDouble = false;
+    for (let j = 0; j < ln.length; j++) {
+      const ch = ln[j];
+      if (!inSingle && !inDouble && ch === '-' && ln[j + 1] === '-') break;
+      if (ch === '"' && !inSingle && ln[j - 1] !== '\\') inDouble = !inDouble;
+      else if (ch === "'" && !inDouble && ln[j - 1] !== '\\') inSingle = !inSingle;
+      else if (!inSingle && !inDouble) {
+        if (ch === '(') parenDepth++;
+        else if (ch === ')') parenDepth--;
+        else if (ch === '{') braceDepth++;
+        else if (ch === '}') braceDepth--;
+      }
+    }
+    if (inSingle || inDouble) {
+      diagnostics.push({
+        line: i + 1,
+        severity: 'error',
+        message: 'Unclosed string literal in init.lua',
+      });
+    }
+  }
+  if (braceDepth !== 0) {
+    diagnostics.push({
+      line: rawLines.length,
+      severity: 'error',
+      message: braceDepth > 0 ? 'Unclosed `{` table brace in init.lua' : 'Unexpected closing `}` brace in init.lua',
+    });
+  }
+  if (parenDepth !== 0) {
+    diagnostics.push({
+      line: rawLines.length,
+      severity: 'error',
+      message: parenDepth > 0 ? 'Unclosed `(` parenthesis in init.lua' : 'Unexpected closing `)` parenthesis in init.lua',
+    });
   }
 
   return {

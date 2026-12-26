@@ -54,6 +54,122 @@ export async function detectPythonEnvs(workspaceRoot?: string | null): Promise<P
   }
 }
 
+export interface StreamPythonCallbacks {
+  onStart?: (info: { runId: string; pid: number | null }) => void;
+  onStdout?: (chunk: string) => void;
+  onStderr?: (chunk: string) => void;
+  onExit?: (info: { exitCode: number; stopped: boolean }) => void;
+}
+
+/**
+ * Stop a running Python / FastAPI / Uvicorn process tree on the local server.
+ */
+export async function stopRealPythonScript(runId?: string | null): Promise<boolean> {
+  try {
+    const resp = await fetch('/api/python/stop', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ runId: runId ?? '' }),
+    });
+    return resp.ok;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Stream Python stdout/stderr in real time via SSE (essential for FastAPI / Uvicorn / Flask servers).
+ * Returns `true` if handled by the local server, or `false` if unavailable (caller should fall back).
+ */
+export async function streamRealPythonScript(
+  opts: {
+    runId: string;
+    pythonPath?: string | null;
+    scriptPath?: string | null;
+    code?: string | null;
+    cwd?: string | null;
+    signal?: AbortSignal;
+  },
+  callbacks: StreamPythonCallbacks
+): Promise<boolean> {
+  let resp: Response;
+  try {
+    resp = await fetch('/api/python/stream', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        runId: opts.runId,
+        pythonPath: opts.pythonPath ?? null,
+        scriptPath: opts.scriptPath ?? null,
+        code: opts.code ?? null,
+        cwd: opts.cwd ?? null,
+      }),
+      signal: opts.signal,
+    });
+  } catch {
+    return false;
+  }
+
+  const ct = (resp.headers.get('content-type') ?? '').toLowerCase();
+  if (!resp.ok || !resp.body || !ct.includes('text/event-stream')) {
+    return false;
+  }
+
+  const reader = resp.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const frames = buffer.split('\n\n');
+      buffer = frames.pop() ?? '';
+
+      for (const frame of frames) {
+        const line = frame.split('\n').find((l) => l.startsWith('data:'));
+        if (!line) continue;
+        const jsonStr = line.slice(5).trim();
+        if (!jsonStr) continue;
+        try {
+          const evt = JSON.parse(jsonStr) as {
+            type?: string;
+            runId?: string;
+            pid?: number | null;
+            text?: string;
+            exitCode?: number;
+            stopped?: boolean;
+          };
+          if (evt.type === 'start') {
+            callbacks.onStart?.({ runId: evt.runId ?? opts.runId, pid: evt.pid ?? null });
+          } else if (evt.type === 'stdout' && typeof evt.text === 'string') {
+            callbacks.onStdout?.(evt.text);
+          } else if (evt.type === 'stderr' && typeof evt.text === 'string') {
+            callbacks.onStderr?.(evt.text);
+          } else if (evt.type === 'exit') {
+            callbacks.onExit?.({
+              exitCode: typeof evt.exitCode === 'number' ? evt.exitCode : 0,
+              stopped: Boolean(evt.stopped),
+            });
+          }
+        } catch {
+          // ignore malformed SSE chunk
+        }
+      }
+    }
+  } catch (err) {
+    if (opts.signal?.aborted) {
+      callbacks.onExit?.({ exitCode: 130, stopped: true });
+    } else if (err instanceof Error) {
+      callbacks.onStderr?.(`${err.message}\n`);
+      callbacks.onExit?.({ exitCode: 1, stopped: false });
+    }
+  }
+
+  return true;
+}
+
 export async function runRealPythonScript(opts: {
   pythonPath?: string | null;
   scriptPath?: string | null;
