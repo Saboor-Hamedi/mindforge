@@ -188,13 +188,25 @@ function createFreshWindowWorkspace(): WorkspaceNode[] {
   );
 }
 
+function sanitizeLoadedWorkspace(nodes: WorkspaceNode[]): WorkspaceNode[] {
+  return deduplicateWorkspaceNodes(
+    nodes
+      .filter((n) => n.id !== 'file_settings_json' && n.id !== 'file_default_settings_json')
+      .map((n) =>
+        n.kind === 'file' && typeof n.content === 'string' && n.content.includes('\r')
+          ? { ...n, content: n.content.replace(/\r\n?/g, '\n') }
+          : n
+      )
+  );
+}
+
 export function loadWorkspace(): WorkspaceNode[] {
   const stored = safeRead<WorkspaceNode[] | null>(scopedKey(KEYS.workspace), null);
-  if (Array.isArray(stored) && stored.length > 0) return deduplicateWorkspaceNodes(stored);
+  if (Array.isArray(stored) && stored.length > 0) return sanitizeLoadedWorkspace(stored);
   if (getCurrentWindowId()) {
-    return deduplicateWorkspaceNodes(createFreshWindowWorkspace());
+    return sanitizeLoadedWorkspace(createFreshWindowWorkspace());
   }
-  return deduplicateWorkspaceNodes(SEED_WORKSPACE);
+  return sanitizeLoadedWorkspace(SEED_WORKSPACE);
 }
 
 export function saveWorkspace(nodes: WorkspaceNode[]): void {

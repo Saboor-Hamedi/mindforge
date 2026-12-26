@@ -892,7 +892,8 @@ async function startServer() {
         try {
           const stat = await fs.stat(full);
           if (stat.size <= 512 * 1024) {
-            const content = await fs.readFile(full, 'utf-8');
+            const rawContent = await fs.readFile(full, 'utf-8');
+            const content = rawContent.includes('\r') ? rawContent.replace(/\r\n?/g, '\n') : rawContent;
             out.push({ path: rel, name: item.name, isDir: false, content });
           }
         } catch {

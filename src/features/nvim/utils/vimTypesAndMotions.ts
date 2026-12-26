@@ -65,7 +65,7 @@ export interface VimStepResult {
 
 export function getLineBounds(text: string, pos: number): { start: number; end: number; lineIdx: number; col: number } {
   const clamped = Math.max(0, Math.min(pos, text.length));
-  const start = text.lastIndexOf('\n', clamped - 1) + 1;
+  const start = clamped === 0 ? 0 : text.lastIndexOf('\n', clamped - 1) + 1;
   const nextNl = text.indexOf('\n', clamped);
   const end = nextNl === -1 ? text.length : nextNl;
   let lineIdx = 0;

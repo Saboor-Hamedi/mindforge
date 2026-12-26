@@ -822,7 +822,7 @@ MemoizedCodeLine.displayName = 'MemoizedCodeLine';
  * - Unified selection renderer cleanly paints mouse drags & Vim visual mode with zero overlap.
  */
 export const CodeEditor: React.FC<CodeEditorProps> = ({
-  file,
+  file: rawFile,
   files,
   settings,
   activePlugins,
@@ -864,6 +864,14 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   gutterTests,
   onRunSingleTest,
 }) => {
+  // HTML <textarea> always normalizes CRLF -> LF; keep file.content strictly LF so offsets & caret never drift upward on Windows!
+  const file = useMemo(
+    () =>
+      rawFile.content.includes('\r')
+        ? { ...rawFile, content: rawFile.content.replace(/\r\n?/g, '\n') }
+        : rawFile,
+    [rawFile]
+  );
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const preRef = useRef<HTMLPreElement | null>(null);
   const preContentRef = useRef<HTMLDivElement | null>(null);
@@ -2134,7 +2142,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       const pos = ta.selectionStart ?? cursor;
       const allLines = liveVal.split('\n');
       const lineIdx = liveVal.slice(0, pos).split('\n').length - 1;
-      const lineStart = liveVal.lastIndexOf('\n', pos - 1) + 1;
+      const lineStart = pos === 0 ? 0 : liveVal.lastIndexOf('\n', pos - 1) + 1;
       const colInLine = pos - lineStart;
       const swapIdx = e.key === 'ArrowUp' ? lineIdx - 1 : lineIdx + 1;
       if (swapIdx >= 0 && swapIdx < allLines.length) {
@@ -2162,7 +2170,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       const pos = ta.selectionStart ?? cursor;
       const allLines = liveVal.split('\n');
       const lineIdx = liveVal.slice(0, pos).split('\n').length - 1;
-      const lineStart = liveVal.lastIndexOf('\n', pos - 1) + 1;
+      const lineStart = pos === 0 ? 0 : liveVal.lastIndexOf('\n', pos - 1) + 1;
       const colInLine = pos - lineStart;
       allLines.splice(lineIdx + 1, 0, allLines[lineIdx]);
       const nextContent = allLines.join('\n');
@@ -2563,7 +2571,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     if (e.key === 'Enter' && isInsertLike && !e.shiftKey) {
       e.preventDefault();
       recordUndoCheckpoint(true);
-      const lineStart = liveVal.lastIndexOf('\n', selStart - 1) + 1;
+      const lineStart = selStart === 0 ? 0 : liveVal.lastIndexOf('\n', selStart - 1) + 1;
       const beforeInLine = liveVal.slice(lineStart, selStart);
       const baseIndent = beforeInLine.match(/^(\s*)/)?.[1] ?? '';
       const trimmedBefore = beforeInLine.trimEnd();
@@ -3355,10 +3363,15 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
                     }`}
                     style={{
                       height: `${lineHeight}px`,
+                      fontWeight: isActive ? 600 : 400,
+                      boxShadow:
+                        isActive && settings.highlightActiveLine
+                          ? `inset 2px 0 0 ${palette.accent}`
+                          : undefined,
                       backgroundColor: isDebugLine
                         ? 'rgba(245, 158, 11, 0.18)'
                         : isActive && settings.highlightActiveLine
-                          ? hexWithAlpha(palette.surface, 0.52)
+                          ? hexWithAlpha(palette.surface, 0.56)
                           : 'transparent',
                       color: isDebugLine
                         ? '#fbbf24'
@@ -3370,7 +3383,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
                               ? '#38BDF8'
                               : isActive
                                 ? palette.accent
-                                : hexWithAlpha(palette.muted, 0.5),
+                                : hexWithAlpha(palette.muted, 0.62),
                     }}
                   >
                     {/* Python Breakpoint Lane */}

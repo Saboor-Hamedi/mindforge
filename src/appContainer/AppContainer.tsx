@@ -1882,6 +1882,7 @@ export function AppContainer() {
         createNodeByPath,
         handleRenameNode,
         handleDeleteNodes,
+        updateSettings,
         runQuickSql,
         onRunTerminalCommand: (cmd: string) => {
           setTerminalOpen(true);

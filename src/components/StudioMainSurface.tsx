@@ -232,7 +232,20 @@ export const StudioMainSurface: React.FC<StudioMainSurfaceProps> = ({
           excludePatterns={settings.excludePatterns}
           palette={palette}
           fontFamily={settings.fontFamily}
-          onOpenFile={openFileById}
+          onOpenFile={(id) => {
+            openFileById(id);
+            updateSettings({ sidebarOpen: true });
+            window.setTimeout(() => {
+              window.dispatchEvent(new CustomEvent('mindforge:reveal-node', { detail: { nodeId: id } }));
+            }, 40);
+          }}
+          onOpenFolder={(folderId) => {
+            setAppMode('normal');
+            updateSettings({ sidebarOpen: true });
+            window.setTimeout(() => {
+              window.dispatchEvent(new CustomEvent('mindforge:reveal-node', { detail: { nodeId: folderId } }));
+            }, 60);
+          }}
           onClose={() => setAppMode('normal')}
         />
       ) : appMode === 'schema' && schemaDiagramConn ? (

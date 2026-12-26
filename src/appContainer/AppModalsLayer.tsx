@@ -32,6 +32,7 @@ import {
 import { GlobalTooltipLayer } from '../components/IdeTooltip';
 import { PythonEnvPickerModal } from '../features/python/PythonEnvPickerModal';
 import { NvimCmdlinePopup } from '../features/nvim/NvimCmdlinePopup';
+import { ZoomHudOverlay } from '../components/ZoomHudOverlay';
 
 export interface AppModalsLayerProps {
   settings: AppSettings;
@@ -73,6 +74,7 @@ export interface AppModalsLayerProps {
   ) => void;
   handleRenameNode: (nodeId: string, nextName: string) => void;
   handleDeleteNodes: (targetIds: string[]) => void;
+  updateSettings: (patch: Partial<AppSettings>) => void;
   runQuickSql: (sql: string, label?: string) => Promise<void> | void;
   onRunTerminalCommand?: (cmd: string) => void;
   setAppMode: React.Dispatch<React.SetStateAction<AppMode>>;
@@ -110,6 +112,7 @@ export const AppModalsLayer: React.FC<AppModalsLayerProps> = ({
   createNodeByPath,
   handleRenameNode,
   handleDeleteNodes,
+  updateSettings,
   runQuickSql,
   onRunTerminalCommand,
   setAppMode,
@@ -121,9 +124,11 @@ export const AppModalsLayer: React.FC<AppModalsLayerProps> = ({
   void schemaDiagramConn;
   void setSchemaDiagramConn;
   void runQuickSql;
-  void setAppMode;
   return (
     <>
+      {/* Transparent Floating Zoom Percentage HUD */}
+      <ZoomHudOverlay zoomLevel={settings.zoomLevel} palette={palette} />
+
       {/* Dedicated Neovim Bottom Command Line Popup (Shift + :) */}
       <NvimCmdlinePopup
         open={commandDockOpen}
@@ -134,7 +139,7 @@ export const AppModalsLayer: React.FC<AppModalsLayerProps> = ({
         onClose={() => setCommandDockOpen(false)}
       />
 
-      {/* Top Floating Command Palette (Ctrl+P Files, Ctrl+Shift+P Commands >, @ Symbols, # Line) */}
+      {/* Top Floating Command Palette (Ctrl+P Files, Ctrl+Shift+P Commands >, @ Symbols, # Line, Themes) */}
       <CommandPalette
         open={paletteModal.open}
         initialMode={paletteModal.mode}
@@ -142,11 +147,21 @@ export const AppModalsLayer: React.FC<AppModalsLayerProps> = ({
         activeFile={activeFile}
         history={cmdHistory}
         keybindings={settings.keybindings}
+        activeThemeKind={settings.themeKind}
+        activeCustomThemeId={settings.customThemeId ?? null}
         palette={palette}
         fontFamily={settings.fontFamily}
         onSelectFile={openFileById}
         onCreateFileByPath={(path) => createNodeByPath('file', null, path)}
         onRunCommand={executeCommand}
+        onPreviewTheme={(themeKind, customThemeId) =>
+          updateSettings({ themeKind, customThemeId })
+        }
+        onCommitTheme={(themeKind, customThemeId, label) => {
+          updateSettings({ themeKind, customThemeId });
+          showToast(`Color Theme: ${label}`);
+        }}
+        onOpenMarketplace={() => setAppMode('marketplace')}
         onClose={() => setPaletteModal((p) => ({ ...p, open: false }))}
       />
 

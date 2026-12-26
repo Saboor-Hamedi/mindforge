@@ -10,7 +10,7 @@
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AtSign, Clock, FileCode2, Hash, Search, Terminal, X } from 'lucide-react';
-import { FileWithPath, IdeKeybinding, ThemePalette } from '../../types';
+import { FileWithPath, IdeKeybinding, ThemeKind, ThemePalette } from '../../types';
 import { hexWithAlpha } from '../../data/themes';
 import { findCommandDoc } from '../../utils/commands';
 import {
@@ -18,6 +18,7 @@ import {
   buildShortcutMap,
   PaletteMode,
 } from './paletteItems';
+import { ThemePickerPalette } from './ThemePickerPalette';
 
 export interface CommandPaletteProps {
   open: boolean;
@@ -26,11 +27,16 @@ export interface CommandPaletteProps {
   activeFile?: FileWithPath | null;
   history?: string[];
   keybindings?: IdeKeybinding[];
+  activeThemeKind?: ThemeKind;
+  activeCustomThemeId?: string | null;
   palette: ThemePalette;
   fontFamily: string;
   onSelectFile: (id: string, jumpOffset?: number) => void;
   onCreateFileByPath: (path: string) => void;
   onRunCommand: (cmd: string) => void;
+  onPreviewTheme?: (themeKind: ThemeKind, customThemeId: string | null) => void;
+  onCommitTheme?: (themeKind: ThemeKind, customThemeId: string | null, label: string) => void;
+  onOpenMarketplace?: () => void;
   onClose: () => void;
 }
 
@@ -49,11 +55,16 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   activeFile = null,
   history = [],
   keybindings = [],
+  activeThemeKind = 'ayu',
+  activeCustomThemeId = null,
   palette,
   fontFamily,
   onSelectFile,
   onCreateFileByPath,
   onRunCommand,
+  onPreviewTheme,
+  onCommitTheme,
+  onOpenMarketplace,
   onClose,
 }) => {
   const [mode, setMode] = useState<PaletteMode>(initialMode);
@@ -74,7 +85,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 
   // Dismiss menu cleanly on outside click without blocking the editor with a dark modal overlay
   useEffect(() => {
-    if (!open) return;
+    if (!open || mode === 'themes') return;
     const onOutside = (e: MouseEvent) => {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
         onClose();
@@ -82,7 +93,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     };
     window.addEventListener('mousedown', onOutside, true);
     return () => window.removeEventListener('mousedown', onOutside, true);
-  }, [open, onClose]);
+  }, [open, mode, onClose]);
 
   const kbByCmd = useMemo(() => buildShortcutMap(keybindings), [keybindings]);
 
@@ -104,6 +115,11 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         onSelectFile,
         onCreateFileByPath,
         onRunCommand,
+        onOpenThemePicker: () => {
+          setMode('themes');
+          setQuery('');
+          setSelectedIdx(0);
+        },
       }),
     [effectiveMode, query, files, activeFile, history, kbByCmd, palette, onSelectFile, onCreateFileByPath, onRunCommand]
   );
@@ -118,6 +134,26 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   }, [selectedIdx]);
 
   if (!open) return null;
+
+  if (mode === 'themes' && onPreviewTheme && onCommitTheme) {
+    return (
+      <ThemePickerPalette
+        activeThemeKind={activeThemeKind}
+        activeCustomThemeId={activeCustomThemeId}
+        palette={palette}
+        onPreviewTheme={onPreviewTheme}
+        onCommitTheme={onCommitTheme}
+        onOpenMarketplace={onOpenMarketplace}
+        onBack={() => {
+          setMode('commands');
+          setQuery('');
+          setSelectedIdx(0);
+          window.requestAnimationFrame(() => inputRef.current?.focus());
+        }}
+        onClose={onClose}
+      />
+    );
+  }
 
   const switchMode = (next: PaletteMode) => {
     setMode(next);
@@ -183,7 +219,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 
     if (chosen) {
       chosen.action();
-      onClose();
+      if (!chosen.keepOpen) onClose();
     }
   };
 
@@ -327,7 +363,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                     inputRef.current?.focus();
                   } else {
                     item.action();
-                    onClose();
+                    if (!item.keepOpen) onClose();
                   }
                 }}
                 className="flex h-7 w-full cursor-pointer items-center justify-between gap-3 px-3 text-left transition-colors"

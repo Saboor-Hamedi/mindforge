@@ -16,7 +16,7 @@ import { fuzzyScore } from '../../utils/wikilinks';
 import { extractFileSymbols, getLanguageBadge } from '../../utils/workspace';
 import { formatKeyComboDisplay } from '../../utils/vscodeImport';
 
-export type PaletteMode = 'files' | 'commands' | 'colon' | 'symbols' | 'line';
+export type PaletteMode = 'files' | 'commands' | 'colon' | 'symbols' | 'line' | 'themes';
 
 export interface PaletteDocInfo {
   usage: string;
@@ -37,6 +37,7 @@ export interface PaletteRow {
   fromHistory?: boolean;
   fillValue?: string;
   needsArg?: boolean;
+  keepOpen?: boolean;
   doc?: PaletteDocInfo;
   action: () => void;
 }
@@ -57,6 +58,7 @@ const SHORTCUT_LOOKUP: Record<string, string> = {
 };
 
 const EXTRA_COMMANDS = [
+  { cmd: 'color-theme', usage: 'Preferences: Color Theme', description: 'Search and preview color themes live', category: 'Theme' },
   { cmd: 'lua', usage: 'Preferences: Open Neovim Config (init.lua)', description: 'Edit .mindforge/init.lua', category: 'Settings' },
   { cmd: 'settings', usage: 'Preferences: Open Settings', description: 'Open visual Settings Studio', category: 'Settings' },
   { cmd: 'newwin', usage: 'Window: New Empty Window', description: 'Open a fresh isolated window with no project', category: 'Window' },
@@ -85,6 +87,7 @@ interface BuildItemsArgs {
   onSelectFile: (id: string, jumpOffset?: number) => void;
   onCreateFileByPath: (path: string) => void;
   onRunCommand: (cmd: string) => void;
+  onOpenThemePicker?: () => void;
 }
 
 export function buildPaletteItems({
@@ -98,6 +101,7 @@ export function buildPaletteItems({
   onSelectFile,
   onCreateFileByPath,
   onRunCommand,
+  onOpenThemePicker,
 }: BuildItemsArgs): PaletteRow[] {
   if (mode === 'line') {
     if (!activeFile) return [];
@@ -204,11 +208,18 @@ export function buildPaletteItems({
       row: {
         id: `extra_${e.cmd}`,
         badge: e.category.toUpperCase(),
-        badgeColor: e.category === 'SQL' ? '#2DD4BF' : palette.highlight,
+        badgeColor: e.category === 'SQL' ? '#2DD4BF' : e.category === 'Theme' ? palette.accent : palette.highlight,
         title: e.usage,
         subtitle: e.description,
         fillValue: e.cmd,
-        action: () => onRunCommand(`:${e.cmd}`),
+        keepOpen: e.cmd === 'color-theme',
+        action: () => {
+          if (e.cmd === 'color-theme' && onOpenThemePicker) {
+            onOpenThemePicker();
+          } else {
+            onRunCommand(`:${e.cmd}`);
+          }
+        },
       } as PaletteRow,
       score: cleanQuery ? fuzzyScore(cleanQuery, `${e.cmd} ${e.usage} ${e.description}`) : 1,
     }));

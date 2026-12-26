@@ -84,7 +84,9 @@ fn collect_entries_recursive(
             });
             collect_entries_recursive(root, &path, out, max_files)?;
         } else if meta.is_file() && meta.len() <= 512 * 1024 {
-            let content = fs::read_to_string(&path).ok();
+            let content = fs::read_to_string(&path)
+                .ok()
+                .map(|s| s.replace("\r\n", "\n").replace('\r', "\n"));
             if content.is_some() {
                 out.push(NativeFsEntry {
                     path: rel,
@@ -129,7 +131,9 @@ fn read_workspace_dir(root_path: String) -> Result<Vec<NativeFsEntry>, String> {
 
 #[tauri::command]
 fn read_text_file(file_path: String) -> Result<String, String> {
-    fs::read_to_string(&file_path).map_err(|e| format!("Unable to read {}: {}", file_path, e))
+    fs::read_to_string(&file_path)
+        .map(|s| s.replace("\r\n", "\n").replace('\r', "\n"))
+        .map_err(|e| format!("Unable to read {}: {}", file_path, e))
 }
 
 #[tauri::command]

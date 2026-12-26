@@ -198,6 +198,39 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
     });
   }, [nodes]);
 
+  // External reveal requests (e.g. clicking a file or folder node in Knowledge Graph)
+  useEffect(() => {
+    const onRevealNode = (ev: Event) => {
+      const nodeId = (ev as CustomEvent<{ nodeId?: string }>).detail?.nodeId;
+      if (!nodeId) return;
+      const target = nodes.find((n) => n.id === nodeId);
+      if (!target) return;
+      const toExpand: string[] = [];
+      if (target.kind === 'folder') {
+        toExpand.push(target.id);
+        setFocusedFolderId(target.id);
+      }
+      let curParent = target.parentId;
+      while (curParent) {
+        toExpand.push(curParent);
+        curParent = nodes.find((n) => n.id === curParent)?.parentId ?? null;
+      }
+      if (toExpand.length > 0) {
+        setExpanded((prev) => {
+          const next = { ...prev };
+          for (const id of toExpand) next[id] = true;
+          return next;
+        });
+      }
+      setSelectedIds(new Set([target.id]));
+      window.setTimeout(() => {
+        rowElMapRef.current.get(target.id)?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      }, 60);
+    };
+    window.addEventListener('mindforge:reveal-node', onRevealNode);
+    return () => window.removeEventListener('mindforge:reveal-node', onRevealNode);
+  }, [nodes]);
+
   // Prune deleted nodes from selection & focused folder
   useEffect(() => {
     const idSet = new Set(nodes.map((n) => n.id));

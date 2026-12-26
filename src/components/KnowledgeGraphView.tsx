@@ -75,6 +75,7 @@ interface KnowledgeGraphViewProps {
   palette: ThemePalette;
   fontFamily: string;
   onOpenFile: (id: string) => void;
+  onOpenFolder?: (folderId: string) => void;
   onClose: () => void;
 }
 
@@ -435,6 +436,7 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
   palette,
   fontFamily,
   onOpenFile,
+  onOpenFolder,
   onClose,
 }) => {
   const [search, setSearch] = useState('');
@@ -1857,7 +1859,20 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
       sim.dragIdx = -1;
       if (!moved) {
         const node = graphRef.current.nodes[idx];
-        if (node) setSelectedId((prev) => (prev === node.id ? null : node.id));
+        if (node) {
+          if (node.kind === 'file' && node.file) {
+            onOpenFile(node.file.id);
+            window.dispatchEvent(new CustomEvent('mindforge:reveal-node', { detail: { nodeId: node.file.id } }));
+          } else if (node.kind === 'folder') {
+            if (onOpenFolder) {
+              onOpenFolder(node.id);
+            } else {
+              setSelectedId((prev) => (prev === node.id ? null : node.id));
+            }
+          } else {
+            setSelectedId((prev) => (prev === node.id ? null : node.id));
+          }
+        }
       }
     }
     if (sim.isPanning) {

@@ -802,4 +802,22 @@ describe('Dim Inactive Lines, /brain FTS5 & SQLite Agent Sessions', () => {
     const errRes = evaluateLuaConfig(brokenLua);
     assert.ok(errRes.diagnostics.some((d) => d.severity === 'error' && d.line === 1));
   });
+
+  it('deletes only the empty first line on dd without touching the second line', async () => {
+    const { createInitialVimState, handleVimKey } = await import('../src/utils/vimEngine.ts');
+    const { getLineBounds } = await import('../src/features/nvim/utils/vimTypesAndMotions.ts');
+
+    const text = '\nsecond line data\nthird line';
+    const bounds = getLineBounds(text, 0);
+    assert.equal(bounds.lineIdx, 0);
+    assert.equal(bounds.start, 0);
+    assert.equal(bounds.end, 0);
+    assert.equal(bounds.col, 0);
+
+    const vim0 = createInitialVimState();
+    const d1 = handleVimKey('d', false, text, 0, vim0, []);
+    const d2 = handleVimKey('d', false, d1.text, d1.cursor, d1.vim, []);
+    assert.equal(d2.text, 'second line data\nthird line');
+    assert.equal(d2.cursor, 0);
+  });
 });

@@ -31,7 +31,7 @@ export function isLowerAlphaRegister(ch: string): boolean {
 /** Find the first non-whitespace offset on the line containing `offset` (used by `'<mark>`). */
 export function firstNonBlankOnLine(text: string, offset: number): number {
   const clamped = Math.max(0, Math.min(offset, text.length));
-  const lineStart = text.lastIndexOf('\n', clamped - 1) + 1;
+  const lineStart = clamped === 0 ? 0 : text.lastIndexOf('\n', clamped - 1) + 1;
   const lineEndIdx = text.indexOf('\n', clamped);
   const lineEnd = lineEndIdx === -1 ? text.length : lineEndIdx;
   let i = lineStart;
