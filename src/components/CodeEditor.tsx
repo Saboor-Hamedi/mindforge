@@ -35,7 +35,13 @@ import {
   resolveFileWikilink,
 } from '../utils/workspace';
 import { getTokenColor, SyntaxToken, tokenizeDocument } from '../utils/syntaxHighlighter';
-import { getCodeCompletions, insertAutoImportIntoPython } from '../utils/completionEngine';
+import {
+  getCodeCompletions,
+  getQuickFixesAtLine,
+  insertAutoImportIntoPython,
+  insertAutoImportIntoTsJs,
+  QuickFixAction,
+} from '../utils/completionEngine';
 import { analyzePythonCode, formatPythonCode } from '../utils/pythonEngine';
 import { analyzeSqlCode, formatSqlCode } from '../utils/sqlEngine';
 import { analyzeSettingsJson } from '../utils/vscodeImport';
@@ -60,6 +66,7 @@ import {
 } from '../utils/codeFolding';
 import { FileSnapshot } from '../utils/fileHistory';
 import { getIdentifierAtOffset, SymbolLocation } from '../utils/symbolNav';
+import { syncLspDocument } from '../features/lsp/lspClient';
 import { BreadcrumbBar } from '../features/breadcrumb';
 import { EditorActionBar } from '../features/editorActions';
 import { EditorFindBar } from '../features/editor/EditorFindBar';
@@ -845,6 +852,12 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   const lastKeyEventRef = useRef<{ key: string; repeat: boolean }>({ key: '', repeat: false });
 
   const [focused, setFocused] = useState(false);
+  const [quickFixMenu, setQuickFixMenu] = useState<{
+    actions: QuickFixAction[];
+    selectedIdx: number;
+    left: number;
+    top: number;
+  } | null>(null);
 
   // Focus the editor textarea on initial load/reload so keys work immediately
   // without showing a misleading fake caret when the DOM isn't actually focused.
@@ -1143,7 +1156,31 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     [file.content, file.language, commentWikilinksEnabled]
   );
 
-  const diagnostics: CodeDiagnostic[] = useMemo(() => {
+  const [lspDiagnostics, setLspDiagnostics] = useState<CodeDiagnostic[]>([]);
+
+  // Live Mason LSP JSON-RPC diagnostics sync (debounced 450ms; silently no-ops if no LSP is installed)
+  useEffect(() => {
+    setLspDiagnostics([]);
+    if (!['python', 'typescript', 'javascript', 'html', 'css', 'json', 'lua', 'rust'].includes(file.language)) {
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void syncLspDocument({
+        language: file.language,
+        filePath: file.path,
+        content: deferredContent,
+      }).then((res) => {
+        if (!cancelled && res.ok) setLspDiagnostics(res.diagnostics);
+      });
+    }, 450);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [file.id, file.path, file.language, deferredContent]);
+
+  const builtinDiagnostics: CodeDiagnostic[] = useMemo(() => {
     if (
       isPythonFile &&
       (activePlugins.has('ms-python.python') ||
@@ -1168,6 +1205,20 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     }
     return [];
   }, [isPythonFile, isSqlFile, sqlToolsActive, isLuaConfig, isSettingsJson, deferredContent, activePlugins, luaDiagnostics, settings]);
+
+  // Merge live Mason LSP diagnostics (when installed & running) with built-in instant diagnostics
+  const diagnostics: CodeDiagnostic[] = useMemo(() => {
+    if (lspDiagnostics.length === 0) return builtinDiagnostics;
+    const seen = new Set<string>();
+    const merged: CodeDiagnostic[] = [];
+    for (const d of [...lspDiagnostics, ...builtinDiagnostics]) {
+      const key = `${d.line}:${d.code ?? d.message.slice(0, 24)}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      merged.push(d);
+    }
+    return merged.sort((a, b) => a.line - b.line).slice(0, 60);
+  }, [lspDiagnostics, builtinDiagnostics]);
 
   const diagnosticsByLine = useMemo(() => {
     const map = new Map<number, CodeDiagnostic>();
@@ -1455,10 +1506,11 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       files,
       activePlugins,
       autocomplete.forceManual,
-      settings.sqlDialect
+      settings.sqlDialect,
+      file.path
     );
     return res?.items ?? [];
-  }, [autocomplete, files, file.content, file.language, activePlugins, settings.sqlDialect]);
+  }, [autocomplete, files, file.content, file.language, file.path, activePlugins, settings.sqlDialect]);
 
   useLayoutEffect(() => {
     if (autocomplete && autocompleteListRef.current) {
@@ -1712,7 +1764,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       }
 
       if (file.language !== 'markdown' && !isCursorInComment(body, pos, file.language)) {
-        const res = getCodeCompletions(body, pos, file.language, files, activePlugins, forceManual, settings.sqlDialect);
+        const res = getCodeCompletions(body, pos, file.language, files, activePlugins, forceManual, settings.sqlDialect, file.path);
         if (res && res.items.length > 0) {
           const anchor = computeAnchorFromOffset(body, res.triggerStart);
           setAutocomplete((prev) => {
@@ -1736,7 +1788,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
         savedAutocompleteScrollTop.current = 0;
       }
     },
-    [commentWikilinksEnabled, file.language, files, activePlugins, settings.sqlDialect]
+    [commentWikilinksEnabled, file.language, file.path, files, activePlugins, settings.sqlDialect]
   );
 
   const playTypingSound = (isRepeat: boolean, kind: KeySoundKind = 'type') => {
@@ -1834,13 +1886,22 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     let nextContent = before + item.insertText + after;
     let nextCursor = before.length + item.insertText.length - (item.cursorBack ?? 0);
 
-    // Automatically insert missing Python import at top of file without shifting active token caret
-    if (file.language === 'python' && item.autoImportText && !foldProjection.isFolded) {
-      const imported = insertAutoImportIntoPython(nextContent, item.autoImportText, nextCursor);
-      nextContent = imported.nextText;
-      nextCursor += imported.cursorDelta;
-      if (imported.cursorDelta > 0) {
-        onStatusToast(`Auto-imported: ${item.autoImportText}`);
+    // Automatically insert missing Python or TS/JS import at top of file without shifting active token caret
+    if (item.autoImportText && !foldProjection.isFolded) {
+      if (file.language === 'python') {
+        const imported = insertAutoImportIntoPython(nextContent, item.autoImportText, nextCursor);
+        nextContent = imported.nextText;
+        nextCursor += imported.cursorDelta;
+        if (imported.cursorDelta > 0) {
+          onStatusToast(`Auto-imported: ${item.autoImportText}`);
+        }
+      } else if (file.language === 'typescript' || file.language === 'javascript') {
+        const imported = insertAutoImportIntoTsJs(nextContent, item.autoImportText, nextCursor);
+        nextContent = imported.nextText;
+        nextCursor += imported.cursorDelta;
+        if (imported.cursorDelta > 0) {
+          onStatusToast(`Auto-imported: ${item.autoImportText}`);
+        }
       }
     }
 
@@ -1850,6 +1911,14 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     savedAutocompleteScrollTop.current = 0;
     onChangeContent(nextContent, nextCursor);
     ta?.focus({ preventScroll: true });
+
+    // If user accepted a folder in Smart Path IntelliSense (e.g. `components/` or `../`),
+    // immediately drill into that folder so they can keep selecting files without retyping.
+    if (item.retriggerCompletion) {
+      window.requestAnimationFrame(() => {
+        updateAutocompleteTrigger(nextContent, nextCursor, true);
+      });
+    }
   };
 
   const toggleCheckboxAtLine = (lineIndex: number) => {
@@ -2048,6 +2117,67 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       e.preventDefault();
       updateAutocompleteTrigger(file.content, cursor, true);
       return;
+    }
+
+    // Ctrl/Cmd + . -> VS Code Quick Fix (Auto-import missing symbol, remove unused imports, PEP 8 fixes)
+    if (mod && !e.shiftKey && !e.altKey && e.key === '.') {
+      e.preventDefault();
+      e.stopPropagation();
+      const fixes = getQuickFixesAtLine(
+        file.content,
+        cursor,
+        activeLineIdx + 1,
+        file.language,
+        diagnostics,
+        files
+      );
+      if (fixes.length === 0) {
+        onStatusToast('No quick fixes available on this line');
+        setQuickFixMenu(null);
+        return;
+      }
+      const cc = caretCoordsRef.current;
+      const left = Math.max(12, Math.min(gutterWidth + cc.x, containerSize.width - 300));
+      const top = Math.max(8, Math.min(cc.y + lineHeight + 28, containerSize.height - 160));
+      setAutocomplete(null);
+      setQuickFixMenu({ actions: fixes, selectedIdx: 0, left, top });
+      return;
+    }
+
+    if (quickFixMenu && quickFixMenu.actions.length > 0) {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setQuickFixMenu((p) =>
+          p ? { ...p, selectedIdx: (p.selectedIdx + 1) % p.actions.length } : null
+        );
+        return;
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setQuickFixMenu((p) =>
+          p ? { ...p, selectedIdx: (p.selectedIdx - 1 + p.actions.length) % p.actions.length } : null
+        );
+        return;
+      }
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        const chosen = quickFixMenu.actions[quickFixMenu.selectedIdx];
+        if (chosen) {
+          recordUndoCheckpoint(true);
+          const applied = chosen.apply();
+          pendingProgrammaticCursorRef.current = applied.nextCursor;
+          snapCaretImmediately(applied.nextText, applied.nextCursor, textareaRef.current);
+          onChangeContent(applied.nextText, applied.nextCursor);
+          onStatusToast(applied.toast);
+        }
+        setQuickFixMenu(null);
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setQuickFixMenu(null);
+        return;
+      }
     }
 
     // Default Select All (Ctrl/Cmd+A): select entire editor independent of Vim/Neovim mode
@@ -3437,6 +3567,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
             onBlur={() => {
               setFocused(false);
               setAutocomplete(null);
+              setQuickFixMenu(null);
             }}
             onScroll={syncCodeScroll}
             onMouseDown={(e) => {
@@ -3837,6 +3968,62 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
           </div>
         );
       })()}
+
+      {/* Compact VS Code Quick-Fix Menu (Ctrl+.) */}
+      {quickFixMenu && quickFixMenu.actions.length > 0 && (
+        <div
+          onMouseDown={(e) => e.preventDefault()}
+          className="mf-tooltip-pop absolute z-40 w-[296px] overflow-hidden rounded-[5px] p-1"
+          style={{
+            left: `${quickFixMenu.left}px`,
+            top: `${quickFixMenu.top}px`,
+            backgroundColor: palette.surface,
+            boxShadow: palette.isLight
+              ? `0 14px 34px rgba(15, 23, 42, 0.16), 0 0 0 1px ${hexWithAlpha(palette.border, 0.35)}`
+              : `0 18px 42px rgba(0, 0, 0, 0.58), 0 0 0 1px ${hexWithAlpha(palette.border, 0.24)}`,
+            fontFamily: "'Plus Jakarta Sans', system-ui, sans-serif",
+          }}
+        >
+          <div
+            className="px-2 py-1 text-[9.5px] font-semibold tracking-wider uppercase"
+            style={{ color: palette.muted }}
+          >
+            Quick Fix
+          </div>
+          {quickFixMenu.actions.map((act, idx) => {
+            const active = idx === quickFixMenu.selectedIdx;
+            return (
+              <button
+                key={act.id}
+                type="button"
+                onMouseEnter={() =>
+                  setQuickFixMenu((p) => (p ? { ...p, selectedIdx: idx } : null))
+                }
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  recordUndoCheckpoint(true);
+                  const applied = act.apply();
+                  pendingProgrammaticCursorRef.current = applied.nextCursor;
+                  snapCaretImmediately(applied.nextText, applied.nextCursor, textareaRef.current);
+                  onChangeContent(applied.nextText, applied.nextCursor);
+                  onStatusToast(applied.toast);
+                  setQuickFixMenu(null);
+                }}
+                className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-[4px] px-2 py-1.5 text-left text-[11.5px] transition-colors"
+                style={{
+                  backgroundColor: active ? hexWithAlpha(palette.accent, 0.18) : 'transparent',
+                  color: active ? palette.accent : palette.text,
+                }}
+              >
+                <span className="truncate font-medium">{act.title}</span>
+                <span className="shrink-0 text-[9.5px]" style={{ color: palette.muted }}>
+                  {act.detail}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {/* Rich Floating Comment & Markdown Wikilink Preview Popover */}
       <WikilinkPopover

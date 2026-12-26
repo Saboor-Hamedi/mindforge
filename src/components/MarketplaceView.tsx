@@ -45,6 +45,17 @@ import {
   searchOpenVsxThemes,
 } from '../features/marketplace/openVsxThemes';
 import { MarkdownRenderer } from '../utils/markdown';
+import {
+  LspServerId,
+  LspServerStatus,
+  MASON_LSP_SERVERS,
+} from '../features/lsp/lspRegistry';
+import {
+  fetchLspStatus,
+  installLspServer,
+  restartLspServers,
+  uninstallLspServer,
+} from '../features/lsp/lspClient';
 
 interface MarketplaceViewProps {
   installedPlugins: string[];
@@ -66,7 +77,8 @@ interface MarketplaceViewProps {
 
 type SelectedItem =
   | { kind: 'plugin'; id: string }
-  | { kind: 'theme'; ext: OpenVsxThemeExtension };
+  | { kind: 'theme'; ext: OpenVsxThemeExtension }
+  | { kind: 'lsp'; id: LspServerId };
 
 const PAGE_SIZE = 50;
 
@@ -104,12 +116,71 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
   onClose,
 }) => {
   const [query, setQuery] = useState('');
+  const [lspOpen, setLspOpen] = useState(true);
   const [installedOpen, setInstalledOpen] = useState(true);
   const [marketplaceOpen, setMarketplaceOpen] = useState(true);
+  const [lspStatuses, setLspStatuses] = useState<LspServerStatus[]>([]);
+  const [lspBusyId, setLspBusyId] = useState<LspServerId | null>(null);
+  const [refreshTick, setRefreshTick] = useState(0);
   const [selected, setSelected] = useState<SelectedItem | null>({
     kind: 'plugin',
     id: MARKETPLACE_PLUGINS[0].id,
   });
+
+  useEffect(() => {
+    let alive = true;
+    void fetchLspStatus().then((res) => {
+      if (alive) setLspStatuses(res.servers);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [refreshTick]);
+
+  const lspStatusMap = useMemo(() => {
+    const m = new Map<LspServerId, LspServerStatus>();
+    for (const s of lspStatuses) m.set(s.id, s);
+    return m;
+  }, [lspStatuses]);
+
+  const filteredLspServers = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q || q.startsWith('@')) return MASON_LSP_SERVERS;
+    return MASON_LSP_SERVERS.filter(
+      (s) =>
+        s.name.toLowerCase().includes(q) ||
+        s.id.toLowerCase().includes(q) ||
+        s.masonName.toLowerCase().includes(q) ||
+        s.languages.some((l) => l.includes(q)) ||
+        s.description.toLowerCase().includes(q)
+    );
+  }, [query]);
+
+  const handleInstallLsp = async (id: LspServerId) => {
+    setLspBusyId(id);
+    onStatusToast?.(`Installing ${id} into ~/.mindforge/lsp/${id}…`);
+    const res = await installLspServer(id);
+    setLspBusyId(null);
+    onStatusToast?.(res.message);
+    const refreshed = await fetchLspStatus();
+    setLspStatuses(refreshed.servers);
+  };
+
+  const handleUninstallLsp = async (id: LspServerId) => {
+    setLspBusyId(id);
+    const res = await uninstallLspServer(id);
+    setLspBusyId(null);
+    onStatusToast?.(res.message);
+    const refreshed = await fetchLspStatus();
+    setLspStatuses(refreshed.servers);
+  };
+
+  const handleRestartLsp = async (id: LspServerId) => {
+    const res = await restartLspServers(id);
+    onStatusToast?.(res.message);
+    const refreshed = await fetchLspStatus();
+    setLspStatuses(refreshed.servers);
+  };
 
   // Live Open VSX themes state (50/page infinite scroll)
   const [vsxResults, setVsxResults] = useState<OpenVsxThemeExtension[]>([]);
@@ -124,7 +195,6 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
   );
   const [installingId, setInstallingId] = useState<string | null>(null);
   const [copiedLua, setCopiedLua] = useState(false);
-  const [refreshTick, setRefreshTick] = useState(0);
   const [extDetails, setExtDetails] = useState<OpenVsxExtensionDetails | null>(null);
   const [extDetailsLoading, setExtDetailsLoading] = useState(false);
 
@@ -367,11 +437,16 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
   const previewVariant =
     selectedThemeVariants.find((t) => t.id === activeCustomThemeId) ?? selectedThemeVariants[0] ?? null;
 
-  const activeBreadcrumb = selectedThemeExt
-    ? selectedThemeExt.displayName
-    : selectedPlugin
-      ? selectedPlugin.name
-      : 'Browse';
+  const selectedLsp =
+    selected?.kind === 'lsp' ? MASON_LSP_SERVERS.find((s) => s.id === selected.id) ?? null : null;
+
+  const activeBreadcrumb = selectedLsp
+    ? selectedLsp.name
+    : selectedThemeExt
+      ? selectedThemeExt.displayName
+      : selectedPlugin
+        ? selectedPlugin.name
+        : 'Browse';
 
   return (
     <WorkbenchSplitView
@@ -436,8 +511,89 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
       }
       sidebarBody={
         <>
-          {/* Scrollable Sections: INSTALLED + MARKETPLACE */}
+          {/* Scrollable Sections: LSP SERVERS (MASON) + INSTALLED + MARKETPLACE */}
           <div ref={railScrollRef} className="mf-no-scrollbar min-h-0 flex-1 overflow-y-auto">
+          {/* LSP SERVERS (MASON) SECTION */}
+          {filteredLspServers.length > 0 && (
+            <>
+              <button
+                type="button"
+                onClick={() => setLspOpen((v) => !v)}
+                className="flex w-full cursor-pointer items-center justify-between px-3 py-1.5 text-[10.5px] font-semibold uppercase tracking-wider hover:bg-white/5"
+                style={{ color: palette.muted }}
+              >
+                <span className="flex items-center gap-1">
+                  {lspOpen ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+                  LSP Servers (Mason)
+                </span>
+                <span className="font-mono text-[10px] tabular-nums opacity-75">
+                  {lspStatuses.filter((s) => s.installed).length}/{MASON_LSP_SERVERS.length}
+                </span>
+              </button>
+
+              {lspOpen && (
+                <div className="pb-1">
+                  {filteredLspServers.map((srv) => {
+                    const st = lspStatusMap.get(srv.id);
+                    const isSel = selected?.kind === 'lsp' && selected.id === srv.id;
+                    const isBusy = lspBusyId === srv.id;
+                    return (
+                      <div
+                        key={srv.id}
+                        onClick={() => setSelected({ kind: 'lsp', id: srv.id })}
+                        className="flex cursor-pointer items-center gap-2.5 px-3 py-2 transition-colors hover:bg-white/5"
+                        style={{
+                          backgroundColor: isSel ? hexWithAlpha(palette.accent, 0.14) : 'transparent',
+                        }}
+                      >
+                        <div
+                          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[5px] font-mono text-[10px] font-bold"
+                          style={{
+                            backgroundColor: hexWithAlpha(srv.color, 0.18),
+                            color: srv.color,
+                          }}
+                        >
+                          {srv.monogram}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-1.5">
+                            <span className="truncate text-[12px] font-medium" style={{ color: palette.text }}>
+                              {srv.name}
+                            </span>
+                            {st?.installed ? (
+                              <span
+                                className="h-1.5 w-1.5 shrink-0 rounded-full"
+                                style={{ backgroundColor: st.running ? '#34D399' : '#38BDF8' }}
+                                title={st.running ? 'Running (JSON-RPC)' : 'Installed'}
+                              />
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setSelected({ kind: 'lsp', id: srv.id });
+                                  void handleInstallLsp(srv.id);
+                                }}
+                                className="shrink-0 cursor-pointer rounded px-1.5 py-0.5 text-[10px] font-semibold disabled:opacity-50"
+                                style={{ backgroundColor: palette.accent, color: palette.bg }}
+                              >
+                                {isBusy ? '…' : 'Install'}
+                              </button>
+                            )}
+                          </div>
+                          <div className="truncate text-[10.5px]" style={{ color: palette.muted }}>
+                            {srv.masonName} · {srv.languages.join(', ')}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </>
+          )}
+
           {/* INSTALLED SECTION */}
           <button
             type="button"
@@ -445,6 +601,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
             className="flex w-full cursor-pointer items-center justify-between px-3 py-1.5 text-[10.5px] font-semibold uppercase tracking-wider hover:bg-white/5"
             style={{
               color: palette.muted,
+              borderTop: `1px solid ${hexWithAlpha(palette.border, 0.25)}`,
             }}
           >
             <span className="flex items-center gap-1">
@@ -700,7 +857,124 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
         </>
       }
     >
-        {selectedThemeExt ? (
+      {selectedLsp ? (() => {
+        const st = lspStatusMap.get(selectedLsp.id);
+        const isBusy = lspBusyId === selectedLsp.id;
+        return (
+          <div className="mx-auto max-w-2xl space-y-6">
+            <div
+              className="flex flex-wrap items-start gap-5 pb-6"
+              style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.28)}` }}
+            >
+              <div
+                className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl font-mono text-lg font-bold"
+                style={{
+                  backgroundColor: hexWithAlpha(selectedLsp.color, 0.18),
+                  color: selectedLsp.color,
+                }}
+              >
+                {selectedLsp.monogram}
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <h2 className="text-lg font-semibold tracking-tight" style={{ color: palette.text }}>
+                    {selectedLsp.name}
+                  </h2>
+                  <span className="font-mono text-[11px]" style={{ color: palette.muted }}>
+                    {selectedLsp.masonName}
+                  </span>
+                  {st?.installed && (
+                    <span
+                      className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[10.5px] font-semibold"
+                      style={{
+                        backgroundColor: hexWithAlpha(st.running ? '#34D399' : '#38BDF8', 0.16),
+                        color: st.running ? '#34D399' : '#38BDF8',
+                      }}
+                    >
+                      <Check className="h-3 w-3" />
+                      {st.running ? 'Running' : 'Installed'}
+                    </span>
+                  )}
+                </div>
+
+                <div className="mt-1 flex flex-wrap items-center gap-2 text-xs" style={{ color: palette.muted }}>
+                  <span>Languages: {selectedLsp.languages.join(', ')}</span>
+                  <span>·</span>
+                  <span>Installer: {selectedLsp.installer}</span>
+                  <span>·</span>
+                  <a
+                    href={selectedLsp.homepage}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 hover:underline"
+                    style={{ color: palette.accent }}
+                  >
+                    Docs <ExternalLink className="h-3 w-3" />
+                  </a>
+                </div>
+
+                <p className="mt-2.5 text-xs leading-relaxed" style={{ color: hexWithAlpha(palette.text, 0.85) }}>
+                  {selectedLsp.description}
+                </p>
+
+                <div className="mt-4 flex flex-wrap items-center gap-2">
+                  {!st?.installed ? (
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => void handleInstallLsp(selectedLsp.id)}
+                      className="flex h-8 cursor-pointer items-center gap-1.5 rounded-md px-4 text-xs font-semibold disabled:opacity-50"
+                      style={{ backgroundColor: palette.accent, color: palette.bg }}
+                    >
+                      {isBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
+                      {isBusy ? 'Installing…' : `Install ${selectedLsp.name}`}
+                    </button>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => void handleRestartLsp(selectedLsp.id)}
+                        className="flex h-8 cursor-pointer items-center gap-1.5 rounded-md px-3 text-xs font-medium hover:bg-white/5"
+                        style={{ border: `1px solid ${hexWithAlpha(palette.border, 0.5)}`, color: palette.text }}
+                      >
+                        <RefreshCw className="h-3.5 w-3.5" />
+                        Restart LSP
+                      </button>
+                      {st.source === 'mason' && (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void handleUninstallLsp(selectedLsp.id)}
+                          className="flex h-8 cursor-pointer items-center gap-1.5 rounded-md px-3 text-xs font-medium hover:bg-rose-500/15 disabled:opacity-50"
+                          style={{ color: '#FB7185', border: `1px solid ${hexWithAlpha('#FB7185', 0.35)}` }}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          Uninstall
+                        </button>
+                      )}
+                    </>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="space-y-2 text-xs">
+              <div className="text-[11px] font-semibold uppercase tracking-wider" style={{ color: palette.muted }}>
+                Neovim Command &amp; Binary Path
+              </div>
+              <pre
+                className="overflow-x-auto rounded-[5px] p-3.5 font-mono text-[11.5px] leading-relaxed"
+                style={{
+                  backgroundColor: palette.sidebarBg,
+                  color: palette.text,
+                }}
+              >
+                {`:LspInstall ${selectedLsp.id}\n:LspInfo\n\nBinary: ${st?.binaryPath ?? '(not installed yet)'}\nDir:    ${st?.installDir ?? `~/.mindforge/lsp/${selectedLsp.id}`}`}
+              </pre>
+            </div>
+          </div>
+        );
+      })() : selectedThemeExt ? (
           <div className="mx-auto max-w-2xl space-y-6">
             <div
               className="flex flex-wrap items-start gap-5 pb-6"

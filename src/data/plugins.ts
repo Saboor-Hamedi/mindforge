@@ -15,6 +15,9 @@ export const DEFAULT_INSTALLED_PLUGINS: string[] = [
   'windwp.nvim-autopairs',
   'lukas-reineke.indent-blankline',
   'hiphish.rainbow-delimiters',
+  'christian-kohler.path-intellisense',
+  'emmet.emmet',
+  'mindforge.auto-import',
 ];
 
 // Maps legacy plugin IDs smoothly to canonical IDs
@@ -164,6 +167,45 @@ export const MARKETPLACE_PLUGINS: PluginManifest[] = [
     downloads: '24.8M',
     rating: '4.9',
     effectSummary: 'Source Control panel, commits, branches & :github shortcuts',
+  },
+  {
+    id: 'christian-kohler.path-intellisense',
+    name: 'Path IntelliSense',
+    publisher: 'Christian Kohler',
+    version: '2.10.0',
+    category: 'Editor',
+    description:
+      'Autocompletes workspace files and nested folders on ./, ../, /, import, require, open(), Path(), src, and href.',
+    luaSnippet: 'mindforge.plugin("christian-kohler.path-intellisense")',
+    downloads: '15.8M',
+    rating: '4.9',
+    effectSummary: 'Smart relative & root file/folder path completion with live drill-down',
+  },
+  {
+    id: 'emmet.emmet',
+    name: 'Emmet',
+    publisher: 'Emmet',
+    version: '2.4.0',
+    category: 'Editor',
+    description:
+      'Expands HTML, JSX/TSX (className), and CSS abbreviations like div.card>h2+p, ul>li*3, !, df, jcc, and p16.',
+    luaSnippet: 'mindforge.plugin("emmet.emmet")',
+    downloads: '42.1M',
+    rating: '4.9',
+    effectSummary: 'Instant HTML/TSX/CSS abbreviation expansion with side preview',
+  },
+  {
+    id: 'mindforge.auto-import',
+    name: 'Auto-Import & Quick Fix',
+    publisher: 'MINDFORGE',
+    version: '1.2.0',
+    category: 'Editor',
+    description:
+      'Auto-imports Python stdlib/workspace symbols and TS/JS relative modules on completion, plus Ctrl+. Quick Fixes.',
+    luaSnippet: 'mindforge.plugin("mindforge.auto-import")',
+    downloads: '6.2M',
+    rating: '4.9',
+    effectSummary: 'Auto-imports for Python & TS/JS + Ctrl+. missing/unused import Quick Fixes',
   },
   {
     id: 'yzhang.markdown-all-in-one',

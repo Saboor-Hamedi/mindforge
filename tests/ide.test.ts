@@ -502,4 +502,94 @@ describe('Python Static Diagnostics & Auto-Import Completions', () => {
     );
     assert.match(merged.nextText, /^from typing import Optional, Any\n/);
   });
+
+  it('provides Smart Path IntelliSense, Emmet expansion, TS/JS auto-imports, and Ctrl+. Quick Fixes', async () => {
+    const {
+      expandEmmetAbbreviation,
+      getCodeCompletions,
+      getQuickFixesAtLine,
+      insertAutoImportIntoTsJs,
+    } = await import('../src/utils/completionEngine.ts');
+
+    const files = [
+      makeFile('f1', 'src/app.tsx', 'typescript', ''),
+      makeFile('f2', 'src/components/Button.tsx', 'typescript', 'export function PrimaryButton() {}\n'),
+      makeFile('f3', 'src/utils/math.ts', 'typescript', 'export function clampValue(n: number) { return n; }\n'),
+      makeFile('f4', 'src/data/config.json', 'json', '{}'),
+    ];
+    const plugins = new Set(['ms-python.python']);
+
+    // 1. Smart Path IntelliSense: lists folders & strips .tsx on TS import
+    const pathSrc = "import { PrimaryButton } from './";
+    const rootRes = getCodeCompletions(pathSrc, pathSrc.length, 'typescript', files, plugins, false, 'postgresql', 'src/app.tsx');
+    assert.ok(rootRes);
+    const compFolder = rootRes.items.find((i) => i.label === 'components/');
+    assert.ok(compFolder?.retriggerCompletion, 'Expected components/ folder with retriggerCompletion');
+
+    const subSrc = "import { PrimaryButton } from './components/";
+    const subRes = getCodeCompletions(subSrc, subSrc.length, 'typescript', files, plugins, false, 'postgresql', 'src/app.tsx');
+    assert.ok(subRes);
+    const btnItem = subRes.items.find((i) => i.label === 'Button.tsx');
+    assert.equal(btnItem?.insertText, 'Button');
+
+    // 2. Emmet expansion (HTML, TSX className, CSS)
+    const htmlEmmet = expandEmmetAbbreviation('ul.menu>li*2', 'html');
+    assert.ok(htmlEmmet?.expanded.includes('<ul class="menu">'));
+    assert.equal((htmlEmmet?.expanded.match(/<li><\/li>/g) || []).length, 2);
+
+    const tsxEmmet = expandEmmetAbbreviation('div.card>h2+p', 'typescript');
+    assert.ok(tsxEmmet?.expanded.includes('className="card"'));
+    assert.ok(tsxEmmet?.expanded.includes('<h2></h2>'));
+
+    const cssEmmet = expandEmmetAbbreviation('p16', 'css');
+    assert.equal(cssEmmet?.expanded, 'padding: 16px;');
+    assert.equal(expandEmmetAbbreviation('df', 'css')?.expanded, 'display: flex;');
+
+    // 3. TS/JS relative auto-import + merge
+    const tsComp = getCodeCompletions('const v = clamp', 15, 'typescript', files, plugins, false, 'postgresql', 'src/app.tsx');
+    const clampItem = tsComp?.items.find((i) => i.label === 'clampValue');
+    assert.equal(clampItem?.autoImportText, "import { clampValue } from './utils/math';");
+
+    const tsMerged = insertAutoImportIntoTsJs(
+      "import { helper } from './utils/math';\nconst x = clampValue(5);",
+      "import { clampValue } from './utils/math';",
+      50
+    );
+    assert.match(tsMerged.nextText, /^import \{ helper, clampValue \} from '\.\/utils\/math';/);
+
+    // 4. Quick-Fix (`Ctrl+.`) for missing & unused Python imports
+    const pyCode = 'import json\np = Path(".")\n';
+    const pyDiags = analyzePythonCode(pyCode, true);
+    const missingFixes = getQuickFixesAtLine(pyCode, 16, 2, 'python', pyDiags, []);
+    assert.ok(missingFixes.some((f) => f.title.includes('from pathlib import Path')));
+    const appliedMissing = missingFixes[0].apply();
+    assert.ok(appliedMissing.nextText.includes('from pathlib import Path'));
+
+    const unusedFixes = getQuickFixesAtLine(pyCode, 5, 1, 'python', pyDiags, []);
+    assert.ok(unusedFixes.some((f) => f.title.includes("Remove unused import 'json'")));
+    const appliedUnused = unusedFixes[0].apply();
+    assert.equal(appliedUnused.nextText.includes('import json'), false);
+  });
+
+  it('resolves Mason LSP servers, Marketplace intelligence plugins, and strict :cmdline matching', async () => {
+    const { getCommandSuggestions } = await import('../src/utils/commands.ts');
+    const { findLspServerByQuery } = await import('../src/features/lsp/lspRegistry.ts');
+    const { MARKETPLACE_PLUGINS } = await import('../src/data/plugins.ts');
+
+    // :lspinfo matches LspInfo cleanly; unknown command returns [] (never forces another command)
+    const lspHits = getCommandSuggestions('lspinfo', []);
+    assert.ok(lspHits.some((s) => s.value === 'LspInfo'));
+    assert.equal(getCommandSuggestions('zzzznotacommand', []).length, 0);
+
+    // Mason LSP lookup
+    assert.equal(findLspServerByQuery('pyright')?.id, 'pyright');
+    assert.equal(findLspServerByQuery('ts_ls')?.id, 'typescript-language-server');
+    assert.equal(findLspServerByQuery('ruff')?.id, 'ruff');
+
+    // Marketplace registers Path IntelliSense, Emmet, and Auto-Import
+    const ids = new Set(MARKETPLACE_PLUGINS.map((p) => p.id));
+    assert.ok(ids.has('christian-kohler.path-intellisense'));
+    assert.ok(ids.has('emmet.emmet'));
+    assert.ok(ids.has('mindforge.auto-import'));
+  });
 });

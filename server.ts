@@ -12,6 +12,16 @@ import dns from 'node:dns/promises';
 const execFileAsync = promisify(execFile);
 import net from 'node:net';
 import { fileURLToPath } from 'node:url';
+import {
+  getAllLspStatus,
+  getLspRootDir,
+  installServer,
+  restartServers,
+  syncDocumentWithLsp,
+  uninstallServer,
+} from './scripts/lspManager.ts';
+import type { LspServerId } from './src/features/lsp/lspRegistry.ts';
+import type { CodeLanguage } from './src/types.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
@@ -2006,6 +2016,60 @@ async function startServer() {
         rowCount: 0,
         resultSets: [],
       });
+    }
+  });
+
+  // ── Mason-style LSP Manager & Live JSON-RPC 2.0 Stdio Bridge ─────────────────────────────
+  app.get('/api/lsp/status', async (_req, res) => {
+    try {
+      const servers = await getAllLspStatus();
+      res.json({ ok: true, lspRoot: getLspRootDir(), servers });
+    } catch (err) {
+      res.status(500).json({ ok: false, lspRoot: getLspRootDir(), servers: [], error: String(err) });
+    }
+  });
+
+  app.post('/api/lsp/install', async (req, res) => {
+    const serverId = req.body?.serverId as LspServerId | undefined;
+    if (!serverId) {
+      res.status(400).json({ ok: false, message: 'Missing serverId' });
+      return;
+    }
+    const result = await installServer(serverId);
+    res.json(result);
+  });
+
+  app.post('/api/lsp/uninstall', async (req, res) => {
+    const serverId = req.body?.serverId as LspServerId | undefined;
+    if (!serverId) {
+      res.status(400).json({ ok: false, message: 'Missing serverId' });
+      return;
+    }
+    const result = await uninstallServer(serverId);
+    res.json(result);
+  });
+
+  app.post('/api/lsp/restart', (req, res) => {
+    const serverId = (req.body?.serverId as LspServerId | null) ?? null;
+    res.json(restartServers(serverId));
+  });
+
+  app.post('/api/lsp/sync', async (req, res) => {
+    const { language, filePath, content, workspaceRoot } = req.body ?? {};
+    if (typeof language !== 'string' || typeof filePath !== 'string' || typeof content !== 'string') {
+      res.json({ ok: false, diagnostics: [] });
+      return;
+    }
+    try {
+      const result = await syncDocumentWithLsp({
+        language: language as CodeLanguage,
+        filePath,
+        content,
+        workspaceRoot: typeof workspaceRoot === 'string' ? workspaceRoot : null,
+      });
+      res.json(result);
+    } catch {
+      res.json({ ok: false, diagnostics: [] });
     }
   });
 

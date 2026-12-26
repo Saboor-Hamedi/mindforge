@@ -245,8 +245,50 @@ export function useCommandExecutor({
           break;
         case 'plugins':
         case 'marketplace':
+        case 'mason':
           setAppMode((m) => (m === 'marketplace' ? 'normal' : 'marketplace'));
           break;
+        case 'lspinfo':
+        case 'lsp': {
+          void import('../features/lsp/lspClient').then(async ({ fetchLspStatus }) => {
+            const st = await fetchLspStatus();
+            const installed = st.servers.filter((s) => s.installed);
+            const running = st.servers.filter((s) => s.running);
+            if (installed.length === 0) {
+              showToast('LspInfo: 0 LSP servers installed — run :Mason or :LspInstall pyright');
+            } else {
+              const names = installed
+                .map((s) => `${s.id}${s.running ? ' (running)' : ''}`)
+                .join(', ');
+              showToast(`LspInfo (${running.length} active / ${installed.length} installed): ${names}`);
+            }
+          });
+          break;
+        }
+        case 'lspinstall': {
+          void Promise.all([
+            import('../features/lsp/lspRegistry'),
+            import('../features/lsp/lspClient'),
+          ]).then(async ([{ findLspServerByQuery, MASON_LSP_SERVERS }, { installLspServer }]) => {
+            const target = findLspServerByQuery(arg);
+            if (!target) {
+              const list = MASON_LSP_SERVERS.map((s) => s.id).join(', ');
+              showToast(`Usage: :LspInstall <server> (${list})`);
+              return;
+            }
+            showToast(`Installing ${target.name} into ~/.mindforge/lsp/${target.id}…`);
+            const res = await installLspServer(target.id);
+            showToast(res.message);
+          });
+          break;
+        }
+        case 'lsprestart': {
+          void import('../features/lsp/lspClient').then(async ({ restartLspServers }) => {
+            const res = await restartLspServers();
+            showToast(res.message);
+          });
+          break;
+        }
         case 'run':
           runActiveCodeFile();
           break;

@@ -315,6 +315,7 @@ export interface CompletionItem {
   cursorBack?: number;
   fileId?: string;
   autoImportText?: string;
+  retriggerCompletion?: boolean;
 }
 
 export interface OpenTab {

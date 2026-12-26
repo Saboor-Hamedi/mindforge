@@ -7,4 +7,14 @@ export {
   insertAutoImportIntoPython,
   parseActivePythonImports,
 } from '../features/editor/utils/completionEngine';
+export {
+  computeRelativeModulePath,
+  expandEmmetAbbreviation,
+  getEmmetCompletion,
+  getQuickFixesAtLine,
+  getSmartPathCompletions,
+  insertAutoImportIntoTsJs,
+  parseActiveTsJsImports,
+} from '../features/editor/utils/smartIntelligence';
+export type { QuickFixAction } from '../features/editor/utils/smartIntelligence';
 export type { CodeCompletionResult } from '../features/editor/utils/completionEngine';

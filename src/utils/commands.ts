@@ -484,12 +484,48 @@ export const COMMAND_CATALOG: CommandCatalogItem[] = [
     examples: [':scans'],
   },
   {
+    cmd: 'LspInfo',
+    aliases: ['lspinfo', 'lsp'],
+    usage: ':LspInfo',
+    category: 'Neovim & Lua',
+    description: 'Show active & installed LSP servers',
+    details: 'Displays status of installed Mason LSP servers (pyright, ruff, typescript-language-server, html/css/json, lua, rust-analyzer) and running JSON-RPC sessions.',
+    examples: [':LspInfo', ':lspinfo'],
+  },
+  {
+    cmd: 'Mason',
+    aliases: ['mason'],
+    usage: ':Mason',
+    category: 'Neovim & Lua',
+    description: 'Open Mason LSP Server Manager',
+    details: 'Opens the Extensions & Mason LSP Manager to install, uninstall, or restart real language servers.',
+    examples: [':Mason', ':mason'],
+  },
+  {
+    cmd: 'LspInstall',
+    aliases: ['lspinstall'],
+    usage: ':LspInstall [server]',
+    category: 'Neovim & Lua',
+    description: 'Install a real LSP server (pyright, ruff, ts, html, rust, lua)',
+    details: 'Downloads and installs a language server into ~/.mindforge/lsp/ without modifying your project.',
+    examples: [':LspInstall pyright', ':LspInstall typescript-language-server', ':LspInstall ruff'],
+  },
+  {
+    cmd: 'LspRestart',
+    aliases: ['lsprestart'],
+    usage: ':LspRestart',
+    category: 'Neovim & Lua',
+    description: 'Restart active LSP server processes',
+    details: 'Cleanly restarts running JSON-RPC language server sessions for the current workspace.',
+    examples: [':LspRestart'],
+  },
+  {
     cmd: 'update',
     aliases: ['updates'],
     usage: ':update',
     category: 'Tools',
-    description: 'Open MINDFORGE Updater',
-    details: 'Checks the current IDE version and opens the guided release updater modal.',
+    description: 'Check for MF IDE updates',
+    details: 'Checks GitHub Releases for a newer version of MF IDE.',
     examples: [':update'],
   },
 ];
@@ -553,17 +589,36 @@ export function getCommandSuggestions(input: string, history: string[]): Command
 
   for (const c of COMMAND_CATALOG) {
     if (seen.has(c.cmd)) continue;
-    const aliasStr = c.aliases?.join(' ') ?? '';
-    const exactBoost =
-      baseWord && (c.cmd.toLowerCase() === baseWord || c.aliases?.some((a) => a.toLowerCase() === baseWord))
-        ? 300
-        : 0;
-    const prefixBoost = baseWord && c.cmd.toLowerCase().startsWith(baseWord) ? 120 : 0;
-    const s = q ? fuzzyScore(q, `${c.cmd} ${aliasStr} ${c.description} ${c.category}`) : 100;
-    if (s !== null || exactBoost > 0) {
+    const cmdLower = c.cmd.toLowerCase();
+    const aliasList = (c.aliases ?? []).map((a) => a.toLowerCase());
+    const exactMatch =
+      baseWord && (cmdLower === baseWord || aliasList.some((a) => a === baseWord));
+    const prefixMatch =
+      baseWord && (cmdLower.startsWith(baseWord) || aliasList.some((a) => a.startsWith(baseWord)));
+
+    // Strict command-name matching when user has typed a query: never force unrelated commands
+    // just because random characters appeared in a description!
+    let s: number | null = null;
+    if (!q) {
+      s = 100;
+    } else if (exactMatch) {
+      s = 500;
+    } else if (prefixMatch) {
+      s = 300 - Math.min(80, Math.abs(c.cmd.length - baseWord.length) * 4);
+    } else {
+      const nameScores = [
+        fuzzyScore(q, c.cmd),
+        ...aliasList.map((a) => fuzzyScore(q, a)),
+      ].filter((v): v is number => v !== null);
+      if (nameScores.length > 0) {
+        s = Math.max(...nameScores);
+      }
+    }
+
+    if (s !== null) {
       seen.add(c.cmd);
       scored.push({
-        score: (s ?? 0) + exactBoost + prefixBoost,
+        score: s,
         item: {
           value: c.cmd,
           usage: c.usage,

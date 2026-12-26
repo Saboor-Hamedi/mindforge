@@ -29,6 +29,12 @@ import {
   inferPythonVarTypes,
   parsePythonClasses,
 } from './completionSymbols';
+import {
+  computeRelativeModulePath,
+  getEmmetCompletion,
+  getSmartPathCompletions,
+  parseActiveTsJsImports,
+} from './smartIntelligence';
 
 export interface CodeCompletionResult {
   triggerStart: number;
@@ -253,7 +259,8 @@ export function getCodeCompletions(
   files: FileWithPath[],
   activePlugins: Set<string>,
   forceManual = false,
-  sqlDialect: SqlDialect = 'postgresql'
+  sqlDialect: SqlDialect = 'postgresql',
+  currentFilePath?: string
 ): CodeCompletionResult | null {
   const before = content.slice(0, cursor);
   const lastNl = before.lastIndexOf('\n');
@@ -262,6 +269,17 @@ export function getCodeCompletions(
   // Never annoy user with completions while typing the name of a brand-new class or function (`class MyFoo`, `def my_bar`)
   if (language === 'python' && !forceManual && PYTHON_DECLARATION_NAME_RE.test(lineBefore)) {
     return null;
+  }
+
+  // -1. Smart Path IntelliSense (`"./`, `"../`, `"/`, import/require/src/href/open/Path file & folder completion)
+  const smartPath = getSmartPathCompletions(lineBefore, cursor, currentFilePath, files, language);
+  if (smartPath) {
+    return {
+      triggerStart: smartPath.triggerStart,
+      query: smartPath.query,
+      items: smartPath.items,
+      isMemberAccess: true,
+    };
   }
 
   // 0. JSON settings.json IntelliSense (keys + enum/boolean value completions like VS Code!)
@@ -517,6 +535,17 @@ export function getCodeCompletions(
     }
   }
 
+  // 2.5 Emmet abbreviation expansion (HTML, JSX/TSX, CSS) before standard word filtering
+  const emmet = getEmmetCompletion(lineBefore, cursor, language);
+  if (emmet && (language === 'html' || language === 'css' || /[.#>+*:]/.test(emmet.query))) {
+    return {
+      triggerStart: emmet.triggerStart,
+      query: emmet.query,
+      items: [emmet.item],
+      isMemberAccess: false,
+    };
+  }
+
   // 3. Word token completion
   // Suppress automatic code completions when typing inside a string literal (e.g. print('hello'))
   if (!forceManual) {
@@ -625,13 +654,29 @@ export function getCodeCompletions(
       ...(activePlugins.has('ms-python.python-snippets') ? PYTHON_PLUGIN_SNIPPETS : []),
     ];
   } else if (language === 'typescript' || language === 'javascript') {
+    const activeImports = parseActiveTsJsImports(content);
+    const bufferSyms = extractBufferSymbols(content, language);
+    const bufferDefined = new Set(bufferSyms.map((s) => s.label));
     const workspaceSyms: CompletionItem[] = [];
     for (const f of files) {
       if ((f.language === 'typescript' || f.language === 'javascript') && f.content !== content) {
-        workspaceSyms.push(...extractBufferSymbols(f.content, f.language, f.path));
+        const relMod = computeRelativeModulePath(currentFilePath ?? 'index.ts', f.path);
+        const extracted = extractBufferSymbols(f.content, f.language, f.path);
+        for (const sym of extracted) {
+          const alreadyInScope = activeImports.has(sym.label) || bufferDefined.has(sym.label);
+          workspaceSyms.push(
+            !alreadyInScope
+              ? {
+                  ...sym,
+                  detail: `auto-import · ${relMod}`,
+                  autoImportText: `import { ${sym.label} } from '${relMod}';`,
+                }
+              : sym
+          );
+        }
       }
     }
-    pool = [...extractBufferSymbols(content, language), ...workspaceSyms, ...TS_JS_COMPLETIONS];
+    pool = [...bufferSyms, ...workspaceSyms, ...TS_JS_COMPLETIONS];
   } else if (language === 'lua') {
     pool = LUA_COMPLETIONS;
   } else if (language === 'css') {

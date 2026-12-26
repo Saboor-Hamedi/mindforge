@@ -33,7 +33,7 @@ export const NvimCmdlinePopup: React.FC<NvimCmdlinePopupProps> = ({
   onClose,
 }) => {
   const [input, setInput] = useState('');
-  const [selectedIdx, setSelectedIdx] = useState(0);
+  const [selectedIdx, setSelectedIdx] = useState(-1);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
@@ -43,14 +43,15 @@ export const NvimCmdlinePopup: React.FC<NvimCmdlinePopupProps> = ({
   const activeDoc = useMemo(() => {
     const typed = findCommandDoc(input);
     if (typed) return typed;
-    return suggestions[selectedIdx] ?? suggestions[0] ?? null;
+    if (selectedIdx >= 0) return suggestions[selectedIdx] ?? null;
+    return suggestions[0] ?? null;
   }, [input, suggestions, selectedIdx]);
 
   // Inline ghost-text completion (like Neovim wildmenu / fish shell)
   const ghostSuffix = useMemo(() => {
     const clean = input.replace(/^:/, '');
     if (!clean || clean.includes(' ')) return '';
-    const top = suggestions[selectedIdx] ?? suggestions[0];
+    const top = selectedIdx >= 0 ? suggestions[selectedIdx] : suggestions[0];
     if (!top) return '';
     const candidate = top.value;
     if (candidate.toLowerCase().startsWith(clean.toLowerCase()) && candidate.length > clean.length) {
@@ -62,17 +63,18 @@ export const NvimCmdlinePopup: React.FC<NvimCmdlinePopupProps> = ({
   useEffect(() => {
     if (!open) return;
     setInput('');
-    setSelectedIdx(0);
+    setSelectedIdx(-1);
     const raf = window.requestAnimationFrame(() => inputRef.current?.focus());
     return () => window.cancelAnimationFrame(raf);
   }, [open]);
 
   useEffect(() => {
-    setSelectedIdx(0);
+    // Reset explicit selection whenever user types so Enter runs what they typed — never hijacked!
+    setSelectedIdx(-1);
   }, [input]);
 
   useEffect(() => {
-    if (!open || !listRef.current) return;
+    if (!open || !listRef.current || selectedIdx < 0) return;
     const item = listRef.current.children[selectedIdx] as HTMLElement | undefined;
     item?.scrollIntoView({ block: 'nearest' });
   }, [open, selectedIdx]);
@@ -107,25 +109,24 @@ export const NvimCmdlinePopup: React.FC<NvimCmdlinePopupProps> = ({
 
   const handleEnter = () => {
     const clean = input.replace(/^:/, '').trim();
-    const chosen = suggestions[selectedIdx];
+    const chosen = selectedIdx >= 0 ? suggestions[selectedIdx] : undefined;
     if (!clean) {
       if (chosen) submit(chosen.value);
       return;
     }
-    if (findCommandDoc(clean) || clean.includes(' ')) {
-      submit(clean);
-      return;
-    }
+    // Only use a suggestion if the user explicitly navigated to it with Arrow/Tab keys
     if (chosen) {
       const needsArg = /\[|<|\(/.test(chosen.usage) && !chosen.fromHistory;
-      if (needsArg && chosen.value !== clean) {
+      if (needsArg && chosen.value.toLowerCase() !== clean.toLowerCase()) {
         setInput(`${chosen.value} `);
+        setSelectedIdx(-1);
         inputRef.current?.focus();
       } else {
         submit(chosen.value);
       }
       return;
     }
+    // Otherwise ALWAYS execute exactly what the user typed (even if unknown — never force another command!)
     submit(clean);
   };
 
@@ -259,16 +260,22 @@ export const NvimCmdlinePopup: React.FC<NvimCmdlinePopupProps> = ({
                 (e.ctrlKey && (e.key.toLowerCase() === 'j' || e.key.toLowerCase() === 'n'))
               ) {
                 e.preventDefault();
-                if (suggestions.length) setSelectedIdx((i) => (i + 1) % suggestions.length);
+                if (suggestions.length) {
+                  setSelectedIdx((i) => (i < 0 ? 0 : (i + 1) % suggestions.length));
+                }
               } else if (
                 e.key === 'ArrowUp' ||
                 (e.ctrlKey && (e.key.toLowerCase() === 'k' || e.key.toLowerCase() === 'p'))
               ) {
                 e.preventDefault();
-                if (suggestions.length) setSelectedIdx((i) => (i - 1 + suggestions.length) % suggestions.length);
+                if (suggestions.length) {
+                  setSelectedIdx((i) =>
+                    i < 0 ? suggestions.length - 1 : (i - 1 + suggestions.length) % suggestions.length
+                  );
+                }
               } else if (e.key === 'Tab' || (e.key === 'ArrowRight' && ghostSuffix && e.currentTarget.selectionStart === input.length)) {
                 e.preventDefault();
-                const chosen = suggestions[selectedIdx];
+                const chosen = selectedIdx >= 0 ? suggestions[selectedIdx] : suggestions[0];
                 if (chosen) {
                   const needsArg = /\[|<|\(/.test(chosen.usage) && !chosen.fromHistory;
                   setInput(needsArg ? `${chosen.value} ` : chosen.value);
