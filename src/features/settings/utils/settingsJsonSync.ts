@@ -242,6 +242,11 @@ export function importVsCodeSettingsJson(
     mark('editor.lineNumbers');
   }
 
+  if (typeof parsed['editor.dimInactiveLines'] === 'boolean') {
+    patch.dimInactiveLines = parsed['editor.dimInactiveLines'];
+    mark('editor.dimInactiveLines');
+  }
+
   if (typeof parsed['editor.renderLineHighlight'] === 'string') {
     const v = parsed['editor.renderLineHighlight'].trim().toLowerCase();
     patch.highlightActiveLine = v !== 'none' && v !== 'off' && v !== 'false';
@@ -650,6 +655,7 @@ export function serializeSettingsToVsCodeJson(settings: AppSettings): string {
       ? 'relative'
       : 'on',
     'editor.renderLineHighlight': settings.highlightActiveLine ? 'all' : 'none',
+    'editor.dimInactiveLines': Boolean(settings.dimInactiveLines),
     'editor.cursorBlinking': settings.caretBlink ? 'blink' : 'solid',
     'mindforge.inputMode': settings.editorInputMode,
     'vim.leader': settings.leaderKey,

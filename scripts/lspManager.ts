@@ -18,6 +18,66 @@ import { LspServerId, LspServerStatus, MASON_LSP_SERVERS } from '../src/features
 const execFileAsync = promisify(execFile);
 const IS_WIN = process.platform === 'win32';
 
+/**
+ * Spawn a CLI installer (npm/pip) safely on Windows & Unix.
+ * On Node 20.12+/22/26 (CVE-2024-27980), spawning `.cmd`/`.bat` shims without
+ * `shell: true` throws `spawn EINVAL` on Windows. Running with `shell: IS_WIN`
+ * and `cwd: installDir` avoids both `EINVAL` and spaces-in-path issues.
+ */
+function runInstallerCommand(
+  cmd: string,
+  args: string[],
+  opts: { cwd: string; timeoutMs?: number }
+): Promise<{ stdout: string; stderr: string }> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(cmd, args, {
+      cwd: opts.cwd,
+      shell: IS_WIN,
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+
+    let stdout = '';
+    let stderr = '';
+    let settled = false;
+
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      try {
+        child.kill();
+      } catch {
+        // ignore
+      }
+      reject(new Error(`Timed out after ${Math.round((opts.timeoutMs ?? 180_000) / 1000)}s`));
+    }, opts.timeoutMs ?? 180_000);
+
+    child.stdout?.on('data', (d: Buffer) => {
+      stdout += d.toString('utf8');
+    });
+    child.stderr?.on('data', (d: Buffer) => {
+      stderr += d.toString('utf8');
+    });
+    child.on('error', (err) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject(err);
+    });
+    child.on('close', (code) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (code === 0) {
+        resolve({ stdout, stderr });
+      } else {
+        const detail = (stderr || stdout).trim().split(/\r?\n/).slice(-3).join(' | ');
+        reject(new Error(detail || `Exited with code ${code}`));
+      }
+    });
+  });
+}
+
 export function getLspRootDir(): string {
   return path.join(os.homedir(), '.mindforge', 'lsp');
 }
@@ -131,9 +191,12 @@ class LspSession {
 
   constructor(serverId: LspServerId, cmd: string, args: string[], cwd: string) {
     this.serverId = serverId;
-    this.proc = spawn(cmd, args, {
+    const needsShell = IS_WIN && /\.(cmd|bat)$/i.test(cmd);
+    const spawnCmd = needsShell && cmd.includes(' ') ? `"${cmd}"` : cmd;
+    this.proc = spawn(spawnCmd, args, {
       cwd,
-      shell: IS_WIN && cmd.toLowerCase().endsWith('.cmd'),
+      shell: needsShell,
+      windowsHide: true,
       stdio: ['pipe', 'pipe', 'pipe'],
     });
 
@@ -349,13 +412,21 @@ export async function installServer(serverId: LspServerId): Promise<{
   await fs.mkdir(installDir, { recursive: true });
 
   if (spec.installer === 'npm') {
-    const npmCmd = IS_WIN ? 'npm.cmd' : 'npm';
-    try {
-      await execFileAsync(
-        npmCmd,
-        ['install', '--no-audit', '--no-fund', '--prefix', installDir, ...spec.packages],
-        { timeout: 180_000 }
+    // Ensure a local package.json exists so `npm install` installs cleanly inside `installDir`
+    // without needing `--prefix` (which can break on Windows paths with spaces).
+    const pkgJsonPath = path.join(installDir, 'package.json');
+    if (!fsSync.existsSync(pkgJsonPath)) {
+      await fs.writeFile(
+        pkgJsonPath,
+        JSON.stringify({ name: `mf-lsp-${serverId}`, private: true }, null, 2),
+        'utf8'
       );
+    }
+    try {
+      await runInstallerCommand('npm', ['install', '--no-audit', '--no-fund', ...spec.packages], {
+        cwd: installDir,
+        timeoutMs: 180_000,
+      });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       return { ok: false, serverId, message: `npm install failed for ${spec.name}: ${msg.slice(0, 220)}` };
@@ -365,9 +436,11 @@ export async function installServer(serverId: LspServerId): Promise<{
     if (!existing) {
       const pipCmd = (await whichBinary('pip')) || (await whichBinary('pip3')) || 'pip';
       try {
-        await execFileAsync(pipCmd, ['install', '--upgrade', '--target', installDir, ...spec.packages], {
-          timeout: 180_000,
-        });
+        await runInstallerCommand(
+          pipCmd,
+          ['install', '--upgrade', '--target', installDir, ...spec.packages],
+          { cwd: installDir, timeoutMs: 180_000 }
+        );
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         return {

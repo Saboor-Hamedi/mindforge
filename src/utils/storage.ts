@@ -62,6 +62,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   wordWrap: false,
   relativeLineNumbers: false,
   highlightActiveLine: true,
+  dimInactiveLines: false,
   wikilinksInComments: true,
   editorInputMode: 'vim',
   inlineMode: true,

@@ -25,6 +25,7 @@ export const NEOVIM_OWNED_KEYS: ReadonlyArray<keyof AppSettings> = [
   'wordWrap',
   'tabSize',
   'highlightActiveLine',
+  'dimInactiveLines',
   'showCmdHud',
   'leaderKey',
 ];
@@ -34,6 +35,7 @@ export const TRACKED_LUA_BOOL_KEYS = [
   'relativeLineNumbers',
   'wordWrap',
   'highlightActiveLine',
+  'dimInactiveLines',
   'showCmdHud',
 ] as const;
 

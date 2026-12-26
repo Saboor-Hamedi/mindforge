@@ -593,3 +593,118 @@ describe('Python Static Diagnostics & Auto-Import Completions', () => {
     assert.ok(ids.has('mindforge.auto-import'));
   });
 });
+
+describe('Dim Inactive Lines, /brain FTS5 & SQLite Agent Sessions', () => {
+  it('defaults dimInactiveLines to false and syncs via both settings.json and init.lua', async () => {
+    const { DEFAULT_SETTINGS } = await import('../src/utils/storage.ts');
+    const { importVsCodeSettingsJson, serializeSettingsToVsCodeJson } = await import(
+      '../src/features/settings/utils/settingsJsonSync.ts'
+    );
+    const { evaluateLuaConfig } = await import('../src/utils/luaEngine.ts');
+    const { resolveLuaPatchWithReverts } = await import('../src/features/config/modeConfigController.ts');
+
+    assert.equal(DEFAULT_SETTINGS.dimInactiveLines, false);
+
+    // settings.json import & export
+    const imported = importVsCodeSettingsJson(JSON.stringify({ 'editor.dimInactiveLines': true }), DEFAULT_SETTINGS);
+    assert.equal(imported.patch.dimInactiveLines, true);
+
+    const exported = JSON.parse(serializeSettingsToVsCodeJson({ ...DEFAULT_SETTINGS, dimInactiveLines: true }));
+    assert.equal(exported['editor.dimInactiveLines'], true);
+
+    // init.lua vim.opt.twilight = true / false / removed revert
+    const luaOn = evaluateLuaConfig('vim.opt.twilight = true');
+    assert.equal(luaOn.settingsPatch.dimInactiveLines, true);
+
+    const luaOff = evaluateLuaConfig('vim.opt.twilight = false');
+    assert.equal(luaOff.settingsPatch.dimInactiveLines, false);
+
+    const reverted = resolveLuaPatchWithReverts('', { dimInactiveLines: true });
+    assert.equal(reverted.patch.dimInactiveLines, false);
+  });
+
+  it('persists AI Agent sessions in SQLite with FTS5 BM25 search and indexes /brain docs', async () => {
+    const fs = await import('node:fs');
+    const os = await import('node:os');
+    const path = await import('node:path');
+    const {
+      setAgentDbPathForTests,
+      createAgentSession,
+      appendAgentMessage,
+      listAgentSessions,
+      getAgentSessionWithMessages,
+      updateAgentSession,
+      deleteAgentSession,
+      syncBrainFolderToFts,
+      searchBrainFts,
+    } = await import('../scripts/agentDb.ts');
+
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mf-agentdb-test-'));
+    const tmpDb = path.join(tmpDir, 'test_agent.db');
+    setAgentDbPathForTests(tmpDb);
+
+    try {
+      // 1. Create sessions and append messages
+      const s1 = createAgentSession({ title: 'Python Pyright Setup', provider: 'gemini', model: 'gemini-2.5-flash' });
+      const s2 = createAgentSession({ title: 'SQLite Indexing Notes', provider: 'openai', model: 'gpt-4o-mini' });
+
+      appendAgentMessage({
+        sessionId: s1.id,
+        role: 'user',
+        content: 'How do I install pyright via Mason LSP and disable inactive line dimming?',
+      });
+      appendAgentMessage({
+        sessionId: s1.id,
+        role: 'assistant',
+        content: 'Run :LspInstall pyright and set vim.opt.twilight = false in init.lua.',
+      });
+      appendAgentMessage({
+        sessionId: s2.id,
+        role: 'user',
+        content: 'How does WAL mode work with FTS5 virtual tables?',
+      });
+
+      // 2. Load session with messages
+      const loaded = getAgentSessionWithMessages(s1.id);
+      assert.ok(loaded);
+      assert.equal(loaded.messages.length, 2);
+      assert.equal(loaded.session.messageCount, 2);
+
+      // 3. FTS5 search matches message content with BM25 & snippet
+      const hits = listAgentSessions('pyright twilight');
+      assert.equal(hits.length, 1);
+      assert.equal(hits[0].id, s1.id);
+      assert.ok(hits[0].matchSnippet && hits[0].matchSnippet.length > 0);
+
+      // 4. Pinning & renaming
+      const updated = updateAgentSession(s2.id, { title: 'Pinned SQLite FTS5', pinned: true });
+      assert.equal(updated?.pinned, true);
+      assert.equal(updated?.title, 'Pinned SQLite FTS5');
+      const allOrdered = listAgentSessions();
+      assert.equal(allOrdered[0].id, s2.id, 'Pinned session should sort first');
+
+      // 5. Delete session cascades cleanly
+      assert.equal(deleteAgentSession(s1.id), true);
+      assert.equal(getAgentSessionWithMessages(s1.id), null);
+
+      // 6. Sync real /brain folder and verify FTS5 retrieval
+      const brainDir = path.resolve(process.cwd(), 'brain');
+      const syncResult = await syncBrainFolderToFts(brainDir);
+      assert.ok(syncResult.indexed >= 1, 'Expected at least 1 /brain doc indexed');
+
+      const brainHits = searchBrainFts('dimInactiveLines twilight ggVG', 3);
+      assert.ok(brainHits.length >= 1, 'Expected /brain FTS5 hit for dimming guide');
+      assert.ok(
+        brainHits.some((h) => h.relPath.includes('ide-guide.md')),
+        `Expected brain/ide-guide.md in hits, got ${brainHits.map((h) => h.relPath).join(', ')}`
+      );
+    } finally {
+      setAgentDbPathForTests(null);
+      try {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      } catch {
+        // ignore Windows SQLite handle release timing
+      }
+    }
+  });
+});

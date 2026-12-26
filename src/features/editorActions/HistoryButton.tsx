@@ -25,8 +25,8 @@ export const HistoryButton: React.FC<HistoryButtonProps> = ({
   <button
     type="button"
     onClick={onToggleHistory}
-    data-tooltip="File History & Inline Diff"
-    data-shortcut="Alt+H"
+    data-tooltip="Code History & Inline Diff"
+    data-shortcut="Alt+J / K"
     aria-label="File History"
     className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[5px] transition-all hover:bg-white/8 hover:opacity-100"
     style={{

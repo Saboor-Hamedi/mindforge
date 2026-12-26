@@ -1034,7 +1034,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   const showIndentGuides = activePlugins.has('lukas-reineke.indent-blankline');
   const showBracketMatch = activePlugins.has('hiphish.rainbow-delimiters');
   const highlightTodos = activePlugins.has('folke.todo-comments');
-  const zenDimActive = activePlugins.has('folke.twilight');
+  const zenDimActive = Boolean(settings.dimInactiveLines);
   const blackFormatterActive = activePlugins.has('ms-python.black-formatter');
   const sqlToolsActive = activePlugins.has('mtxr.sqltools') || isSqlFile;
 
@@ -2232,11 +2232,17 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       }
     }
 
-    // Alt + H -> Toggle File History & Inline Diff view
-    if (e.altKey && !mod && !e.shiftKey && e.key.toLowerCase() === 'h' && onRestoreSnapshot) {
+    // Alt + H / Alt + J / Alt + K -> Open Code History & Inline Diff Switcher
+    if (
+      e.altKey &&
+      !mod &&
+      !e.shiftKey &&
+      (e.key.toLowerCase() === 'h' || e.key.toLowerCase() === 'j' || e.key.toLowerCase() === 'k') &&
+      onRestoreSnapshot
+    ) {
       e.preventDefault();
       e.stopPropagation();
-      setHistoryOpen((v) => !v);
+      setHistoryOpen((v) => (e.key.toLowerCase() === 'h' ? !v : true));
       return;
     }
 
@@ -3511,7 +3517,13 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
                     multiSlices={multiSlicesByViewLine.get(viewIdx) ?? EMPTY_MULTI_SLICES}
                     searchSlices={searchResult.byLine.get(realLineIdx) ?? EMPTY_SEARCH_SLICES}
                     highlightActiveLine={settings.highlightActiveLine}
-                    dimInactive={zenDimActive && Math.abs(realLineIdx - activeLineIdx) > 6}
+                    dimInactive={
+                      zenDimActive &&
+                      !activeSelection &&
+                      vim.subMode !== 'visual' &&
+                      vim.subMode !== 'visual_line' &&
+                      Math.abs(realLineIdx - activeLineIdx) > 6
+                    }
                     showIndentGuides={showIndentGuides}
                     highlightTodos={highlightTodos}
                     bracketCols={bracketByLine.get(realLineIdx) ?? EMPTY_NUM_ARR}

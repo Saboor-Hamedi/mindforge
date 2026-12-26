@@ -6,9 +6,11 @@ import motionsMd from '../../brain/motions.md?raw';
 import featuresMd from '../../brain/features.md?raw';
 import scanMd from '../../brain/scan.md?raw';
 import terminalMd from '../../brain/terminal.md?raw';
+import ideGuideMd from '../../brain/ide-guide.md?raw';
 import { DocItem } from '../types';
 
 export const BRAIN_DOCS: DocItem[] = [
+  { id: 'ide-guide', title: 'IDE Guide', filename: 'ide-guide.md', icon: '◈', content: ideGuideMd },
   { id: 'welcome', title: 'Welcome', filename: 'welcome.md', icon: '📖', content: welcomeMd },
   { id: 'basics', title: 'Basics', filename: 'basics.md', icon: '⚡', content: basicsMd },
   { id: 'shortcuts', title: 'Shortcuts', filename: 'shortcuts.md', icon: '⌨', content: shortcutsMd },

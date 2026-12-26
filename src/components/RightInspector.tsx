@@ -6,24 +6,39 @@ import {
   Bot,
   Check,
   CheckCircle2,
+  ChevronDown,
   Code2,
   Copy,
   Eye,
   EyeOff,
   FileCode2,
   FolderKanban,
+  History,
   KeyRound,
   Link2,
   ListTree,
   Loader2,
+  Pin,
+  Plus,
   RefreshCw,
   RotateCcw,
+  Search,
   Settings2,
   ShieldCheck,
   Square,
+  Trash2,
   X,
 } from 'lucide-react';
 import { AgentHeaderMenu } from '../features/agent/AgentHeaderMenu';
+import {
+  AgentSessionMeta,
+  createAgentSessionApi,
+  deleteAgentSessionApi,
+  fetchAgentSessions,
+  loadAgentSessionApi,
+  patchAgentSessionApi,
+  saveAgentMessageApi,
+} from '../features/agent/agentSessionsClient';
 import {
   AiMessage,
   AppDataIndexSnapshot,
@@ -131,6 +146,14 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
   const [agentConfig, setAgentConfig] = useState<AgentConfigState>(() => loadCachedAgentConfig());
   const agentMenuBtnRef = useRef<HTMLButtonElement | null>(null);
 
+  // SQLite FTS5-backed persistent Agent sessions
+  const [sessions, setSessions] = useState<AgentSessionMeta[]>([]);
+  const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
+  const [sessionDropdownOpen, setSessionDropdownOpen] = useState(false);
+  const [sessionSearchQuery, setSessionSearchQuery] = useState('');
+  const [sessionsLoading, setSessionsLoading] = useState(false);
+  const sessionDropdownRef = useRef<HTMLDivElement | null>(null);
+
   useEffect(() => {
     if (activeTab !== 'ai') return;
     let alive = true;
@@ -141,6 +164,89 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
       alive = false;
     };
   }, [activeTab]);
+
+  // Fetch / FTS5-search sessions when Agent tab is open or search query changes
+  useEffect(() => {
+    if (activeTab !== 'ai') return;
+    let alive = true;
+    const delay = sessionSearchQuery.trim() ? 140 : 0;
+    const timer = window.setTimeout(() => {
+      setSessionsLoading(true);
+      void fetchAgentSessions(sessionSearchQuery)
+        .then((list) => {
+          if (alive) setSessions(list);
+        })
+        .finally(() => {
+          if (alive) setSessionsLoading(false);
+        });
+    }, delay);
+    return () => {
+      alive = false;
+      window.clearTimeout(timer);
+    };
+  }, [activeTab, sessionSearchQuery]);
+
+  // Close session dropdown on click-outside or Escape
+  useEffect(() => {
+    if (!sessionDropdownOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (sessionDropdownRef.current && !sessionDropdownRef.current.contains(e.target as Node)) {
+        setSessionDropdownOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSessionDropdownOpen(false);
+    };
+    window.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [sessionDropdownOpen]);
+
+  const activeSessionMeta = useMemo(
+    () => sessions.find((s) => s.id === activeSessionId) ?? null,
+    [sessions, activeSessionId]
+  );
+
+  const handleSelectSession = async (sessionId: string) => {
+    setSessionDropdownOpen(false);
+    setError(null);
+    const loaded = await loadAgentSessionApi(sessionId);
+    if (loaded) {
+      setActiveSessionId(loaded.session.id);
+      onAiMessagesChange(loaded.messages);
+    }
+  };
+
+  const handleNewSession = () => {
+    stopStreaming();
+    setActiveSessionId(null);
+    setSessionDropdownOpen(false);
+    setError(null);
+    onAiMessagesChange([]);
+  };
+
+  const handleTogglePinSession = async (e: React.MouseEvent, session: AgentSessionMeta) => {
+    e.stopPropagation();
+    const updated = await patchAgentSessionApi(session.id, { pinned: !session.pinned });
+    if (updated) {
+      void fetchAgentSessions(sessionSearchQuery).then(setSessions);
+    }
+  };
+
+  const handleDeleteSession = async (e: React.MouseEvent, sessionId: string) => {
+    e.stopPropagation();
+    const ok = await deleteAgentSessionApi(sessionId);
+    if (ok) {
+      if (activeSessionId === sessionId) {
+        setActiveSessionId(null);
+        onAiMessagesChange([]);
+      }
+      void fetchAgentSessions(sessionSearchQuery).then(setSessions);
+    }
+  };
 
   const activeProviderMeta = getProviderMeta(agentConfig.activeProvider);
   const activeProviderEntry = agentConfig.providers[agentConfig.activeProvider];
@@ -235,8 +341,32 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
     const controller = new AbortController();
     abortControllerRef.current = controller;
 
+    // Persist user message to SQLite FTS5 session (auto-creating session if new)
+    let sessionId = activeSessionId;
+    if (!sessionId) {
+      const created = await createAgentSessionApi({
+        title: trimmed.replace(/\s+/g, ' ').slice(0, 64),
+        provider: agentConfig.activeProvider,
+        model: activeProviderEntry?.model || activeProviderMeta.defaultModel,
+      });
+      if (created) {
+        sessionId = created.id;
+        setActiveSessionId(created.id);
+      }
+    }
+    if (sessionId) {
+      void saveAgentMessageApi(sessionId, {
+        id: userMsg.id,
+        role: 'user',
+        content: userMsg.content,
+        createdAt: userMsg.timestamp,
+      }).then(() => {
+        void fetchAgentSessions(sessionSearchQuery).then(setSessions);
+      });
+    }
+
     const asksAboutIde =
-      /\b(setting|init\.lua|shortcut|keybind|plugin|extension|theme|marketplace|command|neovim|mindforge|database)\b/i.test(
+      /\b(setting|init\.lua|shortcut|keybind|plugin|extension|theme|marketplace|command|neovim|mindforge|database|lsp|mason|dim|twilight|brain|session|fts|split|emmet|autocomplete|undo|cursor)\b/i.test(
         trimmed
       );
     setActiveTools([]);
@@ -354,30 +484,46 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
       }
 
       if (accumulated.trim()) {
-        onAiMessagesChange([
-          ...nextHistory,
-          {
-            id: `a_${Date.now()}`,
+        const assistantMsg: AiMessage = {
+          id: `a_${Date.now()}`,
+          role: 'assistant',
+          content: accumulated.trim(),
+          timestamp: new Date().toISOString(),
+        };
+        onAiMessagesChange([...nextHistory, assistantMsg]);
+        if (sessionId) {
+          void saveAgentMessageApi(sessionId, {
+            id: assistantMsg.id,
             role: 'assistant',
-            content: accumulated.trim(),
-            timestamp: new Date().toISOString(),
-          },
-        ]);
+            content: assistantMsg.content,
+            createdAt: assistantMsg.timestamp,
+          }).then(() => {
+            void fetchAgentSessions(sessionSearchQuery).then(setSessions);
+          });
+        }
       } else if (!controller.signal.aborted) {
         throw new Error('The AI Mentor returned an empty response. Please try again.');
       }
     } catch (err) {
       if (controller.signal.aborted) {
         if (accumulated.trim()) {
-          onAiMessagesChange([
-            ...nextHistory,
-            {
-              id: `a_${Date.now()}`,
+          const stoppedMsg: AiMessage = {
+            id: `a_${Date.now()}`,
+            role: 'assistant',
+            content: `${accumulated.trim()}\n\n*(stopped)*`,
+            timestamp: new Date().toISOString(),
+          };
+          onAiMessagesChange([...nextHistory, stoppedMsg]);
+          if (sessionId) {
+            void saveAgentMessageApi(sessionId, {
+              id: stoppedMsg.id,
               role: 'assistant',
-              content: `${accumulated.trim()}\n\n*(stopped)*`,
-              timestamp: new Date().toISOString(),
-            },
-          ]);
+              content: stoppedMsg.content,
+              createdAt: stoppedMsg.timestamp,
+            }).then(() => {
+              void fetchAgentSessions(sessionSearchQuery).then(setSessions);
+            });
+          }
         }
       } else {
         setError(err instanceof Error ? err.message : 'Unable to reach AI Mentor endpoint');
@@ -879,34 +1025,181 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
           className="flex min-h-0 flex-1 flex-col"
           style={{ fontFamily: `"${fontFamily}", monospace` }}
         >
-          {/* Clean, Borderless Project Context Sub-Header */}
-          <div className="flex shrink-0 items-center justify-between gap-2 px-4 py-2 text-[11px]">
-            <div className="flex min-w-0 items-center gap-1.5 truncate" style={{ color: palette.muted }}>
-              <FolderKanban className="h-3.5 w-3.5 shrink-0" style={{ color: palette.accent }} />
-              <span className="tabular-nums font-medium" style={{ color: palette.text }}>
-                {accessibleFiles.length} files
-              </span>
-              <span aria-hidden="true">·</span>
-              <span className="tabular-nums">{totalIndexedLines.toLocaleString()} lines</span>
-              {excludePatterns.length > 0 && (
-                <>
-                  <span aria-hidden="true">·</span>
+          {/* Clean, Borderless Session & Project Context Sub-Header */}
+          <div className="relative flex shrink-0 items-center justify-between gap-2 px-3 py-1.5 text-[11px]">
+            <div ref={sessionDropdownRef} className="relative flex min-w-0 flex-1 items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setSessionDropdownOpen((v) => !v)}
+                data-tooltip="Switch or search saved SQLite FTS5 sessions"
+                className="flex max-w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-left transition-colors hover:bg-white/6"
+                style={{
+                  backgroundColor: sessionDropdownOpen ? hexWithAlpha(palette.accent, 0.12) : 'transparent',
+                  color: palette.text,
+                }}
+              >
+                <History className="h-3.5 w-3.5 shrink-0" style={{ color: palette.accent }} />
+                <span className="truncate font-medium">
+                  {activeSessionMeta?.title || (aiMessages.length > 0 ? 'Current session' : 'New session')}
+                </span>
+                <ChevronDown className="h-3 w-3 shrink-0 opacity-60" />
+              </button>
+
+              {sessionDropdownOpen && (
+                <div
+                  className="absolute top-full left-0 z-40 mt-1 w-72 overflow-hidden rounded-xl py-1.5"
+                  style={{
+                    backgroundColor: palette.surface,
+                    border: `1px solid ${hexWithAlpha(palette.border, 0.75)}`,
+                    boxShadow: '0 18px 44px rgba(0,0,0,0.48)',
+                  }}
+                >
+                  {/* FTS5 Search Input */}
+                  <div
+                    className="flex items-center gap-2 px-2.5 pb-1.5"
+                    style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.45)}` }}
+                  >
+                    <Search className="h-3 w-3 shrink-0 opacity-60" style={{ color: palette.muted }} />
+                    <input
+                      autoFocus
+                      value={sessionSearchQuery}
+                      onChange={(e) => setSessionSearchQuery(e.target.value)}
+                      placeholder="Search sessions (SQLite FTS5)..."
+                      className="w-full bg-transparent text-[11.5px] outline-none placeholder:opacity-55"
+                      style={{ color: palette.text }}
+                    />
+                    {sessionSearchQuery && (
+                      <button
+                        type="button"
+                        onClick={() => setSessionSearchQuery('')}
+                        className="cursor-pointer opacity-60 hover:opacity-100"
+                        style={{ color: palette.muted }}
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Session List */}
+                  <div className="max-h-64 overflow-y-auto py-1">
+                    {sessionsLoading && sessions.length === 0 ? (
+                      <div className="flex items-center gap-2 px-3 py-3 text-[11px]" style={{ color: palette.muted }}>
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                        <span>Searching SQLite index...</span>
+                      </div>
+                    ) : sessions.length === 0 ? (
+                      <div className="px-3 py-3 text-[11px]" style={{ color: palette.muted }}>
+                        {sessionSearchQuery.trim()
+                          ? `No sessions matching "${sessionSearchQuery.trim()}"`
+                          : 'No saved sessions yet — send a prompt to start one.'}
+                      </div>
+                    ) : (
+                      sessions.map((s) => {
+                        const isActive = s.id === activeSessionId;
+                        return (
+                          <div
+                            key={s.id}
+                            role="button"
+                            tabIndex={0}
+                            onClick={() => void handleSelectSession(s.id)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                void handleSelectSession(s.id);
+                              }
+                            }}
+                            className="group flex cursor-pointer items-start justify-between gap-2 px-2.5 py-1.5 transition-colors hover:bg-white/6"
+                            style={{
+                              backgroundColor: isActive ? hexWithAlpha(palette.accent, 0.14) : 'transparent',
+                            }}
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5">
+                                {s.pinned && (
+                                  <Pin className="h-2.5 w-2.5 shrink-0" style={{ color: palette.accent }} />
+                                )}
+                                <span
+                                  className="truncate text-[11.5px] font-medium"
+                                  style={{ color: isActive ? palette.accent : palette.text }}
+                                >
+                                  {s.title}
+                                </span>
+                              </div>
+                              {s.matchSnippet ? (
+                                <div
+                                  className="mt-0.5 line-clamp-2 text-[10px] leading-snug"
+                                  style={{ color: palette.muted }}
+                                >
+                                  {s.matchSnippet.replace(/\[|\]/g, '')}
+                                </div>
+                              ) : (
+                                <div className="mt-0.5 flex items-center gap-1.5 text-[10px]" style={{ color: palette.muted }}>
+                                  <span className="tabular-nums">{s.messageCount} msgs</span>
+                                  <span>·</span>
+                                  <span className="truncate">{s.model || s.provider}</span>
+                                </div>
+                              )}
+                            </div>
+
+                            <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
+                              <button
+                                type="button"
+                                onClick={(e) => void handleTogglePinSession(e, s)}
+                                data-tooltip={s.pinned ? 'Unpin session' : 'Pin session'}
+                                className="flex h-5 w-5 cursor-pointer items-center justify-center rounded hover:bg-white/10"
+                                style={{ color: s.pinned ? palette.accent : palette.muted }}
+                              >
+                                <Pin className="h-2.5 w-2.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => void handleDeleteSession(e, s.id)}
+                                data-tooltip="Delete session"
+                                className="flex h-5 w-5 cursor-pointer items-center justify-center rounded text-rose-400/80 hover:bg-rose-500/15 hover:text-rose-300"
+                              >
+                                <Trash2 className="h-2.5 w-2.5" />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+              )}
+
+              <span className="hidden shrink-0 items-center gap-1 text-[10.5px] sm:inline-flex" style={{ color: palette.muted }}>
+                <span aria-hidden="true">·</span>
+                <FolderKanban className="h-3 w-3 shrink-0" style={{ color: palette.accent }} />
+                <span className="tabular-nums">{accessibleFiles.length}f</span>
+                {excludePatterns.length > 0 && (
                   <button
                     type="button"
                     onClick={onOpenExcludeSettings}
                     data-tooltip="Excluded from Agent & Search"
                     data-tooltip-sub={excludePatterns.join(', ')}
-                    className="inline-flex cursor-pointer items-center gap-1 transition-colors hover:underline"
+                    className="inline-flex cursor-pointer items-center gap-0.5 transition-colors hover:underline"
                     style={{ color: palette.muted }}
                   >
                     <ShieldCheck className="h-3 w-3 text-emerald-400" />
-                    <span className="tabular-nums">{excludePatterns.length} ignored</span>
+                    <span className="tabular-nums">{excludePatterns.length}</span>
                   </button>
-                </>
-              )}
+                )}
+              </span>
             </div>
 
             <div className="flex shrink-0 items-center gap-1">
+              <button
+                type="button"
+                onClick={handleNewSession}
+                data-tooltip="New session"
+                aria-label="New session"
+                className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md opacity-75 transition-all hover:bg-white/8 hover:opacity-100"
+                style={{ color: palette.text }}
+              >
+                <Plus className="h-3.5 w-3.5" />
+              </button>
+
               <button
                 ref={agentMenuBtnRef}
                 type="button"
@@ -928,10 +1221,7 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
                 palette={palette}
                 providerLabel={activeProviderMeta.shortLabel}
                 hasMessages={aiMessages.length > 0}
-                onClearSession={() => {
-                  onAiMessagesChange([]);
-                  setError(null);
-                }}
+                onClearSession={handleNewSession}
                 onOpenAgentSettings={onOpenAgentSettings}
                 onOpenExcludeSettings={onOpenExcludeSettings}
                 onClose={() => setAgentMenuOpen(false)}

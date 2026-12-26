@@ -431,6 +431,7 @@ export interface AppSettings {
   wordWrap: boolean;
   relativeLineNumbers: boolean;
   highlightActiveLine: boolean;
+  dimInactiveLines?: boolean;
   wikilinksInComments: boolean;
   editorInputMode: EditorInputMode;
   inlineMode: boolean;

@@ -1465,6 +1465,22 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
                     </PrefRow>
 
                     <PrefRow
+                      label="Dim inactive lines"
+                      hint="Focus mode (settings.json: editor.dimInactiveLines · init.lua: vim.opt.twilight)"
+                      border={palette.border}
+                      text={palette.text}
+                      muted={palette.muted}
+                    >
+                      <Switch
+                        checked={Boolean(settings.dimInactiveLines)}
+                        accent={palette.accent}
+                        surface={palette.surface}
+                        border={palette.border}
+                        onChange={(next) => onUpdateSettings({ dimInactiveLines: next })}
+                      />
+                    </PrefRow>
+
+                    <PrefRow
                       label="Open file tabs"
                       border={palette.border}
                       text={palette.text}

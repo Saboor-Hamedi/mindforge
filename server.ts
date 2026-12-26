@@ -20,6 +20,17 @@ import {
   syncDocumentWithLsp,
   uninstallServer,
 } from './scripts/lspManager.ts';
+import {
+  appendAgentMessage,
+  createAgentSession,
+  deleteAgentSession,
+  getAgentDbPath,
+  getAgentSessionWithMessages,
+  listAgentSessions,
+  searchBrainFts,
+  syncBrainFolderToFts,
+  updateAgentSession,
+} from './scripts/agentDb.ts';
 import type { LspServerId } from './src/features/lsp/lspRegistry.ts';
 import type { CodeLanguage } from './src/types.ts';
 
@@ -536,7 +547,7 @@ function buildProjectSystemInstruction(params: {
 
   return [
     'You are the MINDFORGE IDE Engineering Mentor & Bug Investigator.',
-    'Use your workspace tools (`list_files`, `read_file`, `search_files`, `get_active_excerpt`) on demand to inspect ONLY the specific files/lines needed — never guess file contents and never read unnecessary files.',
+    'Use your workspace tools (`list_files`, `read_file`, `search_files`, `get_active_excerpt`, `search_brain`) on demand to inspect ONLY the specific files/lines or MF IDE `/brain` docs needed — never guess file contents or IDE features.',
     '',
     'RULES:',
     '1. Guide, do not vibe-code: pinpoint root causes with [[path/to/file]] + line numbers and give concise, actionable steps (at most 3-6 line focused snippets).',
@@ -650,6 +661,22 @@ function createWorkspaceToolExecutor(params: {
       };
     }
 
+    if (name === 'search_brain') {
+      const q = typeof args.query === 'string' ? args.query.trim() : '';
+      if (!q) return { detail: 'search_brain', result: 'Query is required.' };
+      const limit = Math.max(1, Math.min(6, Number(args.limit) || 4));
+      const hits = searchBrainFts(q, limit);
+      if (hits.length === 0) {
+        return { detail: `Searching /brain "${q}"`, result: `No /brain documentation matches for "${q}".` };
+      }
+      return {
+        detail: `Searching /brain "${q}"`,
+        result: hits
+          .map((h) => `### ${h.title} (${h.relPath})\n${h.snippet || h.content.slice(0, 800)}`)
+          .join('\n\n'),
+      };
+    }
+
     return { detail: name, result: `Unknown tool: ${name}` };
   };
 
@@ -704,6 +731,22 @@ function createWorkspaceToolExecutor(params: {
         parameters: {
           type: 'object',
           properties: { radius: { type: 'number', description: 'Lines above/below cursor (default 35)' } },
+        },
+      },
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'search_brain',
+        description:
+          'Full-text (SQLite FTS5) search over MF IDE /brain documentation (settings.json, init.lua, Neovim commands, Mason LSP, shortcuts, splits, databases, sessions).',
+        parameters: {
+          type: 'object',
+          properties: {
+            query: { type: 'string', description: 'Keywords to search in /brain docs' },
+            limit: { type: 'number', description: 'Max doc excerpts to return (default 4)' },
+          },
+          required: ['query'],
         },
       },
     },
@@ -764,6 +807,23 @@ function createWorkspaceToolExecutor(params: {
       execute: async (args) => {
         const out = runTool('get_active_excerpt', args as Record<string, unknown>);
         onToolCall?.('get_active_excerpt', out.detail);
+        return out.result;
+      },
+    }),
+    search_brain: tool({
+      description:
+        'Full-text (SQLite FTS5) search over MF IDE /brain documentation covering every IDE feature, setting, Neovim command, Mason LSP, shortcut, and workflow.',
+      inputSchema: jsonSchema<{ query: string; limit?: number }>({
+        type: 'object',
+        properties: {
+          query: { type: 'string' },
+          limit: { type: 'number' },
+        },
+        required: ['query'],
+      }),
+      execute: async (args) => {
+        const out = runTool('search_brain', args as Record<string, unknown>);
+        onToolCall?.('search_brain', out.detail);
         return out.result;
       },
     }),
@@ -1209,8 +1269,25 @@ async function startServer() {
         )
       : [];
 
-    const safeIdeKnowledge =
-      typeof ideKnowledgeContext === 'string' ? ideKnowledgeContext.slice(0, 4000) : null;
+    // Retrieve top-ranked `/brain/*.md` IDE documentation via SQLite FTS5 BM25 so the agent
+    // understands every single IDE feature, shortcut, setting, Neovim command, and LSP workflow.
+    const brainHits = searchBrainFts(userPrompt, 3);
+    const brainContextBlock =
+      brainHits.length > 0
+        ? brainHits
+            .map((h) => `### [${h.relPath}] ${h.title}\n${h.content.slice(0, 1400)}`)
+            .join('\n\n')
+        : '';
+
+    const combinedIdeKnowledge = [
+      typeof ideKnowledgeContext === 'string' ? ideKnowledgeContext.slice(0, 2600) : '',
+      brainContextBlock,
+    ]
+      .filter(Boolean)
+      .join('\n\n')
+      .slice(0, 5600);
+
+    const safeIdeKnowledge = combinedIdeKnowledge || null;
 
     const systemInstruction = buildProjectSystemInstruction({
       files: rawFiles,
@@ -2016,6 +2093,102 @@ async function startServer() {
         rowCount: 0,
         resultSets: [],
       });
+    }
+  });
+
+  // ── SQLite FTS5 AI Agent Sessions & `/brain` Knowledge Base ──────────────────────────────
+  void syncBrainFolderToFts(path.join(__dirname, 'brain'));
+
+  app.get('/api/brain/search', async (req, res) => {
+    const q = typeof req.query.q === 'string' ? req.query.q : '';
+    await syncBrainFolderToFts(path.join(__dirname, 'brain'));
+    const hits = searchBrainFts(q, 8);
+    res.json({ ok: true, dbPath: getAgentDbPath(), hits });
+  });
+
+  app.get('/api/agent/sessions', (req, res) => {
+    try {
+      const q = typeof req.query.q === 'string' ? req.query.q : '';
+      const sessions = listAgentSessions(q, 60);
+      res.json({ ok: true, dbPath: getAgentDbPath(), sessions });
+    } catch (err) {
+      res.status(500).json({ ok: false, sessions: [], error: String(err) });
+    }
+  });
+
+  app.post('/api/agent/sessions', (req, res) => {
+    try {
+      const { id, title, provider, model } = req.body ?? {};
+      const session = createAgentSession({
+        id: typeof id === 'string' ? id : undefined,
+        title: typeof title === 'string' ? title : undefined,
+        provider: typeof provider === 'string' ? provider : undefined,
+        model: typeof model === 'string' ? model : undefined,
+      });
+      res.json({ ok: true, session });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: String(err) });
+    }
+  });
+
+  app.get('/api/agent/sessions/:id', (req, res) => {
+    try {
+      const data = getAgentSessionWithMessages(req.params.id);
+      if (!data) {
+        res.status(404).json({ ok: false, error: 'Session not found' });
+        return;
+      }
+      res.json({ ok: true, ...data });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: String(err) });
+    }
+  });
+
+  app.patch('/api/agent/sessions/:id', (req, res) => {
+    try {
+      const { title, pinned, provider, model } = req.body ?? {};
+      const updated = updateAgentSession(req.params.id, {
+        title: typeof title === 'string' ? title : undefined,
+        pinned: typeof pinned === 'boolean' ? pinned : undefined,
+        provider: typeof provider === 'string' ? provider : undefined,
+        model: typeof model === 'string' ? model : undefined,
+      });
+      if (!updated) {
+        res.status(404).json({ ok: false, error: 'Session not found' });
+        return;
+      }
+      res.json({ ok: true, session: updated });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: String(err) });
+    }
+  });
+
+  app.delete('/api/agent/sessions/:id', (req, res) => {
+    try {
+      const deleted = deleteAgentSession(req.params.id);
+      res.json({ ok: deleted });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: String(err) });
+    }
+  });
+
+  app.post('/api/agent/sessions/:id/messages', (req, res) => {
+    try {
+      const { id, role, content, createdAt } = req.body ?? {};
+      if (typeof content !== 'string') {
+        res.status(400).json({ ok: false, error: 'Message content required' });
+        return;
+      }
+      const msg = appendAgentMessage({
+        sessionId: req.params.id,
+        id: typeof id === 'string' ? id : undefined,
+        role: role === 'user' ? 'user' : 'assistant',
+        content,
+        createdAt: typeof createdAt === 'string' ? createdAt : undefined,
+      });
+      res.json({ ok: true, message: msg });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: String(err) });
     }
   });
 

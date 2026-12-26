@@ -196,6 +196,12 @@ export function evaluateLuaConfig(source: string): LuaEvalResult {
         settingsPatch.highlightActiveLine = b;
         appliedCount++;
       }
+    } else if (lowKey === 'twilight' || lowKey === 'dim_inactive' || lowKey === 'diminactivelines') {
+      const b = parseBool(valRaw);
+      if (b !== null) {
+        settingsPatch.dimInactiveLines = b;
+        appliedCount++;
+      }
     } else if (lowKey === 'showcmd') {
       const b = parseBool(valRaw);
       if (b !== null) {
@@ -656,6 +662,7 @@ export function serializeSettingsToLua(settings: AppSettings, keymaps: CustomKey
     `vim.opt.font = "${settings.fontFamily}"`,
     `vim.opt.wrap = ${settings.wordWrap}`,
     `vim.opt.cursorline = ${settings.highlightActiveLine}`,
+    `vim.opt.twilight = ${Boolean(settings.dimInactiveLines)}`,
     `vim.opt.selectionbg = ${settings.selectionBackground ? `"${settings.selectionBackground}"` : 'nil'}`,
     '',
     '-- Active IDE Extensions',

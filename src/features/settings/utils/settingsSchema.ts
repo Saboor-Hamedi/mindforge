@@ -155,6 +155,16 @@ export const SETTINGS_SCHEMA_DOCS: SettingSchemaDoc[] = [
     vscodeCompatible: true,
   },
   {
+    key: 'editor.dimInactiveLines',
+    luaKey: 'vim.opt.twilight',
+    category: 'Editor',
+    label: 'Dim Inactive Lines',
+    type: 'boolean',
+    defaultValue: 'false',
+    description: 'Dim lines far from the cursor for focus mode (disabled by default and automatically paused during selections like ggVG).',
+    vscodeCompatible: true,
+  },
+  {
     key: 'editor.renderLineHighlight',
     luaKey: 'vim.opt.cursorline',
     category: 'Editor',

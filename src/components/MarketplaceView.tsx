@@ -116,6 +116,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
   onClose,
 }) => {
   const [query, setQuery] = useState('');
+  const [activeRailTab, setActiveRailTab] = useState<'browse' | 'installed'>('browse');
   const [lspOpen, setLspOpen] = useState(true);
   const [installedOpen, setInstalledOpen] = useState(true);
   const [marketplaceOpen, setMarketplaceOpen] = useState(true);
@@ -401,7 +402,21 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
     onStatusToast?.(`Uninstalled ${displayName}`);
   };
 
-  const installedCount = installedBuiltin.length + installedThemeExts.length;
+  const installedLspServers = useMemo(() => {
+    const q = cleanQuery.trim().toLowerCase();
+    return MASON_LSP_SERVERS.filter((srv) => {
+      if (!lspStatusMap.get(srv.id)?.installed) return false;
+      if (!q) return true;
+      return (
+        srv.name.toLowerCase().includes(q) ||
+        srv.id.toLowerCase().includes(q) ||
+        srv.masonName.toLowerCase().includes(q) ||
+        srv.languages.some((l) => l.includes(q))
+      );
+    });
+  }, [lspStatusMap, cleanQuery]);
+
+  const installedCount = installedBuiltin.length + installedThemeExts.length + installedLspServers.length;
   const selectedPlugin =
     selected?.kind === 'plugin'
       ? MARKETPLACE_PLUGINS.find((p) => p.id === selected.id) ?? MARKETPLACE_PLUGINS[0]
@@ -511,6 +526,276 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
       }
       sidebarBody={
         <>
+          {/* Browse | Installed Tab Strip */}
+          <div
+            className="flex shrink-0 items-center px-2 pt-1"
+            style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.28)}` }}
+          >
+            <button
+              type="button"
+              onClick={() => setActiveRailTab('browse')}
+              className="flex flex-1 cursor-pointer items-center justify-center gap-1.5 py-1.5 text-[11px] font-medium transition-colors"
+              style={{
+                color: activeRailTab === 'browse' ? palette.text : palette.muted,
+                borderBottom:
+                  activeRailTab === 'browse'
+                    ? `2px solid ${palette.accent}`
+                    : '2px solid transparent',
+              }}
+            >
+              <span>Browse</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveRailTab('installed')}
+              className="flex flex-1 cursor-pointer items-center justify-center gap-1.5 py-1.5 text-[11px] font-medium transition-colors"
+              style={{
+                color: activeRailTab === 'installed' ? palette.text : palette.muted,
+                borderBottom:
+                  activeRailTab === 'installed'
+                    ? `2px solid ${palette.accent}`
+                    : '2px solid transparent',
+              }}
+            >
+              <span>Installed</span>
+              <span
+                className="rounded px-1 font-mono text-[9.5px] tabular-nums"
+                style={{
+                  backgroundColor:
+                    activeRailTab === 'installed'
+                      ? hexWithAlpha(palette.accent, 0.18)
+                      : hexWithAlpha(palette.surface, 0.7),
+                  color: activeRailTab === 'installed' ? palette.accent : palette.muted,
+                }}
+              >
+                {installedCount}
+              </span>
+            </button>
+          </div>
+
+          {activeRailTab === 'installed' ? (
+            /* DEDICATED INSTALLED TAB — 1-click full uninstall for LSPs, Themes & Plugins */
+            <div className="mf-no-scrollbar min-h-0 flex-1 overflow-y-auto py-1">
+              {installedCount === 0 ? (
+                <div className="flex flex-col items-center justify-center gap-2 px-4 py-10 text-center">
+                  <p className="text-[11.5px]" style={{ color: palette.muted }}>
+                    {cleanQuery
+                      ? `No installed extensions match "${cleanQuery}".`
+                      : 'No extensions installed yet.'}
+                  </p>
+                  {!cleanQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setActiveRailTab('browse')}
+                      className="cursor-pointer rounded-md px-2.5 py-1 text-[11px] font-medium"
+                      style={{ backgroundColor: hexWithAlpha(palette.accent, 0.16), color: palette.accent }}
+                    >
+                      Browse Marketplace
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <>
+                  {/* Installed Mason LSP Servers */}
+                  {installedLspServers.length > 0 && (
+                    <div className="pb-1">
+                      <div
+                        className="flex items-center justify-between px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider"
+                        style={{ color: palette.muted }}
+                      >
+                        <span>LSP Servers</span>
+                        <span className="font-mono tabular-nums opacity-75">{installedLspServers.length}</span>
+                      </div>
+                      {installedLspServers.map((srv) => {
+                        const st = lspStatusMap.get(srv.id);
+                        const isSel = selected?.kind === 'lsp' && selected.id === srv.id;
+                        const isBusy = lspBusyId === srv.id;
+                        return (
+                          <div
+                            key={`inst_tab_lsp_${srv.id}`}
+                            onClick={() => setSelected({ kind: 'lsp', id: srv.id })}
+                            className="group flex cursor-pointer items-center gap-2.5 px-3 py-2 transition-colors hover:bg-white/5"
+                            style={{
+                              backgroundColor: isSel ? hexWithAlpha(palette.accent, 0.14) : 'transparent',
+                            }}
+                          >
+                            <div
+                              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[5px] font-mono text-[10px] font-bold"
+                              style={{ backgroundColor: hexWithAlpha(srv.color, 0.18), color: srv.color }}
+                            >
+                              {srv.monogram}
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5">
+                                <span className="truncate text-[12px] font-medium" style={{ color: palette.text }}>
+                                  {srv.name}
+                                </span>
+                                <span
+                                  className="h-1.5 w-1.5 shrink-0 rounded-full"
+                                  style={{ backgroundColor: st?.running ? '#34D399' : '#38BDF8' }}
+                                />
+                              </div>
+                              <div className="truncate text-[10px]" style={{ color: palette.muted }}>
+                                {st?.source === 'mason' ? '~/.mindforge/lsp' : 'System PATH'}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void handleUninstallLsp(srv.id);
+                              }}
+                              data-tooltip={`Uninstall ${srv.name} from machine`}
+                              className="flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded px-1.5 text-[10px] font-medium text-rose-400 transition-colors hover:bg-rose-500/15 disabled:opacity-45"
+                            >
+                              {isBusy ? <Loader2 className="h-3 w-3 animate-spin" /> : <Trash2 className="h-3 w-3" />}
+                              <span className="hidden group-hover:inline">Uninstall</span>
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {/* Installed Open VSX Themes */}
+                  {installedThemeExts.length > 0 && (
+                    <div
+                      className="pb-1"
+                      style={{
+                        borderTop:
+                          installedLspServers.length > 0
+                            ? `1px solid ${hexWithAlpha(palette.border, 0.22)}`
+                            : undefined,
+                      }}
+                    >
+                      <div
+                        className="flex items-center justify-between px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider"
+                        style={{ color: palette.muted }}
+                      >
+                        <span>Themes</span>
+                        <span className="font-mono tabular-nums opacity-75">{installedThemeExts.length}</span>
+                      </div>
+                      {installedThemeExts.map((ext) => {
+                        const isSel = selected?.kind === 'theme' && selected.ext.id === ext.id;
+                        const list = installedThemesByExt.get(ext.id) ?? [];
+                        const isAct = list.some((t) => t.id === activeCustomThemeId);
+                        return (
+                          <div
+                            key={`inst_tab_theme_${ext.id}`}
+                            onClick={() => setSelected({ kind: 'theme', ext })}
+                            className="group flex cursor-pointer items-center gap-2.5 px-3 py-2 transition-colors hover:bg-white/5"
+                            style={{
+                              backgroundColor: isSel ? hexWithAlpha(palette.accent, 0.14) : 'transparent',
+                            }}
+                          >
+                            <div
+                              className="flex h-7 w-7 shrink-0 items-center justify-center rounded font-mono text-[10px] font-bold"
+                              style={{
+                                backgroundColor: list[0]?.palette.bg ?? palette.surface,
+                                color: list[0]?.palette.accent ?? palette.accent,
+                                border: `1px solid ${hexWithAlpha(palette.border, 0.45)}`,
+                              }}
+                            >
+                              {ext.displayName.slice(0, 2).toUpperCase()}
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5">
+                                <span className="truncate text-[12px] font-medium" style={{ color: palette.text }}>
+                                  {ext.displayName}
+                                </span>
+                                {isAct && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400" />}
+                              </div>
+                              <div className="truncate text-[10px]" style={{ color: palette.muted }}>
+                                {ext.namespace} · {list.length} {list.length === 1 ? 'variant' : 'variants'}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleUninstallVsx(ext.id, ext.displayName);
+                              }}
+                              data-tooltip={`Uninstall ${ext.displayName}`}
+                              className="flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded px-1.5 text-[10px] font-medium text-rose-400 transition-colors hover:bg-rose-500/15"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                              <span className="hidden group-hover:inline">Uninstall</span>
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {/* Installed Plugins */}
+                  {installedBuiltin.length > 0 && (
+                    <div
+                      className="pb-1"
+                      style={{
+                        borderTop:
+                          installedLspServers.length > 0 || installedThemeExts.length > 0
+                            ? `1px solid ${hexWithAlpha(palette.border, 0.22)}`
+                            : undefined,
+                      }}
+                    >
+                      <div
+                        className="flex items-center justify-between px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider"
+                        style={{ color: palette.muted }}
+                      >
+                        <span>Extensions</span>
+                        <span className="font-mono tabular-nums opacity-75">{installedBuiltin.length}</span>
+                      </div>
+                      {installedBuiltin.map((plugin) => {
+                        const isSel = selected?.kind === 'plugin' && selected.id === plugin.id;
+                        const mono = getPluginMonogram(plugin);
+                        const disabled = disabledSet.has(plugin.id);
+                        return (
+                          <div
+                            key={`inst_tab_plugin_${plugin.id}`}
+                            onClick={() => setSelected({ kind: 'plugin', id: plugin.id })}
+                            className="group flex cursor-pointer items-center gap-2.5 px-3 py-2 transition-colors hover:bg-white/5"
+                            style={{
+                              backgroundColor: isSel ? hexWithAlpha(palette.accent, 0.14) : 'transparent',
+                              opacity: disabled ? 0.6 : 1,
+                            }}
+                          >
+                            <div
+                              className="flex h-7 w-7 shrink-0 items-center justify-center rounded font-mono text-[10px] font-bold"
+                              style={{ backgroundColor: mono.bg, color: mono.fg }}
+                            >
+                              {mono.text}
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <div className="truncate text-[12px] font-medium" style={{ color: palette.text }}>
+                                {plugin.name}
+                              </div>
+                              <div className="truncate text-[10px]" style={{ color: palette.muted }}>
+                                {plugin.publisher}{disabled ? ' · Disabled' : ''}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onUninstallPlugin(plugin);
+                              }}
+                              data-tooltip={`Uninstall ${plugin.name}`}
+                              className="flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded px-1.5 text-[10px] font-medium text-rose-400 transition-colors hover:bg-rose-500/15"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                              <span className="hidden group-hover:inline">Uninstall</span>
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          ) : (
+            <>
           {/* Scrollable Sections: LSP SERVERS (MASON) + INSTALLED + MARKETPLACE */}
           <div ref={railScrollRef} className="mf-no-scrollbar min-h-0 flex-1 overflow-y-auto">
           {/* LSP SERVERS (MASON) SECTION */}
@@ -854,6 +1139,8 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
             </>
           )}
           </div>
+            </>
+          )}
         </>
       }
     >
