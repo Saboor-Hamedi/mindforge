@@ -1,8 +1,8 @@
 {
   "name": "MINDFORGE IDE",
-  "version": "1.2.5",
+  "version": "1.2.6",
   "channel": "stable",
-  "releasedAt": "2026-12-26T09:14:15.533Z",
+  "releasedAt": "2026-12-26T10:13:31.101Z",
   "repository": "Saboor-Hamedi/mindforge",
   "minMacOsVersion": "12.0",
   "supportedMacOs": [
@@ -21,15 +21,15 @@
     "macosUniversalDmg": {
       "label": "macOS Universal Installer (.dmg)",
       "arch": "universal (arm64 + x86_64)",
-      "filename": "MINDFORGE-1.2.5-universal.dmg",
-      "url": "https://github.com/Saboor-Hamedi/mindforge/releases/download/v1.2.5/MINDFORGE-1.2.5-universal.dmg",
+      "filename": "MINDFORGE-1.2.6-universal.dmg",
+      "url": "https://github.com/Saboor-Hamedi/mindforge/releases/download/v1.2.6/MINDFORGE-1.2.6-universal.dmg",
       "sha256": "auto-generated-by-ci-release-workflow"
     },
     "macosUniversalPkg": {
       "label": "macOS Guided Package (.pkg)",
       "arch": "universal (arm64 + x86_64)",
-      "filename": "MINDFORGE-1.2.5-universal.pkg",
-      "url": "https://github.com/Saboor-Hamedi/mindforge/releases/download/v1.2.5/MINDFORGE-1.2.5-universal.pkg",
+      "filename": "MINDFORGE-1.2.6-universal.pkg",
+      "url": "https://github.com/Saboor-Hamedi/mindforge/releases/download/v1.2.6/MINDFORGE-1.2.6-universal.pkg",
       "sha256": "auto-generated-by-ci-release-workflow"
     },
     "homebrew": {

@@ -1,5 +1,5 @@
 cask "mindforge" do
-  version "1.2.5"
+  version "1.2.6"
   sha256 :no_check # Automatically pinned by .github/workflows/release.yml on each tagged release
 
   url "https://github.com/mindforge-ide/mindforge/releases/download/v#{version}/MINDFORGE-#{version}-universal.dmg"

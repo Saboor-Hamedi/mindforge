@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.2.6 (2026-12-26)
+
+### Highlights
+- fix: guard updater, changelog, and LSP API JSON parsing against HTML fallback
+
 ## v1.2.5 (2026-12-26)
 
 ### Highlights
