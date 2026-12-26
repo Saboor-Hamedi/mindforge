@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.3.2 (2026-12-26)
+
+### Highlights
+- lsp has sovled.
+
 ## v1.2.6 (2026-12-26)
 
 ### Highlights
