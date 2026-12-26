@@ -1,8 +1,7 @@
 /**
- * @file src/features/statusbar/ModeSwitcherDropdown.tsx
- * @description Borderless upward popover anchored to the LunaLine status bar mode
- * indicator. Lets users seamlessly switch between Hybrid (settings.json) and Neovim
- * (init.lua) editing modes and jump straight into Settings.
+ * @file src/features/statusbar/NeovimQuickMenu.tsx
+ * @description Borderless upward popover anchored to the LunaLine status bar Neovim
+ * mode indicator. Gives quick access to Settings and Extensions.
  * @structure feature: statusbar / utils / css
  * @calledBy src/components/LunaLine.tsx
  * @collaborators
@@ -10,52 +9,28 @@
  */
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, Blocks, Settings, SlidersHorizontal, TerminalSquare } from 'lucide-react';
-import { EditorInputMode, ThemePalette } from '../../types';
+import { Blocks, Settings, TerminalSquare } from 'lucide-react';
+import { ThemePalette } from '../../types';
 import { hexWithAlpha } from '../../data/themes';
 
-interface ModeSwitcherDropdownProps {
+interface NeovimQuickMenuProps {
   open: boolean;
   anchorRef: React.RefObject<HTMLElement | null>;
-  currentMode: EditorInputMode;
   palette: ThemePalette;
-  onSelectMode: (mode: EditorInputMode) => void;
   onOpenSettings: () => void;
   onClose: () => void;
 }
 
-const MODE_OPTIONS: Array<{
-  id: EditorInputMode;
-  title: string;
-  desc: string;
-  icon: React.ReactNode;
-}> = [
-  {
-    id: 'hybrid',
-    title: 'Hybrid',
-    desc: 'Standard editing + settings.json',
-    icon: <SlidersHorizontal className="h-3.5 w-3.5" />,
-  },
-  {
-    id: 'vim',
-    title: 'Neovim',
-    desc: 'Modal motions + init.lua',
-    icon: <TerminalSquare className="h-3.5 w-3.5" />,
-  },
-];
-
-export const ModeSwitcherDropdown: React.FC<ModeSwitcherDropdownProps> = ({
+export const NeovimQuickMenu: React.FC<NeovimQuickMenuProps> = ({
   open,
   anchorRef,
-  currentMode,
   palette,
-  onSelectMode,
   onOpenSettings,
   onClose,
 }) => {
   const menuRef = useRef<HTMLDivElement | null>(null);
   const [coords, setCoords] = useState<{ bottom: number; left: number }>({ bottom: 34, left: 10 });
-  const widthPx = 236;
+  const widthPx = 224;
 
   useLayoutEffect(() => {
     if (!open) return;
@@ -113,49 +88,14 @@ export const ModeSwitcherDropdown: React.FC<ModeSwitcherDropdownProps> = ({
       }}
     >
       <div
-        className="px-2.5 pt-1 pb-1.5 text-[9.5px] font-semibold tracking-wider uppercase"
-        style={{ color: hexWithAlpha(palette.muted, 0.72) }}
+        className="flex items-center gap-2 px-2.5 pt-1 pb-1.5 text-[10px] font-semibold tracking-wider uppercase"
+        style={{ color: palette.accent }}
       >
-        Editor Mode
+        <TerminalSquare className="h-3 w-3" />
+        <span>Neovim Engine</span>
       </div>
 
-      <div className="space-y-0.5">
-        {MODE_OPTIONS.map((opt) => {
-          const active = currentMode === opt.id;
-          return (
-            <button
-              key={opt.id}
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                onSelectMode(opt.id);
-                onClose();
-              }}
-              className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-white/8"
-              style={{
-                backgroundColor: active ? hexWithAlpha(palette.accent, 0.14) : 'transparent',
-                color: palette.text,
-              }}
-            >
-              <span className="flex min-w-0 items-center gap-2.5">
-                <span style={{ color: active ? palette.accent : palette.muted }}>{opt.icon}</span>
-                <span className="min-w-0">
-                  <span className="block text-[11.5px] font-semibold leading-tight">{opt.title}</span>
-                  <span
-                    className="block truncate text-[10px] leading-tight"
-                    style={{ color: palette.muted }}
-                  >
-                    {opt.desc}
-                  </span>
-                </span>
-              </span>
-              {active && <Check className="h-3.5 w-3.5 shrink-0" style={{ color: palette.accent }} />}
-            </button>
-          );
-        })}
-      </div>
-
-      <div className="mt-1.5 space-y-0.5 pt-1.5" style={{ borderTop: `1px solid ${hexWithAlpha(palette.border, 0.25)}` }}>
+      <div className="space-y-0.5 pt-1" style={{ borderTop: `1px solid ${hexWithAlpha(palette.border, 0.25)}` }}>
         <button
           type="button"
           role="menuitem"

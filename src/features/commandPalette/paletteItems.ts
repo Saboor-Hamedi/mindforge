@@ -57,11 +57,12 @@ const SHORTCUT_LOOKUP: Record<string, string> = {
 };
 
 const EXTRA_COMMANDS = [
-  { cmd: 'settings-json', usage: 'Preferences: Open User Settings (settings.json)', description: 'Edit your personal workspace & editor settings JSON', category: 'Settings' },
-  { cmd: 'defaults', usage: 'Preferences: Open Default Settings (Read-Only)', description: 'View all default settings and Lua equivalents', category: 'Settings' },
-  { cmd: 'reload', usage: 'Window: Reload App', description: 'Safely refresh the IDE without losing files or settings', category: 'Window' },
-  { cmd: 'db', usage: 'Databases: Manage Connections (PG / MariaDB / SQLite)', description: 'Configure database profiles, schemas & read-only guard', category: 'SQL' },
-  { cmd: 'keys', usage: 'Preferences: Open Keyboard Shortcuts', description: 'Customize IDE shortcuts including Ctrl+Tab', category: 'Settings' },
+  { cmd: 'lua', usage: 'Preferences: Open Neovim Config (init.lua)', description: 'Edit .mindforge/init.lua', category: 'Settings' },
+  { cmd: 'settings', usage: 'Preferences: Open Settings', description: 'Open visual Settings Studio', category: 'Settings' },
+  { cmd: 'newwin', usage: 'Window: New Empty Window', description: 'Open a fresh isolated window with no project', category: 'Window' },
+  { cmd: 'reload', usage: 'Window: Reload Window', description: 'Safely refresh the IDE', category: 'Window' },
+  { cmd: 'db', usage: 'Databases: Manage Connections', description: 'Configure PostgreSQL, MariaDB & SQLite profiles', category: 'SQL' },
+  { cmd: 'keys', usage: 'Preferences: Open Keyboard Shortcuts', description: 'Customize IDE shortcuts', category: 'Settings' },
 ];
 
 export function buildShortcutMap(keybindings: IdeKeybinding[]): Map<string, string> {

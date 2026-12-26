@@ -9,6 +9,8 @@
  *  - src/components/SettingsStudio.tsx
  */
 
+import { getAppConfig, setAppConfig } from '../../utils/appConfigStore';
+
 export type AgentProviderId = 'gemini' | 'ai_studio' | 'openai' | 'deepseek' | 'opencode';
 
 export interface AgentProviderEntry {
@@ -130,23 +132,13 @@ export function normalizeAgentConfig(raw: unknown): AgentConfigState {
 }
 
 export function loadCachedAgentConfig(): AgentConfigState {
-  if (typeof window === 'undefined') return createDefaultAgentConfig();
-  try {
-    const raw = window.localStorage.getItem(LOCAL_CACHE_KEY);
-    if (!raw) return createDefaultAgentConfig();
-    return normalizeAgentConfig(JSON.parse(raw));
-  } catch {
-    return createDefaultAgentConfig();
-  }
+  const cached = getAppConfig<unknown>(LOCAL_CACHE_KEY, null);
+  if (!cached) return createDefaultAgentConfig();
+  return normalizeAgentConfig(cached);
 }
 
 export function cacheAgentConfigLocally(cfg: AgentConfigState): void {
-  if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(LOCAL_CACHE_KEY, JSON.stringify(cfg));
-  } catch {
-    // ignore storage quota errors
-  }
+  setAppConfig(LOCAL_CACHE_KEY, cfg);
 }
 
 export async function fetchAgentConfigFromAppData(): Promise<{

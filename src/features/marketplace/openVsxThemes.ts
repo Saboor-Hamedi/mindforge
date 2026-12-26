@@ -2,7 +2,7 @@
  * @file src/features/marketplace/openVsxThemes.ts
  * @description Live Open VSX Registry client, zero-dependency `.vsix` (ZIP) extractor
  * using Web `DecompressionStream('deflate-raw')`, VS Code Color Theme JSON → MindForge
- * `ThemePalette` adapter, and offline localStorage persistence for installed themes.
+ * `ThemePalette` adapter, and offline AppData persistence for installed themes.
  * @calledBy
  *  - src/features/marketplace/OpenVsxThemesPanel.tsx
  *  - src/data/themes.ts (getThemePalette)
@@ -10,6 +10,7 @@
  *  - src/utils/vscodeImport.ts (stripJsonComments)
  *  - src/types.ts (ThemePalette)
  */
+import { getAppConfig, setAppConfig } from '../../utils/appConfigStore';
 import { ThemePalette } from '../../types';
 
 /** Strips JSONC comments (`// ...`, `/* ... *\/`) and trailing commas without circular imports. */
@@ -76,28 +77,14 @@ let cachedThemes: InstalledOpenVsxTheme[] | null = null;
 
 export function loadInstalledOpenVsxThemes(): InstalledOpenVsxTheme[] {
   if (cachedThemes) return cachedThemes;
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) {
-      cachedThemes = [];
-      return cachedThemes;
-    }
-    const parsed = JSON.parse(raw);
-    cachedThemes = Array.isArray(parsed) ? (parsed as InstalledOpenVsxTheme[]) : [];
-    return cachedThemes;
-  } catch {
-    cachedThemes = [];
-    return cachedThemes;
-  }
+  const parsed = getAppConfig<unknown>(STORAGE_KEY, []);
+  cachedThemes = Array.isArray(parsed) ? (parsed as InstalledOpenVsxTheme[]) : [];
+  return cachedThemes;
 }
 
 export function saveInstalledOpenVsxThemes(themes: InstalledOpenVsxTheme[]): void {
   cachedThemes = themes;
-  try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(themes));
-  } catch {
-    // Ignore storage quota errors
-  }
+  setAppConfig(STORAGE_KEY, themes);
 }
 
 export function getInstalledOpenVsxThemeById(themeId: string | null | undefined): InstalledOpenVsxTheme | null {

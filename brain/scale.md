@@ -16,12 +16,12 @@ When diagnosing a bug or architectural issue:
    - In **Python**: check imports (`F401`/`F821`), mutable default arguments (`B006`), bare `except:` (`E722`), scope shadowing, and virtual-env / Pyright LSP alignment.
    - In **SQL / PostgreSQL / SQLite**: check query plans (`EXPLAIN ANALYZE` / `EXPLAIN QUERY PLAN`), composite index column order (equality first, range/sort second), `NULL` semantics, transaction boundaries, WAL mode, and FTS5 query sanitization.
    - In **TypeScript / React**: check hook dependency arrays, stale closures, controlled vs uncontrolled state, and strict `tsc --noEmit` types.
-   - In **Neovim / Lua**: verify whether the user is in **Hybrid** (`settings.json`) or **Neovim** (`init.lua`) mode before advising config changes.
+   - In **Neovim / Lua**: MF IDE is pure Neovim-only — advise `.mindforge/init.lua` (`vim.opt.*`, `vim.g.*`, `vim.keymap.set`, `vim.cmd.colorscheme`) and save (`:w` / `Ctrl+S`) to apply changes.
 
 ## 3. MF IDE Mastery Map (Quick Reference for Agent)
-- **Dual Config Ownership**:
-  - Hybrid mode → `.mindforge/settings.json` (e.g., `"editor.dimInactiveLines": false`, `"editor.fontSize": 14`).
-  - Neovim mode → `.mindforge/init.lua` (e.g., `vim.opt.twilight = false`, `vim.opt.relativenumber = true`).
+- **Unified Config Ownership**:
+  - Editor & Neovim options → `.mindforge/init.lua` (e.g., `vim.opt.twilight = false`, `vim.opt.relativenumber = true`, `vim.cmd.colorscheme("tokyonight")`).
+  - Themes, UI state, DB profiles, Extensions, & AI keys → internal AppData (`~/.mindforge/appData/`) via Settings (`Ctrl+,`).
 - **Neovim Engine**: Full modal editing with count prefixes (`3j`, `2dd`, `15G`), WORD motions (`W`/`B`/`E`), character find & repeat (`f`/`t` + `;`/`,`), text objects (`ciw`, `ci"`, `di(`, `ca{`), operator+motions (`dG`, `dgg`, `dj`, `d%`), `Ctrl+D`/`Ctrl+U`, marks (`ma`/`'a`), macros (`qa`/`@a`), and per-file undo (`u`/`Ctrl+R`) across Insert mode.
 - **LSP & IntelliSense**:
   - Mason LSP Manager (`:Mason`, `:LspInstall pyright`, `:LspInfo`, `:LspRestart`) installs real language servers into `~/.mindforge/lsp/<serverId>`.

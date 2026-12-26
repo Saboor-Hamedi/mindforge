@@ -3,7 +3,6 @@ import {
   CaretKind,
   CustomKeymap,
   EditorFont,
-  EditorInputMode,
   LuaDiagnostic,
   LuaEvalResult,
   LunaColorMode,
@@ -276,12 +275,6 @@ export function evaluateLuaConfig(source: string): LuaEvalResult {
           severity: 'warning',
           message: `Unknown caret "${c}". Valid styles: neon, beam, block, fire, water, electric, matrix.`,
         });
-      }
-    } else if (lowKey === 'mode' || lowKey === 'input_mode') {
-      const m = unquote(valRaw).toLowerCase();
-      if (m === 'vim' || m === 'hybrid') {
-        settingsPatch.editorInputMode = m as EditorInputMode;
-        appliedCount++;
       }
     } else if (lowKey === 'sound') {
       const sp = parseSoundProfile(unquote(valRaw));
@@ -690,7 +683,6 @@ export function serializeSettingsToLua(settings: AppSettings, keymaps: CustomKey
     `vim.g.theme = "${settings.themeKind}"`,
     `vim.g.accent = ${settings.accentOverrides.accent ? `"${settings.accentOverrides.accent}"` : 'nil'}`,
     `vim.g.caret = "${settings.caretKind}"`,
-    `vim.g.mode = "${settings.editorInputMode}"`,
     `vim.g.sound = "${settings.soundProfile}"`,
     `vim.g.sql_dialect = "${settings.sqlDialect}"`,
     `vim.g.lunaline_style = "${settings.lunaline.style}"`,

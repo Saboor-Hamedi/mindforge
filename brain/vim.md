@@ -1,30 +1,16 @@
 # Vim Navigation
 
-MindForge features an authentic modal Vim editing engine for users who prefer home-row navigation, composition, and precision text editing.
+MindForge is a pure Neovim-first modal editing IDE for users who prefer home-row navigation, composition, and precision text editing.
 
 ---
 
-## How to Turn Vim Mode ON and OFF
-
-You can enable or disable Vim mode at any time using either the command line or the visual settings panel:
-
-### Method 1: Command Bar (`:`)
-- **Turn ON**: Press `:` to open the command prompt, type `:vim on` (or `:mode vim`), and press `Enter`.
-- **Turn OFF**: Press `:` to open the command prompt, type `:vim off` (or `:mode hybrid`), and press `Enter`.
-- **Toggle Quickly**: Type `:vim` with no arguments to toggle instantly between Vim mode and Hybrid mode.
-
-### Method 2: Preferences / Settings (`Ctrl + ,`)
-1. Press `Ctrl + ,` to open the Settings modal.
-2. Select the **EDITOR MODE** tab in the left sidebar.
-3. Click either:
-   - **`VIM` chip**: Enables authentic modal editing with Normal, Insert, Visual, and Command submodes.
-   - **`HYBRID` chip**: Modern IDE mode with standard cursor navigation, selection, and auto-pairing.
-4. Your choice is automatically saved and remembered across application restarts.
-
 ### Active Mode Indicator
-Check the bottom status dock anytime:
-- **`-- NORMAL --` / `-- INSERT --` / `-- VISUAL --`**: Vim Mode is active.
-- **`HYBRID`**: Standard modern IDE mode is active.
+Check the bottom status dock (LunaLine) anytime:
+- **`NORMAL`** — Navigation, motions, operators, and commands.
+- **`INSERT`** — Typing, auto-pairing, and completions (`Esc` returns to Normal).
+- **`VISUAL` / `V-LINE`** — Character-wise and line-wise selection.
+
+Click the mode indicator to open the quick menu for **Settings** and **Extensions**.
 
 ---
 

@@ -111,8 +111,6 @@ interface SettingsStudioProps {
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
   onSyncSettingsToLua: () => void;
   onOpenInitLua: () => void;
-  onOpenSettingsJson: () => void;
-  onSyncSettingsToJson: () => void;
   onImportInitLuaSource: (luaSource: string) => void;
   onOpenSettingsDocs: () => void;
   onReindexAppData?: () => void;
@@ -301,8 +299,6 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
   onUpdateSettings,
   onSyncSettingsToLua,
   onOpenInitLua,
-  onOpenSettingsJson,
-  onSyncSettingsToJson,
   onImportInitLuaSource,
   onOpenSettingsDocs,
   onReindexAppData,
@@ -595,17 +591,6 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
         actionText: 'Jump',
       },
       {
-        id: 'vim',
-        label: 'Neovim Modal Editing',
-        sectionLabel: 'Editor',
-        keywords: 'vim neovim modal normal insert visual leader keymaps',
-        toggleValue: settings.editorInputMode === 'vim',
-        onAction: () =>
-          onUpdateSettings({
-            editorInputMode: settings.editorInputMode === 'vim' ? 'hybrid' : 'vim',
-          }),
-      },
-      {
         id: 'tabs',
         label: 'Show Open File Tabs',
         sectionLabel: 'Editor',
@@ -677,17 +662,6 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
         actionText: 'Manage',
       },
       {
-        id: 'settings-json',
-        label: 'Open .mindforge/settings.json',
-        sectionLabel: 'Config',
-        keywords: 'settings.json vscode json raw config',
-        onAction: () => {
-          setQuickSearch('');
-          onOpenSettingsJson();
-        },
-        actionText: 'Open',
-      },
-      {
         id: 'init-lua',
         label: 'Open .mindforge/init.lua',
         sectionLabel: 'Config',
@@ -706,7 +680,7 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
         it.keywords.includes(q) ||
         it.sectionLabel.toLowerCase().includes(q)
     );
-  }, [quickSearch, settings, onUpdateSettings, onOpenSettingsJson, onOpenInitLua, onOpenUpdateWizard]);
+  }, [quickSearch, settings, onUpdateSettings, onOpenInitLua, onOpenUpdateWizard]);
 
   const subtleBtnStyle: React.CSSProperties = {
     backgroundColor: hexWithAlpha(palette.surface, 0.62),
@@ -772,15 +746,6 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
         onClose={onClose}
         topBarActions={
           <div className="flex items-center gap-1">
-            <button
-              type="button"
-              onClick={onOpenSettingsJson}
-              className="flex h-6 cursor-pointer items-center gap-1 rounded px-2 font-mono text-[10.5px] opacity-75 transition-opacity hover:bg-white/5 hover:opacity-100"
-              style={{ color: palette.text }}
-            >
-              <Braces className="h-3 w-3" style={{ color: palette.accent }} />
-              <span>settings.json</span>
-            </button>
             <button
               type="button"
               onClick={onOpenInitLua}
@@ -849,7 +814,7 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
                       item.id === 'look'
                         ? `${settings.caretKind} caret · ${settings.soundProfile}`
                         : item.id === 'editor'
-                          ? `${settings.fontFamily.split(' ')[0]} · ${settings.fontSize}px · ${settings.editorInputMode}`
+                          ? `${settings.fontFamily.split(' ')[0]} · ${settings.fontSize}px · Neovim`
                           : item.id === 'keys'
                             ? `${settings.keybindings.length} shortcuts`
                             : item.id === 'exclusions'
@@ -1329,24 +1294,6 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
                     </PrefRow>
 
                     <GroupHeading label="Behavior" muted={palette.muted} />
-                    <PrefRow
-                      label="Editing mode"
-                      hint="Neovim modal grammar or hybrid click-to-type"
-                      border={palette.border}
-                      text={palette.text}
-                      muted={palette.muted}
-                    >
-                      <Segmented<'vim' | 'hybrid'>
-                        value={settings.editorInputMode}
-                        palette={palette}
-                        options={[
-                          { value: 'vim', label: 'Vim' },
-                          { value: 'hybrid', label: 'Hybrid' },
-                        ]}
-                        onChange={(m) => onUpdateSettings({ editorInputMode: m })}
-                      />
-                    </PrefRow>
-
                     <PrefRow
                       label="Leader key"
                       hint="Prefix trigger for Neovim custom mappings"
@@ -1874,32 +1821,6 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
                     </div>
 
                     <GroupHeading label="Configuration Files" muted={palette.muted} />
-                    <PrefRow
-                      label=".mindforge/settings.json"
-                      hint="Edit every preference directly in JSON format"
-                      border={palette.border}
-                      text={palette.text}
-                      muted={palette.muted}
-                    >
-                      <button
-                        type="button"
-                        onClick={onSyncSettingsToJson}
-                        className="flex cursor-pointer items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-medium"
-                        style={subtleBtnStyle}
-                      >
-                        <RefreshCw className="h-3 w-3" />
-                        <span>Sync</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={onOpenSettingsJson}
-                        className="cursor-pointer rounded-md px-2.5 py-1 text-[11px] font-semibold"
-                        style={{ backgroundColor: palette.accent, color: palette.bg }}
-                      >
-                        Open
-                      </button>
-                    </PrefRow>
-
                     <PrefRow
                       label=".mindforge/init.lua"
                       hint="Live Neovim Lua options and custom keymaps"

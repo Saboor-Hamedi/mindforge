@@ -2,6 +2,8 @@
  * Local File History Snapshots & Fast LCS Line Diff Engine
  */
 
+import { getAppConfig, setAppConfig } from './appConfigStore';
+
 export interface FileSnapshot {
   id: string;
   fileId: string;
@@ -162,22 +164,12 @@ export function computeLineDiff(oldText: string, newText: string): LineDiffResul
 }
 
 export function loadFileHistory(): Record<string, FileSnapshot[]> {
-  try {
-    const raw = localStorage.getItem(HISTORY_STORAGE_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' ? parsed : {};
-  } catch {
-    return {};
-  }
+  const parsed = getAppConfig<unknown>(HISTORY_STORAGE_KEY, {});
+  return parsed && typeof parsed === 'object' ? (parsed as Record<string, FileSnapshot[]>) : {};
 }
 
 export function saveFileHistory(history: Record<string, FileSnapshot[]>): void {
-  try {
-    localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(history));
-  } catch {
-    // Gracefully handle quota limits
-  }
+  setAppConfig(HISTORY_STORAGE_KEY, history);
 }
 
 export function appendFileSnapshot(

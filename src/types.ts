@@ -4,8 +4,6 @@ export type SidebarView = 'explorer' | 'search' | 'db' | 'git' | 'tests';
 
 export type RightPaneTab = 'preview' | 'links' | 'outline' | 'ai';
 
-export type EditorInputMode = 'vim' | 'hybrid';
-
 export type VimSubMode = 'normal' | 'insert' | 'visual' | 'visual_line';
 
 export type CodeLanguage =
@@ -433,7 +431,6 @@ export interface AppSettings {
   highlightActiveLine: boolean;
   dimInactiveLines?: boolean;
   wikilinksInComments: boolean;
-  editorInputMode: EditorInputMode;
   inlineMode: boolean;
   showLineNumbers: boolean;
   showCmdHud: boolean;

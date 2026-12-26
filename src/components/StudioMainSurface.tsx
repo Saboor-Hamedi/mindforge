@@ -83,8 +83,6 @@ interface StudioMainSurfaceProps {
   setUpdateWizardOpen: React.Dispatch<React.SetStateAction<boolean>>;
   updateSettings: (patch: Partial<AppSettings>) => void;
   syncSettingsToLua: () => void;
-  handleOpenSettingsJson: () => void;
-  syncSettingsToJson: () => void;
   importInitLuaSource: (luaSource: string) => void;
   createNodeByPath: (kind: 'file' | 'folder', parentId: string | null, rawName: string, initialContent?: string) => void;
   exportVaultJson: () => void;
@@ -134,8 +132,6 @@ export const StudioMainSurface: React.FC<StudioMainSurfaceProps> = ({
   setUpdateWizardOpen,
   updateSettings,
   syncSettingsToLua,
-  handleOpenSettingsJson,
-  syncSettingsToJson,
   importInitLuaSource,
   createNodeByPath,
   exportVaultJson,
@@ -188,8 +184,6 @@ export const StudioMainSurface: React.FC<StudioMainSurfaceProps> = ({
           onUpdateSettings={updateSettings}
           onSyncSettingsToLua={syncSettingsToLua}
           onOpenInitLua={() => (initLuaFile ? openFileById(initLuaFile.id) : executeCommand(':lua'))}
-          onOpenSettingsJson={handleOpenSettingsJson}
-          onSyncSettingsToJson={syncSettingsToJson}
           onImportInitLuaSource={importInitLuaSource}
           onOpenSettingsDocs={() => {
             setDocsInitialPageId('settings-reference');
@@ -275,7 +269,6 @@ export const StudioMainSurface: React.FC<StudioMainSurfaceProps> = ({
           onOpenFileById={openFileById}
           onCreatePythonExample={(path, content) => createNodeByPath('file', null, path, content)}
           onOpenInitLua={() => (initLuaFile ? openFileById(initLuaFile.id) : executeCommand(':lua'))}
-          onOpenSettingsJson={handleOpenSettingsJson}
           onOpenDatabaseSettings={() => {
             setSettingsInitialSection('databases');
             setAppMode('settings');

@@ -69,9 +69,6 @@ Press **Ctrl + J** to toggle the integrated terminal at the bottom of the screen
 
 ---
 
-## Switching Between Hybrid and Vim Modes
+## Pure Neovim Modal Editing
 
-MindForge lets you seamlessly switch between standard modern IDE input and full Vim modal editing:
-- **Turn Vim ON**: Type `:vim on` or select **VIM** in Settings (`Ctrl + ,` -> Editor Mode).
-- **Turn Vim OFF**: Type `:vim off` or select **HYBRID** in Settings.
-- **Toggle Anytime**: Press `:` and type `:vim` to quickly toggle between them.
+MindForge is a pure Neovim-first modal editor (`NORMAL`, `INSERT`, `VISUAL`, `V-LINE`, `:COMMAND`). Configure all editor options, themes, and custom keymaps inside `.mindforge/init.lua` and save (`:w` or `Ctrl + S`) to hot-reload.

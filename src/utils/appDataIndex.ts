@@ -3,6 +3,7 @@ import { IDE_DOC_PAGES, KEYBOARD_SHORTCUTS } from '../data/ideDocs';
 import { MARKETPLACE_PLUGINS } from '../data/plugins';
 import { COMMAND_CATALOG } from './commands';
 import { SETTINGS_SCHEMA_DOCS } from './vscodeImport';
+import { getAppConfig, setAppConfig } from './appConfigStore';
 
 const APPDATA_INDEX_KEY = 'mindforge_appdata_index_v1';
 const APPDATA_ROOT_DIR = '~/.mindforge/appData';
@@ -174,21 +175,11 @@ export function buildAppDataIndex(settings: AppSettings): AppDataIndexSnapshot {
 }
 
 export function saveAppDataIndex(snapshot: AppDataIndexSnapshot): void {
-  try {
-    window.localStorage.setItem(APPDATA_INDEX_KEY, JSON.stringify(snapshot));
-  } catch {
-    // Ignore storage quota issues
-  }
+  setAppConfig(APPDATA_INDEX_KEY, snapshot);
 }
 
 export function loadAppDataIndex(): AppDataIndexSnapshot | null {
-  try {
-    const raw = window.localStorage.getItem(APPDATA_INDEX_KEY);
-    if (!raw) return null;
-    return JSON.parse(raw) as AppDataIndexSnapshot;
-  } catch {
-    return null;
-  }
+  return getAppConfig<AppDataIndexSnapshot | null>(APPDATA_INDEX_KEY, null);
 }
 
 export function syncAppDataIndex(settings: AppSettings): AppDataIndexSnapshot {

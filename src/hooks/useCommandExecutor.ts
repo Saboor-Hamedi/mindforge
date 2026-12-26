@@ -16,15 +16,10 @@ import { SettingsSection } from '../components/SettingsStudio';
 import { parseThemeKind } from '../data/themes';
 import { parseSoundProfile } from '../utils/soundEngine';
 import { serializeSettingsToLua } from '../utils/luaEngine';
-import { serializeSettingsToVsCodeJson } from '../utils/vscodeImport';
 import { formatPythonCode } from '../utils/pythonEngine';
 import { formatSqlCode } from '../utils/sqlEngine';
-import { saveSettings, saveWorkspace } from '../utils/storage';
-import {
-  buildDefaultSettingsReferenceJson,
-  DEFAULT_SETTINGS_PATH,
-  isProtectedReferencePath,
-} from '../features/settings/defaultSettingsRef';
+import { createNewWindowUrl, saveSettings, saveWorkspace } from '../utils/storage';
+import { openNewIdeWindow } from '../utils/tauriBridge';
 import { fsPickFolder, fsWriteTextFile, joinDiskPath } from '../utils/tauriBridge';
 import { VimState } from '../utils/vimEngine';
 import { NVIM_CONFIG_FILES } from '../features/nvim/nvimConfigScaffold';
@@ -37,7 +32,6 @@ interface UseCommandExecutorOptions {
   appMode: AppMode;
   workspaceRootPath: string | null;
   initLuaFile: FileWithPath | null;
-  settingsJsonFile: FileWithPath | null;
   settings: AppSettings;
   customKeymaps: CustomKeymap[];
   cursor: number;
@@ -62,7 +56,6 @@ interface UseCommandExecutorOptions {
   setVim: React.Dispatch<React.SetStateAction<VimState>>;
   loadDiskWorkspaceFromRoot: (rootPath: string) => Promise<WorkspaceNode[]>;
   applyLuaConfig: (source?: string) => void;
-  applySettingsJsonConfig: (source: string) => void;
   closeTab: (fileId: string) => void;
   createNodeByPath: (kind: 'file' | 'folder', parentId: string | null, rawName: string, initialContent?: string) => void;
   handleRenameNode: (id: string, rawNewName: string) => void;
@@ -86,7 +79,6 @@ export function useCommandExecutor({
   appMode,
   workspaceRootPath,
   initLuaFile,
-  settingsJsonFile,
   settings,
   customKeymaps,
   cursor,
@@ -109,7 +101,6 @@ export function useCommandExecutor({
   setVim,
   loadDiskWorkspaceFromRoot,
   applyLuaConfig,
-  applySettingsJsonConfig,
   closeTab,
   createNodeByPath,
   handleRenameNode,
@@ -146,8 +137,6 @@ export function useCommandExecutor({
           }
           if (activeFile?.path.toLowerCase().endsWith('init.lua')) {
             applyLuaConfig(activeFile.content);
-          } else if (activeFile?.path.toLowerCase().endsWith('settings.json')) {
-            applySettingsJsonConfig(activeFile.content);
           } else {
             showToast(
               activeFile && workspaceRootPath && !activeFile.path.startsWith('.mindforge/')
@@ -180,7 +169,6 @@ export function useCommandExecutor({
             setSavedBaselines((prev) => ({ ...prev, [activeFile.id]: activeFile.content }));
           }
           if (activeFile?.path.toLowerCase().endsWith('init.lua')) applyLuaConfig(activeFile.content);
-          else if (activeFile?.path.toLowerCase().endsWith('settings.json')) applySettingsJsonConfig(activeFile.content);
           if (activeFileId) closeTab(activeFileId);
           break;
         case 'new':
@@ -205,16 +193,10 @@ export function useCommandExecutor({
           if (initLuaFile) openFileById(initLuaFile.id);
           else createNodeByPath('file', null, '.mindforge/init.lua', serializeSettingsToLua(settings, customKeymaps));
           break;
-        case 'settings-json':
-        case 'json':
-          if (settingsJsonFile) openFileById(settingsJsonFile.id);
-          else createNodeByPath('file', null, '.mindforge/settings.json', serializeSettingsToVsCodeJson(settings));
-          break;
-        case 'defaults':
-        case 'default-settings': {
-          const existing = files.find((f) => isProtectedReferencePath(f.path));
-          if (existing) openFileById(existing.id);
-          else createNodeByPath('file', null, DEFAULT_SETTINGS_PATH, buildDefaultSettingsReferenceJson());
+        case 'newwin':
+        case 'new-window': {
+          const ok = openNewIdeWindow(createNewWindowUrl());
+          showToast(ok ? 'Opened new empty window' : 'Popup blocked — allow popups for this site');
           break;
         }
         case 'reload':
@@ -240,8 +222,7 @@ export function useCommandExecutor({
           });
           break;
         case 'source':
-          if (activeFile?.path.toLowerCase().endsWith('settings.json')) applySettingsJsonConfig(activeFile.content);
-          else applyLuaConfig();
+          applyLuaConfig();
           break;
         case 'tutor': {
           showToast('Loading official Neovim :Tutor…');
@@ -252,9 +233,6 @@ export function useCommandExecutor({
               openFileById(existing.id);
             } else {
               createNodeByPath('file', null, 'tutorials/neovim-tutor.txt', content);
-            }
-            if (settings.editorInputMode !== 'vim') {
-              updateSettings({ editorInputMode: 'vim' });
             }
             showToast(`Neovim :Tutor ready (${source}) — press Esc & practice!`);
           });
@@ -612,12 +590,6 @@ export function useCommandExecutor({
           setVim((v) => ({ ...v, searchQuery: '' }));
           showToast('Cleared search');
           break;
-        case 'mode':
-          if (arg === 'vim' || arg === 'hybrid') {
-            updateSettings({ editorInputMode: arg });
-            showToast(`Mode: ${arg}`);
-          }
-          break;
         case 'set':
           if (arg === 'nu' || arg === 'number') {
             updateSettings({ showLineNumbers: true });
@@ -666,7 +638,6 @@ export function useCommandExecutor({
       appMode,
       workspaceRootPath,
       initLuaFile,
-      settingsJsonFile,
       settings,
       customKeymaps,
       cursor,
@@ -688,7 +659,6 @@ export function useCommandExecutor({
       setVim,
       loadDiskWorkspaceFromRoot,
       applyLuaConfig,
-      applySettingsJsonConfig,
       closeTab,
       createNodeByPath,
       handleRenameNode,

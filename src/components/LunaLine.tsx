@@ -3,14 +3,13 @@ import { ChevronDown } from 'lucide-react';
 import {
   AppSettings,
   CodeLanguage,
-  EditorInputMode,
   SqlDialect,
   ThemePalette,
   VimSubMode,
 } from '../types';
 import { hexWithAlpha } from '../data/themes';
 import { PythonEnvInfo } from '../utils/tauriBridge';
-import { ModeSwitcherDropdown } from '../features/statusbar/ModeSwitcherDropdown';
+import { NeovimQuickMenu } from '../features/statusbar/NeovimQuickMenu';
 import { PythonEnvDropdown } from '../features/statusbar/PythonEnvDropdown';
 
 interface LunaLineProps {
@@ -26,8 +25,6 @@ interface LunaLineProps {
   col: number;
   scrollPct: number;
   statusToast: string | null;
-  onClickMode: () => void;
-  onSelectEditorMode?: (mode: EditorInputMode) => void;
   onOpenSettings?: () => void;
   onOpenCommandDock: () => void;
   onCycleSqlDialect?: () => void;
@@ -77,8 +74,6 @@ export const LunaLine: React.FC<LunaLineProps> = React.memo(
     row,
     col,
     statusToast,
-    onClickMode,
-    onSelectEditorMode,
     onOpenSettings,
     onOpenCommandDock,
     onCycleSqlDialect,
@@ -99,9 +94,7 @@ export const LunaLine: React.FC<LunaLineProps> = React.memo(
     if (!cfg.enabled) return null;
 
     const modeLabel =
-      settings.editorInputMode === 'hybrid'
-        ? 'HYBRID'
-        : vimSubMode === 'normal'
+      vimSubMode === 'normal'
         ? 'NORMAL'
         : vimSubMode === 'insert'
         ? 'INSERT'
@@ -118,8 +111,6 @@ export const LunaLine: React.FC<LunaLineProps> = React.memo(
         ? '#10B981'
         : modeLabel === 'VISUAL' || modeLabel === 'V-LINE'
         ? '#A855F7'
-        : modeLabel === 'HYBRID'
-        ? palette.highlight
         : palette.accent;
 
     const zoomPct = Math.round((settings.zoomLevel ?? 1) * 100);
@@ -174,14 +165,10 @@ export const LunaLine: React.FC<LunaLineProps> = React.memo(
                 ref={modeBtnRef}
                 type="button"
                 onClick={() => {
-                  if (onSelectEditorMode) {
-                    setEnvMenuOpen(false);
-                    setModeMenuOpen((v) => !v);
-                  } else {
-                    onClickMode();
-                  }
+                  setEnvMenuOpen(false);
+                  setModeMenuOpen((v) => !v);
                 }}
-                data-tooltip="Switch Editor Mode"
+                data-tooltip="Neovim Menu"
                 data-tooltip-pos="top"
                 className={`flex shrink-0 cursor-pointer items-center gap-1.5 text-[10px] font-bold tracking-[0.12em] transition-colors ${
                   isPowerline
@@ -208,25 +195,19 @@ export const LunaLine: React.FC<LunaLineProps> = React.memo(
                   <span className="h-2.5 w-[2.5px] rounded-full" style={{ backgroundColor: modeColor }} />
                 )}
                 <span>{modeLabel}</span>
-                {onSelectEditorMode && (
-                  <ChevronDown
-                    className="h-2.5 w-2.5 opacity-70 transition-transform"
-                    style={{ transform: modeMenuOpen ? 'rotate(180deg)' : 'none' }}
-                  />
-                )}
+                <ChevronDown
+                  className="h-2.5 w-2.5 opacity-70 transition-transform"
+                  style={{ transform: modeMenuOpen ? 'rotate(180deg)' : 'none' }}
+                />
               </button>
 
-              {onSelectEditorMode && (
-                <ModeSwitcherDropdown
-                  open={modeMenuOpen}
-                  anchorRef={modeBtnRef}
-                  currentMode={settings.editorInputMode}
-                  palette={palette}
-                  onSelectMode={onSelectEditorMode}
-                  onOpenSettings={() => onOpenSettings?.()}
-                  onClose={() => setModeMenuOpen(false)}
-                />
-              )}
+              <NeovimQuickMenu
+                open={modeMenuOpen}
+                anchorRef={modeBtnRef}
+                palette={palette}
+                onOpenSettings={() => onOpenSettings?.()}
+                onClose={() => setModeMenuOpen(false)}
+              />
             </>
           )}
 

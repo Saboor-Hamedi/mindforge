@@ -428,7 +428,6 @@ export const LUA_COMPLETIONS: CompletionItem[] = [
   { id: 'lua_accent', label: 'vim.g.accent', insertText: 'vim.g.accent = "#F43F5E"', kind: 'property', detail: 'Custom accent hex color', documentation: 'Override highlight accent color.' },
   { id: 'lua_caret', label: 'vim.g.caret', insertText: 'vim.g.caret = "neon"', kind: 'property', detail: 'Animated caret style', documentation: 'Set caret renderer (neon, block, beam, fire, electric, matrix).' },
   { id: 'lua_sound', label: 'vim.g.sound', insertText: 'vim.g.sound = "thocky"', kind: 'property', detail: 'Mechanical sound profile', documentation: 'Audio keystroke feedback profile.' },
-  { id: 'lua_mode', label: 'vim.g.mode', insertText: 'vim.g.mode = "vim"', kind: 'property', detail: 'vim or hybrid mode', documentation: 'Toggle modal Vim vs modeless Hybrid input.' },
   { id: 'lua_number', label: 'vim.opt.number', insertText: 'vim.opt.number = true', kind: 'property', detail: 'Show line numbers', documentation: 'Toggle absolute line numbers in gutter.' },
   { id: 'lua_rnu', label: 'vim.opt.relativenumber', insertText: 'vim.opt.relativenumber = true', kind: 'property', detail: 'Relative line numbers', documentation: 'Show relative distance from active line.' },
   { id: 'lua_zoom', label: 'vim.opt.zoom', insertText: 'vim.opt.zoom = 100', kind: 'property', detail: 'Editor zoom scale (70–200%)', documentation: 'Adjust editor font zoom percentage.' },

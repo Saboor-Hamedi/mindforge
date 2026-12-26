@@ -2,8 +2,9 @@
  * @file src/features/tutorials/tutorialFetcher.ts
  * @description Free, zero-API-key live tutorial fetcher for Neovim (:Tutor),
  * Python (CPython official docs), and SQL / PostgreSQL (official PostgreSQL docs),
- * with localStorage caching and rich offline practice fallbacks.
+ * with AppData (`app_config.json`) caching and rich offline practice fallbacks.
  */
+import { getAppConfig, setAppConfig } from '../../utils/appConfigStore';
 
 export type TutorialTrackId = 'neovim' | 'python' | 'sql' | 'postgresql' | 'sqlite';
 
@@ -112,24 +113,14 @@ interface CachedEntry {
 }
 
 function readCache(): Record<string, CachedEntry> {
-  try {
-    const raw = window.localStorage.getItem(CACHE_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' ? (parsed as Record<string, CachedEntry>) : {};
-  } catch {
-    return {};
-  }
+  const parsed = getAppConfig<unknown>(CACHE_KEY, {});
+  return parsed && typeof parsed === 'object' ? (parsed as Record<string, CachedEntry>) : {};
 }
 
 function writeCache(id: string, markdown: string): void {
-  try {
-    const map = readCache();
-    map[id] = { markdown, fetchedAt: new Date().toISOString() };
-    window.localStorage.setItem(CACHE_KEY, JSON.stringify(map));
-  } catch {
-    // ignore quota errors
-  }
+  const map = readCache();
+  map[id] = { markdown, fetchedAt: new Date().toISOString() };
+  setAppConfig(CACHE_KEY, map);
 }
 
 /** Convert Neovim's official `.tutor` markup into clean readable Markdown. */

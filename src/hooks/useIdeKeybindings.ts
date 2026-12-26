@@ -44,7 +44,6 @@ interface UseIdeKeybindingsOptions {
   setRenameTarget: React.Dispatch<React.SetStateAction<WorkspaceNode | null>>;
   setCommandDockOpen: React.Dispatch<React.SetStateAction<boolean>>;
   applyLuaConfig: (source?: string) => void;
-  applySettingsJsonConfig: (source: string) => void;
   updateSettings: (patch: Partial<AppSettings>) => void;
   handleAdjustZoom: (deltaOrReset: number | 'reset') => void;
   closeTab: (fileId: string) => void;
@@ -91,7 +90,6 @@ export function useIdeKeybindings({
   setRenameTarget,
   setCommandDockOpen,
   applyLuaConfig,
-  applySettingsJsonConfig,
   updateSettings,
   handleAdjustZoom,
   closeTab,
@@ -182,9 +180,6 @@ export function useIdeKeybindings({
               const lower = f.path.toLowerCase();
               if (lower.endsWith('init.lua')) {
                 applyLuaConfig(f.content);
-                appliedConfig = true;
-              } else if (lower.endsWith('settings.json') && !lower.endsWith('defaultsettings.json')) {
-                applySettingsJsonConfig(f.content);
                 appliedConfig = true;
               }
             };
@@ -510,7 +505,6 @@ export function useIdeKeybindings({
     setRenameTarget,
     setCommandDockOpen,
     applyLuaConfig,
-    applySettingsJsonConfig,
     updateSettings,
     handleAdjustZoom,
     closeTab,

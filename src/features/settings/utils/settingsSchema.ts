@@ -200,17 +200,6 @@ export const SETTINGS_SCHEMA_DOCS: SettingSchemaDoc[] = [
 
   // Neovim & Caret
   {
-    key: 'mindforge.inputMode',
-    luaKey: 'vim.g.mode',
-    category: 'Neovim & Caret',
-    label: 'Editing Input Mode',
-    type: 'enum',
-    defaultValue: '"vim"',
-    enumValues: ['vim', 'hybrid'],
-    description: 'Switch between modal Neovim editing ("vim") and modeless direct typing ("hybrid").',
-    vscodeCompatible: false,
-  },
-  {
     key: 'vim.leader',
     luaKey: 'vim.g.mapleader',
     category: 'Neovim & Caret',

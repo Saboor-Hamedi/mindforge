@@ -8,10 +8,11 @@
  *  - src/appContainer/AppWorkbenchLayout.tsx (visual workbench shell)
  *  - src/appContainer/AppEditorPane.tsx (primary & split CodeEditor panes)
  *  - src/appContainer/AppModalsLayer.tsx (global modals, ER diagram, overlays)
- *  - src/appContainer/useAppPersistence.ts (debounced localStorage & telemetry)
+ *  - src/appContainer/useAppPersistence.ts (debounced AppData app_config.json & telemetry)
  *  - src/appContainer/appIoHelpers.ts (file import/export & WebScan API)
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { getAppConfigString, removeAppConfig, setAppConfig } from '../utils/appConfigStore';
 import {
   AiMessage,
   AppDataIndexSnapshot,
@@ -32,11 +33,6 @@ import {
 } from '../types';
 import { AppWorkbenchLayout } from './AppWorkbenchLayout';
 import { useAppPersistence } from './useAppPersistence';
-import {
-  buildDefaultSettingsReferenceJson,
-  DEFAULT_SETTINGS_PATH,
-  isProtectedReferencePath,
-} from '../features/settings/defaultSettingsRef';
 import {
   downloadTextFile,
   downloadWorkspaceBackup,
@@ -91,7 +87,6 @@ import {
   formatKeyComboDisplay,
   importVsCodeSettingsJson,
   normalizeKeyCombo,
-  serializeSettingsToVsCodeJson,
 } from '../utils/vscodeImport';
 import { createInitialVimState, VimState } from '../utils/vimEngine';
 import {
@@ -267,13 +262,9 @@ export function AppContainer() {
   });
   const [settingsInitialSection, setSettingsInitialSection] = useState<SettingsSection>('appearance');
   const [docsInitialPageId, setDocsInitialPageId] = useState<string | undefined>(undefined);
-  const [workspaceRootPath, setWorkspaceRootPath] = useState<string | null>(() => {
-    try {
-      return window.localStorage.getItem('mindforge_workspace_root_v1');
-    } catch {
-      return null;
-    }
-  });
+  const [workspaceRootPath, setWorkspaceRootPath] = useState<string | null>(() =>
+    getAppConfigString('mindforge_workspace_root_v1')
+  );
   const [updateWizardOpen, setUpdateWizardOpen] = useState(false);
   const [pythonEnvPickerOpen, setPythonEnvPickerOpen] = useState(false);
   const [createRequest, setCreateRequest] = useState<{
@@ -395,6 +386,13 @@ export function AppContainer() {
     wasModalOpenRef.current = anyModalOpen;
   }, [anyModalOpen, activePane, activeFileId, splitFileId, cursor, splitCursor, appMode, files]);
 
+  // Keep vimByFileRef always synchronized with the active file's latest undo/redo/marks state
+  useEffect(() => {
+    if (activeFileId && prevPrimaryFileIdForVimRef.current === activeFileId) {
+      vimByFileRef.current[activeFileId] = vim;
+    }
+  }, [activeFileId, vim]);
+
   // Per-file Vim buffer isolation: each file keeps its own undoStack, redoStack, marks & mode,
   // while sharing Neovim's global unnamed register, macro bank, and active search query.
   useEffect(() => {
@@ -480,10 +478,6 @@ export function AppContainer() {
     () => files.find((f) => f.path.toLowerCase().endsWith('init.lua')) ?? null,
     [files]
   );
-  const settingsJsonFile = useMemo(
-    () => files.find((f) => f.path.toLowerCase().endsWith('settings.json')) ?? null,
-    [files]
-  );
 
   // Initialize Lua keymaps & diagnostics on mount
   useEffect(() => {
@@ -542,15 +536,12 @@ export function AppContainer() {
     handleTogglePluginEnabled,
     applyLuaConfig,
     syncSettingsToLua,
-    applySettingsJsonConfig,
-    syncSettingsToJson,
     importInitLuaSource,
   } = useConfigSync({
     nodes,
     settings,
     customKeymaps,
     initLuaFile,
-    settingsJsonFile,
     setNodes,
     setSettings,
     setCustomKeymaps,
@@ -694,11 +685,7 @@ export function AppContainer() {
       setTabs([]);
       setActiveFileId(null);
       setWorkspaceRootPath(rootPath);
-      try {
-        window.localStorage.setItem('mindforge_workspace_root_v1', rootPath);
-      } catch {
-        // ignore
-      }
+      setAppConfig('mindforge_workspace_root_v1', rootPath);
       return merged;
     },
     [nodes]
@@ -987,10 +974,21 @@ export function AppContainer() {
 
   const handleChangeFileContent = useCallback(
     (targetFileId: string, nextContent: string, nextCursor?: number, pane: 'primary' | 'split' = 'primary') => {
-      const target = files.find((f) => f.id === targetFileId);
-      if (target && isProtectedReferencePath(target.path)) {
-        showToast('defaultSettings.json is read-only — edit .mindforge/settings.json instead');
-        return;
+      const targetNode = latestNodesRef.current.find((n) => n.id === targetFileId && n.kind === 'file');
+      // Data-loss safety net: if a non-empty file is ever cleared to empty, ALWAYS preserve the
+      // previous contents in BOTH the per-file Vim undoStack AND Alt+J/K Code History so `u` restores it!
+      const prevContent = targetNode?.content ?? '';
+      if (prevContent.trim().length > 0 && nextContent === '') {
+        const savedVim = vimByFileRef.current[targetFileId] ?? createInitialVimState();
+        const prevSnap = { text: prevContent, cursor: Math.min(cursor, prevContent.length) };
+        const lastUndo = savedVim.undoStack[savedVim.undoStack.length - 1];
+        if (!lastUndo || lastUndo.text !== prevContent) {
+          vimByFileRef.current[targetFileId] = {
+            ...savedVim,
+            undoStack: [...savedVim.undoStack.slice(-79), prevSnap],
+          };
+        }
+        setFileHistory((prevHist) => appendFileSnapshot(prevHist, targetFileId, prevContent, 'Before clear'));
       }
       const nowIso = new Date().toISOString();
       setNodes((prev) =>
@@ -1001,7 +999,7 @@ export function AppContainer() {
         else setCursor(nextCursor);
       }
     },
-    []
+    [cursor, files, setFileHistory, showToast]
   );
 
   const handleChangeContent = useCallback(
@@ -1183,7 +1181,6 @@ export function AppContainer() {
     appMode,
     workspaceRootPath,
     initLuaFile,
-    settingsJsonFile,
     settings,
     customKeymaps,
     cursor,
@@ -1206,7 +1203,6 @@ export function AppContainer() {
     setVim,
     loadDiskWorkspaceFromRoot,
     applyLuaConfig,
-    applySettingsJsonConfig,
     closeTab,
     createNodeByPath,
     handleRenameNode,
@@ -1351,35 +1347,6 @@ export function AppContainer() {
     showToast,
   });
 
-  const handleOpenSettingsJson = useCallback(() => {
-    const generated = serializeSettingsToVsCodeJson(settings);
-    if (settingsJsonFile) {
-      setNodes((prev) =>
-        prev.map((n) =>
-          n.id === settingsJsonFile.id ? { ...n, content: generated, updatedAt: new Date().toISOString() } : n
-        )
-      );
-      setSavedBaselines((prev) => ({ ...prev, [settingsJsonFile.id]: generated }));
-      openFileById(settingsJsonFile.id);
-    } else {
-      createNodeByPath('file', null, '.mindforge/settings.json', generated);
-    }
-  }, [settings, settingsJsonFile, openFileById, createNodeByPath]);
-
-  const handleOpenDefaultSettings = useCallback(() => {
-    const generated = buildDefaultSettingsReferenceJson();
-    const existing = files.find((f) => isProtectedReferencePath(f.path));
-    if (existing) {
-      setNodes((prev) =>
-        prev.map((n) => (n.id === existing.id ? { ...n, content: generated } : n))
-      );
-      setSavedBaselines((prev) => ({ ...prev, [existing.id]: generated }));
-      openFileById(existing.id);
-    } else {
-      createNodeByPath('file', null, DEFAULT_SETTINGS_PATH, generated);
-    }
-  }, [files, openFileById, createNodeByPath]);
-
   const getShortcutLabel = useCallback(
     (actionId: KeybindingActionId): string | undefined => {
       const found = settings.keybindings.find((k) => k.id === actionId);
@@ -1420,7 +1387,6 @@ export function AppContainer() {
     setRenameTarget,
     setCommandDockOpen,
     applyLuaConfig,
-    applySettingsJsonConfig,
     updateSettings,
     handleAdjustZoom,
     closeTab,
@@ -1505,8 +1471,6 @@ export function AppContainer() {
         openInSplitPane,
         toggleSplitEditor,
         copyPathToClipboard,
-        handleOpenSettingsJson,
-        handleOpenDefaultSettings,
         handleOpenInitLua,
         handleToggleMaximizeWindow,
         showToast,
@@ -1533,7 +1497,6 @@ export function AppContainer() {
         gitChangedCount: gitStatuses.length,
         testsFailedCount,
         onOpenInitLua: handleOpenInitLua,
-        onOpenSettingsJson: handleOpenSettingsJson,
         onOpenExcludeSettings: handleOpenExcludeSettings,
         onRefreshFromDisk: () => {
           if (!workspaceRootPath) return;
@@ -1647,8 +1610,6 @@ export function AppContainer() {
         setUpdateWizardOpen,
         updateSettings,
         syncSettingsToLua,
-        handleOpenSettingsJson,
-        syncSettingsToJson,
         importInitLuaSource,
         createNodeByPath,
         exportVaultJson,
@@ -1735,7 +1696,6 @@ export function AppContainer() {
         setCommandDockOpen,
         executeCommand,
         applyLuaConfig,
-        applySettingsJsonConfig,
         runActiveCodeFile,
         runPythonFileAsync,
         runQuickSql,
@@ -1865,27 +1825,6 @@ export function AppContainer() {
         col,
         scrollPct,
         statusToast,
-        onClickMode: () => {
-          const next = settings.editorInputMode === 'vim' ? 'hybrid' : 'vim';
-          const preservedCursor =
-            activeFileId !== null ? (cursorByFileRef.current[activeFileId] ?? cursor) : cursor;
-          updateSettings({ editorInputMode: next });
-          if (activeFileId) {
-            setCursor(preservedCursor);
-            window.requestAnimationFrame(() => setEditorFocusSignal((s) => s + 1));
-          }
-          showToast(`Switched to ${next.toUpperCase()} mode`);
-        },
-        onSelectEditorMode: (nextMode) => {
-          const preservedCursor =
-            activeFileId !== null ? (cursorByFileRef.current[activeFileId] ?? cursor) : cursor;
-          updateSettings({ editorInputMode: nextMode });
-          if (activeFileId) {
-            setCursor(preservedCursor);
-            window.requestAnimationFrame(() => setEditorFocusSignal((s) => s + 1));
-          }
-          showToast(`Switched to ${nextMode === 'vim' ? 'Neovim' : 'Hybrid'} mode`);
-        },
         onOpenSettings: () => {
           setSettingsInitialSection('appearance');
           setAppMode('settings');
@@ -1897,16 +1836,12 @@ export function AppContainer() {
         workspaceRootPath,
         onSelectPythonEnv: (env) => {
           setActivePythonEnv(env);
-          try {
-            if (env) {
-              window.localStorage.setItem('mindforge_python_env_v1', JSON.stringify(env));
-              showToast(`Python env: ${env.kind}:${env.name}`);
-            } else {
-              window.localStorage.removeItem('mindforge_python_env_v1');
-              showToast('Reset to system default Python');
-            }
-          } catch {
-            // ignore
+          if (env) {
+            setAppConfig('mindforge_active_python_env_v1', env);
+            showToast(`Python env: ${env.kind}:${env.name}`);
+          } else {
+            removeAppConfig('mindforge_active_python_env_v1');
+            showToast('Reset to system default Python');
           }
         },
         onPickPythonEnv: () => setPythonEnvPickerOpen(true),

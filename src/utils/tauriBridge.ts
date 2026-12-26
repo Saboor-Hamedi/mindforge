@@ -210,6 +210,44 @@ export function isTauriRuntime(): boolean {
   return Boolean(w.__TAURI_INTERNALS__ || w.__TAURI__);
 }
 
+/**
+ * Open a brand-new isolated MF IDE window (with no project loaded inside).
+ * Synchronous in browser mode so `window.open` preserves user-gesture activation
+ * and is never blocked as an async popup; uses Tauri v2 `WebviewWindow` on desktop.
+ */
+export function openNewIdeWindow(url: string): boolean {
+  if (isTauriRuntime()) {
+    void import('@tauri-apps/api/webviewWindow')
+      .then(({ WebviewWindow }) => {
+        const label = `mf_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+        const win = new WebviewWindow(label, {
+          url,
+          title: 'MF IDE',
+          width: 1280,
+          height: 820,
+          minWidth: 960,
+          minHeight: 640,
+          center: true,
+          decorations: false,
+          shadow: true,
+        });
+        win.once('tauri://error', () => {
+          window.open(url, '_blank', 'noopener,noreferrer');
+        });
+      })
+      .catch(() => {
+        window.open(url, '_blank', 'noopener,noreferrer');
+      });
+    return true;
+  }
+  try {
+    const opened = window.open(url, '_blank', 'noopener,noreferrer');
+    return Boolean(opened);
+  } catch {
+    return false;
+  }
+}
+
 export async function tauriGetSystemInfo(): Promise<NativeSystemInfo | null> {
   if (!isTauriRuntime()) return null;
   try {

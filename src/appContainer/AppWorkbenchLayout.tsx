@@ -16,6 +16,7 @@
  *  - src/appContainer/AppModalsLayer.tsx
  */
 import React, { useCallback, useState } from 'react';
+import { getAppConfig, setAppConfig } from '../utils/appConfigStore';
 import { Minimize2 } from 'lucide-react';
 import { hexWithAlpha } from '../data/themes';
 import { AppTitleBar } from '../components/AppTitleBar';
@@ -87,12 +88,8 @@ export const AppWorkbenchLayout: React.FC<AppWorkbenchLayoutProps> = ({
   showToast,
 }) => {
   const [rightPaneWidth, setRightPaneWidth] = useState<number>(() => {
-    try {
-      const saved = Number(window.localStorage.getItem('mindforge_right_pane_width_v1'));
-      if (Number.isFinite(saved) && saved >= 260 && saved <= 720) return saved;
-    } catch {
-      // ignore
-    }
+    const saved = Number(getAppConfig<number | string>('mindforge_right_pane_width_v1', 380));
+    if (Number.isFinite(saved) && saved >= 260 && saved <= 720) return saved;
     return 380;
   });
   const [resizingRight, setResizingRight] = useState(false);
@@ -117,11 +114,7 @@ export const AppWorkbenchLayout: React.FC<AppWorkbenchLayoutProps> = ({
       setResizingRight(false);
       document.body.style.cursor = '';
       document.body.style.userSelect = '';
-      try {
-        window.localStorage.setItem('mindforge_right_pane_width_v1', String(finalW));
-      } catch {
-        // ignore
-      }
+      setAppConfig('mindforge_right_pane_width_v1', finalW);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
@@ -221,11 +214,7 @@ export const AppWorkbenchLayout: React.FC<AppWorkbenchLayoutProps> = ({
               onPointerDown={startRightResize}
               onDoubleClick={() => {
                 setRightPaneWidth(380);
-                try {
-                  window.localStorage.setItem('mindforge_right_pane_width_v1', '380');
-                } catch {
-                  // ignore
-                }
+                setAppConfig('mindforge_right_pane_width_v1', 380);
               }}
               className="group absolute top-0 bottom-0 -left-2 z-30 flex w-3 cursor-col-resize items-center justify-center"
             >

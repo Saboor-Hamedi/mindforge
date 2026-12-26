@@ -2,7 +2,7 @@
  * @file src/appContainer/useAppPersistence.ts
  * @description Manages debounced persistence of workspace nodes, settings, tabs,
  * active file ID, activity telemetry, security scans, command history, AI chat,
- * and file history snapshots to localStorage. Also flushes batched keystrokes
+ * and file history snapshots to AppData (`~/.mindforge/appData/app_config.json`). Also flushes batched keystrokes
  * every 3 seconds without re-rendering during fast typing.
  * @calledBy src/appContainer/AppContainer.tsx
  * @collaborators

@@ -374,11 +374,48 @@ async fn run_shell_command(command: String, cwd: Option<String>) -> Result<Shell
     .map_err(|e| format!("Shell task failed: {}", e))?
 }
 
+fn get_mindforge_app_config_path(app: &tauri::AppHandle) -> PathBuf {
+    if let Ok(home) = app.path().home_dir() {
+        return home.join(".mindforge").join("appData").join("app_config.json");
+    }
+    app.path()
+        .app_data_dir()
+        .unwrap_or_else(|_| PathBuf::from(".mindforge"))
+        .join("app_config.json")
+}
+
+#[tauri::command]
+fn read_app_config(app: tauri::AppHandle) -> Result<String, String> {
+    let path = get_mindforge_app_config_path(&app);
+    match fs::read_to_string(&path) {
+        Ok(raw) => Ok(raw),
+        Err(_) => Ok(String::from("{}")),
+    }
+}
+
+#[tauri::command]
+fn write_app_config(app: tauri::AppHandle, json: String) -> Result<String, String> {
+    let path = get_mindforge_app_config_path(&app);
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("Failed creating appData dir: {}", e))?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    fs::write(&tmp, json.as_bytes()).map_err(|e| format!("Failed writing app_config temp: {}", e))?;
+    if fs::rename(&tmp, &path).is_err() {
+        // Windows fallback if destination exists and rename fails
+        fs::write(&path, json.as_bytes()).map_err(|e| format!("Failed writing app_config: {}", e))?;
+        let _ = fs::remove_file(&tmp);
+    }
+    Ok(path.to_string_lossy().to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             get_system_info,
+            read_app_config,
+            write_app_config,
             read_workspace_dir,
             read_text_file,
             write_text_file,

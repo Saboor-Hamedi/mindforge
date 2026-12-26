@@ -282,7 +282,7 @@ vim.keymap.set("n", "<leader>f", ":format", { desc = "Format with Black / SQL" }
       {
         id: 'modal-motions',
         heading: 'Essential Modal Motions',
-        body: 'In Vim mode (toggleable anytime from the bottom LunaLine or :mode hybrid), you have standard Normal, Insert, Visual, and Visual-Line modes plus IDE-aware wikilink jumps.',
+        body: 'MINDFORGE IDE is a pure Neovim-first modal editor with Normal, Insert, Visual, and Visual-Line modes plus IDE-aware wikilink jumps.',
         bullets: [
           'Navigation: h j k l, w / b / e, 0 / $, gg / G, and /pattern search with n / N.',
           'Editing: i / a / o / O, dd, yy, p, u (undo), x, and operator motions like dw / cw.',

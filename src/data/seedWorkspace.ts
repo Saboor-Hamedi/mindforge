@@ -1,10 +1,9 @@
 import { WorkspaceNode } from '../types';
-import { buildDefaultSettingsReferenceJson } from '../features/settings/defaultSettingsRef';
 
 const now = new Date().toISOString();
 
 /**
- * Minimal internal configuration seed only (.mindforge/init.lua & settings.json).
+ * Minimal internal configuration seed only (.mindforge/init.lua).
  * No hardcoded demo folders or sample source files are placed in the user's workspace.
  */
 export const SEED_WORKSPACE: WorkspaceNode[] = [
@@ -24,7 +23,6 @@ vim.g.mapleader = " "
 vim.g.theme = "ayu"                 -- Try: tokyonight, catppuccin, dracula, nord, gruvbox, kanagawa
 vim.g.accent = "#F43F5E"            -- Custom highlight accent hex (or nil for theme default)
 vim.g.caret = "neon"                -- fire, water, electric, matrix, ice, glitch, neon, block, beam
-vim.g.mode = "vim"                  -- "vim" (modal) or "hybrid" (modeless)
 vim.g.sound = "off"                 -- off, thocky, clacky, creamy, marbly, poppy, clicky
 vim.g.lunaline_style = "pill"       -- pill, powerline, floating, minimal
 vim.g.wikilinks_in_comments = true  -- Preview & jump [[wikilinks]] directly inside code comments
@@ -64,60 +62,5 @@ mindforge.setup({
   inline_markdown = true,
 })
 `,
-  },
-  {
-    id: 'file_settings_json',
-    name: 'settings.json',
-    kind: 'file',
-    parentId: 'dir_mindforge',
-    language: 'json',
-    createdAt: now,
-    updatedAt: now,
-    content: `{
-  // MINDFORGE IDE — VS Code-Compatible Settings (Press Ctrl+S or click Apply to hot-reload)
-  "workbench.colorTheme": "ayu",
-  "editor.fontFamily": "JetBrains Mono",
-  "editor.fontSize": 14,
-  "window.zoomLevel": 0,
-  "editor.tabSize": 4,
-  "editor.wordWrap": "off",
-  "editor.lineNumbers": "on",
-  "editor.renderLineHighlight": "all",
-  "editor.cursorBlinking": "blink",
-  "mindforge.inputMode": "vim",
-  "vim.leader": " ",
-  "mindforge.caret": "neon",
-  "mindforge.caretAnimations": true,
-  "mindforge.sound": "off",
-  "mindforge.showCmdHud": true,
-  "mindforge.wikilinksInComments": true,
-  "mindforge.inlineMarkdown": true,
-  "workbench.sideBar.visible": true,
-  "mindforge.sidebarWidth": 228,
-  "workbench.statusBar.visible": true,
-  "mindforge.lunaline.style": "pill",
-  "mindforge.lunaline.colorMode": "dynamic",
-  "sqltools.defaultDialect": "postgresql",
-  "files.exclude": {
-    "**/node_modules": true,
-    "**/.git": true,
-    ".gitignore": true,
-    "**/dist": true,
-    "**/__pycache__": true,
-    "**/.venv": true,
-    "**/.env": true
-  }
-}
-`,
-  },
-  {
-    id: 'file_default_settings_json',
-    name: 'defaultSettings.json',
-    kind: 'file',
-    parentId: 'dir_mindforge',
-    language: 'json',
-    createdAt: now,
-    updatedAt: now,
-    content: buildDefaultSettingsReferenceJson(),
   },
 ];

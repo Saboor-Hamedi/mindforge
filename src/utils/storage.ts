@@ -12,6 +12,7 @@ import { DEFAULT_INSTALLED_PLUGINS, normalizePluginId } from '../data/plugins';
 import { deduplicateWorkspaceNodes, getAllFilesWithPaths } from './workspace';
 import { DEFAULT_KEYBINDINGS } from './vscodeImport';
 import { DEFAULT_EXCLUDE_PATTERNS } from './excludeFilter';
+import { getAppConfig, setAppConfig } from './appConfigStore';
 
 export function getCurrentWindowId(): string | null {
   if (typeof window === 'undefined') return null;
@@ -64,7 +65,6 @@ export const DEFAULT_SETTINGS: AppSettings = {
   highlightActiveLine: true,
   dimInactiveLines: false,
   wikilinksInComments: true,
-  editorInputMode: 'vim',
   inlineMode: true,
   showLineNumbers: true,
   showCmdHud: true,
@@ -174,27 +174,17 @@ export const DEFAULT_SETTINGS: AppSettings = {
 };
 
 function safeRead<T>(key: string, fallback: T): T {
-  try {
-    const raw = window.localStorage.getItem(key);
-    if (!raw) return fallback;
-    return JSON.parse(raw) as T;
-  } catch {
-    return fallback;
-  }
+  return getAppConfig<T>(key, fallback);
 }
 
 function safeWrite(key: string, value: unknown): void {
-  try {
-    window.localStorage.setItem(key, JSON.stringify(value));
-  } catch {
-    // Ignore storage quota issues
-  }
+  setAppConfig(key, value);
 }
 
 function createFreshWindowWorkspace(): WorkspaceNode[] {
-  // Keep only hidden .mindforge config nodes so Settings Studio still works; no hardcoded demo files.
+  // Keep only hidden .mindforge Neovim config nodes; no hardcoded demo files.
   return SEED_WORKSPACE.filter(
-    (n) => n.id === 'dir_mindforge' || n.id === 'file_init_lua' || n.id === 'file_settings_json'
+    (n) => n.id === 'dir_mindforge' || n.id === 'file_init_lua'
   );
 }
 

@@ -70,7 +70,6 @@ import { syncLspDocument } from '../features/lsp/lspClient';
 import { BreadcrumbBar } from '../features/breadcrumb';
 import { EditorActionBar } from '../features/editorActions';
 import { EditorFindBar } from '../features/editor/EditorFindBar';
-import { isProtectedReferencePath } from '../features/settings/defaultSettingsRef';
 
 interface CodeEditorProps {
   file: FileWithPath;
@@ -92,7 +91,6 @@ interface CodeEditorProps {
   onOpenCommandDock: () => void;
   onDispatchCommand: (cmd: string) => void;
   onApplyLuaConfig: () => void;
-  onApplySettingsJson?: () => void;
   onRunCodeFile?: () => void;
   onDebugCodeFile?: () => void;
   onChangeSqlDialect?: (dialect: SqlDialect) => void;
@@ -843,7 +841,6 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   onOpenCommandDock,
   onDispatchCommand,
   onApplyLuaConfig,
-  onApplySettingsJson,
   onRunCodeFile,
   onDebugCodeFile,
   onChangeSqlDialect,
@@ -884,7 +881,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   const hoverRafRef = useRef<number | null>(null);
   const isMouseDraggingRef = useRef<boolean>(false);
   const prevCursorForScrollRef = useRef<number>(cursor);
-  const prevFileIdForScrollRef = useRef<string>(file.id);
+  const prevFileIdForScrollRef = useRef<string>('');
   const prevFocusSignalRef = useRef<number>(editorFocusSignal);
   const pendingProgrammaticCursorRef = useRef<number | null>(null);
   const suppressNextSelectOffsetRef = useRef<number | null>(null);
@@ -1035,9 +1032,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   const deferredLines = useMemo(() => deferredContent.split('\n'), [deferredContent]);
   const lineDigits = String(Math.max(99, lines.length)).length;
   const isLuaConfig = file.path.toLowerCase().endsWith('init.lua');
-  const isSettingsJson = file.path.toLowerCase().endsWith('settings.json');
   const isPythonFile = file.language === 'python';
-  const isReadOnlyRef = isProtectedReferencePath(file.path);
   const isSqlFile = file.language === 'sql';
   const isRunnableJs = file.language === 'javascript' || file.language === 'typescript';
 
@@ -1138,10 +1133,17 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     if (!el || typeof ResizeObserver === 'undefined') return;
     const ro = new ResizeObserver((entries) => {
       const r = entries[0]?.contentRect;
-      if (r) setContainerSize({ width: r.width, height: r.height });
+      if (!r) return;
+      setContainerSize((prev) =>
+        Math.abs(prev.width - r.width) > 0.5 || Math.abs(prev.height - r.height) > 0.5
+          ? { width: r.width, height: r.height }
+          : prev
+      );
     });
     ro.observe(el);
-    return () => ro.disconnect();
+    return () => {
+      ro.disconnect();
+    };
   }, []);
 
   useEffect(() => {
@@ -1198,6 +1200,25 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
 
   const [lspDiagnostics, setLspDiagnostics] = useState<CodeDiagnostic[]>([]);
 
+  // Auto-focus editor textarea immediately when mounting a newly switched tab (unless user is typing in an input/modal)
+  // Always sync selectionStart to the saved cursor BEFORE focusing so Chromium never leaves caret at value.length!
+  useEffect(() => {
+    const activeEl = document.activeElement as HTMLElement | null;
+    const tag = activeEl?.tagName;
+    if (tag === 'INPUT' || tag === 'SELECT' || (tag === 'TEXTAREA' && activeEl !== textareaRef.current)) {
+      return;
+    }
+    const raf = window.requestAnimationFrame(() => {
+      const ta = textareaRef.current;
+      if (!ta) return;
+      const target = Math.max(0, Math.min(liveVimCursorRef.current, ta.value.length));
+      suppressNextSelectOffsetRef.current = target;
+      ta.setSelectionRange(target, target);
+      ta.focus({ preventScroll: true });
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, []);
+
   // Live Mason LSP JSON-RPC diagnostics sync (debounced 450ms; silently no-ops if no LSP is installed)
   useEffect(() => {
     setLspDiagnostics([]);
@@ -1240,11 +1261,8 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
         message: d.message,
       }));
     }
-    if (isSettingsJson) {
-      return analyzeSettingsJson(deferredContent, settings);
-    }
     return [];
-  }, [isPythonFile, isSqlFile, sqlToolsActive, isLuaConfig, isSettingsJson, deferredContent, activePlugins, luaDiagnostics, settings]);
+  }, [isPythonFile, isSqlFile, sqlToolsActive, isLuaConfig, deferredContent, activePlugins, luaDiagnostics, settings]);
 
   // Merge live Mason LSP diagnostics (when installed & running) with built-in instant diagnostics
   const diagnostics: CodeDiagnostic[] = useMemo(() => {
@@ -1326,7 +1344,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     return lo;
   }, [cursor, file.content.length, lineStartOffsets]);
 
-  const isBlockCursor = settings.editorInputMode === 'vim' && vim.subMode !== 'insert';
+  const isBlockCursor = vim.subMode !== 'insert';
 
   const bracketByLine = useMemo(() => {
     const map = new Map<number, number[]>();
@@ -1451,7 +1469,6 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   const activeSelection = useMemo<SelectionBounds | null>(() => {
     if (multiRanges.length > 1) return null;
     if (
-      settings.editorInputMode === 'vim' &&
       (vim.subMode === 'visual' || vim.subMode === 'visual_line') &&
       vim.anchor !== null
     ) {
@@ -1474,7 +1491,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       );
     }
     return null;
-  }, [settings.editorInputMode, vim.subMode, vim.anchor, viewCursor, mouseSelection, lines, foldProjection, multiRanges.length]);
+  }, [vim.subMode, vim.anchor, viewCursor, mouseSelection, lines, foldProjection, multiRanges.length]);
 
   // Pre-group multi-cursor ranges by visible line index for O(1) lookup in render
   const multiSlicesByViewLine = useMemo(() => {
@@ -1615,6 +1632,8 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     const programmaticTarget = pendingProgrammaticCursorRef.current;
     if (programmaticTarget !== null) {
       pendingProgrammaticCursorRef.current = null;
+      inFlightVimCursorRef.current = null;
+      liveVimCursorRef.current = programmaticTarget;
       const viewTarget = realOffsetToViewOffset(programmaticTarget, lines, foldProjection);
       const target = Math.max(0, Math.min(viewTarget, liveText.length));
       if (canSyncSelection && (ta.selectionStart !== target || ta.selectionEnd !== target)) {
@@ -1717,6 +1736,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     settings.tabSize,
     settings.wordWrap,
     containerSize.width,
+    containerSize.height,
   ]);
 
   useEffect(() => {
@@ -1977,10 +1997,10 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
 
   const handleKeyDownShared = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     const mod = e.ctrlKey || e.metaKey;
-    const isInsertOrHybrid = settings.editorInputMode === 'hybrid' || vim.subMode === 'insert';
+    const isInsertMode = vim.subMode === 'insert';
 
-    // Unified Undo / Redo in Hybrid & Insert mode (handles native typing AND programmatic edits like autopairs/Enter/Tab/completions!)
-    if (mod && !e.altKey && isInsertOrHybrid && (e.key.toLowerCase() === 'z' || e.key.toLowerCase() === 'y')) {
+    // Unified Undo / Redo in Insert mode (handles native typing AND programmatic edits like autopairs/Enter/Tab/completions!)
+    if (mod && !e.altKey && isInsertMode && (e.key.toLowerCase() === 'z' || e.key.toLowerCase() === 'y')) {
       const wantRedo = e.key.toLowerCase() === 'y' || e.shiftKey;
       const curVim = liveVimStateRef.current;
       if (!wantRedo) {
@@ -2250,7 +2270,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
         writeToSystemClipboard(targetTa.value.slice(selStart, selEnd));
       } else if (mouseSelection && mouseSelection.end > mouseSelection.start) {
         writeToSystemClipboard(file.content.slice(mouseSelection.start, mouseSelection.end));
-      } else if (settings.editorInputMode === 'vim' && liveVimStateRef.current.subMode === 'normal') {
+      } else if (liveVimStateRef.current.subMode === 'normal') {
         const lineText = lines[activeLineIdx] ?? '';
         if (lineText) writeToSystemClipboard(lineText + '\n');
       }
@@ -2412,7 +2432,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       }
     }
 
-    const isInsertLike = settings.editorInputMode === 'hybrid' || vim.subMode === 'insert';
+    const isInsertLike = vim.subMode === 'insert';
     const ta = e.currentTarget;
     const liveVal = ta.value;
     const selStart = ta.selectionStart ?? viewCursor;
@@ -2611,7 +2631,6 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       e.key === 'PageUp' ||
       e.key === 'PageDown';
     const isVimMotionKey =
-      settings.editorInputMode === 'vim' &&
       vim.subMode !== 'insert' &&
       !mod &&
       !e.altKey &&
@@ -2667,8 +2686,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     }
 
     // Modal Neovim engine
-    if (settings.editorInputMode === 'vim') {
-      if (liveVimStateRef.current.subMode !== 'insert' || e.key === 'Escape') {
+    if (liveVimStateRef.current.subMode !== 'insert' || e.key === 'Escape') {
         const prevRegister = liveVimStateRef.current.register;
         const res = handleVimKey(
           e.key,
@@ -2791,7 +2809,6 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
           if (res.statusMessage) onStatusToast(res.statusMessage);
           return;
         }
-      }
     }
   };
 
@@ -3132,21 +3149,6 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
                   </button>
                 )}
 
-                {isSettingsJson && savedContentBaseline !== undefined && file.content !== savedContentBaseline && onApplySettingsJson && (
-                  <button
-                    type="button"
-                    onClick={onApplySettingsJson}
-                    data-tooltip="Apply settings.json live"
-                    data-shortcut-action="saveFile"
-                    data-shortcut="Ctrl+S"
-                    className="flex cursor-pointer items-center gap-1 rounded-[5px] px-2 py-0.5 text-[10.5px] font-semibold whitespace-nowrap transition-opacity hover:opacity-90"
-                    style={{ backgroundColor: palette.accent, color: palette.bg }}
-                  >
-                    <RefreshCw className="h-3 w-3" />
-                    Apply
-                  </button>
-                )}
-
                 {multiRanges.length > 1 && (
                   <button
                     type="button"
@@ -3200,24 +3202,6 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
           />
         }
       />
-
-      {/* Read-Only Protected Reference File Banner */}
-      {isReadOnlyRef && (
-        <div
-          className="flex shrink-0 items-center justify-between gap-2 px-3.5 py-1.5 text-[11px]"
-          style={{
-            backgroundColor: hexWithAlpha(palette.accent, 0.1),
-            borderBottom: `1px solid ${hexWithAlpha(palette.accent, 0.28)}`,
-            color: palette.text,
-            fontFamily: "'Plus Jakarta Sans', system-ui, sans-serif",
-          }}
-        >
-          <span>
-            <strong style={{ color: palette.accent }}>Read-Only Reference</strong> — Default settings cannot be edited, renamed, or deleted. Copy any key into{' '}
-            <code className="font-mono">.mindforge/settings.json</code>.
-          </span>
-        </div>
-      )}
 
       {/* Floating Find & Replace Bar (Ctrl+F / Ctrl+H / Vim `/`) with Regex & Whole Word */}
       {searchOpen && (() => {
@@ -3626,7 +3610,6 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
           <textarea
             ref={textareaRef}
             value={foldProjection.viewText}
-            readOnly={isReadOnlyRef}
             wrap={settings.wordWrap ? 'soft' : 'off'}
             spellCheck={false}
             autoCapitalize="off"
@@ -3647,10 +3630,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
               pendingProgrammaticCursorRef.current = null;
               suppressNextSelectOffsetRef.current = null;
               setMouseSelection(null);
-              if (
-                settings.editorInputMode === 'vim' &&
-                (vim.subMode === 'visual' || vim.subMode === 'visual_line')
-              ) {
+              if (vim.subMode === 'visual' || vim.subMode === 'visual_line') {
                 onVimChange({ ...vim, subMode: 'normal', anchor: null });
               }
               if (!e.altKey && multiRanges.length > 0) {
@@ -3685,6 +3665,8 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
               }
               const max = Math.max(1, el.scrollHeight - el.clientHeight);
               const realPos = viewOffsetToRealOffset(pos, lines, foldProjection);
+              inFlightVimCursorRef.current = null;
+              liveVimCursorRef.current = realPos;
               onCursorChange(realPos, Math.round((el.scrollTop / max) * 100));
             }}
             onMouseMove={handleCodeMouseMove}
@@ -3695,7 +3677,9 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
             onClick={handleCodeClick}
             onKeyDown={handleKeyDownShared}
             onChange={(e) => {
-              if (settings.editorInputMode === 'vim' && vim.subMode !== 'insert') return;
+              // Guard against stray native onChange events firing mid tab-switch before React commits new file.id
+              if (prevPropsFileIdRef.current !== file.id) return;
+              if (vim.subMode !== 'insert') return;
               const nextViewBody = e.target.value;
               const nextViewCursor = e.target.selectionStart ?? nextViewBody.length;
               suppressNextSelectOffsetRef.current = nextViewCursor;
@@ -3737,6 +3721,8 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
               recordUndoCheckpoint(false, typedChar);
               // Never defer controlled <textarea> value updates with startTransition:
               // Chromium/WebView2 jumps the caret to value.length (very last line) on held Backspace.
+              inFlightVimCursorRef.current = null;
+              liveVimCursorRef.current = realCursor;
               if (isDeleteKey) {
                 pendingProgrammaticCursorRef.current = realCursor;
               }
@@ -3769,7 +3755,6 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
             onSelect={(e) => {
               // In Vim Normal/Visual mode, vimEngine owns keyboard cursor movement; only accept mouse click/drag selection changes
               if (
-                settings.editorInputMode === 'vim' &&
                 liveVimStateRef.current.subMode !== 'insert' &&
                 !isMouseDraggingRef.current
               ) {
@@ -3782,27 +3767,28 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
               const end = el.selectionEnd ?? 0;
               const pos = el.selectionDirection === 'backward' ? start : end;
               const realPos = viewOffsetToRealOffset(pos, lines, foldProjection);
-              // Clear programmatic lock cleanly — never let it freeze cursor / activeLineIdx on an old line
+              // Do NOT let transient Chromium onSelect events (fired while React updates textarea.value)
+              // wipe pendingProgrammaticCursorRef or overwrite cursor before useLayoutEffect restores it.
               if (pendingProgrammaticCursorRef.current !== null) {
-                const pending = pendingProgrammaticCursorRef.current;
-                pendingProgrammaticCursorRef.current = null;
-                if (end === start && realPos === pending) {
-                  return;
-                }
+                return;
               }
               if (end === start && suppressNextSelectOffsetRef.current === pos) {
                 suppressNextSelectOffsetRef.current = null;
                 if (mouseSelection !== null) setMouseSelection(null);
                 if (realPos !== cursor) {
+                  inFlightVimCursorRef.current = null;
+                  liveVimCursorRef.current = realPos;
                   const max = Math.max(1, el.scrollHeight - el.clientHeight);
                   onCursorChange(realPos, Math.round((el.scrollTop / max) * 100));
                 }
                 return;
               }
+              inFlightVimCursorRef.current = null;
+              liveVimCursorRef.current = realPos;
               suppressNextSelectOffsetRef.current = null;
               if (end > start && multiRanges.length < 2) {
                 // In Vim visual mode, vimEngine owns the selection range — never overwrite with stale textarea events
-                if (settings.editorInputMode === 'vim' && (vim.subMode === 'visual' || vim.subMode === 'visual_line')) {
+                if (vim.subMode === 'visual' || vim.subMode === 'visual_line') {
                   return;
                 }
                 setMouseSelection((prev) =>
@@ -4215,7 +4201,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       )}
 
       {/* Clean, Readable, Borderless Neovim showCmd HUD (offset clear of minimap) */}
-      {settings.showCmdHud && settings.editorInputMode === 'vim' && (vim.pending || vim.lastHudKey) && (
+      {settings.showCmdHud && (vim.pending || vim.lastHudKey) && (
         <div
           className="pointer-events-none absolute bottom-4 z-30 flex items-center gap-2 rounded-[5px] px-3 py-1.5 text-xs"
           style={{

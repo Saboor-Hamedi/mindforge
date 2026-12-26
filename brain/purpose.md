@@ -10,16 +10,15 @@ Modern note-taking tools are often weighed down by cloud synchronization lag, sl
 
 - **Instantaneous Responsiveness**: Built with Rust and GPU-accelerated immediate-mode graphics (`egui`), every keystroke renders at native display refresh rates (60Hz / 120Hz / 144Hz) with instant feedback.
 - **Local-First & Offline Privacy**: All notes, metadata, settings, search indices, and daily logs are stored in an embedded SQLite database on your local machine. No cloud telemetry, no accounts, and no sync conflicts.
-- **Cognitive Flow & Ergonomics**: You never need to lift your hands off the keyboard. Modal Vim motions, Hybrid editing shortcuts, and command-palette controls keep you in deep focus.
+- **Cognitive Flow & Ergonomics**: You never need to lift your hands off the keyboard. Modal Neovim motions, auto-pairing in Insert mode, and command-palette controls keep you in deep focus.
 - **Unified Engineering Workspace**: Integrates notes, code blocks with syntax highlighting, an embedded terminal emulator, web security scanning tools, and an AI pair-programming assistant under one cohesive roof.
 
 ---
 
 ## 2. Key Architecture & Capabilities
 
-### The Hybrid / Vim Dual-Engine Editor
-- **Vim Mode**: Full modal editing (`NORMAL`, `INSERT`, `VISUAL`, `VISUAL LINE`, `COMMAND`) with standard motions (`w`, `b`, `ci"`, `da(`, `y$`), repeatable multipliers (`3dd`), search jumps (`/`, `?`), and a live `showcmd` HUD.
-- **Hybrid Mode**: Familiar modern IDE conventions (`Ctrl+D` duplicate line, `Ctrl+Shift+K` delete line, `Ctrl+Backspace` word delete, auto-closing brackets and quotes).
+### The Pure Neovim Modal Editor
+- **Neovim Modal Engine**: Full modal editing (`NORMAL`, `INSERT`, `VISUAL`, `VISUAL LINE`, `COMMAND`) with standard motions (`w`, `b`, `ci"`, `da(`, `y$`), repeatable multipliers (`3dd`), search jumps (`/`, `?`), auto-closing brackets/quotes in Insert mode, and a live `showcmd` HUD.
 - **Inline Live Markdown**: Seamless transition between raw markdown syntax and live styled typography (headings, tasks, interactive `- [ ]` / `- [x]` checkboxes, blockquotes, horizontal rules, and dynamic tables).
 - **Invisible Scrolling**: Fluid mouse wheel and keyboard-driven scrolling without visual scrollbar bars cluttering the canvas.
 
@@ -77,7 +76,7 @@ MindForge embraces a quiet, focused aesthetic that respects attention and minimi
 - **Soft Contrast over Hard Borders**: Panels are defined by subtle background luminance shifts rather than heavy 1px or 2px dividing lines.
 - **Tactile Knobs, No Dividing Lines**: Resizable splitters (sidebar, preview, terminal drawer) feature minimal tactile knobs without full-height / full-width separator lines cutting through the workspace.
 - **Centered Sidebar Branding**: A clean, centered `MINDFORGE` title in the sidebar with generous whitespace, free of redundant toggle hints.
-- **Lightweight Unboxed Text Badges**: Mode indicators (`NORMAL`, `HYBRID`, `:CMD`), docked utilities (`AI Agent`), and autocomplete command tags (`HIST`, `CMD`) use clean, colored typography without clunky background boxes or borders.
+- **Lightweight Unboxed Text Badges**: Mode indicators (`NORMAL`, `INSERT`, `VISUAL`, `:CMD`), docked utilities (`AI Agent`), and autocomplete command tags (`HIST`, `CMD`) use clean, colored typography without clunky background boxes or borders.
 - **Unified Content Typography**: The Editor, Markdown Preview, and AI Assistant pane all share the identical reading text color (`theme.text`), keeping the accent color strictly reserved for interactive chrome, active navigation, and toggle knobs.
 - **Clean Chat Dynamics**: In the AI panel, user messages anchor cleanly to the right without bubble background fills, assistant messages anchor to the left with readable bubbles, and copy buttons confirm with a clean green checkmark.
 

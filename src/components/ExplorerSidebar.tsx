@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { getAppConfig, setAppConfig } from '../utils/appConfigStore';
 import {
+  AppWindow,
   CheckSquare,
   ChevronDown,
   ChevronRight,
@@ -33,6 +35,8 @@ import {
   X,
 } from 'lucide-react';
 import { FileWithPath, SidebarView, ThemePalette, WorkspaceNode } from '../types';
+import { createNewWindowUrl } from '../utils/storage';
+import { openNewIdeWindow } from '../utils/tauriBridge';
 import { hexWithAlpha } from '../data/themes';
 import {
   buildNodePath,
@@ -40,7 +44,6 @@ import {
   getLanguageBadge,
   inferLanguageFromName,
 } from '../utils/workspace';
-import { isProtectedReferencePath } from '../features/settings/defaultSettingsRef';
 import {
   countExcludedNodes,
   filterVisibleFiles,
@@ -77,7 +80,6 @@ interface ExplorerSidebarProps {
   testsPanelNode?: React.ReactNode;
   testsFailedCount?: number;
   onOpenInitLua: () => void;
-  onOpenSettingsJson?: () => void;
   onOpenExcludeSettings?: () => void;
   workspaceRootPath?: string | null;
   onChooseProjectFolder?: () => void;
@@ -122,7 +124,6 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
   testsPanelNode,
   testsFailedCount = 0,
   onOpenInitLua,
-  onOpenSettingsJson,
   onOpenExcludeSettings,
   workspaceRootPath,
   onChooseProjectFolder,
@@ -130,13 +131,22 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
   onOpenTerminal,
   onStatusToast,
 }) => {
+  const EXPANDED_STORAGE_KEY = 'mf_explorer_expanded_v1';
   const [expanded, setExpanded] = useState<Record<string, boolean>>(() => {
-    const initial: Record<string, boolean> = {};
+    const raw = getAppConfig<unknown>(EXPANDED_STORAGE_KEY, {});
+    const saved: Record<string, boolean> =
+      raw && typeof raw === 'object' ? (raw as Record<string, boolean>) : {};
+    const initial: Record<string, boolean> = { ...saved };
     for (const n of nodes) {
-      if (n.kind === 'folder') initial[n.id] = true;
+      if (n.kind === 'folder' && initial[n.id] === undefined) initial[n.id] = true;
     }
     return initial;
   });
+
+  // Persist every folder expand/collapse state across restarts in AppData app_config.json
+  useEffect(() => {
+    setAppConfig(EXPANDED_STORAGE_KEY, expanded);
+  }, [expanded]);
   const [focusedFolderId, setFocusedFolderId] = useState<string | null>(null);
   const [treeFilter, setTreeFilter] = useState('');
   const [showFilter, setShowFilter] = useState(false);
@@ -459,9 +469,17 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
   };
 
   const revealActiveFile = () => {
-    if (!activeFileId) return;
+    if (!activeFileId) {
+      onStatusToast('No active file open');
+      return;
+    }
+    const targetNode = nodesById.get(activeFileId);
+    if (!targetNode) {
+      onStatusToast('Active file not found in Explorer');
+      return;
+    }
     const ancestors: string[] = [];
-    let cur = nodesById.get(activeFileId)?.parentId ?? null;
+    let cur = targetNode.parentId ?? null;
     while (cur) {
       ancestors.push(cur);
       cur = nodesById.get(cur)?.parentId ?? null;
@@ -473,9 +491,14 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
         return next;
       });
     }
+    setShowFilter(false);
+    setTreeFilter('');
     setLastClickedId(activeFileId);
+    // Double rAF ensures newly expanded parent folders have mounted their DOM rows before scrolling
     window.requestAnimationFrame(() => {
-      rowElMapRef.current.get(activeFileId)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      window.requestAnimationFrame(() => {
+        rowElMapRef.current.get(activeFileId)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      });
     });
   };
 
@@ -900,20 +923,7 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
                   )}
                 </div>
 
-                {!isRenaming && (() => {
-                  const isProtectedRef = !isFolder && isProtectedReferencePath(buildNodePath(node.id, nodes));
-                  if (isProtectedRef) {
-                    return (
-                      <span
-                        className="ml-1 flex shrink-0 items-center opacity-55"
-                        data-tooltip="Read-only reference file"
-                        style={{ color: palette.muted }}
-                      >
-                        <Lock className="h-3 w-3" />
-                      </span>
-                    );
-                  }
-                  return (
+                {!isRenaming && (
                   <div className="ml-1 flex shrink-0 items-center gap-0.5">
                     {isFolder && !isOpen && childCount > 0 && (
                       <span
@@ -983,8 +993,7 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
                       </button>
                     </div>
                   </div>
-                  );
-                })()}
+                )}
               </div>
 
               {isFolder && isOpen && (
@@ -1221,10 +1230,10 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
                 <>
                   <div className="fixed inset-0 z-30" onClick={() => setMoreActionsOpen(false)} />
                   <div
-                    className="mf-tooltip-pop absolute top-7 right-0 z-40 w-44 overflow-hidden rounded-lg py-1 text-[11.5px] shadow-xl"
+                    className="mf-tooltip-pop absolute top-7 right-0 z-40 w-44 overflow-hidden rounded-xl p-1.5 text-[11.5px]"
                     style={{
                       backgroundColor: palette.surface,
-                      border: `1px solid ${hexWithAlpha(palette.border, 0.65)}`,
+                      boxShadow: '0 18px 42px -10px rgba(0, 0, 0, 0.62)',
                     }}
                   >
                     {activeFileId && (
@@ -1237,8 +1246,8 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
                         className="flex w-full cursor-pointer items-center gap-2 px-2.5 py-1.5 text-left transition-colors hover:bg-white/5"
                         style={{ color: palette.text }}
                       >
-                        <LocateFixed className="h-3.5 w-3.5 opacity-70" />
-                        <span>Reveal active file</span>
+                        <LocateFixed className="h-3.5 w-3.5 opacity-75" />
+                        <span>Reveal Active</span>
                       </button>
                     )}
                     <button
@@ -1253,9 +1262,9 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
                       {anyFolderExpanded ? (
                         <ChevronsDownUp className="h-3.5 w-3.5 opacity-70" />
                       ) : (
-                        <ChevronsUpDown className="h-3.5 w-3.5 opacity-70" />
+                        <ChevronsUpDown className="h-3.5 w-3.5 opacity-75" />
                       )}
-                      <span>{anyFolderExpanded ? 'Collapse all folders' : 'Expand all folders'}</span>
+                      <span>{anyFolderExpanded ? 'Collapse All' : 'Expand All'}</span>
                     </button>
                   </div>
                 </>
@@ -1580,16 +1589,28 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
             </div>
           </div>
 
-          {/* Right-Click Sidebar Body Context Menu */}
-          {bodyContextMenu && (
+          {/* Right-Click Sidebar Body Context Menu — Smart Viewport Clamping & Workspace Menu Polish */}
+          {bodyContextMenu && (() => {
+            const menuW = 224;
+            const estH = 310;
+            const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+            const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
+            const left = Math.max(8, Math.min(bodyContextMenu.x, vw - menuW - 8));
+            const top =
+              bodyContextMenu.y + estH > vh - 12
+                ? Math.max(8, bodyContextMenu.y - estH)
+                : Math.max(8, bodyContextMenu.y);
+            const itemCls =
+              'flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[11.5px] font-medium transition-colors hover:bg-white/10';
+            return (
             <div
               onClick={(e) => e.stopPropagation()}
-              className="fixed z-50 w-56 overflow-hidden rounded-xl py-1.5 text-xs shadow-2xl backdrop-blur-md"
+              className="mf-tooltip-pop fixed z-50 w-56 overflow-hidden rounded-xl p-1.5 text-xs backdrop-blur-md"
               style={{
-                left: `${bodyContextMenu.x}px`,
-                top: `${bodyContextMenu.y}px`,
-                backgroundColor: hexWithAlpha(palette.surface, 0.97),
-                border: `1px solid ${hexWithAlpha(palette.border, 0.65)}`,
+                left: `${left}px`,
+                top: `${top}px`,
+                backgroundColor: palette.surface,
+                boxShadow: '0 18px 42px -10px rgba(0, 0, 0, 0.65)',
                 fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
               }}
             >
@@ -1599,7 +1620,7 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
                   setBodyContextMenu(null);
                   startInlineCreate('file', null);
                 }}
-                className="flex w-full cursor-pointer items-center gap-2.5 px-3 py-1.5 text-left transition-colors hover:opacity-100"
+                className={itemCls}
                 style={{ color: palette.text }}
               >
                 <FilePlus2 className="h-3.5 w-3.5" style={{ color: palette.accent }} />
@@ -1611,14 +1632,14 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
                   setBodyContextMenu(null);
                   startInlineCreate('folder', null);
                 }}
-                className="flex w-full cursor-pointer items-center gap-2.5 px-3 py-1.5 text-left transition-colors hover:opacity-100"
+                className={itemCls}
                 style={{ color: palette.text }}
               >
                 <FolderPlus className="h-3.5 w-3.5" style={{ color: palette.highlight }} />
                 <span>New Folder…</span>
               </button>
 
-              <div className="my-1 h-px" style={{ backgroundColor: hexWithAlpha(palette.border, 0.45) }} />
+              <div className="my-1 h-px" style={{ backgroundColor: hexWithAlpha(palette.border, 0.35) }} />
 
               {onChooseProjectFolder && (
                 <button
@@ -1627,11 +1648,11 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
                     setBodyContextMenu(null);
                     onChooseProjectFolder();
                   }}
-                  className="flex w-full cursor-pointer items-center gap-2.5 px-3 py-1.5 text-left transition-colors hover:opacity-100"
+                  className={itemCls}
                   style={{ color: palette.text }}
                 >
                   <FolderOpen className="h-3.5 w-3.5" style={{ color: palette.accent }} />
-                  <span>{workspaceRootPath ? 'Change Project Folder…' : 'Open / Choose Project Folder…'}</span>
+                  <span>{workspaceRootPath ? 'Change Project Folder…' : 'Open Project Folder…'}</span>
                 </button>
               )}
 
@@ -1642,7 +1663,7 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
                     setBodyContextMenu(null);
                     onRefreshFromDisk();
                   }}
-                  className="flex w-full cursor-pointer items-center gap-2.5 px-3 py-1.5 text-left transition-colors hover:opacity-100"
+                  className={itemCls}
                   style={{ color: palette.text }}
                 >
                   <RefreshCw className="h-3.5 w-3.5" style={{ color: palette.muted }} />
@@ -1658,7 +1679,7 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
                     void navigator.clipboard?.writeText(workspaceRootPath);
                     onStatusToast(`Copied path: ${workspaceRootPath}`);
                   }}
-                  className="flex w-full cursor-pointer items-center gap-2.5 px-3 py-1.5 text-left transition-colors hover:opacity-100"
+                  className={itemCls}
                   style={{ color: palette.text }}
                 >
                   <Copy className="h-3.5 w-3.5" style={{ color: palette.muted }} />
@@ -1666,35 +1687,51 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
                 </button>
               )}
 
-              <div className="my-1 h-px" style={{ backgroundColor: hexWithAlpha(palette.border, 0.45) }} />
+              <div className="my-1 h-px" style={{ backgroundColor: hexWithAlpha(palette.border, 0.35) }} />
 
               <button
                 type="button"
                 onClick={() => {
                   setBodyContextMenu(null);
-                  onOpenInitLua();
+                  revealActiveFile();
                 }}
-                className="flex w-full cursor-pointer items-center gap-2.5 px-3 py-1.5 text-left transition-colors hover:opacity-100"
+                className={itemCls}
                 style={{ color: palette.text }}
               >
-                <FileCode2 className="h-3.5 w-3.5" style={{ color: palette.highlight }} />
-                <span>Open init.lua</span>
+                <LocateFixed className="h-3.5 w-3.5" style={{ color: palette.muted }} />
+                <span>Reveal Active</span>
               </button>
 
-              {onOpenSettingsJson && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setBodyContextMenu(null);
-                    onOpenSettingsJson();
-                  }}
-                  className="flex w-full cursor-pointer items-center gap-2.5 px-3 py-1.5 text-left transition-colors hover:opacity-100"
-                  style={{ color: palette.text }}
-                >
-                  <Settings className="h-3.5 w-3.5" style={{ color: palette.muted }} />
-                  <span>Open settings.json</span>
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setBodyContextMenu(null);
+                  toggleAllFolders();
+                }}
+                className={itemCls}
+                style={{ color: palette.text }}
+              >
+                {anyFolderExpanded ? (
+                  <ChevronsDownUp className="h-3.5 w-3.5" style={{ color: palette.muted }} />
+                ) : (
+                  <ChevronsUpDown className="h-3.5 w-3.5" style={{ color: palette.muted }} />
+                )}
+                <span>{anyFolderExpanded ? 'Collapse All' : 'Expand All'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setBodyContextMenu(null);
+                  const ok = openNewIdeWindow(createNewWindowUrl());
+                  onStatusToast(ok ? 'Opened new empty window' : 'Popup blocked — allow popups for this site');
+                }}
+                className={itemCls}
+                style={{ color: palette.text }}
+              >
+                <AppWindow className="h-3.5 w-3.5" style={{ color: palette.accent }} />
+                <span>New Window</span>
+              </button>
 
               {onOpenTerminal && (
                 <button
@@ -1703,7 +1740,7 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
                     setBodyContextMenu(null);
                     onOpenTerminal();
                   }}
-                  className="flex w-full cursor-pointer items-center gap-2.5 px-3 py-1.5 text-left transition-colors hover:opacity-100"
+                  className={itemCls}
                   style={{ color: palette.text }}
                 >
                   <Terminal className="h-3.5 w-3.5" style={{ color: palette.accent }} />
@@ -1711,18 +1748,32 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
                 </button>
               )}
             </div>
-          )}
+            );
+          })()}
 
-          {/* Right-Click Context Menu */}
-          {contextMenu && (
+          {/* Right-Click File/Folder Context Menu — Smart Viewport Clamping & Workspace Menu Polish */}
+          {contextMenu && (() => {
+            const menuW = 200;
+            const estH = 260;
+            const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+            const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
+            const left = Math.max(8, Math.min(contextMenu.x, vw - menuW - 8));
+            const top =
+              contextMenu.y + estH > vh - 12
+                ? Math.max(8, contextMenu.y - estH)
+                : Math.max(8, contextMenu.y);
+            const itemCls =
+              'flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[11.5px] font-medium transition-colors hover:bg-white/10';
+            return (
             <div
               onClick={(e) => e.stopPropagation()}
-              className="fixed z-50 w-48 overflow-hidden rounded-lg py-1 text-xs shadow-2xl"
+              className="mf-tooltip-pop fixed z-50 w-50 overflow-hidden rounded-xl p-1.5 text-xs backdrop-blur-md"
               style={{
-                left: `${contextMenu.x}px`,
-                top: `${contextMenu.y}px`,
-                backgroundColor: palette.sidebarBg,
-                border: `1px solid ${palette.border}`,
+                left: `${left}px`,
+                top: `${top}px`,
+                backgroundColor: palette.surface,
+                boxShadow: '0 18px 42px -10px rgba(0, 0, 0, 0.65)',
+                fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
               }}
             >
               <button
@@ -1733,7 +1784,7 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
                     contextMenu.node.kind === 'folder' ? contextMenu.node.id : contextMenu.node.parentId
                   )
                 }
-                className="flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-left hover:opacity-100"
+                className={itemCls}
                 style={{ color: palette.text }}
               >
                 <FilePlus2 className="h-3.5 w-3.5" style={{ color: palette.accent }} />
@@ -1747,17 +1798,17 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
                     contextMenu.node.kind === 'folder' ? contextMenu.node.id : contextMenu.node.parentId
                   )
                 }
-                className="flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-left hover:opacity-100"
+                className={itemCls}
                 style={{ color: palette.text }}
               >
                 <FolderPlus className="h-3.5 w-3.5" style={{ color: palette.highlight }} />
                 New Folder Here
               </button>
-              <div className="my-1 h-px" style={{ backgroundColor: hexWithAlpha(palette.border, 0.7) }} />
+              <div className="my-1 h-px" style={{ backgroundColor: hexWithAlpha(palette.border, 0.35) }} />
               <button
                 type="button"
                 onClick={() => startInlineRename(contextMenu.node)}
-                className="flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-left hover:opacity-100"
+                className={itemCls}
                 style={{ color: palette.text }}
               >
                 <Edit3 className="h-3.5 w-3.5" style={{ color: palette.muted }} />
@@ -1769,7 +1820,7 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
                   onDuplicateNodes([contextMenu.node.id]);
                   setContextMenu(null);
                 }}
-                className="flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-left hover:opacity-100"
+                className={itemCls}
                 style={{ color: palette.text }}
               >
                 <Copy className="h-3.5 w-3.5" style={{ color: palette.muted }} />
@@ -1782,7 +1833,7 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
                     onMoveNodes([contextMenu.node.id], null);
                     setContextMenu(null);
                   }}
-                  className="flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-left hover:opacity-100"
+                  className={itemCls}
                   style={{ color: palette.text }}
                 >
                   <FolderUp className="h-3.5 w-3.5" style={{ color: palette.muted }} />
@@ -1797,13 +1848,13 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
                   onStatusToast(`Copied path: ${p}`);
                   setContextMenu(null);
                 }}
-                className="flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-left hover:opacity-100"
+                className={itemCls}
                 style={{ color: palette.text }}
               >
                 <FileCode2 className="h-3.5 w-3.5" style={{ color: palette.muted }} />
                 Copy Path
               </button>
-              <div className="my-1 h-px" style={{ backgroundColor: hexWithAlpha(palette.border, 0.7) }} />
+              <div className="my-1 h-px" style={{ backgroundColor: hexWithAlpha(palette.border, 0.35) }} />
               <button
                 type="button"
                 onClick={() => {
@@ -1813,13 +1864,14 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
                   onRequestDeleteNodes(targets);
                   setContextMenu(null);
                 }}
-                className="flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-left text-rose-400"
+                className="flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[11.5px] font-medium text-rose-400 transition-colors hover:bg-rose-500/15"
               >
                 <Trash2 className="h-3.5 w-3.5" />
                 Delete{selectedIds.has(contextMenu.node.id) && selectedIds.size > 1 ? ` (${selectedIds.size})` : ''}
               </button>
             </div>
-          )}
+            );
+          })()}
         </>
       ) : view === 'git' ? (
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">

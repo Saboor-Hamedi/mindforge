@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { getAppConfig, removeAppConfig, setAppConfig } from '../utils/appConfigStore';
 import { DatabaseConnection, FileWithPath, SqlDialect } from '../types';
 import { TerminalEntry } from '../components/InteractiveTerminal';
 import {
@@ -37,6 +38,7 @@ export interface TerminalProfileInfo {
   gitBranch: string;
   bashrcExists: boolean;
   bashrcPath: string;
+  ohMyPosh?: boolean;
 }
 
 const DEFAULT_TERMINAL_PROFILE: TerminalProfileInfo = {
@@ -125,6 +127,7 @@ export function useTerminalRunner({
           gitBranch: data.gitBranch || '',
           bashrcExists: Boolean(data.bashrcExists),
           bashrcPath: data.bashrcPath || '~/.bashrc',
+          ohMyPosh: Boolean(data.ohMyPosh),
         });
       })
       .catch(() => {
@@ -134,14 +137,9 @@ export function useTerminalRunner({
       alive = false;
     };
   }, [workspaceRootPath]);
-  const [activePythonEnv, setActivePythonEnv] = useState<PythonEnvInfo | null>(() => {
-    try {
-      const raw = window.localStorage.getItem('mindforge_active_python_env_v1');
-      return raw ? (JSON.parse(raw) as PythonEnvInfo) : null;
-    } catch {
-      return null;
-    }
-  });
+  const [activePythonEnv, setActivePythonEnv] = useState<PythonEnvInfo | null>(() =>
+    getAppConfig<PythonEnvInfo | null>('mindforge_active_python_env_v1', null)
+  );
 
   const appendTerminalEntry = useCallback(
     (text: string, kind: TerminalEntry['kind'] = 'output') => {
@@ -499,11 +497,7 @@ export function useTerminalRunner({
             return;
           }
           setActivePythonEnv(match);
-          try {
-            window.localStorage.setItem('mindforge_active_python_env_v1', JSON.stringify(match));
-          } catch {
-            // ignore
-          }
+          setAppConfig('mindforge_active_python_env_v1', match);
           appendTerminalEntry(
             `Activated (${match.kind}) ${match.name}${match.version ? ` · ${match.version}` : ''}\nInterpreter: ${match.path}`,
             'output'
@@ -514,11 +508,7 @@ export function useTerminalRunner({
 
         if (sub === 'deactivate') {
           setActivePythonEnv(null);
-          try {
-            window.localStorage.removeItem('mindforge_active_python_env_v1');
-          } catch {
-            // ignore
-          }
+          removeAppConfig('mindforge_active_python_env_v1');
           appendTerminalEntry('Deactivated custom Python environment (reverted to default system Python).', 'info');
           showToast('Python env deactivated');
           return;
@@ -840,27 +830,68 @@ export function useTerminalRunner({
         return;
       }
 
-      if (verb === 'sh' || isTauriRuntime()) {
-        const shellCmd = verb === 'sh' ? arg : trimmed;
-        if (!shellCmd) {
-          appendTerminalEntry('Usage: sh <native OS command>', 'error');
-          return;
-        }
-        if (!isTauriRuntime()) {
-          appendTerminalEntry(
-            'Native OS shell commands require the Tauri desktop runtime (`npm run tauri:dev`).',
-            'error'
-          );
-          return;
-        }
+      // Execute any real OS / Git / CLI command (`git init`, `git remote -v`, `pip`, `cargo`, `oh-my-posh`, etc.)
+      const shellCmd = verb === 'sh' ? arg : trimmed;
+      if (verb === 'sh' && !shellCmd) {
+        appendTerminalEntry('Usage: sh <native OS command>', 'error');
+        return;
+      }
+      const effectiveDiskCwd = workspaceRootPath
+        ? terminalCwd
+          ? joinDiskPath(workspaceRootPath, terminalCwd)
+          : workspaceRootPath
+        : undefined;
+
+      if (isTauriRuntime()) {
         try {
-          const res = await tauriRunShellCommand(shellCmd, workspaceRootPath ?? undefined);
+          const res = await tauriRunShellCommand(shellCmd, effectiveDiskCwd);
           const out = [res.stdout.trimEnd(), res.stderr.trimEnd()].filter(Boolean).join('\n');
-          appendTerminalEntry(out || `(exited with code ${res.exitCode})`, res.ok ? 'output' : 'error');
+          appendTerminalEntry(out || `(completed · exit ${res.exitCode})`, res.ok ? 'output' : 'error');
         } catch (err) {
           appendTerminalEntry(err instanceof Error ? err.message : String(err), 'error');
         }
         return;
+      }
+
+      // Browser/Vite dev mode -> execute via local Express Git Bash / OS shell bridge
+      try {
+        const resp = await fetch('/api/terminal/exec', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ command: shellCmd, cwd: effectiveDiskCwd }),
+        });
+        const ct = (resp.headers.get('content-type') ?? '').toLowerCase();
+        if (resp.ok && ct.includes('application/json')) {
+          const data = (await resp.json()) as {
+            ok: boolean;
+            exitCode: number;
+            stdout: string;
+            stderr: string;
+          };
+          const out = [data.stdout?.trimEnd(), data.stderr?.trimEnd()].filter(Boolean).join('\n');
+          appendTerminalEntry(
+            out || `(done · exit ${data.exitCode})`,
+            data.ok ? 'output' : 'error'
+          );
+          // Refresh Git branch in prompt after git commands (e.g. git init / checkout)
+          if (verb === 'git') {
+            const qs = effectiveDiskCwd ? `?cwd=${encodeURIComponent(effectiveDiskCwd)}` : '';
+            void fetch(`/api/terminal/profile${qs}`)
+              .then(async (r) => (r.ok ? (await r.json()) as Partial<TerminalProfileInfo> : null))
+              .then((p) => {
+                if (!p) return;
+                setTerminalProfile((prev) => ({
+                  ...prev,
+                  gitBranch: p.gitBranch ?? prev.gitBranch,
+                  ohMyPosh: p.ohMyPosh ?? prev.ohMyPosh,
+                }));
+              })
+              .catch(() => {});
+          }
+          return;
+        }
+      } catch {
+        // fall through to unknown command message
       }
 
       appendTerminalEntry(`Unknown command: "${verb}". Type "help" for available commands.`, 'error');

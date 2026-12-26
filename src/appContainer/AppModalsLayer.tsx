@@ -12,6 +12,7 @@
  *  - src/features/sql/DatabaseSchemaDiagram.tsx
  */
 import React, { Suspense } from 'react';
+import { removeAppConfig, setAppConfig } from '../utils/appConfigStore';
 import {
   AppMode,
   AppSettings,
@@ -180,16 +181,12 @@ export const AppModalsLayer: React.FC<AppModalsLayerProps> = ({
         palette={palette}
         onSelectEnv={(env) => {
           setActivePythonEnv(env);
-          try {
-            if (env) {
-              window.localStorage.setItem('mindforge_active_python_env_v1', JSON.stringify(env));
-              showToast(`Python env: ${env.name} (${env.kind})`);
-            } else {
-              window.localStorage.removeItem('mindforge_active_python_env_v1');
-              showToast('Reset to system default Python');
-            }
-          } catch {
-            // ignore
+          if (env) {
+            setAppConfig('mindforge_active_python_env_v1', env);
+            showToast(`Python env: ${env.name} (${env.kind})`);
+          } else {
+            removeAppConfig('mindforge_active_python_env_v1');
+            showToast('Reset to system default Python');
           }
         }}
         onRunTerminalCommand={onRunTerminalCommand}

@@ -280,20 +280,19 @@ describe('Project, Tauri v2 & Release Pipeline Integrity', () => {
   });
 });
 
-describe('Mode Config Controller & Open VSX Theme Adapter', () => {
-  it('enforces Hybrid (settings.json) vs Neovim (init.lua) ownership and comment-out reverts', async () => {
+describe('Neovim Config Controller & Open VSX Theme Adapter', () => {
+  it('enforces Neovim (init.lua) ownership and comment-out reverts', async () => {
     const {
-      filterSettingsJsonPatchForMode,
+      filterImportedJsonPatch,
       resolveLuaPatchWithReverts,
-      resolveModeSwitch,
-    } = await import('../src/features/config/modeConfigController.ts');
-    const { DEFAULT_SETTINGS } = await import('../src/utils/storage.ts');
+    } = await import('../src/features/config/neovimConfigController.ts');
 
-    // In Neovim mode, settings.json must NOT overwrite showLineNumbers, but still updates themeKind
-    const filtered = filterSettingsJsonPatchForMode(
-      { showLineNumbers: true, themeKind: 'dracula', fontSize: 15 },
-      'vim'
-    );
+    // Imported JSON must NOT overwrite init.lua-owned showLineNumbers, but still updates themeKind & fontSize
+    const filtered = filterImportedJsonPatch({
+      showLineNumbers: true,
+      themeKind: 'dracula',
+      fontSize: 15,
+    });
     assert.equal(filtered.showLineNumbers, undefined);
     assert.equal(filtered.themeKind, 'dracula');
     assert.equal(filtered.fontSize, 15);
@@ -304,16 +303,6 @@ describe('Mode Config Controller & Open VSX Theme Adapter', () => {
     const commentedLua = resolveLuaPatchWithReverts('-- vim.opt.number = true\nvim.opt.relativenumber = true', activeLua.nextTracked);
     assert.equal(commentedLua.patch.showLineNumbers, false);
     assert.equal(commentedLua.patch.relativeLineNumbers, true);
-
-    // Atomic mode switch to Hybrid applies settings.json lineNumbers cleanly
-    const switched = resolveModeSwitch({
-      nextMode: 'hybrid',
-      currentSettings: DEFAULT_SETTINGS,
-      settingsJsonContent: JSON.stringify({ 'editor.lineNumbers': 'off', 'editor.fontSize': 16 }),
-    });
-    assert.equal(switched.settingsPatch.editorInputMode, 'hybrid');
-    assert.equal(switched.settingsPatch.showLineNumbers, false);
-    assert.equal(switched.settingsPatch.fontSize, 16);
   });
 
   it('converts VS Code theme JSON with include inheritance and 8-digit hex colors', async () => {
@@ -601,7 +590,7 @@ describe('Dim Inactive Lines, /brain FTS5 & SQLite Agent Sessions', () => {
       '../src/features/settings/utils/settingsJsonSync.ts'
     );
     const { evaluateLuaConfig } = await import('../src/utils/luaEngine.ts');
-    const { resolveLuaPatchWithReverts } = await import('../src/features/config/modeConfigController.ts');
+    const { resolveLuaPatchWithReverts } = await import('../src/features/config/neovimConfigController.ts');
 
     assert.equal(DEFAULT_SETTINGS.dimInactiveLines, false);
 

@@ -121,7 +121,6 @@ export interface AppEditorPaneProps {
   setCommandDockOpen: (open: boolean) => void;
   executeCommand: (cmd: string) => void;
   applyLuaConfig: (source: string) => void;
-  applySettingsJsonConfig: (source: string) => void;
   runActiveCodeFile: () => void;
   runPythonFileAsync: (code: string, path: string) => Promise<void> | void;
   runQuickSql: (sql: string, label?: string) => Promise<void> | void;
@@ -193,7 +192,6 @@ export const AppEditorPane: React.FC<AppEditorPaneProps> = ({
   setCommandDockOpen,
   executeCommand,
   applyLuaConfig,
-  applySettingsJsonConfig,
   runActiveCodeFile,
   runPythonFileAsync,
   runQuickSql,
@@ -526,6 +524,7 @@ export const AppEditorPane: React.FC<AppEditorPaneProps> = ({
       >
         {tabBarNode}
         <CodeEditor
+          key={activeFile.id}
           file={activeFile}
           files={files}
           settings={settings}
@@ -548,7 +547,6 @@ export const AppEditorPane: React.FC<AppEditorPaneProps> = ({
           onOpenCommandDock={() => setCommandDockOpen(true)}
           onDispatchCommand={executeCommand}
           onApplyLuaConfig={() => applyLuaConfig(activeFile.content)}
-          onApplySettingsJson={() => applySettingsJsonConfig(activeFile.content)}
           onRunCodeFile={runActiveCodeFile}
           onDebugCodeFile={() => startPythonDebug(activeFile)}
           onChangeSqlDialect={(dialect: SqlDialect) => {
@@ -751,6 +749,7 @@ export const AppEditorPane: React.FC<AppEditorPaneProps> = ({
             </div>
 
             <CodeEditor
+              key={`split:${splitFile.id}`}
               file={splitFile}
               files={files}
               settings={settings}
@@ -772,7 +771,6 @@ export const AppEditorPane: React.FC<AppEditorPaneProps> = ({
               onOpenCommandDock={() => setCommandDockOpen(true)}
               onDispatchCommand={executeCommand}
               onApplyLuaConfig={() => applyLuaConfig(splitFile.content)}
-              onApplySettingsJson={() => applySettingsJsonConfig(splitFile.content)}
               onRunCodeFile={() => {
                 if (splitFile.language === 'python') {
                   void runPythonFileAsync(splitFile.content, splitFile.path);

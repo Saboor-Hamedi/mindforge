@@ -12,7 +12,6 @@ import {
 } from '../utils/workspace';
 import { appendFileSnapshot, FileSnapshot } from '../utils/fileHistory';
 import { fsDeletePath, fsRenamePath, joinDiskPath } from '../utils/tauriBridge';
-import { isProtectedReferencePath } from '../features/settings/defaultSettingsRef';
 
 interface UseNodeOperationsOptions {
   nodes: WorkspaceNode[];
@@ -62,10 +61,6 @@ export function useNodeOperations({
       if (!target) return;
       if (target.name === cleanName) return;
       const oldRelPath = buildNodePath(id, nodes);
-      if (isProtectedReferencePath(oldRelPath)) {
-        showToast('defaultSettings.json is a read-only reference and cannot be renamed');
-        return;
-      }
       if (hasSiblingWithName(cleanName, target.parentId, nodes, id)) {
         showToast(`"${cleanName}" already exists in this folder`);
         return;
@@ -103,11 +98,6 @@ export function useNodeOperations({
     (ids: string[]) => {
       const toRemove = new Set<string>();
       for (const id of ids) {
-        const rel = buildNodePath(id, nodes);
-        if (isProtectedReferencePath(rel)) {
-          showToast('defaultSettings.json is a read-only reference and cannot be deleted');
-          continue;
-        }
         if (workspaceRootPath) {
           const relPath = buildNodePath(id, nodes);
           if (relPath && !relPath.startsWith('.mindforge/')) {

@@ -2,19 +2,14 @@
 
 This document is indexed into MF IDE's SQLite FTS5 `/brain` knowledge base so the built-in AI Engineering Mentor understands every single feature, shortcut, setting, Neovim command, LSP server, and workflow across the IDE.
 
-## 1. Editing Modes & Configuration Ownership
-MF IDE supports two editing modes (`Settings → Editor → Editing mode`, or `:mode vim` / `:mode hybrid`):
-- **Neovim Modal Mode (`vim`)**: Full modal grammar (`Normal`, `Insert`, `Visual`, `Visual-Line`) with sticky column (`curswant`) on `j`/`k`, `f`/`F`/`t`/`T` character find, `{`/`}` paragraph jumps, `*`/`#` word search, `r<char>`, `~`, `>>`/`<<`, marks (`m<a-z>`, `'<a-z>`), macros (`q<a-z>`, `@<a-z>`), and full per-file undo/redo (`u`, `Ctrl+R`, `Ctrl+Z`, `Ctrl+Shift+Z`).
-  - While in `vim` mode, editor options live in `.mindforge/init.lua` (`:lua` to open, `:w` or `:source` to hot-reload):
-    - `vim.opt.number = true` / `vim.opt.relativenumber = true`
-    - `vim.opt.cursorline = true` (active line highlight)
-    - `vim.opt.twilight = false` (dim inactive lines — off by default, never dims during Visual selection `ggVG`)
-    - `vim.opt.wrap = false`, `vim.opt.tabstop = 4`, `vim.opt.showcmd = true`
-- **Hybrid Mode (`hybrid`)**: Modeless VS Code-style editing owned by `.mindforge/settings.json` (`:settings` to open):
-  - `"editor.lineNumbers": "on" | "relative" | "off"`
-  - `"editor.renderLineHighlight": "all" | "none"`
-  - `"editor.dimInactiveLines": false`
-  - `"editor.fontSize": 14`, `"editor.tabSize": 4`, `"editor.wordWrap": "off"`
+## 1. Pure Neovim Modal Editing & Configuration Ownership
+MF IDE is a pure **Neovim-first** modal IDE (`Normal`, `Insert`, `Visual`, `Visual-Line`) with sticky column (`curswant`) on `j`/`k`, `f`/`F`/`t`/`T` character find, `{`/`}` paragraph jumps, `*`/`#` word search, `r<char>`, `~`, `>>`/`<<`, marks (`m<a-z>`, `'<a-z>`), macros (`q<a-z>`, `@<a-z>`), and full per-file undo/redo (`u`, `Ctrl+R`, `Ctrl+Z`, `Ctrl+Shift+Z`).
+- **Editor & Keymap Config** lives in `.mindforge/init.lua` (`:lua` to open, `:w` or `:source` to hot-reload):
+  - `vim.opt.number = true` / `vim.opt.relativenumber = true`
+  - `vim.opt.cursorline = true` (active line highlight)
+  - `vim.opt.twilight = false` (dim inactive lines — off by default, never dims during Visual selection `ggVG`)
+  - `vim.opt.wrap = false`, `vim.opt.tabstop = 4`, `vim.opt.showcmd = true`
+- **Themes, UI state, Extensions, DB profiles, and AI Agent keys** persist automatically in internal AppData (`~/.mindforge/appData/`) and can be managed visually in **Settings (`Ctrl+,`)** or **Extensions**.
 
 ## 2. Editor Intelligence, LSP (Mason) & Quick Fixes
 - **Mason LSP Manager (`:Mason` or Extensions → LSP Servers)**: 1-click install for real language servers into `~/.mindforge/lsp/` over standard LSP JSON-RPC 2.0 stdio:

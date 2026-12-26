@@ -1,3 +1,4 @@
+import { getAppConfig, setAppConfig } from './appConfigStore';
 import { FileWithPath } from '../types';
 
 export interface GitCommit {
@@ -129,30 +130,23 @@ export function initLocalRepo(
 }
 
 export function loadLocalGitState(initialFiles: FileWithPath[]): LocalGitState {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as Partial<LocalGitState>;
-      if (parsed && parsed.headSnapshot && Array.isArray(parsed.commits)) {
-        return {
-          initialized: parsed.initialized ?? true,
-          repoName: parsed.repoName || 'mindforge-workspace',
-          remoteName: parsed.remoteName || 'origin',
-          remoteUrl: parsed.remoteUrl || '',
-          visibility: parsed.visibility === 'public' ? 'public' : 'private',
-          branch: parsed.branch || 'main',
-          branches: Array.isArray(parsed.branches) && parsed.branches.length > 0 ? parsed.branches : ['main'],
-          stagedPaths: Array.isArray(parsed.stagedPaths) ? parsed.stagedPaths : [],
-          commits: parsed.commits,
-          pushedCommitIds: Array.isArray(parsed.pushedCommitIds) ? parsed.pushedCommitIds : [],
-          lastSyncedAt: parsed.lastSyncedAt ?? null,
-          stashes: Array.isArray(parsed.stashes) ? parsed.stashes : [],
-          headSnapshot: parsed.headSnapshot,
-        };
-      }
-    }
-  } catch {
-    // ignore storage errors
+  const parsed = getAppConfig<Partial<LocalGitState> | null>(STORAGE_KEY, null);
+  if (parsed && parsed.headSnapshot && Array.isArray(parsed.commits)) {
+    return {
+      initialized: parsed.initialized ?? true,
+      repoName: parsed.repoName || 'mindforge-workspace',
+      remoteName: parsed.remoteName || 'origin',
+      remoteUrl: parsed.remoteUrl || '',
+      visibility: parsed.visibility === 'public' ? 'public' : 'private',
+      branch: parsed.branch || 'main',
+      branches: Array.isArray(parsed.branches) && parsed.branches.length > 0 ? parsed.branches : ['main'],
+      stagedPaths: Array.isArray(parsed.stagedPaths) ? parsed.stagedPaths : [],
+      commits: parsed.commits,
+      pushedCommitIds: Array.isArray(parsed.pushedCommitIds) ? parsed.pushedCommitIds : [],
+      lastSyncedAt: parsed.lastSyncedAt ?? null,
+      stashes: Array.isArray(parsed.stashes) ? parsed.stashes : [],
+      headSnapshot: parsed.headSnapshot,
+    };
   }
 
   return initLocalRepo(initialFiles, {
@@ -163,16 +157,12 @@ export function loadLocalGitState(initialFiles: FileWithPath[]): LocalGitState {
 }
 
 export function saveLocalGitState(state: LocalGitState): void {
-  try {
-    const trimmed: LocalGitState = {
-      ...state,
-      commits: state.commits.slice(0, 30),
-      stashes: state.stashes.slice(0, 10),
-    };
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(trimmed));
-  } catch {
-    // ignore quota errors
-  }
+  const trimmed: LocalGitState = {
+    ...state,
+    commits: state.commits.slice(0, 30),
+    stashes: state.stashes.slice(0, 10),
+  };
+  setAppConfig(STORAGE_KEY, trimmed);
 }
 
 export function setGitRemote(

@@ -9,7 +9,6 @@ import {
   CaretKind,
   CodeDiagnostic,
   EditorFont,
-  EditorInputMode,
   IdeKeybinding,
   KeybindingActionId,
   LunaColorMode,
@@ -298,14 +297,6 @@ export function importVsCodeSettingsJson(
   }
 
   // MINDFORGE native customizable settings
-  if (typeof parsed['mindforge.inputMode'] === 'string') {
-    const mode = parsed['mindforge.inputMode'].toLowerCase();
-    if (mode === 'vim' || mode === 'hybrid') {
-      patch.editorInputMode = mode as EditorInputMode;
-      mark('mindforge.inputMode');
-    }
-  }
-
   if (typeof parsed['vim.leader'] === 'string' && parsed['vim.leader'].length > 0) {
     patch.leaderKey = parsed['vim.leader'];
     mark('vim.leader');
@@ -657,7 +648,6 @@ export function serializeSettingsToVsCodeJson(settings: AppSettings): string {
     'editor.renderLineHighlight': settings.highlightActiveLine ? 'all' : 'none',
     'editor.dimInactiveLines': Boolean(settings.dimInactiveLines),
     'editor.cursorBlinking': settings.caretBlink ? 'blink' : 'solid',
-    'mindforge.inputMode': settings.editorInputMode,
     'vim.leader': settings.leaderKey,
     'mindforge.caret': settings.caretKind,
     'mindforge.caretAnimations': settings.caretAnimations,

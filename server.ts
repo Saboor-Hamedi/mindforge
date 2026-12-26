@@ -66,6 +66,35 @@ function getAppDataJsonPath(): string {
   return path.join(os.homedir(), '.mindforge', 'appData', 'app.json');
 }
 
+function getAppConfigJsonPath(): string {
+  return path.join(os.homedir(), '.mindforge', 'appData', 'app_config.json');
+}
+
+async function readAppConfigJson(): Promise<Record<string, unknown>> {
+  try {
+    const raw = await fs.readFile(getAppConfigJsonPath(), 'utf8');
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+
+async function writeAppConfigJson(data: Record<string, unknown>): Promise<string> {
+  const filePath = getAppConfigJsonPath();
+  await fs.mkdir(path.dirname(filePath), { recursive: true });
+  const tmpPath = `${filePath}.tmp`;
+  const payload = `${JSON.stringify(data, null, 2)}\n`;
+  await fs.writeFile(tmpPath, payload, { encoding: 'utf8', mode: 0o600 });
+  try {
+    await fs.rename(tmpPath, filePath);
+  } catch {
+    await fs.writeFile(filePath, payload, { encoding: 'utf8', mode: 0o600 });
+    await fs.unlink(tmpPath).catch(() => {});
+  }
+  return filePath;
+}
+
 function normalizeServerAgentConfig(raw: unknown): ServerAgentConfig {
   const valid: ServerAgentProviderId[] = ['gemini', 'ai_studio', 'openai', 'deepseek', 'opencode'];
   const obj = (raw && typeof raw === 'object' ? raw : {}) as Partial<ServerAgentConfig>;
@@ -739,7 +768,7 @@ function createWorkspaceToolExecutor(params: {
       function: {
         name: 'search_brain',
         description:
-          'Full-text (SQLite FTS5) search over MF IDE /brain documentation (settings.json, init.lua, Neovim commands, Mason LSP, shortcuts, splits, databases, sessions).',
+          'Full-text (SQLite FTS5) search over MF IDE /brain documentation (init.lua, Neovim commands, Mason LSP, shortcuts, splits, databases, sessions).',
         parameters: {
           type: 'object',
           properties: {
@@ -1048,6 +1077,14 @@ async function startServer() {
         : process.platform === 'darwin'
           ? 'zsh'
           : 'bash';
+    let ohMyPosh = false;
+    try {
+      const finder = process.platform === 'win32' ? 'where' : 'which';
+      await execFileAsync(finder, ['oh-my-posh'], { timeout: 2000 });
+      ohMyPosh = true;
+    } catch {
+      ohMyPosh = false;
+    }
     res.json({
       ok: true,
       user,
@@ -1057,8 +1094,98 @@ async function startServer() {
       bashrcExists,
       gitBranch,
       shellLabel,
+      ohMyPosh,
       cwd: requestedCwd,
     });
+  });
+
+  // Execute real shell commands (git init, git remote -v, pip, oh-my-posh, cargo, etc.)
+  // directly in the user's workspace directory when running with local Express server.
+  app.post('/api/terminal/exec', async (req, res) => {
+    const command = typeof req.body?.command === 'string' ? req.body.command.trim() : '';
+    const requestedCwd =
+      typeof req.body?.cwd === 'string' && req.body.cwd.trim() ? req.body.cwd.trim() : process.cwd();
+    if (!command) {
+      res.status(400).json({ ok: false, exitCode: 1, stdout: '', stderr: 'No command provided.' });
+      return;
+    }
+
+    const cwdExists = await fs
+      .access(requestedCwd)
+      .then(() => true)
+      .catch(() => false);
+    const cwd = cwdExists ? requestedCwd : process.cwd();
+
+    const winBash = 'C:\\Program Files\\Git\\bin\\bash.exe';
+    const hasGitBash =
+      process.platform === 'win32' &&
+      (await fs
+        .access(winBash)
+        .then(() => true)
+        .catch(() => false));
+
+    try {
+      const child = hasGitBash
+        ? spawn(winBash, ['-lc', command], {
+            cwd,
+            windowsHide: true,
+            stdio: ['ignore', 'pipe', 'pipe'],
+            env: { ...process.env, MSYSTEM: 'MINGW64' },
+          })
+        : spawn(command, {
+            cwd,
+            shell: true,
+            windowsHide: true,
+            stdio: ['ignore', 'pipe', 'pipe'],
+            env: process.env,
+          });
+
+      let stdout = '';
+      let stderr = '';
+      let done = false;
+      const timer = setTimeout(() => {
+        if (done) return;
+        done = true;
+        try {
+          child.kill();
+        } catch {
+          // ignore
+        }
+        res.json({
+          ok: false,
+          exitCode: 124,
+          stdout,
+          stderr: stderr || 'Command timed out after 30s.',
+        });
+      }, 30_000);
+
+      child.stdout?.on('data', (d: Buffer) => {
+        stdout += d.toString('utf8');
+      });
+      child.stderr?.on('data', (d: Buffer) => {
+        stderr += d.toString('utf8');
+      });
+      child.on('error', (err) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        res.json({ ok: false, exitCode: 1, stdout, stderr: err.message });
+      });
+      child.on('close', (code) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        const exitCode = typeof code === 'number' ? code : 0;
+        res.json({ ok: exitCode === 0, exitCode, stdout, stderr });
+      });
+    } catch (err) {
+      res.json({
+        ok: false,
+        exitCode: 1,
+        stdout: '',
+        stderr: err instanceof Error ? err.message : String(err),
+      });
+    }
   });
 
   app.post('/api/python/envs', async (req, res) => {
@@ -1360,6 +1487,35 @@ async function startServer() {
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Scan failed';
       res.status(400).json({ error: message });
+    }
+  });
+
+  // AppData persistence for full IDE configuration & workspace state (~/.mindforge/appData/app_config.json)
+  app.get('/api/appdata/config', async (_req, res) => {
+    try {
+      const config = await readAppConfigJson();
+      res.json({ ok: true, config, path: getAppConfigJsonPath() });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to read app_config.json' });
+    }
+  });
+
+  app.post('/api/appdata/config', async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as { config?: Record<string, unknown>; patch?: Record<string, unknown> };
+      let next: Record<string, unknown>;
+      if (body.config && typeof body.config === 'object') {
+        next = body.config;
+      } else if (body.patch && typeof body.patch === 'object') {
+        const existing = await readAppConfigJson();
+        next = { ...existing, ...body.patch };
+      } else {
+        return res.status(400).json({ error: 'Expected { config } or { patch } object' });
+      }
+      const savedPath = await writeAppConfigJson(next);
+      res.json({ ok: true, path: savedPath });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to write app_config.json' });
     }
   });
 

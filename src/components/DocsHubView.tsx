@@ -46,18 +46,13 @@ import {
 } from '../features/tutorials/tutorialFetcher';
 import { CURRICULUM_LESSONS } from '../features/tutorials/curriculumData';
 import { CurriculumLessonView } from '../features/tutorials/CurriculumLessonView';
+import { getAppConfig, setAppConfig } from '../utils/appConfigStore';
 
 const PROGRESS_KEY = 'mf_doc_completed_v1';
 
 function loadCompletedLessons(): Set<string> {
-  try {
-    const raw = window.localStorage.getItem(PROGRESS_KEY);
-    if (!raw) return new Set();
-    const arr = JSON.parse(raw);
-    return Array.isArray(arr) ? new Set(arr.filter((x) => typeof x === 'string')) : new Set();
-  } catch {
-    return new Set();
-  }
+  const arr = getAppConfig<unknown>(PROGRESS_KEY, []);
+  return Array.isArray(arr) ? new Set(arr.filter((x): x is string => typeof x === 'string')) : new Set();
 }
 
 interface DocsHubViewProps {
@@ -69,7 +64,6 @@ interface DocsHubViewProps {
   onOpenFileById: (id: string) => void;
   onCreatePythonExample: (path: string, content: string) => void;
   onOpenInitLua: () => void;
-  onOpenSettingsJson?: () => void;
   onOpenDatabaseSettings?: () => void;
   onOpenUpdateWizard?: () => void;
   onOpenMarketplace: () => void;
@@ -105,7 +99,6 @@ export const DocsHubView: React.FC<DocsHubViewProps> = ({
   onOpenFileById,
   onCreatePythonExample,
   onOpenInitLua,
-  onOpenSettingsJson,
   onExecuteCommand,
   onClose,
 }) => {
@@ -177,11 +170,7 @@ export const DocsHubView: React.FC<DocsHubViewProps> = ({
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);
       else next.add(id);
-      try {
-        window.localStorage.setItem(PROGRESS_KEY, JSON.stringify(Array.from(next)));
-      } catch {
-        // ignore quota errors
-      }
+      setAppConfig(PROGRESS_KEY, Array.from(next));
       return next;
     });
   };
@@ -359,17 +348,6 @@ export const DocsHubView: React.FC<DocsHubViewProps> = ({
       onClose={onClose}
       topBarActions={
         <div className="flex items-center gap-1.5">
-          {onOpenSettingsJson && (
-            <button
-              type="button"
-              onClick={onOpenSettingsJson}
-              className="flex h-6 cursor-pointer items-center gap-1 rounded px-2 text-[10.5px] opacity-75 transition-opacity hover:bg-white/6 hover:opacity-100"
-              style={{ color: palette.text }}
-            >
-              <Braces className="h-3 w-3" style={{ color: palette.accent }} />
-              <span>settings.json</span>
-            </button>
-          )}
           <button
             type="button"
             onClick={onOpenInitLua}

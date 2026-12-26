@@ -1,12 +1,13 @@
 /**
  * @file src/features/sql/sqlHistory.ts
- * @description Persists executed SQL query history per connection in localStorage,
+ * @description Persists executed SQL query history per connection in AppData (`app_config.json`),
  * supports starring favorite queries, and generates dialect-appropriate EXPLAIN statements.
  * @calledBy src/components/SqlResultGrid.tsx
  * @collaborators
  *  - src/types.ts (SqlDialect)
  */
 import { SqlDialect } from '../../types';
+import { getAppConfig, setAppConfig } from '../../utils/appConfigStore';
 
 export interface SqlHistoryItem {
   id: string;
@@ -19,22 +20,12 @@ export interface SqlHistoryItem {
 const STORAGE_PREFIX = 'mindforge_sql_history_v1_';
 
 export function loadSqlHistory(connId = 'default'): SqlHistoryItem[] {
-  try {
-    const raw = window.localStorage.getItem(`${STORAGE_PREFIX}${connId}`);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as SqlHistoryItem[]).slice(0, 40) : [];
-  } catch {
-    return [];
-  }
+  const parsed = getAppConfig<unknown>(`${STORAGE_PREFIX}${connId}`, []);
+  return Array.isArray(parsed) ? (parsed as SqlHistoryItem[]).slice(0, 40) : [];
 }
 
 export function saveSqlHistory(connId: string, items: SqlHistoryItem[]): void {
-  try {
-    window.localStorage.setItem(`${STORAGE_PREFIX}${connId || 'default'}`, JSON.stringify(items.slice(0, 40)));
-  } catch {
-    // ignore quota errors
-  }
+  setAppConfig(`${STORAGE_PREFIX}${connId || 'default'}`, items.slice(0, 40));
 }
 
 export function recordSqlHistoryEntry(
