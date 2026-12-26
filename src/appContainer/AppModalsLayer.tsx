@@ -12,6 +12,7 @@
  *  - src/features/sql/DatabaseSchemaDiagram.tsx
  */
 import React, { Suspense } from 'react';
+import { FolderOpen } from 'lucide-react';
 import { removeAppConfig, setAppConfig } from '../utils/appConfigStore';
 import {
   AppMode,
@@ -212,19 +213,31 @@ export const AppModalsLayer: React.FC<AppModalsLayerProps> = ({
 
       {draggingFiles && (
         <div
-          className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center backdrop-blur-xs"
-          style={{ backgroundColor: hexWithAlpha(palette.bg, 0.85) }}
+          className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center backdrop-blur-sm transition-opacity"
+          style={{ backgroundColor: hexWithAlpha(palette.bg, 0.78) }}
         >
           <div
-            className="rounded-xl border-2 border-dashed px-10 py-8 text-center"
-            style={{ borderColor: palette.accent, color: palette.text }}
+            className="flex flex-col items-center gap-2.5 rounded-2xl border-2 border-dashed px-12 py-9 text-center shadow-2xl"
+            style={{
+              borderColor: palette.accent,
+              backgroundColor: hexWithAlpha(palette.surface, 0.92),
+              color: palette.text,
+            }}
           >
-            <div className="text-sm font-bold" style={{ color: palette.accent }}>
-              Drop Code, SQL, or Markdown Files to Import
+            <div
+              className="flex h-12 w-12 items-center justify-center rounded-xl"
+              style={{
+                backgroundColor: hexWithAlpha(palette.accent, 0.14),
+                color: palette.accent,
+              }}
+            >
+              <FolderOpen className="h-6 w-6" />
             </div>
-            <div className="mt-1 text-xs" style={{ color: palette.muted }}>
-              Supports Python, SQL (PostgreSQL / MariaDB / MySQL / SQLite), TypeScript, JavaScript,
-              CSS, Lua, Markdown, and JSON
+            <div className="text-sm font-semibold tracking-tight" style={{ color: palette.text }}>
+              Drop Project Folder or Files to Open
+            </div>
+            <div className="max-w-xs text-[11px] leading-relaxed" style={{ color: palette.muted }}>
+              Drop a folder to open the workspace at its disk path, or drop files to import them.
             </div>
           </div>
         </div>

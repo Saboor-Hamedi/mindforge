@@ -10,6 +10,12 @@ const pkg = JSON.parse(
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  resolve: {
+    dedupe: ['react', 'react-dom'],
+  },
+  optimizeDeps: {
+    include: ['react', 'react-dom', 'lucide-react'],
+  },
   define: {
     __APP_VERSION__: JSON.stringify(pkg.version ?? '1.2.5'),
   },

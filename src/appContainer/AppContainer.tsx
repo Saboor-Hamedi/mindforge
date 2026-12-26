@@ -11,7 +11,7 @@
  *  - src/appContainer/useAppPersistence.ts (debounced AppData app_config.json & telemetry)
  *  - src/appContainer/appIoHelpers.ts (file import/export & WebScan API)
  */
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { getAppConfigString, removeAppConfig, setAppConfig } from '../utils/appConfigStore';
 import {
   AiMessage,
@@ -98,6 +98,7 @@ import {
   loadSettings,
   loadTabs,
   loadWorkspace,
+  loadWorkspaceRootPath,
   saveActiveFileId,
   saveActivity,
   saveAiMessages,
@@ -106,6 +107,7 @@ import {
   saveSettings,
   saveTabs,
   saveWorkspace,
+  saveWorkspaceRootPath,
   todayKey,
 } from '../utils/storage';
 import { ExplorerSidebar, MINDFORGE_DRAG_MIME } from '../components/ExplorerSidebar';
@@ -263,7 +265,7 @@ export function AppContainer() {
   const [settingsInitialSection, setSettingsInitialSection] = useState<SettingsSection>('appearance');
   const [docsInitialPageId, setDocsInitialPageId] = useState<string | undefined>(undefined);
   const [workspaceRootPath, setWorkspaceRootPath] = useState<string | null>(() =>
-    getAppConfigString('mindforge_workspace_root_v1')
+    loadWorkspaceRootPath()
   );
   const [updateWizardOpen, setUpdateWizardOpen] = useState(false);
   const [pythonEnvPickerOpen, setPythonEnvPickerOpen] = useState(false);
@@ -360,6 +362,8 @@ export function AppContainer() {
   });
 
   const files = useMemo(() => getAllFilesWithPaths(nodes), [nodes]);
+  const deferredNodes = useDeferredValue(nodes);
+  const deferredFiles = useMemo(() => getAllFilesWithPaths(deferredNodes), [deferredNodes]);
 
   const anyModalOpen = Boolean(
     createRequest ||
@@ -699,15 +703,107 @@ export function AppContainer() {
       }
 
       const merged = [...baseConfigs, ...diskNodes];
+      const nextBaselines: Record<string, string> = {};
+      for (const n of merged) {
+        if (n.kind === 'file') nextBaselines[n.id] = n.content ?? '';
+      }
       setNodes(merged);
+      setSavedBaselines(nextBaselines);
       setTabs([]);
       setActiveFileId(null);
+      setSplitFileId(null);
       setWorkspaceRootPath(rootPath);
-      setAppConfig('mindforge_workspace_root_v1', rootPath);
+      saveWorkspaceRootPath(rootPath);
       return merged;
     },
     [nodes]
   );
+
+  // Re-hydrate real disk workspace on app launch (since disk files are no longer duplicated in app_config.json)
+  const diskBootLoadedRef = useRef(false);
+  useEffect(() => {
+    if (diskBootLoadedRef.current || !workspaceRootPath) return;
+    diskBootLoadedRef.current = true;
+    const hasNonInternal = nodes.some(
+      (n) => n.id !== 'dir_mindforge' && n.id !== 'file_init_lua' && n.parentId !== 'dir_mindforge'
+    );
+    if (!hasNonInternal) {
+      void loadDiskWorkspaceFromRoot(workspaceRootPath).catch(() => {
+        // Folder may have been moved/deleted; keep clean workspace
+      });
+    }
+  }, [workspaceRootPath, nodes, loadDiskWorkspaceFromRoot]);
+
+  // Native OS Drag-and-Drop (Tauri v2 Webview): drop a whole project folder onto MF IDE like VS Code!
+  const loadDiskWorkspaceRef = useRef(loadDiskWorkspaceFromRoot);
+  loadDiskWorkspaceRef.current = loadDiskWorkspaceFromRoot;
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let unlisten: (() => void) | null = null;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const { getCurrentWebview } = await import('@tauri-apps/api/webview');
+        const { invoke } = await import('@tauri-apps/api/core');
+        const stop = await getCurrentWebview().onDragDropEvent((event) => {
+          const payload = event.payload;
+          if (payload.type === 'enter' || payload.type === 'over') {
+            setDraggingFiles(true);
+            return;
+          }
+          if (payload.type === 'leave') {
+            setDraggingFiles(false);
+            return;
+          }
+          if (payload.type === 'drop') {
+            setDraggingFiles(false);
+            const droppedPaths = payload.paths ?? [];
+            if (droppedPaths.length === 0) return;
+            void (async () => {
+              try {
+                const first = await invoke<{
+                  exists: boolean;
+                  isDir: boolean;
+                  path: string;
+                  parentDir: string;
+                  name: string;
+                }>('inspect_fs_path', { targetPath: droppedPaths[0] });
+
+                if (first.exists && first.isDir) {
+                  showToast(`Opening ${first.name}…`);
+                  await loadDiskWorkspaceRef.current(first.path);
+                  showToast(`✓ Opened ${first.name}`);
+                  return;
+                }
+
+                // Dropped one or more files: open their parent folder or read into workspace
+                if (first.exists && first.parentDir && droppedPaths.length === 1) {
+                  const loaded = await loadDiskWorkspaceRef.current(first.parentDir);
+                  const targetNode = loaded.find((n) => n.kind === 'file' && n.name === first.name);
+                  if (targetNode) {
+                    setTabs([{ fileId: targetNode.id, title: targetNode.name, path: targetNode.name, isDirty: false }]);
+                    setActiveFileId(targetNode.id);
+                    setAppMode('normal');
+                  }
+                  showToast(`✓ Opened ${first.name}`);
+                }
+              } catch (err) {
+                showToast(`✗ ${err instanceof Error ? err.message : 'Failed to open dropped item'}`);
+              }
+            })();
+          }
+        });
+        if (cancelled) stop();
+        else unlisten = stop;
+      } catch {
+        // Non-Tauri or webview drag-drop unavailable
+      }
+    })();
+    return () => {
+      cancelled = true;
+      unlisten?.();
+    };
+  }, [showToast]);
 
   // Create file or directory — supports nested paths like "src/services/api.ts" with strict zero-duplicate guarantee
   const createNodeByPath = useCallback(
@@ -1499,11 +1595,11 @@ export function AppContainer() {
         showToast,
       }}
       explorerProps={{
-        open: settings.sidebarOpen && !settings.zenMode && appMode === 'normal',
+        open: settings.sidebarOpen && !settings.zenMode && appMode !== 'settings',
         width: settings.sidebarWidth,
         view: sidebarView,
-        nodes,
-        files,
+        nodes: deferredNodes,
+        files: deferredFiles,
         excludePatterns: settings.excludePatterns,
         activeFileId,
         palette,

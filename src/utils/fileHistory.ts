@@ -1,8 +1,8 @@
 /**
  * Local File History Snapshots & Fast LCS Line Diff Engine
+ * Stored in dedicated `~/.mindforge/appData/history/snapshots.json` (never bloats `app_config.json`).
  */
-
-import { getAppConfig, setAppConfig } from './appConfigStore';
+import { isTauriRuntime } from './tauriBridge';
 
 export interface FileSnapshot {
   id: string;
@@ -27,8 +27,54 @@ export interface LineDiffResult {
   removed: number;
 }
 
-const HISTORY_STORAGE_KEY = 'mf_file_history_v1';
 const MAX_SNAPSHOTS_PER_FILE = 18;
+let historyCache: Record<string, FileSnapshot[]> = {};
+let historyHydrated = false;
+let historyFlushTimer: number | null = null;
+
+async function persistHistoryToDisk(): Promise<void> {
+  if (typeof window === 'undefined') return;
+  try {
+    if (isTauriRuntime()) {
+      const { invoke } = await import('@tauri-apps/api/core');
+      await invoke<string>('write_file_history', { json: JSON.stringify(historyCache) });
+      return;
+    }
+    await fetch('/api/appdata/history', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ history: historyCache }),
+      keepalive: true,
+    });
+  } catch {
+    // Non-fatal in headless tests or offline preview
+  }
+}
+
+export async function hydrateFileHistory(): Promise<void> {
+  if (historyHydrated || typeof window === 'undefined') return;
+  historyHydrated = true;
+  try {
+    if (isTauriRuntime()) {
+      const { invoke } = await import('@tauri-apps/api/core');
+      const raw = await invoke<string>('read_file_history');
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') {
+        historyCache = parsed as Record<string, FileSnapshot[]>;
+      }
+      return;
+    }
+    const res = await fetch('/api/appdata/history');
+    if (res.ok && (res.headers.get('content-type') ?? '').includes('application/json')) {
+      const data = (await res.json()) as { history?: Record<string, FileSnapshot[]> };
+      if (data.history && typeof data.history === 'object') {
+        historyCache = data.history;
+      }
+    }
+  } catch {
+    // Start with empty history if file does not exist yet
+  }
+}
 
 /**
  * Computes an exact line-by-line diff between oldText and newText using
@@ -164,12 +210,17 @@ export function computeLineDiff(oldText: string, newText: string): LineDiffResul
 }
 
 export function loadFileHistory(): Record<string, FileSnapshot[]> {
-  const parsed = getAppConfig<unknown>(HISTORY_STORAGE_KEY, {});
-  return parsed && typeof parsed === 'object' ? (parsed as Record<string, FileSnapshot[]>) : {};
+  return historyCache;
 }
 
 export function saveFileHistory(history: Record<string, FileSnapshot[]>): void {
-  setAppConfig(HISTORY_STORAGE_KEY, history);
+  historyCache = history;
+  if (typeof window === 'undefined') return;
+  if (historyFlushTimer !== null) window.clearTimeout(historyFlushTimer);
+  historyFlushTimer = window.setTimeout(() => {
+    historyFlushTimer = null;
+    void persistHistoryToDisk();
+  }, 600);
 }
 
 export function appendFileSnapshot(

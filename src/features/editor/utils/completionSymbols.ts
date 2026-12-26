@@ -13,10 +13,16 @@ export interface ParsedPythonClass {
   methods: Array<{ name: string; params: string; returnType: string }>;
 }
 
+const PYTHON_CLASS_CACHE = new Map<string, { content: string; result: Map<string, ParsedPythonClass> }>();
+const BUFFER_SYMBOL_CACHE = new Map<string, { content: string; result: CompletionItem[] }>();
+
 /**
  * Extracts Python class definitions (fields + methods) from a Python source buffer.
  */
 export function parsePythonClasses(content: string): Map<string, ParsedPythonClass> {
+  const key = `${content.length}:${content.slice(0, 64)}`;
+  const hit = PYTHON_CLASS_CACHE.get(key);
+  if (hit && hit.content === content) return hit.result;
   const classes = new Map<string, ParsedPythonClass>();
   const lines = content.split('\n');
   let activeClass: ParsedPythonClass | null = null;
@@ -76,6 +82,8 @@ export function parsePythonClasses(content: string): Map<string, ParsedPythonCla
     }
   }
 
+  if (PYTHON_CLASS_CACHE.size > 400) PYTHON_CLASS_CACHE.clear();
+  PYTHON_CLASS_CACHE.set(key, { content, result: classes });
   return classes;
 }
 
@@ -193,6 +201,9 @@ export function classMembersToCompletions(cls: ParsedPythonClass, ownerLabel: st
 }
 
 export function extractBufferSymbols(content: string, language: CodeLanguage, sourceTag?: string): CompletionItem[] {
+  const cacheKey = `${language}:${sourceTag ?? 'cur'}:${content.length}:${content.slice(0, 48)}`;
+  const cached = BUFFER_SYMBOL_CACHE.get(cacheKey);
+  if (cached && cached.content === content) return cached.result;
   const seen = new Set<string>();
   const items: CompletionItem[] = [];
   const prefix = sourceTag ? `${sourceTag} · ` : '';
@@ -333,6 +344,8 @@ export function extractBufferSymbols(content: string, language: CodeLanguage, so
       }
     }
   }
+  if (BUFFER_SYMBOL_CACHE.size > 400) BUFFER_SYMBOL_CACHE.clear();
+  BUFFER_SYMBOL_CACHE.set(cacheKey, { content, result: items });
   return items;
 }
 

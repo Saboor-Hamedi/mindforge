@@ -53,6 +53,11 @@ import {
 } from '../utils/excludeFilter';
 
 import { MINDFORGE_DRAG_MIME, setActiveMindforgeDrag } from '../utils/dragBus';
+import {
+  FileIconThemeId,
+  getActiveIconTheme,
+  getFolderIconColor as resolveThemeFolderColor,
+} from '../features/explorer/iconThemeStore';
 export { MINDFORGE_DRAG_MIME };
 
 interface ExplorerSidebarProps {
@@ -132,6 +137,16 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
   onStatusToast,
 }) => {
   const EXPANDED_STORAGE_KEY = 'mf_explorer_expanded_v1';
+  const [iconTheme, setIconTheme] = useState<FileIconThemeId>(() => getActiveIconTheme());
+  useEffect(() => {
+    const onIconTheme = (ev: Event) => {
+      const next = (ev as CustomEvent<FileIconThemeId>).detail;
+      if (next) setIconTheme(next);
+      else setIconTheme(getActiveIconTheme());
+    };
+    window.addEventListener('mindforge:icon-theme-changed', onIconTheme);
+    return () => window.removeEventListener('mindforge:icon-theme-changed', onIconTheme);
+  }, []);
   const [expanded, setExpanded] = useState<Record<string, boolean>>(() => {
     const raw = getAppConfig<unknown>(EXPANDED_STORAGE_KEY, {});
     const saved: Record<string, boolean> =
@@ -907,13 +922,13 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
                       )}
                       {isOpen ? (
                         <FolderOpen
-                          className="h-3.5 w-3.5 shrink-0 opacity-80"
-                          style={{ color: palette.highlight }}
+                          className="h-3.5 w-3.5 shrink-0 opacity-90"
+                          style={{ color: resolveThemeFolderColor(node.name, iconTheme, palette.highlight, palette.muted) }}
                         />
                       ) : (
                         <Folder
-                          className="h-3.5 w-3.5 shrink-0 opacity-75"
-                          style={{ color: palette.highlight }}
+                          className="h-3.5 w-3.5 shrink-0 opacity-85"
+                          style={{ color: resolveThemeFolderColor(node.name, iconTheme, palette.highlight, palette.muted) }}
                         />
                       )}
                     </>
@@ -1757,7 +1772,7 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
                 onClick={() => {
                   setBodyContextMenu(null);
                   const ok = openNewIdeWindow(createNewWindowUrl());
-                  onStatusToast(ok ? 'Opened new empty window' : 'Popup blocked — allow popups for this site');
+                  onStatusToast(ok ? '✓ Opened new window' : 'Popup blocked — allow popups for this site');
                 }}
                 className={itemCls}
                 style={{ color: palette.text }}

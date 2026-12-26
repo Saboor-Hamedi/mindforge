@@ -1620,6 +1620,30 @@ async function startServer() {
     }
   });
 
+  // Dedicated File History storage (~/.mindforge/appData/history/snapshots.json) — never bloats app_config.json
+  const getHistoryJsonPath = () => path.join(os.homedir(), '.mindforge', 'appData', 'history', 'snapshots.json');
+  app.get('/api/appdata/history', async (_req, res) => {
+    try {
+      const p = getHistoryJsonPath();
+      const raw = await fs.readFile(p, 'utf8').catch(() => '{}');
+      res.json({ ok: true, history: JSON.parse(raw), path: p });
+    } catch {
+      res.json({ ok: true, history: {}, path: getHistoryJsonPath() });
+    }
+  });
+
+  app.post('/api/appdata/history', async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as { history?: Record<string, unknown> };
+      const p = getHistoryJsonPath();
+      await fs.mkdir(path.dirname(p), { recursive: true });
+      await fs.writeFile(p, JSON.stringify(body.history ?? {}), 'utf8');
+      res.json({ ok: true, path: p });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to write file history' });
+    }
+  });
+
   // AppData persistence for multi-provider AI Agent settings (~/.mindforge/appData/app.json)
   app.get('/api/appdata/agent', async (_req, res) => {
     try {

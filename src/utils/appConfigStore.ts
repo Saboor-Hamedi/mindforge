@@ -21,6 +21,13 @@ function serializeStore(): string {
   return `${JSON.stringify(obj, null, 2)}\n`;
 }
 
+function isBloatedLegacyKey(key: string): boolean {
+  return (
+    key.startsWith('mindforge_ide_workspace_v3') ||
+    key.startsWith('mf_file_history')
+  );
+}
+
 function storeAsObject(): Record<string, unknown> {
   const obj: Record<string, unknown> = {};
   for (const [k, v] of store.entries()) {
@@ -60,7 +67,7 @@ function scheduleFlush(): void {
   flushTimer = window.setTimeout(() => {
     flushTimer = null;
     void persistToDiskNow();
-  }, 220);
+  }, 450);
 }
 
 export function flushAppConfig(): void {
@@ -103,14 +110,27 @@ export async function hydrateAppConfig(): Promise<void> {
   }
 
   try {
+    let prunedLegacy = false;
+    const ingest = (record: Record<string, unknown>) => {
+      for (const [k, v] of Object.entries(record)) {
+        if (isBloatedLegacyKey(k)) {
+          prunedLegacy = true;
+          continue;
+        }
+        store.set(k, v);
+      }
+      if (prunedLegacy) {
+        // Immediately rewrite clean tiny app_config.json without legacy file/history blobs
+        scheduleFlush();
+      }
+    };
+
     if (isTauriRuntime()) {
       const { invoke } = await import('@tauri-apps/api/core');
       const raw = await invoke<string>('read_app_config');
       const parsed = JSON.parse(raw);
       if (parsed && typeof parsed === 'object') {
-        for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
-          store.set(k, v);
-        }
+        ingest(parsed as Record<string, unknown>);
       }
       return;
     }
@@ -119,9 +139,7 @@ export async function hydrateAppConfig(): Promise<void> {
     if (res.ok && (res.headers.get('content-type') ?? '').includes('application/json')) {
       const data = (await res.json()) as { config?: Record<string, unknown> };
       if (data.config && typeof data.config === 'object') {
-        for (const [k, v] of Object.entries(data.config)) {
-          store.set(k, v);
-        }
+        ingest(data.config);
       }
     }
   } catch {

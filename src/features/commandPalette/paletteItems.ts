@@ -59,10 +59,11 @@ const SHORTCUT_LOOKUP: Record<string, string> = {
 };
 
 const EXTRA_COMMANDS = [
-  { cmd: 'color-theme', usage: 'Preferences: Color Theme', description: 'Search and preview color themes live', category: 'Theme' },
+  { cmd: 'color-theme', usage: 'Preferences: Color Theme', description: 'Search and preview installed color themes live', category: 'Theme' },
+  { cmd: 'icontheme', usage: 'Preferences: File Icon Theme', description: 'Cycle folder & file icon themes (Material / VS Code / Symbols / Minimal)', category: 'Theme' },
   { cmd: 'lua', usage: 'Preferences: Open Neovim Config (init.lua)', description: 'Edit .mindforge/init.lua', category: 'Settings' },
   { cmd: 'settings', usage: 'Preferences: Open Settings', description: 'Open visual Settings Studio', category: 'Settings' },
-  { cmd: 'newwin', usage: 'Window: New Empty Window', description: 'Open a fresh isolated window with no project', category: 'Window' },
+  { cmd: 'newwin', usage: 'Window: New Window', description: 'Open a fresh isolated window', category: 'Window' },
   { cmd: 'reload', usage: 'Window: Reload Window', description: 'Safely refresh the IDE', category: 'Window' },
   { cmd: 'db', usage: 'Databases: Manage Connections', description: 'Configure PostgreSQL, MariaDB & SQLite profiles', category: 'SQL' },
   { cmd: 'keys', usage: 'Preferences: Open Keyboard Shortcuts', description: 'Customize IDE shortcuts', category: 'Settings' },

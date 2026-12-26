@@ -12,7 +12,7 @@ import { DEFAULT_INSTALLED_PLUGINS, normalizePluginId } from '../data/plugins';
 import { deduplicateWorkspaceNodes, getAllFilesWithPaths } from './workspace';
 import { DEFAULT_KEYBINDINGS } from './vscodeImport';
 import { DEFAULT_EXCLUDE_PATTERNS } from './excludeFilter';
-import { getAppConfig, setAppConfig } from './appConfigStore';
+import { getAppConfig, getAppConfigString, removeAppConfig, setAppConfig } from './appConfigStore';
 
 export function getCurrentWindowId(): string | null {
   if (typeof window === 'undefined') return null;
@@ -36,7 +36,7 @@ function scopedKey(base: string): string {
 }
 
 const KEYS = {
-  workspace: 'mindforge_ide_workspace_v3',
+  initLua: 'mindforge_init_lua_v1',
   settings: 'mindforge_ide_settings_v2',
   tabs: 'mindforge_ide_tabs_v3',
   activeFileId: 'mindforge_ide_active_file_v3',
@@ -201,16 +201,34 @@ function sanitizeLoadedWorkspace(nodes: WorkspaceNode[]): WorkspaceNode[] {
 }
 
 export function loadWorkspace(): WorkspaceNode[] {
-  const stored = safeRead<WorkspaceNode[] | null>(scopedKey(KEYS.workspace), null);
-  if (Array.isArray(stored) && stored.length > 0) return sanitizeLoadedWorkspace(stored);
-  if (getCurrentWindowId()) {
-    return sanitizeLoadedWorkspace(createFreshWindowWorkspace());
-  }
-  return sanitizeLoadedWorkspace(SEED_WORKSPACE);
+  const savedInitLua = getAppConfigString(KEYS.initLua);
+  const base =
+    getCurrentWindowId() || loadWorkspaceRootPath()
+      ? createFreshWindowWorkspace()
+      : SEED_WORKSPACE;
+  const patched = savedInitLua
+    ? base.map((n) => (n.id === 'file_init_lua' ? { ...n, content: savedInitLua } : n))
+    : base;
+  return sanitizeLoadedWorkspace(patched);
+}
+
+export function loadWorkspaceRootPath(): string | null {
+  return getAppConfigString(scopedKey('mindforge_workspace_root_v1'));
+}
+
+export function saveWorkspaceRootPath(rootPath: string | null): void {
+  const key = scopedKey('mindforge_workspace_root_v1');
+  if (rootPath) setAppConfig(key, rootPath);
+  else removeAppConfig(key);
 }
 
 export function saveWorkspace(nodes: WorkspaceNode[]): void {
-  safeWrite(scopedKey(KEYS.workspace), deduplicateWorkspaceNodes(nodes));
+  // Never store project files inside app_config.json — project files live directly on disk.
+  // Only persist the user's compact `.mindforge/init.lua` config string.
+  const initLua = nodes.find((n) => n.id === 'file_init_lua');
+  if (initLua && typeof initLua.content === 'string') {
+    safeWrite(KEYS.initLua, initLua.content);
+  }
 }
 
 export function loadSettings(): AppSettings {

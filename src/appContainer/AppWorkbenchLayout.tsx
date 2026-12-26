@@ -125,8 +125,7 @@ export const AppWorkbenchLayout: React.FC<AppWorkbenchLayoutProps> = ({
   }, [rightPaneWidth]);
 
   const hasRightCompanion = !zenMode && Boolean(debugPaneProps || rightInspectorProps);
-  const usesDedicatedSidebar =
-    studioSurfaceProps.appMode === 'settings' || studioSurfaceProps.appMode === 'marketplace';
+  const usesDedicatedSidebar = studioSurfaceProps.appMode === 'settings';
 
   return (
     <div

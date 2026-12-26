@@ -12,6 +12,7 @@
  */
 import { getAppConfig, setAppConfig } from '../../utils/appConfigStore';
 import { ThemePalette } from '../../types';
+import { detectIconThemeFromExtension, setActiveIconTheme } from '../explorer/iconThemeStore';
 
 /** Strips JSONC comments (`// ...`, `/* ... *\/`) and trailing commas without circular imports. */
 function stripJsonComments(input: string): string {
@@ -70,20 +71,75 @@ export interface InstalledOpenVsxTheme {
   installedAt: string;
 }
 
+export interface InstalledOpenVsxExtension {
+  id: string;
+  namespace: string;
+  name: string;
+  displayName: string;
+  description: string;
+  version: string;
+  downloadCount: number;
+  iconUrl: string | null;
+  homepage: string | null;
+  kind: 'extension' | 'icon-theme';
+  installedAt: string;
+}
+
 const STORAGE_KEY = 'mindforge_openvsx_themes_v1';
+const EXT_STORAGE_KEY = 'mindforge_openvsx_extensions_v1';
 const OPEN_VSX_API = 'https://open-vsx.org/api';
 
-let cachedThemes: InstalledOpenVsxTheme[] | null = null;
+export function loadInstalledOpenVsxExtensions(): InstalledOpenVsxExtension[] {
+  const parsed = getAppConfig<unknown>(EXT_STORAGE_KEY, []);
+  return Array.isArray(parsed) ? (parsed as InstalledOpenVsxExtension[]) : [];
+}
+
+export function saveInstalledOpenVsxExtensions(exts: InstalledOpenVsxExtension[]): void {
+  setAppConfig(EXT_STORAGE_KEY, exts);
+}
+
+export function removeInstalledOpenVsxGeneralExtension(extensionId: string): InstalledOpenVsxExtension[] {
+  const next = loadInstalledOpenVsxExtensions().filter((e) => e.id !== extensionId);
+  saveInstalledOpenVsxExtensions(next);
+  return next;
+}
+
+/** Strips raw HTML tags from Open VSX READMEs so MarkdownRenderer never shows raw `<p>`, `<img>`, `<div>`, etc. */
+export function sanitizeReadmeHtml(raw: string): string {
+  return raw
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/<style[\s\S]*?<\/style>/gi, '')
+    .replace(/<script[\s\S]*?<\/script>/gi, '')
+    .replace(/<picture[\s\S]*?<\/picture>/gi, '')
+    .replace(/<img\b[^>]*>/gi, '')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<hr\s*\/?>/gi, '\n---\n')
+    .replace(/<h([1-6])\b[^>]*>([\s\S]*?)<\/h\1>/gi, (_, lvl: string, txt: string) => `\n${'#'.repeat(Number(lvl))} ${txt.replace(/<[^>]+>/g, '').trim()}\n`)
+    .replace(/<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi, (_, href: string, txt: string) => {
+      const clean = txt.replace(/<[^>]+>/g, '').trim();
+      return clean ? `[${clean}](${href})` : '';
+    })
+    .replace(/<(?:strong|b)\b[^>]*>([\s\S]*?)<\/(?:strong|b)>/gi, '**$1**')
+    .replace(/<(?:em|i)\b[^>]*>([\s\S]*?)<\/(?:em|i)>/gi, '*$1*')
+    .replace(/<code\b[^>]*>([\s\S]*?)<\/code>/gi, '`$1`')
+    .replace(/<li\b[^>]*>([\s\S]*?)<\/li>/gi, '- $1\n')
+    .replace(/<\/?(?:p|div|span|section|header|footer|center|table|thead|tbody|tr|td|th|ul|ol|details|summary|blockquote|sup|sub|small|font|kbd|figure|figcaption|dl|dt|dd)\b[^>]*>/gi, '\n')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
 
 export function loadInstalledOpenVsxThemes(): InstalledOpenVsxTheme[] {
-  if (cachedThemes) return cachedThemes;
   const parsed = getAppConfig<unknown>(STORAGE_KEY, []);
-  cachedThemes = Array.isArray(parsed) ? (parsed as InstalledOpenVsxTheme[]) : [];
-  return cachedThemes;
+  return Array.isArray(parsed) ? (parsed as InstalledOpenVsxTheme[]) : [];
 }
 
 export function saveInstalledOpenVsxThemes(themes: InstalledOpenVsxTheme[]): void {
-  cachedThemes = themes;
   setAppConfig(STORAGE_KEY, themes);
 }
 
@@ -432,7 +488,7 @@ export async function fetchOpenVsxExtensionDetails(
       const rRes = await fetchWithProxyFallback(data.files.readme, signal);
       if (rRes.ok) {
         const text = await rRes.text();
-        readme = text.slice(0, 12000);
+        readme = sanitizeReadmeHtml(text.slice(0, 14000));
       }
     } catch {
       // README fetch is optional; never block detail metadata
@@ -479,22 +535,24 @@ export async function searchOpenVsxThemes(
   size = 50,
   offset = 0,
   signal?: AbortSignal,
-  sortBy: OpenVsxSortBy = 'downloadCount'
+  sortBy: OpenVsxSortBy = 'downloadCount',
+  category?: string
 ): Promise<OpenVsxSearchPage> {
   const cleanQuery = query.trim();
-  const cacheKey = `${sortBy}::${size}::${offset}::${cleanQuery.toLowerCase()}`;
+  const effectiveCategory = category ?? (cleanQuery ? '' : 'Themes');
+  const cacheKey = `${effectiveCategory}::${sortBy}::${size}::${offset}::${cleanQuery.toLowerCase()}`;
   const cached = searchPageCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) {
     return cached.page;
   }
 
   const params = new URLSearchParams({
-    category: 'Themes',
     size: String(size),
     offset: String(offset),
     sortBy,
     sortOrder: 'desc',
   });
+  if (effectiveCategory) params.set('category', effectiveCategory);
   if (cleanQuery) params.set('query', cleanQuery);
 
   const url = `${OPEN_VSX_API}/-/search?${params.toString()}`;
@@ -518,14 +576,14 @@ export async function searchOpenVsxThemes(
   };
 
   const rawList = data.extensions ?? [];
-  const extensions: OpenVsxThemeExtension[] = rawList
-    .filter((ext) => !isLikelyIconOnlyPack(ext))
+  const filtered = effectiveCategory === 'Themes' ? rawList.filter((ext) => !isLikelyIconOnlyPack(ext)) : rawList;
+  const extensions: OpenVsxThemeExtension[] = filtered
     .map((ext) => ({
       id: `${ext.namespace}.${ext.name}`,
       namespace: ext.namespace,
       name: ext.name,
       displayName: ext.displayName || ext.name,
-      description: ext.description || 'VS Code color theme from Open VSX Registry',
+      description: ext.description || 'VS Code extension from Open VSX Registry',
       version: ext.version || 'latest',
       downloadCount: ext.downloadCount ?? 0,
       averageRating: typeof ext.averageRating === 'number' ? ext.averageRating : null,
@@ -590,12 +648,30 @@ export async function installOpenVsxThemeExtension(
   if (themeDefs.length === 0) {
     const isIconPack =
       (pkg.contributes?.iconThemes?.length ?? 0) > 0 ||
-      (pkg.contributes?.productIconThemes?.length ?? 0) > 0;
-    throw new Error(
-      isIconPack
-        ? `"${ext.displayName}" is an icon pack (contains file/product icons, not a color theme).`
-        : `"${ext.displayName}" does not contain any VS Code color themes.`
-    );
+      (pkg.contributes?.productIconThemes?.length ?? 0) > 0 ||
+      /icon/i.test(`${ext.name} ${ext.displayName}`);
+    if (isIconPack) {
+      setActiveIconTheme(detectIconThemeFromExtension(`${ext.id} ${ext.displayName}`));
+    }
+    // Save as a general Open VSX extension (or icon theme) instead of failing!
+    const existingExts = loadInstalledOpenVsxExtensions().filter((e) => e.id !== ext.id);
+    saveInstalledOpenVsxExtensions([
+      {
+        id: ext.id,
+        namespace: ext.namespace,
+        name: ext.name,
+        displayName: ext.displayName,
+        description: ext.description,
+        version: ext.version,
+        downloadCount: ext.downloadCount,
+        iconUrl: ext.iconUrl,
+        homepage: ext.homepage,
+        kind: isIconPack ? 'icon-theme' : 'extension',
+        installedAt: new Date().toISOString(),
+      },
+      ...existingExts,
+    ]);
+    return [];
   }
 
   const installedAt = new Date().toISOString();

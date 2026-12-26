@@ -2680,22 +2680,8 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       if (!e.repeat) onRecordKeystroke();
     }
 
-    if (mod && e.shiftKey && e.key.toLowerCase() === 'x' && file.language === 'markdown') {
-      e.preventDefault();
-      const line = lines[activeLineIdx] ?? '';
-      if (/^\s*[-*+]\s+\[[ xX]\]/.test(line)) toggleCheckboxAtLine(activeLineIdx);
-      else {
-        const nextLines = [...lines];
-        nextLines[activeLineIdx] = `- [ ] ${line}`;
-        const nextCursor = cursor + 6;
-        pendingProgrammaticCursorRef.current = nextCursor;
-        onChangeContent(nextLines.join('\n'), nextCursor);
-      }
-      return;
-    }
-
-    // Modal Neovim engine (never intercept Alt+<key> IDE shortcuts like Alt+T, Alt+W, Alt+Shift+F)
-    if (!e.altKey && (liveVimStateRef.current.subMode !== 'insert' || e.key === 'Escape')) {
+    // Modal Neovim engine (never intercept Alt+<key> or Ctrl+Shift+<key> IDE shortcuts like Ctrl+Shift+X, Alt+T, Alt+W)
+    if (!e.altKey && !(mod && e.shiftKey) && (liveVimStateRef.current.subMode !== 'insert' || e.key === 'Escape')) {
         const prevRegister = liveVimStateRef.current.register;
         const res = handleVimKey(
           e.key,

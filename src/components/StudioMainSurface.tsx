@@ -145,7 +145,7 @@ export const StudioMainSurface: React.FC<StudioMainSurfaceProps> = ({
   showToast,
   children,
 }) => {
-  const isTwoPaneStudio = appMode === 'settings' || appMode === 'marketplace';
+  const isTwoPaneStudio = appMode === 'settings';
 
   return (
     <main

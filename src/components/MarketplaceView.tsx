@@ -34,14 +34,17 @@ import { MARKETPLACE_PLUGINS } from '../data/plugins';
 import { hexWithAlpha } from '../data/themes';
 import { WorkbenchSplitView } from './WorkbenchSplitView';
 import {
+  InstalledOpenVsxExtension,
   InstalledOpenVsxTheme,
   OpenVsxExtensionDetails,
   OpenVsxThemeExtension,
   clearOpenVsxSearchCache,
   fetchOpenVsxExtensionDetails,
   installOpenVsxThemeExtension,
+  loadInstalledOpenVsxExtensions,
   loadInstalledOpenVsxThemes,
   removeInstalledOpenVsxExtension,
+  removeInstalledOpenVsxGeneralExtension,
   searchOpenVsxThemes,
 } from '../features/marketplace/openVsxThemes';
 import { MarkdownRenderer } from '../utils/markdown';
@@ -195,6 +198,9 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
   const [installedThemes, setInstalledThemes] = useState<InstalledOpenVsxTheme[]>(() =>
     loadInstalledOpenVsxThemes()
   );
+  const [installedVsxExts, setInstalledVsxExts] = useState<InstalledOpenVsxExtension[]>(() =>
+    loadInstalledOpenVsxExtensions()
+  );
   const [installingId, setInstallingId] = useState<string | null>(null);
   const [copiedLua, setCopiedLua] = useState(false);
   const [extDetails, setExtDetails] = useState<OpenVsxExtensionDetails | null>(null);
@@ -208,7 +214,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
   const disabledSet = useMemo(() => new Set(disabledPlugins), [disabledPlugins]);
 
   // Parse VS Code-style search directives (@installed, @themes, @builtin)
-  const { cleanQuery, onlyInstalled, onlyBuiltin } = useMemo(() => {
+  const { cleanQuery, onlyInstalled, onlyBuiltin, onlyThemes } = useMemo(() => {
     const raw = query.trim();
     const tokens = raw.split(/\s+/).filter(Boolean);
     const flags = new Set(tokens.filter((t) => t.startsWith('@')).map((t) => t.toLowerCase()));
@@ -217,6 +223,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
       cleanQuery: text,
       onlyInstalled: flags.has('@installed'),
       onlyBuiltin: flags.has('@builtin'),
+      onlyThemes: flags.has('@themes'),
     };
   }, [query]);
 
@@ -252,7 +259,14 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
       setVsxLoading(true);
       setVsxError(null);
       try {
-        const page = await searchOpenVsxThemes(cleanQuery, PAGE_SIZE, 0, controller.signal, 'downloadCount');
+        const page = await searchOpenVsxThemes(
+          cleanQuery,
+          PAGE_SIZE,
+          0,
+          controller.signal,
+          'downloadCount',
+          onlyThemes ? 'Themes' : undefined
+        );
         if (controller.signal.aborted) return;
         setVsxResults(page.extensions);
         setVsxTotal(page.totalSize);
@@ -271,14 +285,21 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [cleanQuery, onlyInstalled, onlyBuiltin, refreshTick]);
+  }, [cleanQuery, onlyInstalled, onlyBuiltin, onlyThemes, refreshTick]);
 
   const loadNextVsxPage = useCallback(async () => {
     if (onlyInstalled || onlyBuiltin || vsxLoading || vsxLoadingMore || !vsxHasMore) return;
     const snap = activeQueryRef.current;
     setVsxLoadingMore(true);
     try {
-      const page = await searchOpenVsxThemes(snap, PAGE_SIZE, vsxOffset, undefined, 'downloadCount');
+      const page = await searchOpenVsxThemes(
+        snap,
+        PAGE_SIZE,
+        vsxOffset,
+        undefined,
+        'downloadCount',
+        onlyThemes ? 'Themes' : undefined
+      );
       if (snap !== activeQueryRef.current) return;
       setVsxResults((prev) => {
         const seen = new Set(prev.map((p) => p.id));
@@ -299,7 +320,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
     } finally {
       setVsxLoadingMore(false);
     }
-  }, [onlyInstalled, onlyBuiltin, vsxLoading, vsxLoadingMore, vsxHasMore, vsxOffset]);
+  }, [onlyInstalled, onlyBuiltin, onlyThemes, vsxLoading, vsxLoadingMore, vsxHasMore, vsxOffset]);
 
   useEffect(() => {
     const sentinel = sentinelRef.current;
@@ -384,12 +405,13 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
     try {
       const added = await installOpenVsxThemeExtension(ext);
       setInstalledThemes(loadInstalledOpenVsxThemes());
+      setInstalledVsxExts(loadInstalledOpenVsxExtensions());
       if (added[0]) {
         onApplyCustomTheme?.(added[0].id);
-        onStatusToast?.(`✓ ${ext.displayName} installed`);
       }
+      onStatusToast?.(`✓ ${ext.displayName} installed`);
     } catch (err) {
-      onStatusToast?.(err instanceof Error ? err.message : `Failed to install ${ext.displayName}`);
+      onStatusToast?.(`✗ ${err instanceof Error ? err.message : `Failed to install ${ext.displayName}`}`);
     } finally {
       setInstallingId(null);
     }
@@ -399,6 +421,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
     const wasActive = installedThemes.some((t) => t.extensionId === extId && t.id === activeCustomThemeId);
     const next = removeInstalledOpenVsxExtension(extId);
     setInstalledThemes(next);
+    setInstalledVsxExts(removeInstalledOpenVsxGeneralExtension(extId));
     if (wasActive) onApplyCustomTheme?.(null);
     onStatusToast?.(`✓ ${displayName} uninstalled`);
   };
@@ -1032,7 +1055,9 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                             {plugin.name}
                           </div>
                           <div className="flex items-center justify-between gap-2 text-[10.5px]" style={{ color: palette.muted }}>
-                            <span className="truncate">{plugin.publisher}</span>
+                            <span className="truncate">
+                              {plugin.publisher} · ↓ {plugin.downloads}
+                            </span>
                             <button
                               type="button"
                               onClick={(e) => {
@@ -1066,7 +1091,9 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                       ) : (
                         vsxResults.map((ext) => {
                           const isSel = selected?.kind === 'theme' && selected.ext.id === ext.id;
-                          const isInst = installedThemesByExt.has(ext.id);
+                          const isInst =
+                            installedThemesByExt.has(ext.id) ||
+                            installedVsxExts.some((e) => e.id === ext.id);
                           const isBusy = installingId === ext.id;
                           return (
                             <div
@@ -1100,7 +1127,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                                 <div className="flex items-center justify-between gap-2 text-[10.5px]" style={{ color: palette.muted }}>
                                   <span className="truncate">
                                     {ext.namespace}
-                                    {ext.downloadCount > 0 ? ` · ${formatDownloads(ext.downloadCount)}` : ''}
+                                    {ext.downloadCount > 0 ? ` · ↓ ${formatDownloads(ext.downloadCount)}` : ''}
                                   </span>
                                   {isInst ? (
                                     <Check className="h-3 w-3 shrink-0" style={{ color: '#34D399' }} />
@@ -1386,7 +1413,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                 )}
 
                 <div className="mt-4 flex flex-wrap items-center gap-2">
-                  {selectedThemeVariants.length > 0 ? (
+                  {selectedThemeVariants.length > 0 || installedVsxExts.some((e) => e.id === selectedThemeExt.id) ? (
                     <>
                       {!selectedThemeActive && selectedThemeVariants[0] && (
                         <button

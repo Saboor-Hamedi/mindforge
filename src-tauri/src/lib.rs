@@ -44,8 +44,103 @@ pub struct PythonEnvInfo {
 fn should_skip_dir(name: &str) -> bool {
     matches!(
         name,
-        "node_modules" | ".git" | "target" | "dist" | ".next" | "__pycache__" | ".venv"
+        "node_modules"
+            | ".git"
+            | "target"
+            | "dist"
+            | "build"
+            | "out"
+            | ".next"
+            | ".nuxt"
+            | ".svelte-kit"
+            | ".vite"
+            | ".turbo"
+            | ".cache"
+            | "coverage"
+            | ".idea"
+            | "__pycache__"
+            | ".venv"
+            | "venv"
+            | "env"
+            | "gen"
     )
+}
+
+fn should_skip_file(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    if matches!(
+        lower.as_str(),
+        "package-lock.json" | "cargo.lock" | "pnpm-lock.yaml" | "yarn.lock" | "bun.lockb"
+    ) {
+        return true;
+    }
+    matches!(
+        Path::new(&lower).extension().and_then(|e| e.to_str()),
+        Some(
+            "png"
+                | "jpg"
+                | "jpeg"
+                | "gif"
+                | "ico"
+                | "icns"
+                | "webp"
+                | "bmp"
+                | "woff"
+                | "woff2"
+                | "ttf"
+                | "otf"
+                | "pdf"
+                | "zip"
+                | "gz"
+                | "tar"
+                | "7z"
+                | "exe"
+                | "dll"
+                | "so"
+                | "dylib"
+                | "rlib"
+                | "wasm"
+                | "sqlite"
+                | "db"
+                | "map"
+                | "mp3"
+                | "mp4"
+                | "wav"
+                | "avi"
+        )
+    )
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PathInspectResult {
+    pub exists: bool,
+    pub is_dir: bool,
+    pub path: String,
+    pub parent_dir: String,
+    pub name: String,
+}
+
+#[tauri::command]
+fn inspect_fs_path(target_path: String) -> Result<PathInspectResult, String> {
+    let p = PathBuf::from(&target_path);
+    let exists = p.exists();
+    let is_dir = p.is_dir();
+    let name = p
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| target_path.clone());
+    let parent_dir = p
+        .parent()
+        .map(|par| par.to_string_lossy().to_string())
+        .unwrap_or_default();
+    Ok(PathInspectResult {
+        exists,
+        is_dir,
+        path: target_path,
+        parent_dir,
+        name,
+    })
 }
 
 fn collect_entries_recursive(
@@ -83,7 +178,7 @@ fn collect_entries_recursive(
                 content: None,
             });
             collect_entries_recursive(root, &path, out, max_files)?;
-        } else if meta.is_file() && meta.len() <= 512 * 1024 {
+        } else if meta.is_file() && !should_skip_file(&name) && meta.len() <= 256 * 1024 {
             let content = fs::read_to_string(&path)
                 .ok()
                 .map(|s| s.replace("\r\n", "\n").replace('\r', "\n"));
@@ -119,14 +214,18 @@ fn get_system_info(app: tauri::AppHandle) -> Result<NativeSystemInfo, String> {
 }
 
 #[tauri::command]
-fn read_workspace_dir(root_path: String) -> Result<Vec<NativeFsEntry>, String> {
-    let root = PathBuf::from(&root_path);
-    if !root.exists() || !root.is_dir() {
-        return Err(format!("Directory does not exist: {}", root_path));
-    }
-    let mut entries = Vec::new();
-    collect_entries_recursive(&root, &root, &mut entries, 500)?;
-    Ok(entries)
+async fn read_workspace_dir(root_path: String) -> Result<Vec<NativeFsEntry>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = PathBuf::from(&root_path);
+        if !root.exists() || !root.is_dir() {
+            return Err(format!("Directory does not exist: {}", root_path));
+        }
+        let mut entries = Vec::new();
+        collect_entries_recursive(&root, &root, &mut entries, 500)?;
+        Ok(entries)
+    })
+    .await
+    .map_err(|e| format!("Failed reading workspace: {}", e))?
 }
 
 #[tauri::command]
@@ -386,6 +485,45 @@ fn get_mindforge_app_config_path(app: &tauri::AppHandle) -> PathBuf {
         .app_data_dir()
         .unwrap_or_else(|_| PathBuf::from(".mindforge"))
         .join("app_config.json")
+}
+
+fn get_mindforge_history_path(app: &tauri::AppHandle) -> PathBuf {
+    if let Ok(home) = app.path().home_dir() {
+        return home
+            .join(".mindforge")
+            .join("appData")
+            .join("history")
+            .join("snapshots.json");
+    }
+    app.path()
+        .app_data_dir()
+        .unwrap_or_else(|_| PathBuf::from(".mindforge"))
+        .join("history")
+        .join("snapshots.json")
+}
+
+#[tauri::command]
+fn read_file_history(app: tauri::AppHandle) -> Result<String, String> {
+    let path = get_mindforge_history_path(&app);
+    match fs::read_to_string(&path) {
+        Ok(raw) => Ok(raw),
+        Err(_) => Ok(String::from("{}")),
+    }
+}
+
+#[tauri::command]
+fn write_file_history(app: tauri::AppHandle, json: String) -> Result<String, String> {
+    let path = get_mindforge_history_path(&app);
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("Failed creating history dir: {}", e))?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    fs::write(&tmp, json.as_bytes()).map_err(|e| format!("Failed writing history temp: {}", e))?;
+    if fs::rename(&tmp, &path).is_err() {
+        fs::write(&path, json.as_bytes()).map_err(|e| format!("Failed writing history: {}", e))?;
+        let _ = fs::remove_file(&tmp);
+    }
+    Ok(path.to_string_lossy().to_string())
 }
 
 #[tauri::command]
@@ -881,6 +1019,8 @@ pub fn run() {
             get_system_info,
             read_app_config,
             write_app_config,
+            read_file_history,
+            write_file_history,
             download_update_installer,
             launch_update_installer,
             mason_list_installed,
@@ -889,6 +1029,7 @@ pub fn run() {
             mason_read_log,
             run_checkhealth,
             read_workspace_dir,
+            inspect_fs_path,
             read_text_file,
             write_text_file,
             delete_fs_path,

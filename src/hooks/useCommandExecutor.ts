@@ -198,7 +198,7 @@ export function useCommandExecutor({
         case 'newwin':
         case 'new-window': {
           const ok = openNewIdeWindow(createNewWindowUrl());
-          showToast(ok ? 'Opened new empty window' : 'Popup blocked — allow popups for this site');
+          showToast(ok ? '✓ Opened new window' : 'Popup blocked — allow popups for this site');
           break;
         }
         case 'reload':
@@ -267,6 +267,23 @@ export function useCommandExecutor({
         case 'mason':
           setAppMode((m) => (m === 'marketplace' ? 'normal' : 'marketplace'));
           break;
+        case 'icontheme': {
+          void import('../features/explorer/iconThemeStore').then(({ FILE_ICON_THEMES, getActiveIconTheme, setActiveIconTheme }) => {
+            const requested = arg.trim().toLowerCase();
+            const matched = FILE_ICON_THEMES.find((t) => t.id === requested || t.label.toLowerCase().includes(requested));
+            if (requested && matched) {
+              setActiveIconTheme(matched.id);
+              showToast(`✓ Icon Theme: ${matched.label}`);
+            } else {
+              const cur = getActiveIconTheme();
+              const idx = FILE_ICON_THEMES.findIndex((t) => t.id === cur);
+              const next = FILE_ICON_THEMES[(idx + 1) % FILE_ICON_THEMES.length];
+              setActiveIconTheme(next.id);
+              showToast(`✓ Icon Theme: ${next.label}`);
+            }
+          });
+          break;
+        }
         case 'lspinfo':
         case 'lsp': {
           void import('../features/lsp/lspClient').then(async ({ fetchLspStatus }) => {

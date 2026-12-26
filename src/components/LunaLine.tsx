@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { Check, ChevronDown } from 'lucide-react';
+import { Check, ChevronDown, Copy } from 'lucide-react';
 import {
   AppSettings,
   CodeLanguage,
@@ -87,6 +87,7 @@ export const LunaLine: React.FC<LunaLineProps> = React.memo(
   }) => {
     const [modeMenuOpen, setModeMenuOpen] = useState(false);
     const [envMenuOpen, setEnvMenuOpen] = useState(false);
+    const [copiedToast, setCopiedToast] = useState(false);
     const modeBtnRef = useRef<HTMLButtonElement | null>(null);
     const envBtnRef = useRef<HTMLButtonElement | null>(null);
 
@@ -251,12 +252,32 @@ export const LunaLine: React.FC<LunaLineProps> = React.memo(
                   <Check className="h-3.5 w-3.5 shrink-0 text-emerald-400" strokeWidth={2.75} />
                   <span className="truncate">{statusToast.replace(/^✓\s*/, '')}</span>
                 </span>
+              ) : statusToast.startsWith('✗') ? (
+                <span
+                  className={`flex min-w-0 items-center gap-1.5 text-[11px] font-medium ${isPowerline ? 'px-2.5' : ''}`}
+                  style={{ color: '#FB7185' }}
+                >
+                  <span className="truncate">{statusToast}</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const clean = statusToast.replace(/^✗\s*/, '');
+                      void navigator.clipboard?.writeText(clean);
+                      setCopiedToast(true);
+                      window.setTimeout(() => setCopiedToast(false), 1500);
+                    }}
+                    data-tooltip={copiedToast ? 'Copied!' : 'Copy error'}
+                    data-tooltip-pos="top"
+                    className="flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded transition-colors hover:bg-rose-500/20"
+                    style={{ color: copiedToast ? '#34D399' : '#FB7185' }}
+                  >
+                    {copiedToast ? <Check className="h-2.5 w-2.5" /> : <Copy className="h-2.5 w-2.5" />}
+                  </button>
+                </span>
               ) : (
                 <span
                   className={`truncate text-[11px] font-medium ${isPowerline ? 'px-2.5' : ''}`}
-                  style={{
-                    color: statusToast.startsWith('✗') ? '#FB7185' : palette.accent,
-                  }}
+                  style={{ color: palette.accent }}
                 >
                   {statusToast}
                 </span>
