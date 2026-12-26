@@ -4,6 +4,7 @@
  * Falls back gracefully when running in static browser preview without a local server.
  */
 import { CodeDiagnostic, CodeLanguage } from '../../types';
+import { isTauriRuntime } from '../../utils/tauriBridge';
 import { LspServerId, LspServerStatus, MASON_LSP_SERVERS } from './lspRegistry';
 
 export interface LspStatusResponse {
@@ -17,6 +18,26 @@ export interface LspInstallResponse {
   serverId: LspServerId;
   message: string;
   status?: LspServerStatus;
+}
+
+interface NativeMasonRow {
+  id: LspServerId;
+  installed: boolean;
+  source: 'mason' | 'system' | 'none';
+  binaryPath: string | null;
+  installDir: string;
+}
+
+function toServerStatus(row: NativeMasonRow): LspServerStatus {
+  return {
+    id: row.id,
+    installed: row.installed,
+    running: false,
+    source: row.source,
+    binaryPath: row.binaryPath,
+    installDir: row.installDir,
+    lastError: null,
+  };
 }
 
 async function safeJson<T>(resp: Response): Promise<T | null> {
@@ -33,6 +54,19 @@ async function safeJson<T>(resp: Response): Promise<T | null> {
 }
 
 export async function fetchLspStatus(): Promise<LspStatusResponse> {
+  if (isTauriRuntime()) {
+    try {
+      const { invoke } = await import('@tauri-apps/api/core');
+      const rows = await invoke<NativeMasonRow[]>('mason_list_installed');
+      return {
+        ok: true,
+        lspRoot: '~/.mindforge/lsp',
+        servers: rows.map(toServerStatus),
+      };
+    } catch {
+      // Fall through to HTTP bridge if needed
+    }
+  }
   try {
     const resp = await fetch('/api/lsp/status');
     if (resp.ok) {
@@ -58,6 +92,24 @@ export async function fetchLspStatus(): Promise<LspStatusResponse> {
 }
 
 export async function installLspServer(serverId: LspServerId): Promise<LspInstallResponse> {
+  if (isTauriRuntime()) {
+    try {
+      const { invoke } = await import('@tauri-apps/api/core');
+      const row = await invoke<NativeMasonRow>('mason_install_server', { serverId });
+      return {
+        ok: true,
+        serverId,
+        message: `Installed ${serverId} into ${row.installDir}`,
+        status: toServerStatus(row),
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        serverId,
+        message: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }
   try {
     const resp = await fetch('/api/lsp/install', {
       method: 'POST',
@@ -69,7 +121,7 @@ export async function installLspServer(serverId: LspServerId): Promise<LspInstal
       return {
         ok: false,
         serverId,
-        message: 'Local LSP bridge unavailable — start MF IDE with `npm run dev` to install Mason LSP servers.',
+        message: 'LSP installer requires the MF IDE desktop app or local dev server.',
       };
     }
     return data;
@@ -83,6 +135,24 @@ export async function installLspServer(serverId: LspServerId): Promise<LspInstal
 }
 
 export async function uninstallLspServer(serverId: LspServerId): Promise<LspInstallResponse> {
+  if (isTauriRuntime()) {
+    try {
+      const { invoke } = await import('@tauri-apps/api/core');
+      const row = await invoke<NativeMasonRow>('mason_uninstall_server', { serverId });
+      return {
+        ok: true,
+        serverId,
+        message: `Uninstalled ${serverId}`,
+        status: toServerStatus(row),
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        serverId,
+        message: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }
   try {
     const resp = await fetch('/api/lsp/uninstall', {
       method: 'POST',
@@ -94,7 +164,7 @@ export async function uninstallLspServer(serverId: LspServerId): Promise<LspInst
       return {
         ok: false,
         serverId,
-        message: 'Local LSP bridge unavailable — start MF IDE with `npm run dev` to uninstall Mason LSP servers.',
+        message: 'LSP uninstaller requires the MF IDE desktop app or local dev server.',
       };
     }
     return data;
@@ -108,6 +178,9 @@ export async function uninstallLspServer(serverId: LspServerId): Promise<LspInst
 }
 
 export async function restartLspServers(serverId?: LspServerId): Promise<{ ok: boolean; message: string }> {
+  if (isTauriRuntime()) {
+    return { ok: true, message: serverId ? `Refreshed ${serverId}` : 'Refreshed Mason LSP servers' };
+  }
   try {
     const resp = await fetch('/api/lsp/restart', {
       method: 'POST',

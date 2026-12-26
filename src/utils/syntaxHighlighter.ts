@@ -609,7 +609,11 @@ export function tokenizeDocument(
       }
 
       // Strings (Python f-strings + Tailwind className="..." inside TS/JS/HTML)
-      if (line[i] === '"' || line[i] === "'" || line[i] === '`') {
+      // In HTML, quotes only open attribute strings inside a <tag ...> — never in text content like `<div>don't</div>`
+      const inHtmlText =
+        language === 'html' &&
+        line.lastIndexOf('>', i) > line.lastIndexOf('<', i);
+      if (!inHtmlText && (line[i] === '"' || line[i] === "'" || line[i] === '`')) {
         const q = line[i];
         let j = i + 1;
         while (j < n && line[j] !== q) {
@@ -716,10 +720,21 @@ export function tokenizeDocument(
         continue;
       }
 
+      // Closing `>` or `/>` of HTML / JSX tags (never swallow a following `<` in `<div></div>`!)
+      if (
+        (language === 'html' || language === 'typescript' || language === 'javascript') &&
+        (line[i] === '>' || (line[i] === '/' && line[i + 1] === '>'))
+      ) {
+        const len = line[i] === '/' ? 2 : 1;
+        tokens.push({ kind: 'punctuation', value: line.slice(i, i + len), colStart: i, colEnd: i + len });
+        i += len;
+        continue;
+      }
+
       // Operators & punctuation
       if (/[=+\-*/<>!&|?:]/.test(line[i])) {
         let j = i + 1;
-        while (j < n && /[=+\-*/<>!&|?:]/.test(line[j]) && j - i < 3) j++;
+        while (j < n && /[=+\-*/<>!&|?:]/.test(line[j]) && line[j] !== '<' && j - i < 3) j++;
         tokens.push({ kind: 'operator', value: line.slice(i, j), colStart: i, colEnd: j });
         i = j;
         continue;

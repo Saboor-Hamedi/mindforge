@@ -838,5 +838,17 @@ describe('Dim Inactive Lines, /brain FTS5 & SQLite Agent Sessions', () => {
     assert.equal(inc.text, 'port = 8001');
     const dec = handleVimKey('x', true, inc.text, inc.cursor, inc.vim, []);
     assert.equal(dec.text, 'port = 8000');
+
+    // Inline HTML closing tags (`<div></div>` and `<div>don't</div>`) highlight both tags
+    const { tokenizeDocument } = await import('../src/utils/syntaxHighlighter.ts');
+    const [inlineTokens, apostropheTokens] = tokenizeDocument("<div></div>\n<div>don't</div>", 'html');
+    assert.deepEqual(
+      inlineTokens.filter((t) => t.kind === 'tag').map((t) => t.value),
+      ['div', 'div']
+    );
+    assert.deepEqual(
+      apostropheTokens.filter((t) => t.kind === 'tag').map((t) => t.value),
+      ['div', 'div']
+    );
   });
 });

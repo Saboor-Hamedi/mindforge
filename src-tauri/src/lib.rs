@@ -506,6 +506,199 @@ fn launch_update_installer(app: tauri::AppHandle, installer_path: String) -> Res
     Ok(())
 }
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NativeMasonStatus {
+    pub id: String,
+    pub installed: bool,
+    pub source: String,
+    pub binary_path: Option<String>,
+    pub install_dir: String,
+}
+
+fn find_on_path(bin_name: &str) -> Option<String> {
+    #[cfg(target_os = "windows")]
+    let output = Command::new("where").arg(bin_name).output().ok()?;
+    #[cfg(not(target_os = "windows"))]
+    let output = Command::new("which").arg(bin_name).output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    text.lines().next().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+}
+
+fn resolve_mason_status(lsp_root: &Path, id: &str) -> NativeMasonStatus {
+    let dir = lsp_root.join(id);
+    let bin_dir = dir.join("node_modules").join(".bin");
+    let expected_bin = match id {
+        "pyright" => Some(if cfg!(target_os = "windows") { "pyright-langserver.cmd" } else { "pyright-langserver" }),
+        "typescript-language-server" => Some(if cfg!(target_os = "windows") { "typescript-language-server.cmd" } else { "typescript-language-server" }),
+        "vscode-langservers-extracted" => Some(if cfg!(target_os = "windows") { "vscode-html-language-server.cmd" } else { "vscode-html-language-server" }),
+        _ => None,
+    };
+
+    if let Some(bin) = expected_bin {
+        let local_bin = bin_dir.join(bin);
+        if local_bin.exists() {
+            return NativeMasonStatus {
+                id: id.to_string(),
+                installed: true,
+                source: String::from("mason"),
+                binary_path: Some(local_bin.to_string_lossy().to_string()),
+                install_dir: dir.to_string_lossy().to_string(),
+            };
+        }
+    }
+
+    let sys_name = match id {
+        "pyright" => "pyright-langserver",
+        "ruff" => "ruff",
+        "typescript-language-server" => "typescript-language-server",
+        "vscode-langservers-extracted" => "vscode-html-language-server",
+        "lua-language-server" => "lua-language-server",
+        "rust-analyzer" => "rust-analyzer",
+        _ => id,
+    };
+    if let Some(sys_bin) = find_on_path(sys_name) {
+        return NativeMasonStatus {
+            id: id.to_string(),
+            installed: true,
+            source: String::from("system"),
+            binary_path: Some(sys_bin),
+            install_dir: dir.to_string_lossy().to_string(),
+        };
+    }
+
+    NativeMasonStatus {
+        id: id.to_string(),
+        installed: false,
+        source: String::from("none"),
+        binary_path: None,
+        install_dir: dir.to_string_lossy().to_string(),
+    }
+}
+
+#[tauri::command]
+fn mason_list_installed(app: tauri::AppHandle) -> Result<Vec<NativeMasonStatus>, String> {
+    let lsp_root = app
+        .path()
+        .home_dir()
+        .unwrap_or_else(|_| PathBuf::from("."))
+        .join(".mindforge")
+        .join("lsp");
+    let ids = [
+        "pyright",
+        "ruff",
+        "typescript-language-server",
+        "vscode-langservers-extracted",
+        "lua-language-server",
+        "rust-analyzer",
+    ];
+    Ok(ids.iter().map(|id| resolve_mason_status(&lsp_root, id)).collect())
+}
+
+#[tauri::command]
+async fn mason_install_server(app: tauri::AppHandle, server_id: String) -> Result<NativeMasonStatus, String> {
+    let lsp_root = app
+        .path()
+        .home_dir()
+        .unwrap_or_else(|_| PathBuf::from("."))
+        .join(".mindforge")
+        .join("lsp");
+    let id = server_id.clone();
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let dir = lsp_root.join(&id);
+        match id.as_str() {
+            "pyright" | "typescript-language-server" | "vscode-langservers-extracted" => {
+                fs::create_dir_all(&dir).map_err(|e| format!("Failed creating LSP dir: {}", e))?;
+                let pkg = dir.join("package.json");
+                if !pkg.exists() {
+                    fs::write(&pkg, "{\"name\":\"mf-lsp\",\"private\":true}\n")
+                        .map_err(|e| format!("Failed writing package.json: {}", e))?;
+                }
+                let pkgs: Vec<&str> = match id.as_str() {
+                    "pyright" => vec!["pyright"],
+                    "typescript-language-server" => vec!["typescript-language-server", "typescript"],
+                    _ => vec!["vscode-langservers-extracted"],
+                };
+                #[cfg(target_os = "windows")]
+                let mut cmd = {
+                    let mut c = Command::new("cmd");
+                    c.args(["/C", "npm", "install", "--no-audit", "--no-fund"]);
+                    c.args(&pkgs);
+                    c
+                };
+                #[cfg(not(target_os = "windows"))]
+                let mut cmd = {
+                    let mut c = Command::new("npm");
+                    c.args(["install", "--no-audit", "--no-fund"]);
+                    c.args(&pkgs);
+                    c
+                };
+                let out = cmd
+                    .current_dir(&dir)
+                    .output()
+                    .map_err(|e| format!("npm install failed (ensure Node.js is installed): {}", e))?;
+                if !out.status.success() {
+                    let err_txt = String::from_utf8_lossy(&out.stderr);
+                    return Err(format!("npm install failed: {}", err_txt.trim()));
+                }
+            }
+            "ruff" => {
+                #[cfg(target_os = "windows")]
+                let py = "python";
+                #[cfg(not(target_os = "windows"))]
+                let py = "python3";
+                let out = Command::new(py)
+                    .args(["-m", "pip", "install", "--upgrade", "ruff"])
+                    .output()
+                    .map_err(|e| format!("pip install ruff failed: {}", e))?;
+                if !out.status.success() {
+                    let err_txt = String::from_utf8_lossy(&out.stderr);
+                    return Err(format!("pip install ruff failed: {}", err_txt.trim()));
+                }
+            }
+            "rust-analyzer" => {
+                if find_on_path("rust-analyzer").is_none() {
+                    let out = Command::new("rustup")
+                        .args(["component", "add", "rust-analyzer"])
+                        .output()
+                        .map_err(|e| format!("rustup failed: {}", e))?;
+                    if !out.status.success() {
+                        return Err(String::from("Install rust-analyzer via `rustup component add rust-analyzer`"));
+                    }
+                }
+            }
+            "lua-language-server" => {
+                if find_on_path("lua-language-server").is_none() {
+                    return Err(String::from("Install lua-language-server via winget/scoop/brew and reopen MF IDE"));
+                }
+            }
+            _ => return Err(format!("Unknown LSP server: {}", id)),
+        }
+        Ok(resolve_mason_status(&lsp_root, &id))
+    })
+    .await
+    .map_err(|e| format!("Mason install task failed: {}", e))?
+}
+
+#[tauri::command]
+fn mason_uninstall_server(app: tauri::AppHandle, server_id: String) -> Result<NativeMasonStatus, String> {
+    let lsp_root = app
+        .path()
+        .home_dir()
+        .unwrap_or_else(|_| PathBuf::from("."))
+        .join(".mindforge")
+        .join("lsp");
+    let dir = lsp_root.join(&server_id);
+    if dir.exists() {
+        fs::remove_dir_all(&dir).map_err(|e| format!("Failed removing {}: {}", server_id, e))?;
+    }
+    Ok(resolve_mason_status(&lsp_root, &server_id))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -515,6 +708,9 @@ pub fn run() {
             write_app_config,
             download_update_installer,
             launch_update_installer,
+            mason_list_installed,
+            mason_install_server,
+            mason_uninstall_server,
             read_workspace_dir,
             read_text_file,
             write_text_file,
