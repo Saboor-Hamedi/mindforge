@@ -19,11 +19,25 @@ export interface LspInstallResponse {
   status?: LspServerStatus;
 }
 
+async function safeJson<T>(resp: Response): Promise<T | null> {
+  const ct = resp.headers.get('content-type') ?? '';
+  if (!ct.toLowerCase().includes('application/json')) return null;
+  const text = await resp.text();
+  const trimmed = text.trimStart();
+  if (!trimmed || trimmed.startsWith('<')) return null;
+  try {
+    return JSON.parse(trimmed) as T;
+  } catch {
+    return null;
+  }
+}
+
 export async function fetchLspStatus(): Promise<LspStatusResponse> {
   try {
     const resp = await fetch('/api/lsp/status');
     if (resp.ok) {
-      return (await resp.json()) as LspStatusResponse;
+      const data = await safeJson<LspStatusResponse>(resp);
+      if (data) return data;
     }
   } catch {
     // offline / static preview fallback
@@ -50,7 +64,14 @@ export async function installLspServer(serverId: LspServerId): Promise<LspInstal
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ serverId }),
     });
-    const data = (await resp.json()) as LspInstallResponse;
+    const data = await safeJson<LspInstallResponse>(resp);
+    if (!data) {
+      return {
+        ok: false,
+        serverId,
+        message: 'Local LSP bridge unavailable — start MF IDE with `npm run dev` to install Mason LSP servers.',
+      };
+    }
     return data;
   } catch (err) {
     return {
@@ -68,7 +89,15 @@ export async function uninstallLspServer(serverId: LspServerId): Promise<LspInst
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ serverId }),
     });
-    return (await resp.json()) as LspInstallResponse;
+    const data = await safeJson<LspInstallResponse>(resp);
+    if (!data) {
+      return {
+        ok: false,
+        serverId,
+        message: 'Local LSP bridge unavailable — start MF IDE with `npm run dev` to uninstall Mason LSP servers.',
+      };
+    }
+    return data;
   } catch (err) {
     return {
       ok: false,
@@ -85,7 +114,8 @@ export async function restartLspServers(serverId?: LspServerId): Promise<{ ok: b
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ serverId: serverId ?? null }),
     });
-    return (await resp.json()) as { ok: boolean; message: string };
+    const data = await safeJson<{ ok: boolean; message: string }>(resp);
+    return data ?? { ok: false, message: 'LSP bridge unavailable' };
   } catch {
     return { ok: false, message: 'LSP bridge unavailable' };
   }
@@ -104,7 +134,8 @@ export async function syncLspDocument(opts: {
       body: JSON.stringify(opts),
     });
     if (!resp.ok) return { ok: false, diagnostics: [] };
-    return (await resp.json()) as { ok: boolean; diagnostics: CodeDiagnostic[]; serverId?: LspServerId };
+    const data = await safeJson<{ ok: boolean; diagnostics: CodeDiagnostic[]; serverId?: LspServerId }>(resp);
+    return data ?? { ok: false, diagnostics: [] };
   } catch {
     return { ok: false, diagnostics: [] };
   }

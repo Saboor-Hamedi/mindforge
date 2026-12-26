@@ -90,7 +90,29 @@ export const ReleaseNotesView: React.FC<ReleaseNotesViewProps> = ({
       const resp = await fetch('/api/changelog');
       if (resp.ok) {
         const text = await resp.text();
-        setMarkdown(text);
+        const lower = text.trimStart().toLowerCase();
+        if (text.trim() && !lower.startsWith('<!doctype') && !lower.startsWith('<html')) {
+          setMarkdown(text);
+          return;
+        }
+      }
+      // Fallback for packaged desktop builds without Express server: fetch live GitHub releases
+      const ghResp = await fetch(`https://api.github.com/repos/${GITHUB_REPO}/releases?per_page=10`, {
+        headers: { Accept: 'application/vnd.github+json' },
+      });
+      if (ghResp.ok && (ghResp.headers.get('content-type') ?? '').includes('application/json')) {
+        const list = (await ghResp.json()) as Array<{
+          tag_name?: string;
+          published_at?: string;
+          body?: string;
+        }>;
+        const md = list
+          .map(
+            (r) =>
+              `## ${r.tag_name ?? 'v1.0.0'} (${(r.published_at ?? '').slice(0, 10)})\n\n${r.body ?? ''}`
+          )
+          .join('\n\n');
+        if (md.trim()) setMarkdown(md);
       }
     } catch {
       // ignore

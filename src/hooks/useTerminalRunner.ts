@@ -542,9 +542,13 @@ export function useTerminalRunner({
         if (script === 'publish' || script === 'release') {
           try {
             const res = await fetch('/api/release');
+            const ct = res.headers.get('content-type') ?? '';
+            if (!res.ok || !ct.toLowerCase().includes('application/json')) {
+              throw new Error('Local API server not running');
+            }
             const data = (await res.json()) as { version?: string; channel?: string };
             appendTerminalEntry(
-              `Release pipeline ready (current v${data.version ?? '0.1.14'} · ${
+              `Release pipeline ready (current v${data.version ?? '1.2.5'} · ${
                 data.channel ?? 'stable'
               }). Run \`npm run publish\` locally to release.`,
               'info'

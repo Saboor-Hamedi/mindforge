@@ -68,26 +68,44 @@ export function formatBytes(bytes?: number): string {
   return mb >= 1 ? `${mb.toFixed(1)} MB` : `${Math.round(bytes / 1024)} KB`;
 }
 
+function isJsonResponse(resp: Response): boolean {
+  const ct = resp.headers.get('content-type') ?? '';
+  return ct.toLowerCase().includes('application/json');
+}
+
+async function safeParseJson<T>(resp: Response): Promise<T | null> {
+  if (!isJsonResponse(resp)) return null;
+  const text = await resp.text();
+  const trimmed = text.trimStart();
+  if (!trimmed || trimmed.startsWith('<')) return null;
+  try {
+    return JSON.parse(trimmed) as T;
+  } catch {
+    return null;
+  }
+}
+
 /** Fetch live release metadata from GitHub Releases API, falling back to `/api/release`. */
 export async function fetchLiveReleaseInfo(): Promise<LiveReleaseInfo> {
-  let localVersion = '1.2.3';
+  let localVersion =
+    typeof __APP_VERSION__ === 'string' && __APP_VERSION__.trim() ? __APP_VERSION__.trim() : '1.2.5';
   let localNotes: string[] = [];
   let localPublishedAt = new Date().toISOString();
 
   try {
     const localResp = await fetch('/api/release');
     if (localResp.ok) {
-      const localData = (await localResp.json()) as {
+      const localData = await safeParseJson<{
         version?: string;
         notes?: string[];
         releasedAt?: string;
-      };
-      if (localData.version) localVersion = localData.version;
-      if (Array.isArray(localData.notes)) localNotes = localData.notes;
-      if (localData.releasedAt) localPublishedAt = localData.releasedAt;
+      }>(localResp);
+      if (localData?.version) localVersion = localData.version;
+      if (Array.isArray(localData?.notes)) localNotes = localData.notes;
+      if (localData?.releasedAt) localPublishedAt = localData.releasedAt;
     }
   } catch {
-    // ignore local fallback error
+    // ignore local fallback error (e.g. packaged Tauri app without Express dev server)
   }
 
   try {
@@ -95,33 +113,35 @@ export async function fetchLiveReleaseInfo(): Promise<LiveReleaseInfo> {
       headers: { Accept: 'application/vnd.github+json' },
     });
     if (ghResp.ok) {
-      const gh = (await ghResp.json()) as {
+      const gh = await safeParseJson<{
         tag_name?: string;
         published_at?: string;
         html_url?: string;
         body?: string;
         assets?: Array<{ name: string; browser_download_url: string; size?: number }>;
-      };
-      const version = (gh.tag_name ?? localVersion).replace(/^v/i, '');
-      const assets = (gh.assets ?? [])
-        .map((a) => classifyAsset(a.name, a.browser_download_url, a.size))
-        .filter((a) => a.platform !== 'unknown');
-      const parsedNotes = (gh.body ?? '')
-        .split('\n')
-        .map((l) => l.replace(/^[-*•]\s*/, '').trim())
-        .filter((l) => l && !l.startsWith('#') && !l.startsWith('|'))
-        .slice(0, 6);
+      }>(ghResp);
+      if (gh) {
+        const version = (gh.tag_name ?? localVersion).replace(/^v/i, '');
+        const assets = (gh.assets ?? [])
+          .map((a) => classifyAsset(a.name, a.browser_download_url, a.size))
+          .filter((a) => a.platform !== 'unknown');
+        const parsedNotes = (gh.body ?? '')
+          .split('\n')
+          .map((l) => l.replace(/^[-*•]\s*/, '').trim())
+          .filter((l) => l && !l.startsWith('#') && !l.startsWith('|'))
+          .slice(0, 6);
 
-      return {
-        version,
-        currentVersion: localVersion,
-        hasUpdate: compareSemver(version, localVersion) > 0,
-        publishedAt: gh.published_at ?? localPublishedAt,
-        releaseUrl: gh.html_url ?? `https://github.com/${GITHUB_REPO}/releases/latest`,
-        notes: parsedNotes.length > 0 ? parsedNotes : localNotes,
-        assets,
-        source: 'github',
-      };
+        return {
+          version,
+          currentVersion: localVersion,
+          hasUpdate: compareSemver(version, localVersion) > 0,
+          publishedAt: gh.published_at ?? localPublishedAt,
+          releaseUrl: gh.html_url ?? `https://github.com/${GITHUB_REPO}/releases/latest`,
+          notes: parsedNotes.length > 0 ? parsedNotes : localNotes,
+          assets,
+          source: 'github',
+        };
+      }
     }
   } catch {
     // offline or rate-limited -> fall back cleanly to local manifest
