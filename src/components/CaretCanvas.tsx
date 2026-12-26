@@ -24,7 +24,7 @@ interface TrailSegment {
 
 export interface CaretHandle {
   /** Directly moves the GPU-composited caret on the exact same frame with ZERO React re-render */
-  setPosition: (x: number, y: number, spawnBurst?: boolean) => void;
+  setPosition: (x: number, y: number, spawnBurst?: boolean, animate?: boolean) => void;
 }
 
 interface CaretCanvasProps {
@@ -85,6 +85,7 @@ export const CaretCanvas = React.memo(
       ref
     ) => {
       const caretElRef = useRef<HTMLDivElement | null>(null);
+      const blinkElRef = useRef<HTMLDivElement | null>(null);
       const canvasRef = useRef<HTMLCanvasElement | null>(null);
       const particlesRef = useRef<Particle[]>([]);
       const trailsRef = useRef<TrailSegment[]>([]);
@@ -291,22 +292,35 @@ export const CaretCanvas = React.memo(
         kickParticleLoop();
       };
 
-      const applyTransformNow = (nx: number, ny: number, spawnBurst = false) => {
+      const applyTransformNow = (nx: number, ny: number, spawnBurst = false, animate = false) => {
         const prev = posRef.current;
-        const moved = Math.abs(prev.x - nx) > 0.25 || Math.abs(prev.y - ny) > 0.25;
+        const dist = Math.hypot(nx - prev.x, ny - prev.y);
+        const moved = dist > 0.25;
         posRef.current = { x: nx, y: ny };
 
         const el = caretElRef.current;
+        const blinkEl = blinkElRef.current;
         if (el) {
+          // Pure compositor-thread VS Code smooth caret (`65ms` ease-out); instant snap on scroll or huge jumps
+          const useSmooth = animate && propsRef.current.visible && moved && dist < 480;
+          el.style.transition = useSmooth
+            ? 'transform 65ms cubic-bezier(0.2, 0, 0, 1)'
+            : 'none';
           el.style.transform = `translate3d(${nx.toFixed(2)}px, ${Math.round(ny)}px, 0)`;
-          if (moved || spawnBurst) {
-            el.classList.remove('mf-caret-blink');
-            if (idleTimerRef.current !== null) window.clearTimeout(idleTimerRef.current);
-            if (propsRef.current.blink) {
-              idleTimerRef.current = window.setTimeout(() => {
-                caretElRef.current?.classList.add('mf-caret-blink');
-              }, 420);
-            }
+        }
+
+        // Keep cursor 100% solid (opacity: 1, zero hiding/dimming) while typing or holding j/k;
+        // resume idle blink on the inner element (untouched by React re-renders) 520ms after stopping.
+        if (blinkEl && (moved || spawnBurst)) {
+          blinkEl.classList.remove('mf-caret-blink');
+          blinkEl.style.opacity = '1';
+          if (idleTimerRef.current !== null) window.clearTimeout(idleTimerRef.current);
+          if (propsRef.current.blink) {
+            idleTimerRef.current = window.setTimeout(() => {
+              if (propsRef.current.blink) {
+                blinkElRef.current?.classList.add('mf-caret-blink');
+              }
+            }, 520);
           }
         }
 
@@ -318,13 +332,24 @@ export const CaretCanvas = React.memo(
       useLayoutEffect(() => {
         const el = caretElRef.current;
         if (el) {
+          el.style.transition = 'none';
           el.style.transform = `translate3d(${posRef.current.x.toFixed(2)}px, ${Math.round(posRef.current.y)}px, 0)`;
         }
       }, []);
 
+      useEffect(() => {
+        const blinkEl = blinkElRef.current;
+        if (!blinkEl) return;
+        if (blink) blinkEl.classList.add('mf-caret-blink');
+        else {
+          blinkEl.classList.remove('mf-caret-blink');
+          blinkEl.style.opacity = '1';
+        }
+      }, [blink]);
+
       useImperativeHandle(ref, () => ({
-        setPosition: (nx: number, ny: number, spawnBurst = false) => {
-          applyTransformNow(nx, ny, spawnBurst);
+        setPosition: (nx: number, ny: number, spawnBurst = false, animate = false) => {
+          applyTransformNow(nx, ny, spawnBurst, animate);
         },
       }));
 
@@ -340,35 +365,40 @@ export const CaretCanvas = React.memo(
           <div
             ref={caretElRef}
             aria-hidden="true"
-            className={`pointer-events-none absolute top-0 left-0 z-20 will-change-transform ${
-              blink ? 'mf-caret-blink' : ''
-            } ${caretKind === 'rainbow' ? 'mf-caret-rainbow' : ''} ${
-              caretKind === 'heartbeat' ? 'mf-caret-pulse' : ''
-            }`}
+            className="pointer-events-none absolute top-0 left-0 z-20 will-change-transform"
             style={{
-              boxSizing: 'border-box',
               display: visible ? 'block' : 'none',
               width: drawBlock || drawUnderline ? `${blockW}px` : '2px',
               height: `${caretH}px`,
-              borderRadius: drawBlock ? '1px' : '0px',
-              backgroundColor: drawUnderline
-                ? 'transparent'
-                : drawBlock
-                ? `${color}38`
-                : color,
-              border: drawBlock ? `1.5px solid ${color}` : 'none',
-              borderBottom: drawUnderline
-                ? `2.5px solid ${color}`
-                : drawBlock
-                ? `1.5px solid ${color}`
-                : 'none',
-              boxShadow:
-                caretKind === 'neon' || caretKind === 'electric' || caretKind === 'fire'
-                  ? `0 0 6px ${color}68`
-                  : 'none',
               contain: 'layout style',
             }}
-          />
+          >
+            <div
+              ref={blinkElRef}
+              className={`h-full w-full ${caretKind === 'rainbow' ? 'mf-caret-rainbow' : ''} ${
+                caretKind === 'heartbeat' ? 'mf-caret-pulse' : ''
+              }`}
+              style={{
+                boxSizing: 'border-box',
+                borderRadius: drawBlock ? '1px' : '0px',
+                backgroundColor: drawUnderline
+                  ? 'transparent'
+                  : drawBlock
+                  ? `${color}42`
+                  : color,
+                border: drawBlock ? `1.5px solid ${color}` : 'none',
+                borderBottom: drawUnderline
+                  ? `2.5px solid ${color}`
+                  : drawBlock
+                  ? `1.5px solid ${color}`
+                  : 'none',
+                boxShadow:
+                  caretKind === 'neon' || caretKind === 'electric' || caretKind === 'fire'
+                    ? `0 0 6px ${color}68`
+                    : 'none',
+              }}
+            />
+          </div>
 
           {hasParticles && (
             <canvas ref={canvasRef} className="pointer-events-none absolute inset-0 z-20" />

@@ -226,7 +226,18 @@ export function useCommandExecutor({
           break;
         case 'update':
         case 'updates':
-          setUpdateWizardOpen(true);
+          void import('../features/updater/releaseClient').then(async ({ detectHostPlatform, fetchLiveReleaseInfo }) => {
+            const info = await fetchLiveReleaseInfo();
+            if (!info.hasUpdate) {
+              showToast(`MF IDE v${info.currentVersion} is already up to date`);
+              return;
+            }
+            const platform = detectHostPlatform();
+            const asset = info.assets.find((a) => a.platform === platform) ?? info.assets[0];
+            const url = asset?.url ?? info.releaseUrl;
+            window.open(url, '_blank', 'noopener,noreferrer');
+            showToast(`Downloading MF IDE v${info.version}…`);
+          });
           break;
         case 'source':
           if (activeFile?.path.toLowerCase().endsWith('settings.json')) applySettingsJsonConfig(activeFile.content);

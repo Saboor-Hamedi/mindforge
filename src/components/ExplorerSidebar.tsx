@@ -49,7 +49,8 @@ import {
   filterWorkspaceUserNodes,
 } from '../utils/excludeFilter';
 
-export const MINDFORGE_DRAG_MIME = 'application/x-mindforge-nodes';
+import { MINDFORGE_DRAG_MIME, setActiveMindforgeDrag } from '../utils/dragBus';
+export { MINDFORGE_DRAG_MIME };
 
 interface ExplorerSidebarProps {
   open: boolean;
@@ -582,7 +583,11 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
     setActiveDragCount(batch.length);
     e.dataTransfer.setData(MINDFORGE_DRAG_MIME, JSON.stringify(batch));
     e.dataTransfer.setData('text/plain', node.name);
-    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.effectAllowed = 'copyMove';
+    setActiveMindforgeDrag({
+      fileIds: batch,
+      label: batch.length > 1 ? `${node.name} (+${batch.length - 1})` : node.name,
+    });
   };
 
   const handleDragOverTarget = (e: React.DragEvent, targetId: string | '__root__') => {
@@ -634,6 +639,7 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
     dragIdsRef.current = [];
     setActiveDragCount(0);
     setDropTargetId(null);
+    setActiveMindforgeDrag(null);
   };
 
   const startResize = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -1091,13 +1097,13 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
         fontFamily: `"${fontFamily}", monospace`,
       }}
     >
-      {/* Clean Decluttered Sidebar Header: Row 1 Segmented View Switcher */}
-      <div className="shrink-0 px-2 pt-1.5 pb-1">
+      {/* Row 1: Exact h-9 (36px) Segmented View Switcher — 100% parallel with EditorTabBar */}
+      <div className="flex h-9 shrink-0 items-center px-2">
         <div
-          className="grid grid-cols-5 gap-0.5 rounded-lg p-0.5"
+          className="grid w-full grid-cols-5 gap-0.5 rounded-[5px] p-0.5"
           style={{
             backgroundColor: hexWithAlpha(palette.bg, 0.55),
-            border: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
+            border: `1px solid ${hexWithAlpha(palette.border, 0.3)}`,
           }}
         >
           {(
@@ -1140,11 +1146,11 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
         </div>
       </div>
 
-      {/* Row 2 (Explorer Only): Quiet Workspace Sub-header with Minimal Actions */}
-      {view === 'explorer' && (
+      {/* Row 2: Exact h-7 (28px) Sub-header with matching 0.22 bottom border — 100% parallel with BreadcrumbBar */}
+      {view === 'explorer' ? (
         <div
           className="relative flex h-7 shrink-0 items-center justify-between gap-2 px-2.5"
-          style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.28)}` }}
+          style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.22)}` }}
         >
           <div className="flex min-w-0 items-center gap-1.5">
             {focusedFolderName ? (
@@ -1256,6 +1262,24 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
               )}
             </div>
           </div>
+        </div>
+      ) : (
+        <div
+          className="flex h-7 shrink-0 items-center justify-between px-2.5 text-[10.5px] font-medium tracking-wide"
+          style={{
+            borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.22)}`,
+            color: hexWithAlpha(palette.muted, 0.85),
+          }}
+        >
+          <span className="truncate">
+            {view === 'search'
+              ? 'Search & Replace'
+              : view === 'db'
+                ? 'Databases'
+                : view === 'git'
+                  ? 'Source Control'
+                  : 'Test Runner'}
+          </span>
         </div>
       )}
 

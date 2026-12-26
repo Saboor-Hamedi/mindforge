@@ -45,6 +45,7 @@ export interface BreadcrumbBarProps {
   searchOpen: boolean;
   lineCount: number;
   virtualized: boolean;
+  trailingActions?: React.ReactNode;
   onToggleSearch: () => void;
   onJumpToLine: (line0Based: number) => void;
   onOpenFileById?: (fileId: string) => void;
@@ -61,6 +62,7 @@ export const BreadcrumbBar: React.FC<BreadcrumbBarProps> = ({
   searchOpen,
   lineCount,
   virtualized,
+  trailingActions,
   onToggleSearch,
   onJumpToLine,
   onOpenFileById,
@@ -162,10 +164,10 @@ export const BreadcrumbBar: React.FC<BreadcrumbBarProps> = ({
   return (
     <div
       ref={barRef}
-      className="relative z-20 flex h-8 shrink-0 items-center justify-between gap-2 px-3 text-[11px] select-none"
+      className="relative z-20 flex h-7 shrink-0 items-center justify-between gap-2 px-3 text-[11px] select-none"
       style={{
         backgroundColor: palette.bg,
-        borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.3)}`,
+        borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.22)}`,
         fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
       }}
     >
@@ -251,25 +253,21 @@ export const BreadcrumbBar: React.FC<BreadcrumbBarProps> = ({
         )}
       </div>
 
-      {/* Right: Metadata & Find Button */}
-      <div className="flex shrink-0 items-center gap-1.5 font-mono text-[10px] tabular-nums" style={{ color: palette.muted }}>
+      {/* Right: Compact Actions + Minimal Find Trigger (single unified row, zero duplicate action bar) */}
+      <div className="flex shrink-0 items-center gap-1.5 text-[10.5px] tabular-nums" style={{ color: palette.muted }}>
+        {trailingActions}
         {virtualized && (
-          <span className="rounded px-1.5 py-0.5 text-[9.5px]" style={{ backgroundColor: hexWithAlpha(palette.surface, 0.5) }}>
+          <span className="px-1 font-mono text-[9.5px] opacity-65">
             {lineCount.toLocaleString()}L
           </span>
         )}
-        <span
-          className="hidden rounded px-1.5 py-0.5 text-[9.5px] font-medium sm:inline"
-          style={{ backgroundColor: hexWithAlpha(fileBadge.color, 0.12), color: fileBadge.color }}
-        >
-          {fileBadge.short}
-        </span>
         <button
           type="button"
           onClick={onToggleSearch}
           data-tooltip="Find in file"
+          data-shortcut-action="findInFile"
           data-shortcut="Ctrl+F"
-          className="flex cursor-pointer items-center gap-1 rounded-md p-1 opacity-70 transition-opacity hover:opacity-100"
+          className="flex cursor-pointer items-center gap-1 rounded-md p-1 opacity-60 transition-opacity hover:opacity-100"
           style={{
             backgroundColor: searchOpen ? hexWithAlpha(palette.accent, 0.14) : 'transparent',
             color: searchOpen ? palette.accent : palette.muted,

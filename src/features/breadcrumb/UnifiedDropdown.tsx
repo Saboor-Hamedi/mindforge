@@ -203,14 +203,16 @@ export const UnifiedDropdown: React.FC<UnifiedDropdownProps> = ({
         left: coords.left,
         width: widthPx,
         backgroundColor: palette.surface,
-        border: `1px solid ${hexWithAlpha(palette.border, 0.65)}`,
+        boxShadow: palette.isLight
+          ? `0 18px 42px -12px rgba(15, 23, 42, 0.2), 0 0 0 1px ${hexWithAlpha(palette.border, 0.35)}`
+          : `0 20px 48px -12px ${hexWithAlpha('#000000', 0.65)}, 0 0 0 1px ${hexWithAlpha(palette.border, 0.2)}`,
         fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
       }}
     >
       {/* Search Filter Bar */}
       <div
         className="flex items-center gap-2 px-3 py-2"
-        style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.35)}` }}
+        style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.18)}` }}
       >
         {headerLeft}
         <Search className="h-3.5 w-3.5 shrink-0 opacity-55" style={{ color: palette.muted }} />
@@ -260,8 +262,8 @@ export const UnifiedDropdown: React.FC<UnifiedDropdownProps> = ({
       <div
         className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-[10.5px]"
         style={{
-          borderTop: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
-          backgroundColor: hexWithAlpha(palette.bg, 0.45),
+          borderTop: `1px solid ${hexWithAlpha(palette.border, 0.18)}`,
+          backgroundColor: hexWithAlpha(palette.bg, 0.38),
           color: palette.muted,
         }}
       >

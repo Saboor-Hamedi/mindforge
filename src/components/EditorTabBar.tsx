@@ -22,6 +22,13 @@ import { hexWithAlpha } from '../data/themes';
 import { getLanguageBadge, inferLanguageFromName } from '../utils/workspace';
 import { UnifiedDropdown } from '../features/breadcrumb';
 
+import {
+  MINDFORGE_DRAG_MIME,
+  emitSplitDrag,
+  getActiveMindforgeDrag,
+  setActiveMindforgeDrag,
+} from '../utils/dragBus';
+
 interface EditorTabBarProps {
   tabs: OpenTab[];
   files: FileWithPath[];
@@ -67,6 +74,8 @@ function getViewTabMeta(mode: AppMode): ViewTabMeta | null {
       return { label: 'Release Notes', subtitle: 'brain/changelog.md', icon: <BookOpen className="h-3 w-3" /> };
     case 'graph':
       return { label: 'Project Graph', subtitle: 'Interactive Architecture', icon: <Network className="h-3 w-3" /> };
+    case 'schema':
+      return { label: 'Schema Graph', subtitle: 'Database ER Diagram', icon: <Network className="h-3 w-3" /> };
     case 'scan_report':
     case 'scan_history':
       return { label: 'Security Scan', subtitle: 'WebScan Audit', icon: <Shield className="h-3 w-3" /> };
@@ -106,6 +115,7 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = ({
   onCopyPath,
 }) => {
   const scrollRailRef = useRef<HTMLDivElement | null>(null);
+  const tabBarRootRef = useRef<HTMLDivElement | null>(null);
   const tabElMapRef = useRef<Map<string, HTMLDivElement>>(new Map());
   const viewTabElRef = useRef<HTMLDivElement | null>(null);
 
@@ -114,17 +124,32 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = ({
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [switcherQuery, setSwitcherQuery] = useState('');
   const [switcherIdx, setSwitcherIdx] = useState(0);
+  const [fileDropOver, setFileDropOver] = useState(false);
+  const [dropInsertIdx, setDropInsertIdx] = useState<number | null>(null);
+  const [dropGhostLabel, setDropGhostLabel] = useState<string>('');
   const switcherRef = useRef<HTMLDivElement | null>(null);
 
-  // Smooth pointer-based drag-to-reorder state with guaranteed release cleanup
+  // Smooth pointer-based drag-to-reorder AND drag-out-to-split state with guaranteed release cleanup
   const [draggingFileId, setDraggingFileId] = useState<string | null>(null);
   const [dragTranslateX, setDragTranslateX] = useState<number>(0);
+  const [splitDragGhost, setSplitDragGhost] = useState<{
+    fileId: string;
+    label: string;
+    color: string;
+    x: number;
+    y: number;
+  } | null>(null);
   const dragStateRef = useRef<{
     fileId: string;
+    label: string;
+    color: string;
     index: number;
     startX: number;
     startY: number;
+    lastX: number;
+    lastY: number;
     active: boolean;
+    mode: 'reorder' | 'split';
   } | null>(null);
   const dragCleanupRef = useRef<(() => void) | null>(null);
   const justDraggedRef = useRef(false);
@@ -146,20 +171,43 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = ({
       // Always clean up any previous lingering drag session before starting a new one
       dragCleanupRef.current?.();
 
+      const tabMeta = tabsRef.current[index];
+      const tabLabel = tabMeta?.title ?? 'file';
+      const tabColor = getLanguageBadge(inferLanguageFromName(tabLabel)).color;
+
       dragStateRef.current = {
         fileId,
+        label: tabLabel,
+        color: tabColor,
         index,
         startX: e.clientX,
         startY: e.clientY,
+        lastX: e.clientX,
+        lastY: e.clientY,
         active: false,
+        mode: 'reorder',
       };
 
       const finishDrag = () => {
-        const wasActive = dragStateRef.current?.active ?? false;
+        const st = dragStateRef.current;
+        const wasActive = st?.active ?? false;
+        const wasSplit = st?.mode === 'split';
         dragStateRef.current = null;
         dragCleanupRef.current = null;
         setDraggingFileId(null);
         setDragTranslateX(0);
+        setSplitDragGhost(null);
+        if (st && wasSplit) {
+          emitSplitDrag({
+            phase: 'drop',
+            fileIds: [st.fileId],
+            label: st.label,
+            clientX: st.lastX,
+            clientY: st.lastY,
+          });
+        } else if (wasSplit) {
+          emitSplitDrag({ phase: 'cancel', fileIds: [], label: '', clientX: 0, clientY: 0 });
+        }
         if (wasActive) {
           justDraggedRef.current = true;
           window.setTimeout(() => {
@@ -185,14 +233,48 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = ({
           return;
         }
 
+        st.lastX = ev.clientX;
+        st.lastY = ev.clientY;
         const dx = ev.clientX - st.startX;
         const dy = ev.clientY - st.startY;
 
         if (!st.active) {
-          // Require deliberate horizontal drag (>= 8px and mostly horizontal) so normal clicks never drag
-          if (Math.abs(dx) < 8 || Math.abs(dy) > Math.abs(dx) + 4) return;
+          // Activate on deliberate horizontal OR vertical drag (>= 8px)
+          if (Math.hypot(dx, dy) < 8) return;
           st.active = true;
           setDraggingFileId(st.fileId);
+        }
+
+        // Detect when pointer leaves the tab bar vertically -> switch seamlessly to Split-Drag mode!
+        const barRect = tabBarRootRef.current?.getBoundingClientRect();
+        const outsideBarVertically = barRect
+          ? ev.clientY > barRect.bottom + 6 || ev.clientY < barRect.top - 14
+          : Math.abs(dy) > 28;
+
+        if (outsideBarVertically) {
+          st.mode = 'split';
+          setDragTranslateX(0);
+          setSplitDragGhost({
+            fileId: st.fileId,
+            label: st.label,
+            color: st.color,
+            x: ev.clientX,
+            y: ev.clientY,
+          });
+          emitSplitDrag({
+            phase: 'move',
+            fileIds: [st.fileId],
+            label: st.label,
+            clientX: ev.clientX,
+            clientY: ev.clientY,
+          });
+          return;
+        }
+
+        if (st.mode === 'split') {
+          st.mode = 'reorder';
+          setSplitDragGhost(null);
+          emitSplitDrag({ phase: 'cancel', fileIds: [], label: '', clientX: 0, clientY: 0 });
         }
 
         setDragTranslateX(dx);
@@ -368,14 +450,149 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = ({
     return m;
   }, [files]);
 
+  const isExplorerFileDrag = (dt: DataTransfer): boolean =>
+    Array.from(dt.types).includes(MINDFORGE_DRAG_MIME) || Boolean(getActiveMindforgeDrag());
+
+  const computeDropInsertIndex = (clientX: number): number => {
+    for (let i = 0; i < tabs.length; i++) {
+      const el = tabElMapRef.current.get(tabs[i].fileId);
+      if (!el) continue;
+      const rect = el.getBoundingClientRect();
+      if (clientX < rect.left + rect.width * 0.5) return i;
+    }
+    return tabs.length;
+  };
+
+  const renderGhostTabPlaceholder = (key: string) => {
+    const label = dropGhostLabel || 'Open tab';
+    const ghostColor = getLanguageBadge(inferLanguageFromName(label)).color;
+    return (
+      <div
+        key={key}
+        aria-hidden="true"
+        className="mf-tooltip-pop pointer-events-none relative flex h-7 max-w-[172px] shrink-0 items-center gap-1.5 rounded-[5px] border border-dashed px-2.5 text-[11px] font-medium"
+        style={{
+          borderColor: hexWithAlpha(palette.accent, 0.85),
+          backgroundColor: hexWithAlpha(palette.accent, 0.14),
+          color: palette.accent,
+          boxShadow: `0 0 12px ${hexWithAlpha(palette.accent, 0.22)}`,
+          fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
+        }}
+      >
+        <span
+          aria-hidden="true"
+          className="absolute top-0.5 bottom-0.5 -left-[3px] w-[2px] rounded-full"
+          style={{
+            backgroundColor: palette.accent,
+            boxShadow: `0 0 8px ${palette.accent}`,
+          }}
+        />
+        <span
+          className="h-1.5 w-1.5 shrink-0 rounded-full"
+          style={{ backgroundColor: ghostColor }}
+        />
+        <span className="truncate">{label}</span>
+      </div>
+    );
+  };
+
   if (!showTabs && !viewMeta) {
-    return <div data-tauri-drag-region className="h-full min-w-0 flex-1" />;
+    return (
+      <div
+        data-tauri-drag-region
+        className="flex h-full min-w-0 flex-1 items-center px-2"
+        onDragOver={(e) => {
+          if (!isExplorerFileDrag(e.dataTransfer)) return;
+          e.preventDefault();
+          e.stopPropagation();
+          e.dataTransfer.dropEffect = 'copy';
+          if (!fileDropOver) setFileDropOver(true);
+          setDropGhostLabel(getActiveMindforgeDrag()?.label ?? '');
+        }}
+        onDragLeave={(e) => {
+          if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+          setFileDropOver(false);
+          setDropInsertIdx(null);
+        }}
+        onDrop={(e) => {
+          if (!isExplorerFileDrag(e.dataTransfer)) return;
+          e.preventDefault();
+          e.stopPropagation();
+          setFileDropOver(false);
+          setDropInsertIdx(null);
+          const fallbackIds = getActiveMindforgeDrag()?.fileIds ?? [];
+          setActiveMindforgeDrag(null);
+          try {
+            const raw = e.dataTransfer.getData(MINDFORGE_DRAG_MIME);
+            const ids = raw ? (JSON.parse(raw) as string[]) : fallbackIds;
+            if (Array.isArray(ids)) {
+              for (const id of ids) {
+                if (fileMap.has(id)) onSelectTab(id);
+              }
+            }
+          } catch {
+            // ignore malformed drag payload
+          }
+        }}
+      >
+        {fileDropOver && renderGhostTabPlaceholder('empty-drop-ghost')}
+      </div>
+    );
   }
 
   return (
     <div
-      className="relative flex h-full min-w-0 flex-1 items-center gap-0.5"
-      style={{ fontFamily: `"${fontFamily}", monospace` }}
+      ref={tabBarRootRef}
+      className="relative flex h-9 shrink-0 items-center gap-0.5 px-1.5"
+      style={{
+        fontFamily: `"${fontFamily}", monospace`,
+        backgroundColor: fileDropOver
+          ? hexWithAlpha(palette.accent, 0.1)
+          : hexWithAlpha(palette.sidebarBg, 0.38),
+        transition: 'background-color 120ms ease',
+      }}
+      onDragOver={(e) => {
+        if (!isExplorerFileDrag(e.dataTransfer)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        e.dataTransfer.dropEffect = 'copy';
+        if (!fileDropOver) setFileDropOver(true);
+        const idx = computeDropInsertIndex(e.clientX);
+        if (idx !== dropInsertIdx) setDropInsertIdx(idx);
+        const dragInfo = getActiveMindforgeDrag();
+        if (dragInfo && dragInfo.label !== dropGhostLabel) setDropGhostLabel(dragInfo.label);
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+        setFileDropOver(false);
+        setDropInsertIdx(null);
+      }}
+      onDrop={(e) => {
+        if (!isExplorerFileDrag(e.dataTransfer)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const targetIdx = dropInsertIdx ?? tabs.length;
+        setFileDropOver(false);
+        setDropInsertIdx(null);
+        const fallbackIds = getActiveMindforgeDrag()?.fileIds ?? [];
+        setActiveMindforgeDrag(null);
+        try {
+          const raw = e.dataTransfer.getData(MINDFORGE_DRAG_MIME);
+          const ids = raw ? (JSON.parse(raw) as string[]) : fallbackIds;
+          if (Array.isArray(ids)) {
+            for (const id of ids) {
+              if (!fileMap.has(id)) continue;
+              const existingIdx = tabs.findIndex((t) => t.fileId === id);
+              if (existingIdx !== -1 && existingIdx !== targetIdx) {
+                onReorderTabs(existingIdx, Math.min(tabs.length - 1, targetIdx));
+              }
+              onSelectTab(id);
+            }
+          }
+        } catch {
+          // ignore malformed drag payload
+        }
+      }}
     >
       {/* Left Scroll Chevron (appears seamlessly when scrolled right) */}
       {canScrollLeft && (
@@ -385,11 +602,10 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = ({
           onDoubleClick={() => scrollByAmount(-1, true)}
           data-tooltip="Scroll tabs left"
           data-tooltip-sub="Double-click to jump to start"
-          className="z-20 flex h-7 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md transition-colors hover:opacity-100"
+          className="z-20 flex h-7 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md transition-colors hover:bg-white/6 hover:opacity-100"
           style={{
             backgroundColor: hexWithAlpha(palette.bg, 0.78),
             color: palette.text,
-            border: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
           }}
         >
           <ChevronLeft className="h-3.5 w-3.5" />
@@ -427,8 +643,9 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = ({
               const isBeingDragged = draggingFileId === tab.fileId;
 
               return (
+                <React.Fragment key={tab.fileId}>
+                {fileDropOver && dropInsertIdx === index && renderGhostTabPlaceholder(`ghost-${index}`)}
                 <div
-                  key={tab.fileId}
                   role="tab"
                   aria-selected={active}
                   data-tab-item="true"
@@ -477,13 +694,13 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = ({
                         ? 'Unsaved · Drag to reorder · Middle-click to close'
                         : `${tabLang.toUpperCase()} · Drag to reorder · Middle-click to close`
                   }
-                  className="group relative flex h-7 max-w-[184px] shrink-0 items-center gap-1.5 rounded-md px-2 text-[11.5px] select-none"
+                  className="group relative flex h-7 max-w-[184px] shrink-0 items-center gap-1.5 rounded-[5px] px-2.5 text-[11.5px] select-none"
                   style={{
                     color: active || isBeingDragged ? palette.text : hexWithAlpha(palette.muted, 0.72),
                     backgroundColor: isBeingDragged
                       ? palette.surface
                       : active
-                        ? hexWithAlpha(palette.bg, 0.78)
+                        ? palette.bg
                         : 'transparent',
                     cursor: isBeingDragged ? 'grabbing' : 'pointer',
                     zIndex: isBeingDragged ? 30 : 1,
@@ -492,8 +709,10 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = ({
                       ? 'background-color 120ms ease, box-shadow 120ms ease'
                       : 'transform 160ms cubic-bezier(0.2, 0, 0, 1), background-color 120ms ease',
                     boxShadow: isBeingDragged
-                      ? `0 6px 18px rgba(0, 0, 0, 0.35), inset 0 0 0 1px ${hexWithAlpha(palette.accent, 0.6)}`
-                      : 'none',
+                      ? `0 6px 18px rgba(0, 0, 0, 0.35), inset 0 0 0 1px ${hexWithAlpha(palette.accent, 0.5)}`
+                      : active
+                        ? `0 1px 4px rgba(0, 0, 0, 0.28)`
+                        : 'none',
                   }}
                 >
 
@@ -535,6 +754,7 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = ({
                     />
                   )}
                 </div>
+                </React.Fragment>
               );
             })}
 
@@ -572,7 +792,6 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = ({
               style={{
                 color: palette.text,
                 backgroundColor: hexWithAlpha(palette.bg, 0.82),
-                boxShadow: `inset 0 0 0 1px ${hexWithAlpha(palette.accent, 0.3)}`,
                 fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
               }}
             >
@@ -599,6 +818,9 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = ({
               />
             </div>
           )}
+
+          {fileDropOver && (dropInsertIdx === null || dropInsertIdx >= tabs.length) &&
+            renderGhostTabPlaceholder('ghost-end')}
           <div data-tauri-drag-region className="h-full min-w-[28px] flex-1" />
         </div>
 
@@ -621,11 +843,10 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = ({
           onDoubleClick={() => scrollByAmount(1, true)}
           data-tooltip="Scroll tabs right"
           data-tooltip-sub="Double-click to jump to end"
-          className="z-20 flex h-7 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md transition-colors hover:opacity-100"
+          className="z-20 flex h-7 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md transition-colors hover:bg-white/6 hover:opacity-100"
           style={{
             backgroundColor: hexWithAlpha(palette.bg, 0.78),
             color: palette.text,
-            border: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
           }}
         >
           <ChevronRight className="h-3.5 w-3.5" />
@@ -639,6 +860,7 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = ({
             type="button"
             onClick={onToggleSplit}
             data-tooltip={splitOpen ? 'Close split editor' : 'Split editor right'}
+            data-shortcut-action="splitEditor"
             data-shortcut="Ctrl+\"
             className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md transition-colors"
             style={{
@@ -655,6 +877,7 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = ({
           type="button"
           onClick={onNewFile}
           data-tooltip="New file"
+          data-shortcut-action="newFile"
           data-shortcut={newFileShortcut ?? 'Ctrl+N'}
           className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md opacity-60 transition-opacity hover:opacity-100"
           style={{ color: palette.muted }}
@@ -679,10 +902,6 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = ({
                     ? hexWithAlpha(palette.bg, 0.75)
                     : 'transparent',
                 color: switcherOpen || isOverflowing ? palette.text : palette.muted,
-                border:
-                  switcherOpen || isOverflowing
-                    ? `1px solid ${hexWithAlpha(palette.border, 0.35)}`
-                    : '1px solid transparent',
                 fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
               }}
             >
@@ -1001,6 +1220,30 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = ({
         </div>,
         document.body
       )}
+
+      {splitDragGhost &&
+        createPortal(
+          <div
+            aria-hidden="true"
+            className="pointer-events-none fixed z-[9999] flex items-center gap-2 rounded-[5px] px-2.5 py-1.5 text-[11.5px] font-medium"
+            style={{
+              left: `${splitDragGhost.x + 14}px`,
+              top: `${splitDragGhost.y + 12}px`,
+              backgroundColor: hexWithAlpha(palette.surface, 0.96),
+              color: palette.text,
+              boxShadow: `0 10px 28px rgba(0, 0, 0, 0.48), 0 0 0 1px ${hexWithAlpha(palette.accent, 0.65)}`,
+              backdropFilter: 'blur(6px)',
+              fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
+            }}
+          >
+            <span
+              className="h-2 w-2 shrink-0 rounded-full"
+              style={{ backgroundColor: splitDragGhost.color }}
+            />
+            <span className="max-w-[180px] truncate">{splitDragGhost.label}</span>
+          </div>,
+          document.body
+        )}
     </div>
   );
 };

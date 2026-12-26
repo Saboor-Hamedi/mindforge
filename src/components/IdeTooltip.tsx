@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ThemePalette } from '../types';
+import { IdeKeybinding, ThemePalette } from '../types';
 import { hexWithAlpha } from '../data/themes';
+import { DEFAULT_KEYBINDINGS, normalizeKeyCombo } from '../utils/vscodeImport';
 
 interface TooltipState {
   text: string;
@@ -12,9 +13,36 @@ interface TooltipState {
 
 interface GlobalTooltipLayerProps {
   palette: ThemePalette;
+  keybindings?: IdeKeybinding[];
 }
 
-export const GlobalTooltipLayer: React.FC<GlobalTooltipLayerProps> = ({ palette }) => {
+function resolveDynamicShortcut(
+  target: HTMLElement,
+  liveKeybindings: IdeKeybinding[]
+): string | undefined {
+  const actionId = target.getAttribute('data-shortcut-action')?.trim();
+  if (actionId) {
+    const live = liveKeybindings.find((k) => k.id === actionId);
+    if (live?.keys?.trim()) return live.keys.trim();
+  }
+  const rawShortcut = target.getAttribute('data-shortcut')?.trim();
+  if (!rawShortcut) return undefined;
+  // Auto-resolve even static data-shortcut labels if they match a customizable default action
+  const normRaw = normalizeKeyCombo(rawShortcut);
+  if (normRaw && liveKeybindings.length > 0) {
+    const defaultMatch = DEFAULT_KEYBINDINGS.find((d) => normalizeKeyCombo(d.keys) === normRaw);
+    if (defaultMatch) {
+      const overridden = liveKeybindings.find((k) => k.id === defaultMatch.id);
+      if (overridden?.keys?.trim()) return overridden.keys.trim();
+    }
+  }
+  return rawShortcut;
+}
+
+export const GlobalTooltipLayer: React.FC<GlobalTooltipLayerProps> = ({
+  palette,
+  keybindings = [],
+}) => {
   const [tip, setTip] = useState<TooltipState | null>(null);
   const [coords, setCoords] = useState<{ left: number; top: number; ready: boolean }>({
     left: -9999,
@@ -25,6 +53,8 @@ export const GlobalTooltipLayer: React.FC<GlobalTooltipLayerProps> = ({ palette 
   const showTimerRef = useRef<number | null>(null);
   const activeElRef = useRef<HTMLElement | null>(null);
   const lastVisibleAtRef = useRef<number>(0);
+  const keybindingsRef = useRef<IdeKeybinding[]>(keybindings);
+  keybindingsRef.current = keybindings;
 
   useEffect(() => {
     const clearTimer = () => {
@@ -57,7 +87,7 @@ export const GlobalTooltipLayer: React.FC<GlobalTooltipLayerProps> = ({ palette 
       clearTimer();
 
       const sub = target.getAttribute('data-tooltip-sub')?.trim() || undefined;
-      const shortcut = target.getAttribute('data-shortcut')?.trim() || undefined;
+      const shortcut = resolveDynamicShortcut(target, keybindingsRef.current);
       const rawPos = target.getAttribute('data-tooltip-pos');
       const pos: TooltipState['pos'] =
         rawPos === 'top' || rawPos === 'left' || rawPos === 'right' || rawPos === 'bottom'
@@ -149,16 +179,19 @@ export const GlobalTooltipLayer: React.FC<GlobalTooltipLayerProps> = ({ palette 
     <div
       ref={tipRef}
       role="tooltip"
-      className={coords.ready ? 'mf-tooltip-pop pointer-events-none fixed z-[9999] max-w-[290px] rounded-md px-2.5 py-1.5 shadow-xl' : 'pointer-events-none fixed z-[9999] max-w-[290px] rounded-md px-2.5 py-1.5 opacity-0'}
+      className={
+        coords.ready
+          ? 'mf-tooltip-pop pointer-events-none fixed z-[9999] max-w-[290px] rounded-lg px-2.5 py-1.5'
+          : 'pointer-events-none fixed z-[9999] max-w-[290px] rounded-lg px-2.5 py-1.5 opacity-0'
+      }
       style={{
         left: `${coords.left}px`,
         top: `${coords.top}px`,
-        backgroundColor: palette.isLight ? '#18181B' : palette.sidebarBg,
+        backgroundColor: palette.isLight ? '#18181B' : palette.surface,
         color: palette.isLight ? '#FAFAFA' : palette.text,
-        border: `1px solid ${palette.isLight ? '#3F3F46' : hexWithAlpha(palette.border, 0.95)}`,
         boxShadow: palette.isLight
-          ? '0 10px 26px rgba(0,0,0,0.22)'
-          : `0 12px 28px rgba(0,0,0,0.52), 0 0 0 1px ${hexWithAlpha(palette.accent, 0.14)}`,
+          ? '0 12px 28px rgba(0,0,0,0.24)'
+          : '0 14px 32px rgba(0,0,0,0.58)',
         fontFamily: '"Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif',
       }}
     >
@@ -168,8 +201,7 @@ export const GlobalTooltipLayer: React.FC<GlobalTooltipLayerProps> = ({ palette 
           <kbd
             className="shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold"
             style={{
-              backgroundColor: palette.isLight ? 'rgba(255,255,255,0.14)' : hexWithAlpha(palette.surface, 0.95),
-              border: `1px solid ${palette.isLight ? 'rgba(255,255,255,0.22)' : hexWithAlpha(palette.border, 0.9)}`,
+              backgroundColor: palette.isLight ? 'rgba(255,255,255,0.14)' : hexWithAlpha(palette.bg, 0.72),
               color: palette.isLight ? '#E4E4E7' : palette.accent,
             }}
           >

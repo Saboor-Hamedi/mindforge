@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   ArrowUp,
   AtSign,
+  Bot,
   Check,
   CheckCircle2,
   Code2,
@@ -17,12 +18,12 @@ import {
   Loader2,
   RefreshCw,
   RotateCcw,
+  Settings2,
   ShieldCheck,
-  Sparkles,
   Square,
-  Trash2,
   X,
 } from 'lucide-react';
+import { AgentHeaderMenu } from '../features/agent/AgentHeaderMenu';
 import {
   AiMessage,
   AppDataIndexSnapshot,
@@ -37,11 +38,9 @@ import { buildAgentIdeKnowledgeContext } from '../utils/appDataIndex';
 import {
   AGENT_PROVIDERS,
   AgentConfigState,
-  AgentProviderId,
   fetchAgentConfigFromAppData,
   getProviderMeta,
   loadCachedAgentConfig,
-  saveAgentConfigToAppData,
 } from '../features/agent/agentConfig';
 import { hexWithAlpha } from '../data/themes';
 import { MarkdownRenderer } from '../utils/markdown';
@@ -82,11 +81,12 @@ interface RightInspectorProps {
   onToggleCheckbox: (lineIndex: number) => void;
   onApplyLuaConfig: () => void;
   onOpenExcludeSettings?: () => void;
+  onOpenAgentSettings?: () => void;
   externalPromptRequest?: { id: number; prompt: string } | null;
   onConsumeExternalPrompt?: () => void;
 }
 
-export const RightInspector: React.FC<RightInspectorProps> = ({
+export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
   open,
   activeTab,
   splitFile,
@@ -113,21 +113,23 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
   onToggleCheckbox,
   onApplyLuaConfig,
   onOpenExcludeSettings,
+  onOpenAgentSettings,
   externalPromptRequest = null,
   onConsumeExternalPrompt,
 }) => {
   const [prompt, setPrompt] = useState('');
   const [loading, setLoading] = useState(false);
   const [streamingContent, setStreamingContent] = useState<string | null>(null);
+  const [activeTools, setActiveTools] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [contextScope, setContextScope] = useState<'project' | 'active'>('project');
   const [pinnedPaths, setPinnedPaths] = useState<string[]>([]);
   const [mentionPickerOpen, setMentionPickerOpen] = useState(false);
   const [mentionFilter, setMentionFilter] = useState('');
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
-  const [agentKeyOpen, setAgentKeyOpen] = useState(false);
+  const [agentMenuOpen, setAgentMenuOpen] = useState(false);
   const [agentConfig, setAgentConfig] = useState<AgentConfigState>(() => loadCachedAgentConfig());
-  const [showAgentKey, setShowAgentKey] = useState(false);
+  const agentMenuBtnRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     if (activeTab !== 'ai') return;
@@ -233,12 +235,17 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
     const controller = new AbortController();
     abortControllerRef.current = controller;
 
+    const asksAboutIde =
+      /\b(setting|init\.lua|shortcut|keybind|plugin|extension|theme|marketplace|command|neovim|mindforge|database)\b/i.test(
+        trimmed
+      );
+    setActiveTools([]);
     const payload = {
       prompt: trimmed,
       provider: agentConfig.activeProvider,
       model: activeProviderEntry?.model || activeProviderMeta.defaultModel,
       baseUrl: activeProviderEntry?.baseUrl || activeProviderMeta.defaultBaseUrl,
-      messages: nextHistory.map((m) => ({ role: m.role, content: m.content })),
+      messages: nextHistory.slice(-6).map((m) => ({ role: m.role, content: m.content.slice(0, 1200) })),
       projectFiles: accessibleFiles.map((f) => ({
         path: f.path,
         language: f.language,
@@ -250,9 +257,8 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
       excludePatterns,
       sqlDialect,
       scope: contextScope,
-      ideKnowledgeContext: appDataIndex
-        ? buildAgentIdeKnowledgeContext(trimmed, appDataIndex)
-        : undefined,
+      ideKnowledgeContext:
+        asksAboutIde && appDataIndex ? buildAgentIdeKnowledgeContext(trimmed, appDataIndex) : undefined,
     };
 
     let accumulated = '';
@@ -292,6 +298,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
         const reader = res.body.getReader();
         const decoder = new TextDecoder();
         let buffer = '';
+        let lastFlushAt = 0;
 
         while (true) {
           const { done, value } = await reader.read();
@@ -311,11 +318,25 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
               const evt = JSON.parse(rawJson) as {
                 type?: string;
                 text?: string;
+                detail?: string;
                 error?: string;
               };
-              if (evt.type === 'delta' && typeof evt.text === 'string') {
+              if (evt.type === 'tool' && typeof evt.detail === 'string') {
+                const label = evt.detail;
+                React.startTransition(() => {
+                  setActiveTools((prev) => [...prev.slice(-4), label]);
+                });
+              } else if (evt.type === 'delta' && typeof evt.text === 'string') {
                 accumulated += evt.text;
-                setStreamingContent(accumulated);
+                const now = performance.now();
+                // Throttle Markdown re-renders to ~11fps inside startTransition so typing & navigation stay 60Hz
+                if (now - lastFlushAt >= 90) {
+                  lastFlushAt = now;
+                  const snap = accumulated;
+                  React.startTransition(() => {
+                    setStreamingContent(snap);
+                  });
+                }
               } else if (evt.type === 'error' && evt.error) {
                 throw new Error(evt.error);
               }
@@ -325,6 +346,10 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
               }
             }
           }
+        }
+        if (accumulated) {
+          const finalSnap = accumulated;
+          React.startTransition(() => setStreamingContent(finalSnap));
         }
       }
 
@@ -508,7 +533,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
     { id: 'preview', label: 'Preview', icon: <Eye className="h-3.5 w-3.5" /> },
     { id: 'links', label: totalLinks > 0 ? `Links (${totalLinks})` : 'Links', icon: <Link2 className="h-3.5 w-3.5" /> },
     { id: 'outline', label: 'Outline', icon: <ListTree className="h-3.5 w-3.5" /> },
-    { id: 'ai', label: 'Agent', icon: <Sparkles className="h-3.5 w-3.5" /> },
+    { id: 'ai', label: 'Agent', icon: <Bot className="h-3.5 w-3.5" /> },
   ];
 
   return (
@@ -850,12 +875,12 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
 
       {/* REBUILT FULL-PROJECT AI AGENT COMPOSER TAB */}
       {activeTab === 'ai' && (
-        <div className="flex min-h-0 flex-1 flex-col">
-          {/* Clean Project Context Sub-Header */}
-          <div
-            className="flex shrink-0 items-center justify-between gap-2 px-4 py-2 text-[11px]"
-            style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.5)}` }}
-          >
+        <div
+          className="flex min-h-0 flex-1 flex-col"
+          style={{ fontFamily: `"${fontFamily}", monospace` }}
+        >
+          {/* Clean, Borderless Project Context Sub-Header */}
+          <div className="flex shrink-0 items-center justify-between gap-2 px-4 py-2 text-[11px]">
             <div className="flex min-w-0 items-center gap-1.5 truncate" style={{ color: palette.muted }}>
               <FolderKanban className="h-3.5 w-3.5 shrink-0" style={{ color: palette.accent }} />
               <span className="tabular-nums font-medium" style={{ color: palette.text }}>
@@ -881,131 +906,38 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
               )}
             </div>
 
-            <div className="flex shrink-0 items-center gap-1.5">
+            <div className="flex shrink-0 items-center gap-1">
               <button
+                ref={agentMenuBtnRef}
                 type="button"
-                onClick={() => setAgentKeyOpen((v) => !v)}
-                data-tooltip={`Configure ${activeProviderMeta.label} key (saved in app.json)`}
-                className="flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[11px] transition-opacity hover:bg-white/5 hover:opacity-100"
+                onClick={() => setAgentMenuOpen((v) => !v)}
+                data-tooltip="Agent settings & session"
+                aria-label="Agent settings"
+                className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md opacity-75 transition-all hover:bg-white/8 hover:opacity-100"
                 style={{
-                  color: hasAgentKey ? '#34D399' : palette.accent,
-                  opacity: agentKeyOpen ? 1 : 0.9,
+                  color: agentMenuOpen ? palette.accent : hasAgentKey ? palette.text : palette.muted,
+                  backgroundColor: agentMenuOpen ? hexWithAlpha(palette.accent, 0.14) : 'transparent',
                 }}
               >
-                <KeyRound className="h-3 w-3" />
-                <span>{activeProviderMeta.shortLabel}</span>
+                <Settings2 className="h-3.5 w-3.5" />
               </button>
 
-              {aiMessages.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onAiMessagesChange([]);
-                    setError(null);
-                  }}
-                  data-tooltip="New conversation"
-                  className="flex shrink-0 cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[11px] opacity-75 transition-opacity hover:opacity-100"
-                  style={{ color: palette.muted }}
-                >
-                  <Trash2 className="h-3 w-3" />
-                  <span>Clear</span>
-                </button>
-              )}
+              <AgentHeaderMenu
+                open={agentMenuOpen}
+                anchorRef={agentMenuBtnRef}
+                palette={palette}
+                providerLabel={activeProviderMeta.shortLabel}
+                hasMessages={aiMessages.length > 0}
+                onClearSession={() => {
+                  onAiMessagesChange([]);
+                  setError(null);
+                }}
+                onOpenAgentSettings={onOpenAgentSettings}
+                onOpenExcludeSettings={onOpenExcludeSettings}
+                onClose={() => setAgentMenuOpen(false)}
+              />
             </div>
           </div>
-
-          {agentKeyOpen && (
-            <div
-              className="shrink-0 space-y-2 px-4 py-2.5 text-[11px]"
-              style={{
-                backgroundColor: hexWithAlpha(palette.surface, 0.45),
-                borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.5)}`,
-              }}
-            >
-              <div className="flex flex-wrap gap-1">
-                {AGENT_PROVIDERS.map((p) => {
-                  const sel = agentConfig.activeProvider === p.id;
-                  const configured = Boolean(agentConfig.providers[p.id]?.apiKey?.trim());
-                  return (
-                    <button
-                      key={p.id}
-                      type="button"
-                      onClick={() => {
-                        const next: AgentConfigState = { ...agentConfig, activeProvider: p.id as AgentProviderId };
-                        setAgentConfig(next);
-                        void saveAgentConfigToAppData(next);
-                      }}
-                      className="flex cursor-pointer items-center gap-1 rounded px-2 py-0.5 text-[10.5px] font-medium"
-                      style={{
-                        backgroundColor: sel ? hexWithAlpha(palette.accent, 0.16) : hexWithAlpha(palette.bg, 0.55),
-                        color: sel ? palette.text : palette.muted,
-                        border: `1px solid ${sel ? hexWithAlpha(palette.accent, 0.7) : hexWithAlpha(palette.border, 0.4)}`,
-                      }}
-                    >
-                      <span
-                        className="h-1.5 w-1.5 rounded-full"
-                        style={{ backgroundColor: configured ? '#34D399' : hexWithAlpha(palette.muted, 0.4) }}
-                      />
-                      <span>{p.shortLabel}</span>
-                    </button>
-                  );
-                })}
-              </div>
-              <div className="flex items-center gap-1.5">
-                <input
-                  type={showAgentKey ? 'text' : 'password'}
-                  value={activeProviderEntry?.apiKey ?? ''}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    setAgentConfig((prev) => ({
-                      ...prev,
-                      providers: {
-                        ...prev.providers,
-                        [prev.activeProvider]: {
-                          ...prev.providers[prev.activeProvider],
-                          apiKey: val,
-                        },
-                      },
-                    }));
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      void saveAgentConfigToAppData(agentConfig);
-                      setAgentKeyOpen(false);
-                      setError(null);
-                    }
-                  }}
-                  placeholder={`${activeProviderMeta.label} API key (${activeProviderMeta.keyPlaceholder})`}
-                  className="min-w-0 flex-1 rounded px-2 py-1 font-mono text-[11px] outline-none"
-                  style={{
-                    backgroundColor: palette.bg,
-                    color: palette.text,
-                    border: `1px solid ${hexWithAlpha(palette.border, 0.55)}`,
-                  }}
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowAgentKey((v) => !v)}
-                  className="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded opacity-70 hover:opacity-100"
-                  style={{ color: palette.muted }}
-                >
-                  {showAgentKey ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    void saveAgentConfigToAppData(agentConfig);
-                    setAgentKeyOpen(false);
-                    setError(null);
-                  }}
-                  className="shrink-0 cursor-pointer rounded px-2 py-1 text-[11px] font-semibold"
-                  style={{ backgroundColor: palette.accent, color: palette.bg }}
-                >
-                  Save
-                </button>
-              </div>
-            </div>
-          )}
 
           {/* Conversation Viewport or Polished Project-Aware Empty State */}
           <div className="flex-1 overflow-y-auto px-4 py-4">
@@ -1019,20 +951,18 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                       color: palette.accent,
                     }}
                   >
-                    <Sparkles className="h-4.5 w-4.5" />
+                    <Bot className="h-4.5 w-4.5" />
                   </div>
                   <div className="flex items-center justify-between gap-2">
                     <h3 className="text-[15px] font-semibold tracking-tight" style={{ color: palette.text }}>
                       Engineering Mentor
                     </h3>
                     <span className="font-mono text-[10px] font-medium" style={{ color: palette.muted }}>
-                      Guides you · No vibe-coding
+                      Tool-driven · Low token
                     </span>
                   </div>
                   <p className="text-xs leading-relaxed" style={{ color: palette.muted }}>
-                    Powered by Vercel AI SDK across{' '}
-                    <strong style={{ color: palette.text }}>{accessibleFiles.length} workspace files</strong>{' '}
-                    ({totalIndexedLines.toLocaleString()} lines) + AppData docs. Pinpoints root causes, explains bugs, and guides your edits—never dumps turnkey code.
+                    Inspects only the specific files and lines needed using workspace tools (<code className="font-mono">list_files</code>, <code className="font-mono">read_file</code>, <code className="font-mono">search_files</code>) so responses stay fast, accurate, and low-token.
                     {excludePatterns.length > 0 && (
                       <>
                         {' '}
@@ -1091,21 +1021,29 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                   <div key={msg.id} className={msg.role === 'user' ? 'flex justify-end' : 'group space-y-1.5'}>
                     {msg.role === 'user' ? (
                       <div
-                        className="max-w-[88%] rounded-xl px-3.5 py-2.5 text-[12.5px] leading-relaxed whitespace-pre-wrap"
+                        className="max-w-[88%] rounded-xl px-3.5 py-2.5 text-[12px] leading-relaxed whitespace-pre-wrap"
                         style={{
-                          backgroundColor: hexWithAlpha(palette.surface, 0.95),
-                          border: `1px solid ${hexWithAlpha(palette.border, 0.75)}`,
+                          backgroundColor: hexWithAlpha(palette.surface, 0.9),
                           color: palette.text,
                         }}
                       >
                         {msg.content}
                       </div>
                     ) : (
-                      <div className="space-y-1.5">
-                        <div className="flex items-center justify-between text-[11px]">
-                          <span className="font-semibold" style={{ color: palette.accent }}>
-                            Mentor
-                          </span>
+                      <div className="space-y-1">
+                        <div className="text-[11px] font-semibold" style={{ color: palette.accent }}>
+                          Mentor
+                        </div>
+                        <div className="text-[12px] leading-relaxed" style={{ color: palette.text }}>
+                          <MarkdownRenderer
+                            content={msg.content}
+                            palette={palette}
+                            files={accessibleFiles}
+                            onOpenWikilink={onOpenWikilink}
+                            fontSize={12}
+                          />
+                        </div>
+                        <div className="flex items-center pt-0.5">
                           <button
                             type="button"
                             onClick={() => {
@@ -1113,26 +1051,42 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                               setCopiedMsgId(msg.id);
                               window.setTimeout(() => setCopiedMsgId(null), 1500);
                             }}
-                            className="flex cursor-pointer items-center gap-1 opacity-0 transition-opacity group-hover:opacity-80 hover:opacity-100"
+                            data-tooltip={copiedMsgId === msg.id ? 'Copied' : 'Copy response'}
+                            data-tooltip-pos="top"
+                            aria-label="Copy response"
+                            className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md opacity-45 transition-all hover:bg-white/8 hover:opacity-100"
                             style={{ color: copiedMsgId === msg.id ? '#10B981' : palette.muted }}
                           >
-                            {copiedMsgId === msg.id ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-                            <span>{copiedMsgId === msg.id ? 'Copied' : 'Copy'}</span>
+                            {copiedMsgId === msg.id ? (
+                              <Check className="h-3 w-3" />
+                            ) : (
+                              <Copy className="h-3 w-3" />
+                            )}
                           </button>
-                        </div>
-                        <div className="text-[12.5px] leading-relaxed" style={{ color: palette.text }}>
-                          <MarkdownRenderer
-                            content={msg.content}
-                            palette={palette}
-                            files={accessibleFiles}
-                            onOpenWikilink={onOpenWikilink}
-                            fontSize={12.5}
-                          />
                         </div>
                       </div>
                     )}
                   </div>
                 ))}
+
+                {loading && activeTools.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {activeTools.map((t, idx) => (
+                      <span
+                        key={`${t}_${idx}`}
+                        className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-mono text-[10px]"
+                        style={{
+                          backgroundColor: hexWithAlpha(palette.surface, 0.75),
+                          border: `1px solid ${hexWithAlpha(palette.border, 0.4)}`,
+                          color: palette.muted,
+                        }}
+                      >
+                        <Code2 className="h-2.5 w-2.5 shrink-0" style={{ color: palette.accent }} />
+                        <span>{t}</span>
+                      </span>
+                    ))}
+                  </div>
+                )}
 
                 {loading && streamingContent ? (
                   <div className="space-y-1.5">
@@ -1437,4 +1391,6 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
       )}
     </aside>
   );
-};
+});
+
+RightInspector.displayName = 'RightInspector';

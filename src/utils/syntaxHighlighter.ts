@@ -281,6 +281,165 @@ function setCachedLineTokens(key: string, value: CachedLineTokens): void {
   LINE_TOKEN_CACHE.set(key, value);
 }
 
+function tokenizePythonInlineExpr(expr: string, baseCol: number): SyntaxToken[] {
+  const out: SyntaxToken[] = [];
+  let i = 0;
+  const n = expr.length;
+  while (i < n) {
+    const ch = expr[i];
+    if (ch === ':' && out.length > 0) {
+      // Format specifier inside f-string, e.g. {val:.2f}
+      out.push({ kind: 'punctuation', value: ':', colStart: baseCol + i, colEnd: baseCol + i + 1 });
+      if (i + 1 < n) {
+        out.push({ kind: 'decorator', value: expr.slice(i + 1), colStart: baseCol + i + 1, colEnd: baseCol + n });
+      }
+      break;
+    }
+    if (ch === '"' || ch === "'") {
+      let j = i + 1;
+      while (j < n && expr[j] !== ch) {
+        if (expr[j] === '\\') j++;
+        j++;
+      }
+      if (j < n) j++;
+      out.push({ kind: 'string', value: expr.slice(i, j), colStart: baseCol + i, colEnd: baseCol + j });
+      i = j;
+      continue;
+    }
+    if (/\d/.test(ch)) {
+      let j = i + 1;
+      while (j < n && /[0-9a-fA-FxXoObB._]/.test(expr[j])) j++;
+      out.push({ kind: 'number', value: expr.slice(i, j), colStart: baseCol + i, colEnd: baseCol + j });
+      i = j;
+      continue;
+    }
+    if (/[A-Za-z_]/.test(ch)) {
+      let j = i + 1;
+      while (j < n && /[A-Za-z0-9_]/.test(expr[j])) j++;
+      const word = expr.slice(i, j);
+      let kind: TokenKind = 'type';
+      if (PYTHON_KEYWORDS.has(word)) kind = 'keyword';
+      else if (expr[j] === '(') kind = 'function';
+      else if (i > 0 && expr[i - 1] === '.') kind = 'property';
+      else if (/^[a-z_]/.test(word)) kind = 'accent' as TokenKind;
+      // Use 'decorator' for lowercase variables so they always stand out clearly from string text
+      if (kind === ('accent' as TokenKind)) kind = 'decorator';
+      out.push({ kind, value: word, colStart: baseCol + i, colEnd: baseCol + j });
+      i = j;
+      continue;
+    }
+    if (/[=+\-*/<>!&|]/.test(ch)) {
+      out.push({ kind: 'operator', value: ch, colStart: baseCol + i, colEnd: baseCol + i + 1 });
+      i++;
+      continue;
+    }
+    if (/[()[\].,]/.test(ch)) {
+      out.push({ kind: 'punctuation', value: ch, colStart: baseCol + i, colEnd: baseCol + i + 1 });
+      i++;
+      continue;
+    }
+    out.push({ kind: 'plain', value: ch, colStart: baseCol + i, colEnd: baseCol + i + 1 });
+    i++;
+  }
+  return out;
+}
+
+function tokenizePythonFString(
+  rawStr: string,
+  startCol: number,
+  quoteChar: string,
+  outTokens: SyntaxToken[]
+): void {
+  const hasClose = rawStr.length >= 2 && rawStr.endsWith(quoteChar);
+  const innerEnd = hasClose ? rawStr.length - 1 : rawStr.length;
+
+  outTokens.push({ kind: 'string', value: rawStr[0], colStart: startCol, colEnd: startCol + 1 });
+  let segStart = 1;
+  let k = 1;
+
+  while (k < innerEnd) {
+    if (rawStr[k] === '\\' && k + 1 < innerEnd) {
+      k += 2;
+      continue;
+    }
+    // Escaped braces {{ or }} stay as literal string
+    if (rawStr[k] === '{' && rawStr[k + 1] === '{') {
+      k += 2;
+      continue;
+    }
+    if (rawStr[k] === '}' && rawStr[k + 1] === '}') {
+      k += 2;
+      continue;
+    }
+    if (rawStr[k] === '{') {
+      if (k > segStart) {
+        outTokens.push({
+          kind: 'string',
+          value: rawStr.slice(segStart, k),
+          colStart: startCol + segStart,
+          colEnd: startCol + k,
+        });
+      }
+      // Find matching closing brace (respecting nested braces)
+      let depth = 1;
+      let m = k + 1;
+      while (m < innerEnd && depth > 0) {
+        if (rawStr[m] === '{') depth++;
+        else if (rawStr[m] === '}') depth--;
+        if (depth > 0) m++;
+      }
+      outTokens.push({
+        kind: 'punctuation',
+        value: '{',
+        colStart: startCol + k,
+        colEnd: startCol + k + 1,
+      });
+      if (m > k + 1) {
+        outTokens.push(...tokenizePythonInlineExpr(rawStr.slice(k + 1, m), startCol + k + 1));
+      }
+      if (m < innerEnd && rawStr[m] === '}') {
+        outTokens.push({
+          kind: 'punctuation',
+          value: '}',
+          colStart: startCol + m,
+          colEnd: startCol + m + 1,
+        });
+        k = m + 1;
+      } else {
+        k = m;
+      }
+      segStart = k;
+      continue;
+    }
+    k++;
+  }
+
+  if (innerEnd > segStart) {
+    outTokens.push({
+      kind: 'string',
+      value: rawStr.slice(segStart, innerEnd),
+      colStart: startCol + segStart,
+      colEnd: startCol + innerEnd,
+    });
+  }
+  if (hasClose) {
+    outTokens.push({
+      kind: 'string',
+      value: rawStr[innerEnd],
+      colStart: startCol + innerEnd,
+      colEnd: startCol + rawStr.length,
+    });
+  }
+}
+
+function isPythonFStringPrefix(line: string, quoteIdx: number): boolean {
+  if (quoteIdx <= 0) return false;
+  let start = quoteIdx;
+  while (start > 0 && /[A-Za-z0-9_]/.test(line[start - 1])) start--;
+  const prefix = line.slice(start, quoteIdx).toLowerCase();
+  return prefix === 'f' || prefix === 'rf' || prefix === 'fr';
+}
+
 export function tokenizeDocument(
   source: string,
   language: CodeLanguage,
@@ -449,7 +608,7 @@ export function tokenizeDocument(
         continue;
       }
 
-      // Strings (detect Tailwind className="..." inside TS/JS/HTML!)
+      // Strings (Python f-strings + Tailwind className="..." inside TS/JS/HTML)
       if (line[i] === '"' || line[i] === "'" || line[i] === '`') {
         const q = line[i];
         let j = i + 1;
@@ -461,7 +620,9 @@ export function tokenizeDocument(
         const rawStr = line.slice(i, j);
         const before = line.slice(0, i);
         const isClassAttr = /(?:className|class)\s*=\s*$/.test(before);
-        if (isClassAttr && rawStr.length >= 2) {
+        if (language === 'python' && (q === '"' || q === "'") && isPythonFStringPrefix(line, i)) {
+          tokenizePythonFString(rawStr, i, q, tokens);
+        } else if (isClassAttr && rawStr.length >= 2) {
           tokens.push({ kind: 'string', value: q, colStart: i, colEnd: i + 1 });
           const inner = rawStr.slice(1, rawStr.endsWith(q) ? -1 : undefined);
           let local = 0;

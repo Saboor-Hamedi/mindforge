@@ -10,10 +10,9 @@
  *  - src/features/learn/errorHints.ts (getPlainEnglishErrorHint, extractMissingPythonPackage)
  */
 import React, { useState } from 'react';
-import { Check, CheckCircle2, Clock, Copy, Sparkles, Terminal, XCircle } from 'lucide-react';
+import { Check, CheckCircle2, Clock, Copy, MessageSquare, Terminal, XCircle } from 'lucide-react';
 import { ThemePalette } from '../../types';
 import { hexWithAlpha } from '../../data/themes';
-import { extractMissingPythonPackage, getPlainEnglishErrorHint } from '../learn/errorHints';
 
 export interface TerminalEntryItem {
   id: string;
@@ -91,8 +90,6 @@ export const TerminalOutputEntry: React.FC<TerminalOutputEntryProps> = ({
   renderClickableLine,
   onJumpToFileLine,
   onAskMentorAboutError,
-  onExecuteCommand,
-  onToast,
 }) => {
   const [copied, setCopied] = useState(false);
 
@@ -100,9 +97,6 @@ export const TerminalOutputEntry: React.FC<TerminalOutputEntryProps> = ({
   const parsedHeader = lines.length > 0 ? parseRunHeader(lines[0]) : null;
   const bodyLines = parsedHeader ? lines.slice(1) : lines;
   const bodyText = bodyLines.join('\n');
-
-  const hint = entry.kind === 'error' ? getPlainEnglishErrorHint(entry.text) : null;
-  const missingPkg = entry.kind === 'error' ? extractMissingPythonPackage(entry.text) : null;
 
   const handleCopy = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -122,36 +116,19 @@ export const TerminalOutputEntry: React.FC<TerminalOutputEntryProps> = ({
     const isClickableFile = /\.[a-z0-9]+$/i.test(parsedHeader.target) && Boolean(onJumpToFileLine);
 
     return (
-      <div
-        className="group my-2 overflow-hidden rounded-lg"
-        style={{
-          backgroundColor: hexWithAlpha(palette.bg, 0.45),
-          border: `1px solid ${hexWithAlpha(parsedHeader.ok ? palette.border : '#FB7185', parsedHeader.ok ? 0.55 : 0.4)}`,
-          borderLeft: `3px solid ${statusColor}`,
-        }}
-      >
-        {/* Structured Run Header */}
-        <div
-          className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5"
-          style={{
-            backgroundColor: hexWithAlpha(palette.surface, 0.5),
-            borderBottom: bodyLines.length > 0 ? `1px solid ${hexWithAlpha(palette.border, 0.32)}` : undefined,
-          }}
-        >
+      <div className="group my-1.5 rounded-[5px] px-2 py-1.5" style={{ backgroundColor: hexWithAlpha(palette.bg, 0.28) }}>
+        {/* Clean, badge-free execution header */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
           <div className="flex min-w-0 items-center gap-2">
             {parsedHeader.ok ? (
-              <CheckCircle2 className="h-3.5 w-3.5 shrink-0" style={{ color: statusColor }} />
+              <CheckCircle2 className="h-3 w-3 shrink-0" style={{ color: statusColor }} />
             ) : (
-              <XCircle className="h-3.5 w-3.5 shrink-0" style={{ color: statusColor }} />
+              <XCircle className="h-3 w-3 shrink-0" style={{ color: statusColor }} />
             )}
 
             <span
-              className="inline-flex shrink-0 items-center rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold leading-none"
-              style={{
-                backgroundColor: hexWithAlpha(envAccent, 0.14),
-                color: envAccent,
-                border: `1px solid ${hexWithAlpha(envAccent, 0.28)}`,
-              }}
+              className="shrink-0 font-mono text-[10.5px] font-medium"
+              style={{ color: envAccent }}
             >
               {parsedHeader.envTag}
             </span>
@@ -176,7 +153,7 @@ export const TerminalOutputEntry: React.FC<TerminalOutputEntryProps> = ({
             )}
           </div>
 
-          <div className="flex shrink-0 items-center gap-1.5">
+          <div className="flex shrink-0 items-center gap-2">
             {parsedHeader.extraMeta && (
               <span className="font-sans text-[10px]" style={{ color: palette.muted }}>
                 {parsedHeader.extraMeta}
@@ -184,7 +161,7 @@ export const TerminalOutputEntry: React.FC<TerminalOutputEntryProps> = ({
             )}
             {parsedHeader.duration && (
               <span
-                className="inline-flex items-center gap-1 font-mono text-[10px] tabular-nums"
+                className="inline-flex items-center gap-1 font-mono text-[10px] tabular-nums opacity-75"
                 style={{ color: palette.muted }}
               >
                 <Clock className="h-2.5 w-2.5 opacity-70" />
@@ -193,11 +170,8 @@ export const TerminalOutputEntry: React.FC<TerminalOutputEntryProps> = ({
             )}
             {parsedHeader.exitCode !== null && (
               <span
-                className="rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold leading-none tabular-nums"
-                style={{
-                  backgroundColor: hexWithAlpha(statusColor, 0.14),
-                  color: statusColor,
-                }}
+                className="font-mono text-[10px] tabular-nums opacity-85"
+                style={{ color: statusColor }}
               >
                 exit {parsedHeader.exitCode}
               </span>
@@ -205,8 +179,9 @@ export const TerminalOutputEntry: React.FC<TerminalOutputEntryProps> = ({
             <button
               type="button"
               onClick={handleCopy}
-              title="Copy output"
-              className="flex h-5 w-5 cursor-pointer items-center justify-center rounded opacity-0 transition-opacity group-hover:opacity-80 hover:!opacity-100 hover:bg-white/5"
+              data-tooltip={copied ? 'Copied' : 'Copy output'}
+              aria-label="Copy output"
+              className="flex h-5 w-5 cursor-pointer items-center justify-center rounded-[5px] opacity-0 transition-opacity group-hover:opacity-80 hover:!opacity-100 hover:bg-white/6"
               style={{ color: copied ? '#34D399' : palette.muted }}
             >
               {copied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
@@ -218,14 +193,11 @@ export const TerminalOutputEntry: React.FC<TerminalOutputEntryProps> = ({
                   e.stopPropagation();
                   onAskMentorAboutError(entry.text);
                 }}
-                className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 font-sans text-[10px] font-medium transition-opacity hover:opacity-100"
-                style={{
-                  backgroundColor: hexWithAlpha(palette.accent, 0.16),
-                  color: palette.accent,
-                }}
+                className="inline-flex cursor-pointer items-center gap-1 rounded-[5px] px-1.5 py-0.5 font-sans text-[10px] font-medium transition-opacity hover:bg-white/6"
+                style={{ color: palette.accent }}
                 title="Ask Engineering Mentor to diagnose this error"
               >
-                <Sparkles className="h-2.5 w-2.5" />
+                <MessageSquare className="h-2.5 w-2.5" />
                 <span>Ask Mentor</span>
               </button>
             )}
@@ -235,7 +207,7 @@ export const TerminalOutputEntry: React.FC<TerminalOutputEntryProps> = ({
         {/* Stdout / Stderr Body */}
         {bodyLines.length > 0 && (
           <div
-            className="px-3 py-2 text-[12px] leading-relaxed whitespace-pre-wrap break-words"
+            className="pl-5 pt-0.5 text-[12px] leading-relaxed whitespace-pre-wrap break-words"
             style={{ color: parsedHeader.ok ? palette.text : '#FCA5A5' }}
           >
             {bodyLines.map((ln, idx) => (
@@ -243,37 +215,6 @@ export const TerminalOutputEntry: React.FC<TerminalOutputEntryProps> = ({
                 {renderClickableLine(ln)}
               </div>
             ))}
-          </div>
-        )}
-
-        {/* Friendly Error Hint + 1-Click pip install */}
-        {hint && (
-          <div
-            className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 font-sans text-[11px]"
-            style={{
-              backgroundColor: hexWithAlpha('#F59E0B', 0.09),
-              borderTop: `1px solid ${hexWithAlpha('#F59E0B', 0.22)}`,
-              color: palette.text,
-            }}
-          >
-            <span className="min-w-0 flex-1">{hint}</span>
-            {missingPkg && (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onExecuteCommand(`pip install ${missingPkg}`);
-                  onToast(`Installing ${missingPkg}…`);
-                }}
-                className="shrink-0 cursor-pointer rounded px-2 py-0.5 font-mono text-[10.5px] font-semibold transition-opacity hover:opacity-100"
-                style={{
-                  backgroundColor: hexWithAlpha(palette.accent, 0.2),
-                  color: palette.accent,
-                }}
-              >
-                pip install {missingPkg}
-              </button>
-            )}
           </div>
         )}
       </div>
@@ -324,40 +265,11 @@ export const TerminalOutputEntry: React.FC<TerminalOutputEntryProps> = ({
             }}
             title="Ask Engineering Mentor to diagnose this error"
           >
-            <Sparkles className="h-3 w-3" />
+            <MessageSquare className="h-3 w-3" />
             <span>Ask Mentor</span>
           </button>
         )}
       </div>
-      {hint && (
-        <div
-          className="flex flex-wrap items-center justify-between gap-2 rounded-md px-2.5 py-1.5 font-sans text-[11px]"
-          style={{
-            backgroundColor: hexWithAlpha('#F59E0B', 0.1),
-            border: `1px solid ${hexWithAlpha('#F59E0B', 0.28)}`,
-            color: palette.text,
-          }}
-        >
-          <span className="min-w-0 flex-1">{hint}</span>
-          {missingPkg && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onExecuteCommand(`pip install ${missingPkg}`);
-                onToast(`Installing ${missingPkg}…`);
-              }}
-              className="shrink-0 cursor-pointer rounded px-2 py-0.5 font-mono text-[10.5px] font-semibold transition-opacity hover:opacity-100"
-              style={{
-                backgroundColor: hexWithAlpha(palette.accent, 0.2),
-                color: palette.accent,
-              }}
-            >
-              pip install {missingPkg}
-            </button>
-          )}
-        </div>
-      )}
     </div>
   );
 };

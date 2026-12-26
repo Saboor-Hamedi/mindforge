@@ -1,4 +1,4 @@
-export type AppMode = 'normal' | 'graph' | 'marketplace' | 'settings' | 'stats' | 'doc' | 'changelog' | 'help' | 'scan_report' | 'scan_history';
+export type AppMode = 'normal' | 'graph' | 'schema' | 'marketplace' | 'settings' | 'stats' | 'doc' | 'changelog' | 'help' | 'scan_report' | 'scan_history';
 
 export type SidebarView = 'explorer' | 'search' | 'db' | 'git' | 'tests';
 
@@ -288,6 +288,9 @@ export interface CodeDiagnostic {
   severity: 'error' | 'warning' | 'info';
   source: 'pyforge' | 'ruff' | 'lua' | 'sql' | 'json';
   message: string;
+  code?: string;
+  symbol?: string;
+  unused?: boolean;
 }
 
 export type CompletionKind =
@@ -311,6 +314,7 @@ export interface CompletionItem {
   documentation?: string;
   cursorBack?: number;
   fileId?: string;
+  autoImportText?: string;
 }
 
 export interface OpenTab {
@@ -415,6 +419,7 @@ export interface OutlineHeading {
 export interface AppSettings {
   themeKind: ThemeKind;
   customThemeId?: string | null;
+  selectionBackground?: string | null;
   accentOverrides: AccentOverrides;
   opacity: number;
   blurEffect: BlurEffect;

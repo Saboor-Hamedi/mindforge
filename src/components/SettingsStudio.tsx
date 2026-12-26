@@ -18,7 +18,6 @@ import {
   RotateCcw,
   Search,
   Sliders,
-  Sparkles,
   Upload,
   Volume2,
   X,
@@ -131,7 +130,7 @@ const Switch: React.FC<{
   checked: boolean;
   accent: string;
   surface: string;
-  border: string;
+  border?: string;
   onChange: (next: boolean) => void;
 }> = ({ checked, accent, surface, border, onChange }) => (
   <button
@@ -142,12 +141,12 @@ const Switch: React.FC<{
     className="relative inline-flex h-[18px] w-[32px] shrink-0 cursor-pointer items-center rounded-full transition-colors duration-150"
     style={{
       backgroundColor: checked ? accent : hexWithAlpha(surface, 0.9),
-      border: `1px solid ${checked ? accent : hexWithAlpha(border, 0.65)}`,
+      boxShadow: !checked && border ? `inset 0 0 0 1px ${hexWithAlpha(border, 0.45)}` : 'none',
     }}
   >
     <span
-      className="inline-block h-3 w-3 rounded-full bg-white transition-transform duration-150"
-      style={{ transform: checked ? 'translateX(15px)' : 'translateX(2px)' }}
+      className="inline-block h-3 w-3 rounded-full bg-white shadow-xs transition-transform duration-150"
+      style={{ transform: checked ? 'translateX(16px)' : 'translateX(3px)' }}
     />
   </button>
 );
@@ -155,14 +154,16 @@ const Switch: React.FC<{
 const PrefRow: React.FC<{
   label: string;
   hint?: string;
-  border: string;
+  border?: string;
   text: string;
   muted: string;
   children: React.ReactNode;
 }> = ({ label, hint, border, text, muted, children }) => (
   <div
-    className="flex items-center justify-between gap-6 py-3"
-    style={{ borderBottom: `1px solid ${hexWithAlpha(border, 0.22)}` }}
+    className="flex items-center justify-between gap-6 py-3 transition-colors"
+    style={{
+      borderBottom: border ? `1px solid ${hexWithAlpha(border, 0.18)}` : undefined,
+    }}
   >
     <div className="min-w-0">
       <div className="text-[12.5px] font-medium leading-snug" style={{ color: text }}>
@@ -180,8 +181,8 @@ const PrefRow: React.FC<{
 
 const GroupHeading: React.FC<{ label: string; muted: string }> = ({ label, muted }) => (
   <div
-    className="pt-6 pb-1.5 text-[10px] font-semibold tracking-[0.09em] uppercase"
-    style={{ color: hexWithAlpha(muted, 0.72) }}
+    className="pt-6 pb-1.5 text-[10.5px] font-semibold tracking-wider uppercase"
+    style={{ color: hexWithAlpha(muted, 0.78) }}
   >
     {label}
   </div>
@@ -202,10 +203,10 @@ function Segmented<T extends string | number>({
 }) {
   return (
     <div
-      className="inline-flex items-center rounded-md p-0.5"
+      className="inline-flex items-center rounded-[5px] p-0.5"
       style={{
-        backgroundColor: hexWithAlpha(palette.surface, 0.72),
-        border: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
+        backgroundColor: hexWithAlpha(palette.surface, 0.7),
+        boxShadow: `inset 0 0 0 1px ${hexWithAlpha(palette.border, 0.28)}`,
       }}
     >
       {options.map((opt) => {
@@ -222,7 +223,7 @@ function Segmented<T extends string | number>({
               fontFamily: opt.fontFamily,
               backgroundColor: active ? palette.bg : 'transparent',
               color: active ? palette.text : palette.muted,
-              boxShadow: active ? `0 0 0 1px ${hexWithAlpha(palette.border, 0.45)}` : 'none',
+              boxShadow: active ? `0 1px 2px ${hexWithAlpha('#000000', 0.25)}` : 'none',
             }}
           >
             {opt.label}
@@ -241,16 +242,16 @@ const Stepper: React.FC<{
   palette: ThemePalette;
 }> = ({ display, onDec, onInc, onReset, palette }) => (
   <div
-    className="inline-flex items-center rounded-md"
+    className="inline-flex items-center rounded-[5px]"
     style={{
-      backgroundColor: hexWithAlpha(palette.surface, 0.72),
-      border: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
+      backgroundColor: hexWithAlpha(palette.surface, 0.7),
+      boxShadow: `inset 0 0 0 1px ${hexWithAlpha(palette.border, 0.28)}`,
     }}
   >
     <button
       type="button"
       onClick={onDec}
-      className="flex h-6 w-6 cursor-pointer items-center justify-center opacity-70 transition-opacity hover:opacity-100"
+      className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-l-[5px] opacity-70 transition-opacity hover:bg-white/6 hover:opacity-100"
       style={{ color: palette.text }}
     >
       <Minus className="h-3 w-3" />
@@ -262,18 +263,14 @@ const Stepper: React.FC<{
       className={`min-w-[46px] px-1 text-center font-mono text-[11px] font-medium tabular-nums ${
         onReset ? 'cursor-pointer hover:underline' : 'cursor-default'
       }`}
-      style={{
-        color: palette.text,
-        borderLeft: `1px solid ${hexWithAlpha(palette.border, 0.25)}`,
-        borderRight: `1px solid ${hexWithAlpha(palette.border, 0.25)}`,
-      }}
+      style={{ color: palette.text }}
     >
       {display}
     </button>
     <button
       type="button"
       onClick={onInc}
-      className="flex h-6 w-6 cursor-pointer items-center justify-center opacity-70 transition-opacity hover:opacity-100"
+      className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-r-[5px] opacity-70 transition-opacity hover:bg-white/6 hover:opacity-100"
       style={{ color: palette.text }}
     >
       <Plus className="h-3 w-3" />
@@ -284,7 +281,7 @@ const Stepper: React.FC<{
 export const SettingsStudio: React.FC<SettingsStudioProps> = ({
   settings,
   palette,
-  sidebarWidth = 248,
+  sidebarWidth = 228,
   onResizeSidebarWidth,
   allNodes = [],
   appDataIndex = null,
@@ -689,18 +686,8 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
         },
         actionText: 'Open',
       },
-      {
-        id: 'updates',
-        label: 'Updates & macOS Installer',
-        sectionLabel: 'Config',
-        keywords: 'update release version install upgrade mac',
-        onAction: () => {
-          setQuickSearch('');
-          onOpenUpdateWizard();
-        },
-        actionText: 'Open',
-      },
     ];
+    void onOpenUpdateWizard;
     return items.filter(
       (it) =>
         it.label.toLowerCase().includes(q) ||
@@ -710,8 +697,7 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
   }, [quickSearch, settings, onUpdateSettings, onOpenSettingsJson, onOpenInitLua, onOpenUpdateWizard]);
 
   const subtleBtnStyle: React.CSSProperties = {
-    backgroundColor: hexWithAlpha(palette.surface, 0.7),
-    border: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
+    backgroundColor: hexWithAlpha(palette.surface, 0.62),
     color: palette.text,
   };
 
@@ -794,100 +780,135 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
             </button>
           </div>
         }
-        sidebarBody={
-          <div className="flex min-h-0 flex-1 flex-col">
-            {/* Compact Search matching Explorer filter style */}
-            <div className="px-2 pt-2 pb-1.5">
-              <div
-                className="flex items-center gap-1.5 rounded-md px-2 py-1"
-                style={{
-                  backgroundColor: hexWithAlpha(palette.bg, 0.72),
-                  border: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
-                }}
+        sidebarSubHeader={
+          <div className="flex w-full items-center gap-1.5 px-1">
+            <Search className="h-3 w-3 shrink-0 opacity-50" style={{ color: palette.muted }} />
+            <input
+              ref={searchRef}
+              value={quickSearch}
+              onChange={(e) => setQuickSearch(e.target.value)}
+              placeholder="Search settings..."
+              className="min-w-0 flex-1 bg-transparent text-[11px] outline-none"
+              style={{ color: palette.text }}
+            />
+            {quickSearch && (
+              <button
+                type="button"
+                onClick={() => setQuickSearch('')}
+                className="cursor-pointer opacity-60 hover:opacity-100"
+                style={{ color: palette.muted }}
               >
-                <Search className="h-3.5 w-3.5 shrink-0 opacity-50" style={{ color: palette.muted }} />
-                <input
-                  ref={searchRef}
-                  value={quickSearch}
-                  onChange={(e) => setQuickSearch(e.target.value)}
-                  placeholder="Search settings..."
-                  className="w-full bg-transparent text-[11.5px] outline-none"
-                  style={{ color: palette.text }}
-                />
-                {quickSearch && (
-                  <button
-                    type="button"
-                    onClick={() => setQuickSearch('')}
-                    className="cursor-pointer opacity-60 hover:opacity-100"
-                    style={{ color: palette.muted }}
-                  >
-                    <X className="h-3 w-3" />
-                  </button>
-                )}
-              </div>
-            </div>
+                <X className="h-3 w-3" />
+              </button>
+            )}
+          </div>
+        }
+        sidebarBody={
+          <div className="mf-no-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto">
+            {(
+              [
+                {
+                  heading: 'Preferences',
+                  ids: ['look', 'editor', 'keys', 'exclusions'] as StudioTab[],
+                },
+                {
+                  heading: 'Integrations & System',
+                  ids: ['databases', 'agent', 'sync'] as StudioTab[],
+                },
+              ] as const
+            ).map((group, gIdx) => (
+              <div key={group.heading}>
+                <div
+                  className="px-3 py-1.5 text-[10.5px] font-semibold tracking-wider uppercase"
+                  style={{
+                    color: palette.muted,
+                    borderTop: gIdx > 0 ? `1px solid ${hexWithAlpha(palette.border, 0.25)}` : undefined,
+                  }}
+                >
+                  {group.heading}
+                </div>
+                <div className="pb-1">
+                  {group.ids.map((id) => {
+                    const item = navItems.find((n) => n.id === id);
+                    if (!item) return null;
+                    const active = !quickSearch.trim() && tab === item.id;
+                    const summary =
+                      item.id === 'look'
+                        ? `${settings.caretKind} caret · ${settings.soundProfile}`
+                        : item.id === 'editor'
+                          ? `${settings.fontFamily.split(' ')[0]} · ${settings.fontSize}px · ${settings.editorInputMode}`
+                          : item.id === 'keys'
+                            ? `${settings.keybindings.length} shortcuts`
+                            : item.id === 'exclusions'
+                              ? `${(settings.excludePatterns ?? []).length} patterns`
+                              : item.id === 'databases'
+                                ? `${(settings.databaseConnections ?? []).length} profiles · ${settings.sqlDialect}`
+                                : item.id === 'agent'
+                                  ? 'API keys & models'
+                                  : 'JSON, Lua & backups';
 
-            {/* Minimal Vertical Section Rail */}
-            <nav className="mf-no-scrollbar mt-0.5 flex-1 space-y-0.5 overflow-y-auto px-1.5 pb-2">
-              {navItems.map((item) => {
-                const active = !quickSearch.trim() && tab === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => {
-                      setQuickSearch('');
-                      setTab(item.id);
-                    }}
-                    className="relative flex w-full cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[12px] font-medium transition-colors hover:bg-white/5"
-                    style={{
-                      backgroundColor: active ? hexWithAlpha(palette.surface, 0.78) : 'transparent',
-                      color: active ? palette.text : palette.muted,
-                    }}
-                  >
-                    {active && (
-                      <span
-                        className="absolute top-1.5 bottom-1.5 left-0 w-[2px] rounded-r-full"
-                        style={{ backgroundColor: palette.accent }}
-                      />
-                    )}
-                    <span style={{ color: active ? palette.accent : palette.muted, opacity: active ? 1 : 0.75 }}>
-                      {item.icon}
-                    </span>
-                    <span className="truncate">{item.label}</span>
-                    {item.id === 'exclusions' && (settings.excludePatterns ?? []).length > 0 && (
-                      <span
-                        className="ml-auto font-mono text-[10px] tabular-nums opacity-60"
-                        style={{ color: palette.muted }}
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => {
+                          setQuickSearch('');
+                          setTab(item.id);
+                        }}
+                        className="relative flex w-full cursor-pointer items-center gap-2.5 px-3 py-2 text-left transition-colors hover:bg-white/5"
+                        style={{
+                          backgroundColor: active ? hexWithAlpha(palette.accent, 0.14) : 'transparent',
+                        }}
                       >
-                        {(settings.excludePatterns ?? []).length}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </nav>
+                        {active && (
+                          <span
+                            className="absolute top-1.5 bottom-1.5 left-0 w-[2px] rounded-r-full"
+                            style={{ backgroundColor: palette.accent }}
+                          />
+                        )}
+                        <div
+                          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[5px]"
+                          style={{
+                            backgroundColor: active
+                              ? hexWithAlpha(palette.accent, 0.18)
+                              : hexWithAlpha(palette.surface, 0.7),
+                            color: active ? palette.accent : palette.muted,
+                          }}
+                        >
+                          {item.icon}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div
+                            className="truncate text-[12px] font-medium"
+                            style={{ color: palette.text }}
+                          >
+                            {item.label}
+                          </div>
+                          <div className="truncate text-[10.5px]" style={{ color: palette.muted }}>
+                            {summary}
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
           </div>
         }
         sidebarFooter={
-          <div className="flex items-center gap-1 px-2 py-2">
+          <div
+            className="flex items-center gap-1 px-2 py-2"
+            style={{ borderTop: `1px solid ${hexWithAlpha(palette.border, 0.22)}` }}
+          >
             <button
               type="button"
               onClick={onOpenSettingsDocs}
-              className="flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-md py-1.5 text-[11px] opacity-70 transition-opacity hover:bg-white/5 hover:opacity-100"
+              className="flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-[5px] py-1.5 text-[11px] opacity-70 transition-opacity hover:bg-white/5 hover:opacity-100"
               style={{ color: palette.muted }}
             >
               <BookOpen className="h-3 w-3" />
-              <span>Docs</span>
-            </button>
-            <button
-              type="button"
-              onClick={onOpenUpdateWizard}
-              className="flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-md py-1.5 text-[11px] opacity-70 transition-opacity hover:bg-white/5 hover:opacity-100"
-              style={{ color: palette.muted }}
-            >
-              <Sparkles className="h-3 w-3" />
-              <span>Updates</span>
+              <span>Reference Docs</span>
             </button>
           </div>
         }
@@ -898,13 +919,13 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
             {quickSearch.trim() ? (
               <div>
                 <div
-                  className="pb-4"
-                  style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.3)}` }}
+                  className="pb-5"
+                  style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.28)}` }}
                 >
-                  <h2 className="text-[15px] font-semibold tracking-tight" style={{ color: palette.text }}>
+                  <h2 className="text-lg font-semibold tracking-tight" style={{ color: palette.text }}>
                     Search results
                   </h2>
-                  <p className="mt-0.5 text-[11.5px]" style={{ color: palette.muted }}>
+                  <p className="mt-1 text-xs" style={{ color: palette.muted }}>
                     {quickSearchMatches.length} matching preference
                     {quickSearchMatches.length === 1 ? '' : 's'} for &ldquo;{quickSearch}&rdquo;
                   </p>
@@ -950,17 +971,28 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
               </div>
             ) : (
               <>
-                {/* Crisp Section Header */}
+                {/* Structured Section Header matching MarketplaceView detail header */}
                 <header
-                  className="pb-4"
+                  className="flex items-start gap-3.5 pb-5"
                   style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.28)}` }}
                 >
-                  <h2 className="text-[15px] font-semibold tracking-tight" style={{ color: palette.text }}>
-                    {activeNav.label}
-                  </h2>
-                  <p className="mt-0.5 text-[11.5px]" style={{ color: palette.muted }}>
-                    {activeNav.subtitle}
-                  </p>
+                  <div
+                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg"
+                    style={{
+                      backgroundColor: hexWithAlpha(palette.accent, 0.14),
+                      color: palette.accent,
+                    }}
+                  >
+                    {activeNav.icon}
+                  </div>
+                  <div className="min-w-0">
+                    <h2 className="text-lg font-semibold tracking-tight" style={{ color: palette.text }}>
+                      {activeNav.label}
+                    </h2>
+                    <p className="mt-0.5 text-xs leading-relaxed" style={{ color: palette.muted }}>
+                      {activeNav.subtitle}
+                    </p>
+                  </div>
                 </header>
 
                 {/* ── SECTION 1: APPEARANCE ── */}
@@ -969,9 +1001,9 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
                     {/* Caret Presets */}
                     <div
                       className="py-4"
-                      style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.22)}` }}
+                      style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.18)}` }}
                     >
-                      <div className="mb-2.5 flex items-center justify-between">
+                      <div className="mb-2 flex items-center justify-between">
                         <span className="text-[12.5px] font-medium" style={{ color: palette.text }}>
                           Caret style
                         </span>
@@ -988,14 +1020,11 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
                               key={c.id}
                               type="button"
                               onClick={() => onUpdateSettings({ caretKind: c.id })}
-                              className="flex cursor-pointer flex-col items-center gap-1 rounded-md py-2 text-[10.5px] font-medium transition-colors"
+                              className="flex cursor-pointer flex-col items-center gap-1 rounded-[5px] py-2 text-[10.5px] font-medium transition-colors hover:bg-white/6"
                               style={{
                                 backgroundColor: active
-                                  ? hexWithAlpha(palette.accent, 0.12)
-                                  : hexWithAlpha(palette.surface, 0.35),
-                                border: `1px solid ${
-                                  active ? hexWithAlpha(palette.accent, 0.7) : hexWithAlpha(palette.border, 0.22)
-                                }`,
+                                  ? hexWithAlpha(palette.accent, 0.16)
+                                  : hexWithAlpha(palette.surface, 0.45),
                                 color: active ? palette.text : palette.muted,
                               }}
                             >
@@ -1080,15 +1109,12 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
                                 onUpdateSettings({ soundProfile: sp.id });
                                 if (sp.id !== 'off') soundEngine.play(sp.id, { kind: 'type' });
                               }}
-                              className="cursor-pointer rounded-md px-2 py-1 text-[11px] font-medium capitalize transition-colors"
+                              className="cursor-pointer rounded-[5px] px-2.5 py-1 text-[11px] font-medium capitalize transition-colors hover:bg-white/6"
                               style={{
                                 backgroundColor: active
                                   ? hexWithAlpha(palette.accent, 0.16)
-                                  : 'transparent',
+                                  : hexWithAlpha(palette.surface, 0.45),
                                 color: active ? palette.accent : palette.muted,
-                                border: `1px solid ${
-                                  active ? hexWithAlpha(palette.accent, 0.5) : hexWithAlpha(palette.border, 0.25)
-                                }`,
                               }}
                             >
                               {sp.id}
@@ -1185,17 +1211,12 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
                                       lunaline: { ...settings.lunaline, [seg.key]: !on },
                                     })
                                   }
-                                  className="flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors"
+                                  className="flex cursor-pointer items-center gap-1 rounded-[5px] px-2.5 py-1 text-[11px] font-medium transition-colors hover:bg-white/6"
                                   style={{
                                     backgroundColor: on
-                                      ? hexWithAlpha(palette.accent, 0.14)
-                                      : 'transparent',
+                                      ? hexWithAlpha(palette.accent, 0.16)
+                                      : hexWithAlpha(palette.surface, 0.45),
                                     color: on ? palette.accent : palette.muted,
-                                    border: `1px solid ${
-                                      on
-                                        ? hexWithAlpha(palette.accent, 0.45)
-                                        : hexWithAlpha(palette.border, 0.28)
-                                    }`,
                                   }}
                                 >
                                   {on && <Check className="h-2.5 w-2.5" />}
@@ -1511,13 +1532,12 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
 
                 {/* ── SECTION 3: SHORTCUTS ── */}
                 {tab === 'keys' && (
-                  <div className="mt-4">
-                    <div className="mb-3 flex items-center justify-between gap-3">
+                  <div className="mt-2">
+                    <div className="mb-2.5 flex items-center justify-between gap-2 px-2.5">
                       <div
-                        className="flex flex-1 items-center gap-2 rounded-md px-2.5 py-1.5"
+                        className="flex flex-1 items-center gap-2 rounded-[5px] px-2.5 py-1.5"
                         style={{
-                          backgroundColor: hexWithAlpha(palette.surface, 0.55),
-                          border: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
+                          backgroundColor: hexWithAlpha(palette.surface, 0.58),
                         }}
                       >
                         <Search className="h-3.5 w-3.5 opacity-55" style={{ color: palette.muted }} />
@@ -1543,17 +1563,16 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
                       </button>
                     </div>
 
-                    <div>
+                    <div className="space-y-0.5">
                       {filteredKeybindings.map((kb) => {
                         const isRecording = recordingId === kb.id;
                         return (
                           <div
                             key={kb.id}
-                            className="flex items-center justify-between gap-3 py-2.5"
+                            className="flex items-center justify-between gap-3 rounded-[5px] px-2.5 py-2 transition-colors hover:bg-white/[0.035]"
                             style={{
-                              borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.2)}`,
                               backgroundColor: isRecording
-                                ? hexWithAlpha(palette.accent, 0.06)
+                                ? hexWithAlpha(palette.accent, 0.1)
                                 : 'transparent',
                             }}
                           >
@@ -1614,10 +1633,9 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
                                   setPendingCombo('');
                                   setConflictBinding(null);
                                 }}
-                                className="cursor-pointer rounded-md px-2 py-0.5 font-mono text-[11px] font-medium transition-colors"
+                                className="cursor-pointer rounded-[5px] px-2.5 py-0.5 font-mono text-[11px] font-medium transition-colors hover:bg-white/8"
                                 style={{
-                                  backgroundColor: hexWithAlpha(palette.surface, 0.7),
-                                  border: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
+                                  backgroundColor: hexWithAlpha(palette.surface, 0.62),
                                   color: kb.keys ? palette.text : palette.muted,
                                 }}
                               >
@@ -1633,11 +1651,8 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
 
                 {/* ── SECTION 4: EXCLUSIONS ── */}
                 {tab === 'exclusions' && (
-                  <div className="mt-4">
-                    <div
-                      className="flex items-center justify-between pb-3 text-[11.5px]"
-                      style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.22)}` }}
-                    >
+                  <div className="mt-2">
+                    <div className="flex items-center justify-between px-2.5 pb-2 text-[11.5px]">
                       <span style={{ color: palette.muted }}>
                         Active patterns hide matching items from Explorer, Search, and Graph.
                       </span>
@@ -1647,10 +1662,7 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
                     </div>
 
                     <GroupHeading label="Common Presets" muted={palette.muted} />
-                    <div
-                      className="flex flex-wrap gap-1.5 pb-5"
-                      style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.22)}` }}
-                    >
+                    <div className="flex flex-wrap gap-1.5 px-2.5 pb-3">
                       {PRESET_EXCLUDE_PATTERNS.map((preset) => {
                         const active = (settings.excludePatterns ?? []).some(
                           (p) => p.toLowerCase() === preset.pattern.toLowerCase()
@@ -1660,15 +1672,12 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
                             key={preset.pattern}
                             type="button"
                             onClick={() => toggleExcludePattern(preset.pattern)}
-                            className="flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 font-mono text-[11.5px] transition-colors"
+                            className="flex cursor-pointer items-center gap-1.5 rounded-[5px] px-2.5 py-1 font-mono text-[11.5px] transition-colors hover:bg-white/6"
                             style={{
                               backgroundColor: active
-                                ? hexWithAlpha(palette.accent, 0.14)
-                                : hexWithAlpha(palette.surface, 0.45),
+                                ? hexWithAlpha(palette.accent, 0.16)
+                                : hexWithAlpha(palette.surface, 0.48),
                               color: active ? palette.accent : palette.muted,
-                              border: `1px solid ${
-                                active ? hexWithAlpha(palette.accent, 0.55) : hexWithAlpha(palette.border, 0.28)
-                              }`,
                             }}
                           >
                             {active && <Check className="h-3 w-3" />}
@@ -1684,16 +1693,15 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
                         e.preventDefault();
                         addCustomExcludePattern();
                       }}
-                      className="flex items-center gap-2 pt-1"
+                      className="flex items-center gap-2 px-2.5 pt-1"
                     >
                       <input
                         value={customExcludeDraft}
                         onChange={(e) => setCustomExcludeDraft(e.target.value)}
                         placeholder="e.g. *.log, .cache, coverage"
-                        className="flex-1 rounded-md px-3 py-1.5 font-mono text-[12px] outline-none"
+                        className="flex-1 rounded-[5px] px-3 py-1.5 font-mono text-[12px] outline-none"
                         style={{
-                          backgroundColor: hexWithAlpha(palette.surface, 0.55),
-                          border: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
+                          backgroundColor: hexWithAlpha(palette.surface, 0.58),
                           color: palette.text,
                         }}
                       />
@@ -1730,11 +1738,10 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
                               key={custom}
                               type="button"
                               onClick={() => toggleExcludePattern(custom)}
-                              className="flex cursor-pointer items-center gap-1 rounded-md px-2 py-0.5 font-mono text-[11px]"
+                              className="flex cursor-pointer items-center gap-1 rounded-[5px] px-2 py-0.5 font-mono text-[11px]"
                               style={{
-                                backgroundColor: hexWithAlpha(palette.accent, 0.12),
+                                backgroundColor: hexWithAlpha(palette.accent, 0.14),
                                 color: palette.accent,
-                                border: `1px solid ${hexWithAlpha(palette.accent, 0.35)}`,
                               }}
                             >
                               <span>{custom}</span>
@@ -1767,10 +1774,9 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
                   <div>
                     <GroupHeading label="AppData & AI Documentation Index" muted={palette.muted} />
                     <div
-                      className="mb-3 rounded-lg p-3.5"
+                      className="mx-2.5 mb-2 rounded-[5px] p-3.5"
                       style={{
-                        backgroundColor: palette.sidebarBg,
-                        border: `1px solid ${hexWithAlpha(palette.border, 0.4)}`,
+                        backgroundColor: hexWithAlpha(palette.surface, 0.42),
                       }}
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1811,10 +1817,9 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
                             ].map((stat) => (
                               <div
                                 key={stat.label}
-                                className="rounded-md px-2.5 py-2"
+                                className="rounded-[5px] px-2.5 py-2"
                                 style={{
-                                  backgroundColor: palette.bg,
-                                  border: `1px solid ${hexWithAlpha(palette.border, 0.3)}`,
+                                  backgroundColor: hexWithAlpha(palette.bg, 0.65),
                                 }}
                               >
                                 <div className="font-mono text-[14px] font-semibold tabular-nums" style={{ color: palette.text }}>
@@ -1968,10 +1973,9 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
 
                     {pasteMode !== 'none' && (
                       <div
-                        className="my-4 rounded-lg p-3.5"
+                        className="mx-2.5 my-3 rounded-[5px] p-3.5"
                         style={{
-                          backgroundColor: palette.sidebarBg,
-                          border: `1px solid ${hexWithAlpha(palette.border, 0.4)}`,
+                          backgroundColor: hexWithAlpha(palette.surface, 0.45),
                         }}
                       >
                         <div className="mb-2 flex items-center justify-between">
@@ -2003,11 +2007,10 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
                                 ? '[ { "key": "ctrl+shift+p", "command": "workbench.action.showCommands" } ]'
                                 : 'vim.cmd.colorscheme("tokyonight")\nvim.opt.relativenumber = true\nvim.opt.tabstop = 2'
                           }
-                          className="w-full resize-none rounded-md p-2.5 font-mono text-[11.5px] outline-none"
+                          className="w-full resize-none rounded-[5px] p-2.5 font-mono text-[11.5px] outline-none"
                           style={{
-                            backgroundColor: palette.bg,
+                            backgroundColor: hexWithAlpha(palette.bg, 0.78),
                             color: palette.text,
-                            border: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
                           }}
                         />
                         <div className="mt-2.5 flex justify-end">
@@ -2033,16 +2036,11 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
 
                     {importNote && (
                       <div
-                        className="my-3 flex items-center justify-between rounded-md px-3 py-2 text-[11.5px] font-medium"
+                        className="mx-2.5 my-3 flex items-center justify-between rounded-[5px] px-3 py-2 text-[11.5px] font-medium"
                         style={{
                           backgroundColor: importNote.ok
-                            ? hexWithAlpha('#10B981', 0.1)
-                            : hexWithAlpha('#F43F5E', 0.1),
-                          border: `1px solid ${
-                            importNote.ok
-                              ? hexWithAlpha('#10B981', 0.3)
-                              : hexWithAlpha('#F43F5E', 0.3)
-                          }`,
+                            ? hexWithAlpha('#10B981', 0.12)
+                            : hexWithAlpha('#F43F5E', 0.12),
                           color: importNote.ok ? '#34D399' : '#FB7185',
                         }}
                       >
@@ -2053,10 +2051,10 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
                       </div>
                     )}
 
-                    <GroupHeading label="Workspace & Releases" muted={palette.muted} />
+                    <GroupHeading label="Workspace Data" muted={palette.muted} />
                     <PrefRow
-                      label="App updates & desktop builds"
-                      hint="macOS universal installer and auto-release channel"
+                      label="Reference documentation"
+                      hint="Browse MindForge Neovim, Python, SQL, and settings guides"
                       border={palette.border}
                       text={palette.text}
                       muted={palette.muted}
@@ -2064,24 +2062,11 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
                       <button
                         type="button"
                         onClick={onOpenSettingsDocs}
-                        className="flex cursor-pointer items-center gap-1 rounded-md px-2.5 py-1 text-[11px]"
+                        className="flex cursor-pointer items-center gap-1 rounded-[5px] px-2.5 py-1 text-[11px]"
                         style={subtleBtnStyle}
                       >
                         <BookOpen className="h-3 w-3" />
-                        <span>Docs</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={onOpenUpdateWizard}
-                        className="flex cursor-pointer items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-medium"
-                        style={{
-                          backgroundColor: hexWithAlpha(palette.accent, 0.14),
-                          color: palette.accent,
-                          border: `1px solid ${hexWithAlpha(palette.accent, 0.4)}`,
-                        }}
-                      >
-                        <Sparkles className="h-3 w-3" />
-                        <span>Updates</span>
+                        <span>Open Docs</span>
                       </button>
                     </PrefRow>
 
@@ -2095,7 +2080,7 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
                       <button
                         type="button"
                         onClick={onExportVault}
-                        className="flex cursor-pointer items-center gap-1 rounded-md px-2.5 py-1 text-[11px]"
+                        className="flex cursor-pointer items-center gap-1 rounded-[5px] px-2.5 py-1 text-[11px]"
                         style={subtleBtnStyle}
                       >
                         <Download className="h-3 w-3" />
@@ -2104,7 +2089,7 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
                       <button
                         type="button"
                         onClick={() => fileRef.current?.click()}
-                        className="flex cursor-pointer items-center gap-1 rounded-md px-2.5 py-1 text-[11px]"
+                        className="flex cursor-pointer items-center gap-1 rounded-[5px] px-2.5 py-1 text-[11px]"
                         style={subtleBtnStyle}
                       >
                         <Upload className="h-3 w-3" />
@@ -2113,10 +2098,9 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
                       <button
                         type="button"
                         onClick={onResetVault}
-                        className="cursor-pointer rounded-md px-2.5 py-1 text-[11px] font-medium text-rose-400"
+                        className="cursor-pointer rounded-[5px] px-2.5 py-1 text-[11px] font-medium text-rose-400"
                         style={{
-                          backgroundColor: hexWithAlpha('#F43F5E', 0.1),
-                          border: `1px solid ${hexWithAlpha('#F43F5E', 0.25)}`,
+                          backgroundColor: hexWithAlpha('#F43F5E', 0.12),
                         }}
                       >
                         Reset

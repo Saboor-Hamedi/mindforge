@@ -32,13 +32,6 @@ import { GlobalTooltipLayer } from '../components/IdeTooltip';
 import { PythonEnvPickerModal } from '../features/python/PythonEnvPickerModal';
 import { NvimCmdlinePopup } from '../features/nvim/NvimCmdlinePopup';
 
-const UpdateWizardModal = React.lazy(() =>
-  import('../components/UpdateWizardModal').then((m) => ({ default: m.UpdateWizardModal }))
-);
-const DatabaseSchemaDiagram = React.lazy(() =>
-  import('../features/sql/DatabaseSchemaDiagram').then((m) => ({ default: m.DatabaseSchemaDiagram }))
-);
-
 export interface AppModalsLayerProps {
   settings: AppSettings;
   palette: ThemePalette;
@@ -121,6 +114,13 @@ export const AppModalsLayer: React.FC<AppModalsLayerProps> = ({
   setAppMode,
   showToast,
 }) => {
+  void Suspense;
+  void updateWizardOpen;
+  void setUpdateWizardOpen;
+  void schemaDiagramConn;
+  void setSchemaDiagramConn;
+  void runQuickSql;
+  void setAppMode;
   return (
     <>
       {/* Dedicated Neovim Bottom Command Line Popup (Shift + :) */}
@@ -173,17 +173,6 @@ export const AppModalsLayer: React.FC<AppModalsLayerProps> = ({
         onClose={() => setDeleteTargets([])}
       />
 
-      {updateWizardOpen && (
-        <Suspense fallback={null}>
-          <UpdateWizardModal
-            open={updateWizardOpen}
-            palette={palette}
-            onStatusToast={showToast}
-            onClose={() => setUpdateWizardOpen(false)}
-          />
-        </Suspense>
-      )}
-
       <PythonEnvPickerModal
         open={pythonEnvPickerOpen}
         workspaceRootPath={workspaceRootPath}
@@ -207,48 +196,7 @@ export const AppModalsLayer: React.FC<AppModalsLayerProps> = ({
         onClose={() => setPythonEnvPickerOpen(false)}
       />
 
-      {schemaDiagramConn && (
-        <div
-          className="fixed inset-0 z-50 flex p-4 backdrop-blur-sm sm:p-8"
-          style={{ backgroundColor: 'rgba(6, 8, 12, 0.72)' }}
-          onMouseDown={(e) => {
-            if (e.target === e.currentTarget) setSchemaDiagramConn(null);
-          }}
-        >
-          <div
-            className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl shadow-2xl"
-            style={{
-              backgroundColor: palette.bg,
-              border: `1px solid ${hexWithAlpha(palette.border, 0.7)}`,
-            }}
-          >
-            <Suspense
-              fallback={
-                <div className="flex flex-1 items-center justify-center text-xs" style={{ color: palette.muted }}>
-                  Loading schema diagram…
-                </div>
-              }
-            >
-              <DatabaseSchemaDiagram
-                connection={schemaDiagramConn}
-                palette={palette}
-                onRunQuery={(sql, label) => {
-                  void runQuickSql(sql, label);
-                  setSchemaDiagramConn(null);
-                }}
-                onCreateSqlEditor={(fileName, content) => {
-                  createNodeByPath('file', null, fileName, content);
-                  setAppMode('normal');
-                  setSchemaDiagramConn(null);
-                }}
-                onClose={() => setSchemaDiagramConn(null)}
-              />
-            </Suspense>
-          </div>
-        </div>
-      )}
-
-      <GlobalTooltipLayer palette={palette} />
+      <GlobalTooltipLayer palette={palette} keybindings={settings.keybindings} />
 
       {draggingFiles && (
         <div

@@ -3,9 +3,9 @@ import {
   CheckCircle2,
   FlaskConical,
   Loader2,
+  MessageSquare,
   Play,
   Plus,
-  Sparkles,
   XCircle,
 } from 'lucide-react';
 import { ThemePalette } from '../types';
@@ -207,7 +207,7 @@ export const TestRunnerPanel: React.FC<TestRunnerPanelProps> = ({
                                   color: palette.accent,
                                 }}
                               >
-                                <Sparkles className="h-2.5 w-2.5" />
+                                <MessageSquare className="h-2.5 w-2.5" />
                                 <span>Ask Mentor why this failed</span>
                               </button>
                             )}

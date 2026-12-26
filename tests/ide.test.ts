@@ -349,3 +349,157 @@ describe('Mode Config Controller & Open VSX Theme Adapter', () => {
     assert.equal(palette.isLight, false);
   });
 });
+
+describe('Vim Engine Vertical Motions (curswant)', () => {
+  it('preserves desired column across short and empty lines on j/k', async () => {
+    const { createInitialVimState, handleVimKey } = await import('../src/utils/vimEngine.ts');
+    const text = [
+      '0123456789abcdef',
+      '',
+      'hi',
+      '0123456789ABCDEF',
+    ].join('\n');
+
+    let vim = createInitialVimState();
+    let cursor = 10; // 'a' on line 0
+
+    // j onto empty line -> col 0, but desiredCol stays 10
+    let res = handleVimKey('j', false, text, cursor, vim);
+    assert.equal(res.cursor, 17);
+    assert.equal(res.vim.desiredCol, 10);
+
+    // j onto short line 'hi' -> col 1 ('i'), desiredCol stays 10
+    res = handleVimKey('j', false, text, res.cursor, res.vim);
+    assert.equal(res.cursor, 19);
+    assert.equal(res.vim.desiredCol, 10);
+
+    // j onto long line -> snaps back to col 10 ('A')
+    res = handleVimKey('j', false, text, res.cursor, res.vim);
+    assert.equal(text[res.cursor], 'A');
+    assert.equal(res.vim.desiredCol, 10);
+
+    // Horizontal motion 'h' resets desiredCol
+    res = handleVimKey('h', false, text, res.cursor, res.vim);
+    assert.equal(text[res.cursor], '9');
+    assert.equal(res.vim.desiredCol, null);
+
+    // '$' hugs end of line across k/j
+    res = handleVimKey('$', false, text, res.cursor, res.vim);
+    assert.equal(text[res.cursor], 'F');
+    assert.equal(res.vim.desiredCol, Number.MAX_SAFE_INTEGER);
+    res = handleVimKey('k', false, text, res.cursor, res.vim);
+    assert.equal(text[res.cursor], 'i');
+  });
+
+  it('records undo across Insert mode edits, drops no-op i->Esc, and supports f/r/>> motions', async () => {
+    const { createInitialVimState, handleVimKey } = await import('../src/utils/vimEngine.ts');
+    const original = 'print("hello")\nx = 1';
+    let vim = createInitialVimState();
+
+    // Enter insert mode via 'i', simulate user typing/editing buffer, exit via Escape, then press 'u'
+    let step = handleVimKey('i', false, original, 0, vim);
+    assert.equal(step.vim.subMode, 'insert');
+    assert.equal(step.vim.undoStack.length, 1);
+
+    const editedInInsert = 'print("broken")\nx = 1';
+    step = handleVimKey('Escape', false, editedInInsert, 13, step.vim);
+    assert.equal(step.vim.subMode, 'normal');
+    assert.equal(step.vim.undoStack.length, 1);
+
+    // Undo ('u') restores exact pre-insert text!
+    const undone = handleVimKey('u', false, step.text, step.cursor, step.vim);
+    assert.equal(undone.text, original);
+    assert.equal(undone.vim.redoStack.length, 1);
+
+    // Redo (Ctrl+R) restores edited text!
+    const redone = handleVimKey('r', true, undone.text, undone.cursor, undone.vim);
+    assert.equal(redone.text, editedInInsert);
+
+    // Entering and immediately leaving insert mode without edits drops the no-op snapshot
+    const noopIn = handleVimKey('a', false, redone.text, 0, redone.vim);
+    const noopOut = handleVimKey('Escape', false, redone.text, noopIn.cursor, noopIn.vim);
+    assert.equal(noopOut.vim.undoStack.length, redone.vim.undoStack.length);
+
+    // f<char>, r<char>, >> indent + undo
+    let curVim = createInitialVimState();
+    const fStep = handleVimKey('f', false, 'abc = 1', 0, curVim);
+    const fDone = handleVimKey('=', false, 'abc = 1', 0, fStep.vim);
+    assert.equal(fDone.cursor, 4);
+
+    const rStep = handleVimKey('r', false, 'abc', 1, fDone.vim);
+    const rDone = handleVimKey('Z', false, 'abc', 1, rStep.vim);
+    assert.equal(rDone.text, 'aZc');
+
+    const ind1 = handleVimKey('>', false, rDone.text, 0, rDone.vim);
+    const ind2 = handleVimKey('>', false, rDone.text, 0, ind1.vim);
+    assert.equal(ind2.text, '    aZc');
+  });
+});
+
+describe('Python Static Diagnostics & Auto-Import Completions', () => {
+  it('flags unused imports (ignoring comments/strings), unused locals, undefined names, and unreachable code', () => {
+    const code = [
+      'import json',
+      'import os',
+      '# json is mentioned in this comment but never used in code!',
+      'msg = "json string literal"',
+      '',
+      'def compute(val):',
+      '    unused_local = val * 10',
+      '    p = Path(os.getcwd())',
+      '    return f"msg={msg} val={val} p={p}"',
+      '    after_return = 42',
+    ].join('\n');
+
+    const diags = analyzePythonCode(code, false);
+    const codes = diags.map((d) => `${d.code}:${d.symbol ?? ''}:${d.line}`);
+
+    // json is unused (F401 on line 1), os and msg ARE used (including inside f-string!)
+    assert.ok(codes.includes('F401:json:1'), `Expected F401 for json, got ${codes.join(', ')}`);
+    assert.equal(diags.some((d) => d.code === 'F401' && d.symbol === 'os'), false);
+
+    // unused_local is flagged F841 on line 7
+    assert.ok(codes.includes('F841:unused_local:7'), `Expected F841 for unused_local, got ${codes.join(', ')}`);
+
+    // Path is unimported -> F821 with auto-import hint
+    const pathDiag = diags.find((d) => d.code === 'F821' && d.symbol === 'Path');
+    assert.ok(pathDiag, 'Expected F821 for unimported Path');
+    assert.match(pathDiag.message, /from pathlib import Path/);
+
+    // Unreachable statement after return -> W0101 on line 10
+    assert.ok(diags.some((d) => d.code === 'W0101' && d.line === 10));
+  });
+
+  it('provides auto-import metadata on unimported symbols and inserts/merges imports cleanly', async () => {
+    const {
+      getCodeCompletions,
+      insertAutoImportIntoPython,
+    } = await import('../src/utils/completionEngine.ts');
+
+    const plugins = new Set(['ms-python.python', 'ms-python.vscode-pylance']);
+    const helperFile = makeFile('h1', 'helpers.py', 'python', 'def slugify_title(text: str) -> str:\n    return text.lower()\n');
+
+    const src = 'x = Pa';
+    const comp = getCodeCompletions(src, src.length, 'python', [helperFile], plugins, false);
+    assert.ok(comp);
+    const pathItem = comp.items.find((i) => i.label === 'Path');
+    assert.equal(pathItem?.autoImportText, 'from pathlib import Path');
+
+    const wsComp = getCodeCompletions('y = slug', 8, 'python', [helperFile], plugins, false);
+    const slugItem = wsComp?.items.find((i) => i.label === 'slugify_title');
+    assert.equal(slugItem?.autoImportText, 'from helpers import slugify_title');
+
+    // Top-of-file auto-import insertion preserves exact cursor offset
+    const inserted = insertAutoImportIntoPython('p = Path()', 'from pathlib import Path', 9);
+    assert.equal(inserted.nextText, 'from pathlib import Path\n\np = Path()');
+    assert.equal(inserted.nextText.slice(9 + inserted.cursorDelta), ')');
+
+    // Merges into existing single-line `from typing import Optional`
+    const merged = insertAutoImportIntoPython(
+      'from typing import Optional\n\nx: Any = None',
+      'from typing import Any',
+      35
+    );
+    assert.match(merged.nextText, /^from typing import Optional, Any\n/);
+  });
+});

@@ -93,7 +93,7 @@ mindforge.setup({
   "mindforge.wikilinksInComments": true,
   "mindforge.inlineMarkdown": true,
   "workbench.sideBar.visible": true,
-  "mindforge.sidebarWidth": 250,
+  "mindforge.sidebarWidth": 228,
   "workbench.statusBar.visible": true,
   "mindforge.lunaline.style": "pill",
   "mindforge.lunaline.colorMode": "dynamic",

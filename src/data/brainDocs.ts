@@ -13,7 +13,7 @@ export const BRAIN_DOCS: DocItem[] = [
   { id: 'basics', title: 'Basics', filename: 'basics.md', icon: '⚡', content: basicsMd },
   { id: 'shortcuts', title: 'Shortcuts', filename: 'shortcuts.md', icon: '⌨', content: shortcutsMd },
   { id: 'vim', title: 'Vim', filename: 'vim.md', icon: '⚔', content: vimMd },
-  { id: 'motions', title: 'Motions', filename: 'motions.md', icon: '✨', content: motionsMd },
+  { id: 'motions', title: 'Motions', filename: 'motions.md', icon: '⌘', content: motionsMd },
   { id: 'features', title: 'Features', filename: 'features.md', icon: '🚀', content: featuresMd },
   { id: 'scan', title: 'WebScan', filename: 'scan.md', icon: '🌐', content: scanMd },
   { id: 'terminal', title: 'Terminal', filename: 'terminal.md', icon: '💻', content: terminalMd },

@@ -28,6 +28,8 @@ export interface WorkbenchSplitViewProps {
   sidebarTitle: string;
   /** Optional right-side icon buttons inside the left rail header. */
   sidebarHeaderActions?: React.ReactNode;
+  /** Optional Row 2 (28px / h-7) sub-header in the left rail aligned 1:1 with the right pane's breadcrumb bar. */
+  sidebarSubHeader?: React.ReactNode;
   /** Content rendered inside the left rail below its header. */
   sidebarBody: React.ReactNode;
   /** Optional footer pinned to the bottom of the left rail. */
@@ -49,6 +51,7 @@ export const WorkbenchSplitView: React.FC<WorkbenchSplitViewProps> = ({
   onResizeSidebarWidth,
   sidebarTitle,
   sidebarHeaderActions,
+  sidebarSubHeader,
   sidebarBody,
   sidebarFooter,
   activeBreadcrumb,
@@ -106,11 +109,8 @@ export const WorkbenchSplitView: React.FC<WorkbenchSplitViewProps> = ({
           backgroundColor: 'transparent',
         }}
       >
-        {/* Top Row: matches ExplorerSidebar header rhythm */}
-        <div
-          className="flex h-9 shrink-0 items-center justify-between gap-2 px-2.5"
-          style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.28)}` }}
-        >
+        {/* Row 1 (h-9 = 36px): matches ExplorerSidebar Row 1 & EditorTabBar rhythm */}
+        <div className="flex h-9 shrink-0 items-center justify-between gap-2 px-2.5">
           <div className="flex min-w-0 items-center gap-1.5">
             <button
               type="button"
@@ -133,18 +133,21 @@ export const WorkbenchSplitView: React.FC<WorkbenchSplitViewProps> = ({
           )}
         </div>
 
+        {/* Row 2 (h-7 = 28px): parallel with BreadcrumbBar across the entire workbench */}
+        {sidebarSubHeader && (
+          <div
+            className="flex h-7 shrink-0 items-center px-2"
+            style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.22)}` }}
+          >
+            {sidebarSubHeader}
+          </div>
+        )}
+
         {/* Body */}
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{sidebarBody}</div>
 
         {/* Optional Pinned Footer */}
-        {sidebarFooter && (
-          <div
-            className="shrink-0"
-            style={{ borderTop: `1px solid ${hexWithAlpha(palette.border, 0.28)}` }}
-          >
-            {sidebarFooter}
-          </div>
-        )}
+        {sidebarFooter && <div className="shrink-0">{sidebarFooter}</div>}
 
         {/* Exact same right-edge drag handle as ExplorerSidebar */}
         {onResizeSidebarWidth && (
@@ -169,45 +172,70 @@ export const WorkbenchSplitView: React.FC<WorkbenchSplitViewProps> = ({
         )}
       </aside>
 
-      {/* ── RIGHT MAIN CARD (Exact same rounded-xl surface & border as CodeEditor) ── */}
+      {/* ── RIGHT MAIN CARD (5px rounded elevated surface matching StudioMainSurface / CodeEditor 1:1) ── */}
       <section
-        className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-xl"
+        className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-[5px]"
         style={{
           backgroundColor: palette.bg,
-          border: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
+          boxShadow: `0 8px 26px -8px rgba(0, 0, 0, 0.48), 0 0 0 1px ${hexWithAlpha(palette.border, 0.24)}`,
         }}
       >
-        {/* Unified 36px Top Header Bar matching EditorTabBar */}
+        {/* Row 1 (h-9 = 36px): Exact twin of EditorTabBar */}
         <header
-          className="flex h-9 shrink-0 items-center justify-between gap-3 px-3.5 select-none"
+          className="flex h-9 shrink-0 items-center justify-between gap-3 px-1.5 select-none"
           style={{
-            borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.28)}`,
-            backgroundColor: hexWithAlpha(palette.sidebarBg, 0.22),
+            backgroundColor: hexWithAlpha(palette.sidebarBg, 0.38),
           }}
         >
-          <div className="flex min-w-0 items-center gap-1.5 text-[11.5px]">
-            <span style={{ color: palette.muted }}>{sidebarTitle}</span>
-            <ChevronRight className="h-3 w-3 shrink-0 opacity-45" style={{ color: palette.muted }} />
-            <span className="truncate font-medium" style={{ color: palette.text }}>
-              {activeBreadcrumb}
-            </span>
-          </div>
-
-          <div className="flex shrink-0 items-center gap-1.5">
-            {topBarActions}
+          <div
+            className="relative flex h-7 items-center gap-1.5 rounded-[5px] px-2.5 text-[11.5px] font-medium"
+            style={{
+              backgroundColor: palette.bg,
+              color: palette.text,
+              boxShadow: '0 1px 4px rgba(0, 0, 0, 0.28)',
+            }}
+          >
+            <span
+              className="h-1.5 w-1.5 shrink-0 rounded-full"
+              style={{ backgroundColor: palette.accent }}
+            />
+            <span>{sidebarTitle}</span>
             <button
               type="button"
               onClick={onClose}
               aria-label={`Close ${sidebarTitle}`}
-              data-tooltip="Back to Editor"
-              data-shortcut="Esc"
-              className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md opacity-65 transition-opacity hover:bg-white/5 hover:opacity-100"
-              style={{ color: palette.muted }}
+              data-tooltip="Back to Editor (Esc)"
+              className="ml-0.5 flex h-4 w-4 cursor-pointer items-center justify-center rounded opacity-65 transition-opacity hover:bg-white/10 hover:opacity-100"
+              style={{ color: palette.text }}
             >
-              <X className="h-3.5 w-3.5" />
+              <X className="h-3 w-3" />
             </button>
+            <span
+              aria-hidden="true"
+              className="absolute right-2 bottom-0 left-2 h-[1.5px] rounded-full"
+              style={{ backgroundColor: palette.accent }}
+            />
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1.5 pr-1">
+            {topBarActions}
           </div>
         </header>
+
+        {/* Row 2 (h-7 = 28px): Exact twin of BreadcrumbBar — parallel with left rail Row 2 */}
+        <div
+          className="flex h-7 shrink-0 items-center gap-1.5 px-3 text-[11px] select-none"
+          style={{
+            backgroundColor: palette.bg,
+            borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.22)}`,
+          }}
+        >
+          <span style={{ color: palette.muted }}>{sidebarTitle}</span>
+          <ChevronRight className="h-3 w-3 shrink-0 opacity-40" style={{ color: palette.muted }} />
+          <span className="truncate font-medium" style={{ color: palette.text }}>
+            {activeBreadcrumb}
+          </span>
+        </div>
 
         {/* Scrollable Content */}
         <div className={contentClassName}>{children}</div>

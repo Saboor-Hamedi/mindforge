@@ -5,6 +5,7 @@ import {
   AppSettings,
   CustomKeymap,
   DailyActivity,
+  DatabaseConnection,
   FileWithPath,
   OpenTab,
   PluginManifest,
@@ -28,6 +29,9 @@ const MarketplaceView = React.lazy(() =>
 const KnowledgeGraphView = React.lazy(() =>
   import('./KnowledgeGraphView').then((m) => ({ default: m.KnowledgeGraphView }))
 );
+const DatabaseSchemaDiagram = React.lazy(() =>
+  import('../features/sql/DatabaseSchemaDiagram').then((m) => ({ default: m.DatabaseSchemaDiagram }))
+);
 const DocsHubView = React.lazy(() =>
   import('./DocsHubView').then((m) => ({ default: m.DocsHubView }))
 );
@@ -46,6 +50,10 @@ const WebScanView = React.lazy(() =>
 
 interface StudioMainSurfaceProps {
   appMode: AppMode;
+  tabBarNode?: React.ReactNode;
+  schemaDiagramConn?: DatabaseConnection | null;
+  onClearSchemaDiagram?: () => void;
+  runQuickSql?: (sql: string, label?: string) => Promise<void> | void;
   sidebarWidth?: number;
   onResizeSidebarWidth?: (nextWidth: number) => void;
   settings: AppSettings;
@@ -93,7 +101,11 @@ interface StudioMainSurfaceProps {
 
 export const StudioMainSurface: React.FC<StudioMainSurfaceProps> = ({
   appMode,
-  sidebarWidth = 248,
+  tabBarNode,
+  schemaDiagramConn,
+  onClearSchemaDiagram,
+  runQuickSql,
+  sidebarWidth = 228,
   onResizeSidebarWidth,
   settings,
   palette,
@@ -141,25 +153,28 @@ export const StudioMainSurface: React.FC<StudioMainSurfaceProps> = ({
 
   return (
     <main
-      className={`flex min-w-0 flex-1 flex-col overflow-hidden ${settings.zenMode || isTwoPaneStudio ? '' : 'rounded-xl'}`}
+      className={`flex min-w-0 flex-1 flex-col overflow-hidden ${settings.zenMode || isTwoPaneStudio ? '' : 'rounded-[5px]'}`}
       style={{
         backgroundColor: isTwoPaneStudio ? 'transparent' : palette.bg,
-        border:
+        boxShadow:
           settings.zenMode || isTwoPaneStudio
-            ? 'none'
-            : `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
+            ? undefined
+            : `0 8px 26px -8px rgba(0, 0, 0, 0.48), 0 0 0 1px ${hexWithAlpha(palette.border, 0.24)}`,
       }}
     >
       {appMode === 'normal' ? (
         children
       ) : (
-        <Suspense
-          fallback={
-            <div className="flex flex-1 items-center justify-center text-xs" style={{ color: palette.muted }}>
-              Loading view…
-            </div>
-          }
-        >
+        <>
+          {/* Keep EditorTabBar visible on tab-based studio views (Project Graph, Schema Graph, Docs, Changelog, Stats, Help, Scan) */}
+          {!isTwoPaneStudio && !settings.zenMode && tabBarNode}
+          <Suspense
+            fallback={
+              <div className="flex flex-1 items-center justify-center text-xs" style={{ color: palette.muted }}>
+                Loading view…
+              </div>
+            }
+          >
           {appMode === 'settings' ? (
         <SettingsStudio
           settings={settings}
@@ -226,6 +241,23 @@ export const StudioMainSurface: React.FC<StudioMainSurfaceProps> = ({
           onOpenFile={openFileById}
           onClose={() => setAppMode('normal')}
         />
+      ) : appMode === 'schema' && schemaDiagramConn ? (
+        <DatabaseSchemaDiagram
+          connection={schemaDiagramConn}
+          palette={palette}
+          onRunQuery={(sql, label) => {
+            if (runQuickSql) void runQuickSql(sql, label);
+          }}
+          onCreateSqlEditor={(fileName, content) => {
+            createNodeByPath('file', null, fileName, content);
+            onClearSchemaDiagram?.();
+            setAppMode('normal');
+          }}
+          onClose={() => {
+            onClearSchemaDiagram?.();
+            setAppMode('normal');
+          }}
+        />
       ) : appMode === 'stats' ? (
         <StatsView
           files={files}
@@ -286,7 +318,8 @@ export const StudioMainSurface: React.FC<StudioMainSurfaceProps> = ({
       ) : (
         children
       )}
-        </Suspense>
+          </Suspense>
+        </>
       )}
     </main>
   );

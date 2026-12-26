@@ -35,6 +35,7 @@ interface DatabaseSettingsPanelProps {
 }
 
 const MAJOR_DIALECTS: SqlDialect[] = ['postgresql', 'mariadb', 'sqlite'];
+const ALL_DIALECTS: SqlDialect[] = ['postgresql', 'mariadb', 'mysql', 'sqlite'];
 const SSL_MODES: DatabaseSslMode[] = ['disable', 'prefer', 'require', 'verify-full'];
 
 export const DatabaseSettingsPanel: React.FC<DatabaseSettingsPanelProps> = ({
@@ -154,26 +155,24 @@ export const DatabaseSettingsPanel: React.FC<DatabaseSettingsPanelProps> = ({
     onCreatePythonDbScript(fileName, body);
   };
 
-  const inputStyle: React.CSSProperties = {
-    backgroundColor: palette.bg,
+  const fieldStyle: React.CSSProperties = {
+    backgroundColor: hexWithAlpha(palette.surface, 0.58),
     color: palette.text,
-    border: `1px solid ${hexWithAlpha(palette.border, 0.5)}`,
   };
 
-  const btnStyle: React.CSSProperties = {
-    backgroundColor: hexWithAlpha(palette.surface, 0.8),
+  const pillBtnStyle: React.CSSProperties = {
+    backgroundColor: hexWithAlpha(palette.surface, 0.62),
     color: palette.text,
-    border: `1px solid ${hexWithAlpha(palette.border, 0.5)}`,
   };
 
   return (
-    <div className="space-y-5 pb-6">
-      {/* Clean Engine Quick-Add Row */}
+    <div className="space-y-4 pt-3 pb-6">
+      {/* Borderless Quick-Add Row */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="text-[11px] font-medium" style={{ color: palette.muted }}>
-          Connect to your real PostgreSQL, MariaDB, or SQLite database:
-        </div>
-        <div className="flex flex-wrap items-center gap-1.5">
+        <span className="text-[11px]" style={{ color: palette.muted }}>
+          Profiles ({connections.length})
+        </span>
+        <div className="flex flex-wrap items-center gap-1">
           {MAJOR_DIALECTS.map((d) => {
             const meta = SQL_DIALECT_META[d];
             return (
@@ -181,8 +180,8 @@ export const DatabaseSettingsPanel: React.FC<DatabaseSettingsPanelProps> = ({
                 key={d}
                 type="button"
                 onClick={() => handleCreateConnection(d)}
-                className="flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 text-[11px] font-medium transition-opacity hover:opacity-100"
-                style={btnStyle}
+                className="flex cursor-pointer items-center gap-1.5 rounded-[5px] px-2.5 py-1 text-[11px] font-medium transition-colors hover:bg-white/6"
+                style={pillBtnStyle}
               >
                 <Plus className="h-3 w-3" style={{ color: meta.color }} />
                 <span>{meta.label}</span>
@@ -192,90 +191,81 @@ export const DatabaseSettingsPanel: React.FC<DatabaseSettingsPanelProps> = ({
         </div>
       </div>
 
-      {/* Main Two-Column Layout */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-        {/* Left: Connections List */}
-        <div
-          className="overflow-hidden rounded-xl lg:col-span-4"
-          style={{
-            backgroundColor: palette.sidebarBg,
-            border: `1px solid ${hexWithAlpha(palette.border, 0.45)}`,
-          }}
-        >
-          <div
-            className="px-3.5 py-2.5 text-[11px] font-semibold"
-            style={{
-              color: palette.text,
-              borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.3)}`,
-            }}
-          >
-            Saved Connections ({connections.length})
-          </div>
-          <div className="divide-y" style={{ borderColor: hexWithAlpha(palette.border, 0.22) }}>
-            {connections.map((conn) => {
-              const meta = SQL_DIALECT_META[conn.dialect];
-              const isSelected = selected?.id === conn.id;
-              const isActive = settings.activeDatabaseId === conn.id;
-              const dotColor =
-                conn.lastStatus === 'connected'
-                  ? '#34D399'
-                  : conn.lastStatus === 'error'
-                    ? '#FB7185'
-                    : hexWithAlpha(palette.muted, 0.5);
-              return (
-                <button
-                  key={conn.id}
-                  type="button"
-                  onClick={() => {
-                    setSelectedId(conn.id);
-                    setTestBanner(null);
-                  }}
-                  className="flex w-full cursor-pointer items-center justify-between gap-2 px-3.5 py-2.5 text-left transition-colors hover:bg-white/5"
-                  style={{
-                    backgroundColor: isSelected ? hexWithAlpha(palette.accent, 0.1) : 'transparent',
-                    borderLeft: `2px solid ${isSelected ? meta.color : 'transparent'}`,
-                  }}
-                >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5">
-                      <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ backgroundColor: dotColor }} />
-                      <span className="truncate text-xs font-medium" style={{ color: palette.text }}>
-                        {conn.name}
-                      </span>
-                    </div>
-                    <div className="mt-0.5 truncate font-mono text-[10px]" style={{ color: palette.muted }}>
-                      {meta.shortLabel} ·{' '}
-                      {conn.dialect === 'sqlite'
-                        ? conn.filePath || conn.database
-                        : `${conn.host}:${conn.port}/${conn.database || '(db)'}`}
-                    </div>
-                  </div>
-                  {isActive && (
-                    <span className="shrink-0 font-mono text-[9.5px] font-semibold uppercase" style={{ color: '#34D399' }}>
-                      Active
+      {/* Seamless Two-Column Explorer-Style Layout (Zero Card Borders) */}
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+        {/* Left: Flat Sidebar-Style Connection Tree */}
+        <div className="space-y-0.5 lg:col-span-4">
+          {connections.map((conn) => {
+            const meta = SQL_DIALECT_META[conn.dialect];
+            const isSelected = selected?.id === conn.id;
+            const isActive = settings.activeDatabaseId === conn.id;
+            const dotColor =
+              conn.lastStatus === 'connected'
+                ? '#34D399'
+                : conn.lastStatus === 'error'
+                  ? '#FB7185'
+                  : hexWithAlpha(palette.muted, 0.45);
+            return (
+              <button
+                key={conn.id}
+                type="button"
+                onClick={() => {
+                  setSelectedId(conn.id);
+                  setTestBanner(null);
+                }}
+                className="relative flex w-full cursor-pointer items-center justify-between gap-2 rounded-[5px] px-3 py-2 text-left transition-colors hover:bg-white/[0.04]"
+                style={{
+                  backgroundColor: isSelected ? hexWithAlpha(palette.surface, 0.72) : 'transparent',
+                }}
+              >
+                {isSelected && (
+                  <span
+                    className="absolute top-1.5 bottom-1.5 left-0 w-[2px] rounded-r-full"
+                    style={{ backgroundColor: meta.color }}
+                  />
+                )}
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ backgroundColor: dotColor }} />
+                    <span
+                      className="truncate text-[12px] font-medium"
+                      style={{ color: isSelected ? palette.text : hexWithAlpha(palette.text, 0.8) }}
+                    >
+                      {conn.name}
                     </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
+                  </div>
+                  <div className="mt-0.5 truncate pl-3 font-mono text-[10px]" style={{ color: palette.muted }}>
+                    {meta.shortLabel} ·{' '}
+                    {conn.dialect === 'sqlite'
+                      ? conn.filePath || conn.database
+                      : `${conn.host}:${conn.port}`}
+                  </div>
+                </div>
+                {isActive && (
+                  <span
+                    className="shrink-0 rounded-[4px] px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase"
+                    style={{
+                      backgroundColor: hexWithAlpha('#10B981', 0.14),
+                      color: '#34D399',
+                    }}
+                  >
+                    Active
+                  </span>
+                )}
+              </button>
+            );
+          })}
         </div>
 
-        {/* Right: Clean Connection Form & Live Tables */}
+        {/* Right: Clean Borderless Connection Inspector */}
         {selected && (
-          <div
-            className="space-y-4 rounded-xl p-4 lg:col-span-8"
-            style={{
-              backgroundColor: palette.sidebarBg,
-              border: `1px solid ${hexWithAlpha(palette.border, 0.45)}`,
-            }}
-          >
-            {/* Header + Primary Actions */}
+          <div className="space-y-4 lg:col-span-8">
+            {/* Profile Title + Actions */}
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex min-w-0 items-center gap-2">
                 <Database className="h-4 w-4 shrink-0" style={{ color: SQL_DIALECT_META[selected.dialect].color }} />
                 <div className="min-w-0">
-                  <div className="truncate text-sm font-semibold" style={{ color: palette.text }}>
+                  <div className="truncate text-[13px] font-semibold" style={{ color: palette.text }}>
                     {selected.name}
                   </div>
                   <div className="truncate font-mono text-[10px]" style={{ color: palette.muted }}>
@@ -283,53 +273,48 @@ export const DatabaseSettingsPanel: React.FC<DatabaseSettingsPanelProps> = ({
                   </div>
                 </div>
               </div>
+
               <div className="flex flex-wrap items-center gap-1.5">
                 <button
                   type="button"
                   onClick={() => handleOpenQueryEditor(selected)}
-                  className="flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[11px] font-semibold"
-                  style={{
-                    backgroundColor: palette.accent,
-                    color: palette.bg,
-                  }}
+                  className="flex h-7 cursor-pointer items-center gap-1.5 rounded-[5px] px-2.5 text-[11px] font-semibold transition-opacity hover:opacity-90"
+                  style={{ backgroundColor: palette.accent, color: palette.bg }}
                 >
                   <FilePlus2 className="h-3.5 w-3.5" />
-                  <span>New SQL Query</span>
+                  <span>New Query</span>
                 </button>
                 <button
                   type="button"
                   disabled={testingConnId === selected.id}
                   onClick={() => void handleTestConnection(selected)}
-                  className="flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[11px] font-medium disabled:opacity-60"
-                  style={btnStyle}
+                  className="flex h-7 cursor-pointer items-center gap-1.5 rounded-[5px] px-2.5 text-[11px] font-medium transition-colors hover:bg-white/8 disabled:opacity-60"
+                  style={pillBtnStyle}
                 >
                   {testingConnId === selected.id ? (
                     <Loader2 className="h-3 w-3 animate-spin" />
                   ) : (
                     <Play className="h-3 w-3" />
                   )}
-                  <span>{testingConnId === selected.id ? 'Connecting…' : 'Connect'}</span>
+                  <span>{testingConnId === selected.id ? 'Testing…' : 'Test'}</span>
                 </button>
                 {settings.activeDatabaseId !== selected.id && (
                   <button
                     type="button"
                     onClick={() => handleSetActive(selected)}
-                    className="flex cursor-pointer items-center gap-1 rounded-md px-2.5 py-1.5 text-[11px] font-medium"
-                    style={btnStyle}
+                    className="flex h-7 cursor-pointer items-center gap-1 rounded-[5px] px-2.5 text-[11px] font-medium transition-colors hover:bg-white/8"
+                    style={pillBtnStyle}
                   >
                     <Check className="h-3 w-3" style={{ color: '#34D399' }} />
-                    <span>Set Active</span>
+                    <span>Use</span>
                   </button>
                 )}
                 <button
                   type="button"
                   onClick={() => handleDeleteConnection(selected.id)}
-                  data-tooltip="Delete connection"
-                  className="cursor-pointer rounded-md p-1.5 text-rose-400"
-                  style={{
-                    backgroundColor: hexWithAlpha('#F43F5E', 0.1),
-                    border: `1px solid ${hexWithAlpha('#F43F5E', 0.25)}`,
-                  }}
+                  data-tooltip="Remove profile"
+                  className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[5px] text-rose-400 opacity-75 transition-opacity hover:opacity-100"
+                  style={{ backgroundColor: hexWithAlpha('#F43F5E', 0.12) }}
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                 </button>
@@ -338,14 +323,11 @@ export const DatabaseSettingsPanel: React.FC<DatabaseSettingsPanelProps> = ({
 
             {testBanner && (
               <div
-                className="rounded-lg px-3 py-2 font-mono text-[11px] break-words"
+                className="rounded-[5px] px-3 py-2 font-mono text-[11px] break-words"
                 style={{
                   backgroundColor: testBanner.ok
                     ? hexWithAlpha('#10B981', 0.12)
                     : hexWithAlpha('#F43F5E', 0.12),
-                  border: `1px solid ${
-                    testBanner.ok ? hexWithAlpha('#10B981', 0.35) : hexWithAlpha('#F43F5E', 0.35)
-                  }`,
                   color: testBanner.ok ? '#34D399' : '#FB7185',
                 }}
               >
@@ -353,41 +335,57 @@ export const DatabaseSettingsPanel: React.FC<DatabaseSettingsPanelProps> = ({
               </div>
             )}
 
-            {/* Simple Form Fields */}
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <label className="space-y-1">
+            {/* Dialect Segmented Picker (No Native OS <select>) */}
+            <div className="space-y-1">
+              <span className="text-[10.5px] font-medium" style={{ color: palette.muted }}>
+                Engine
+              </span>
+              <div
+                className="flex flex-wrap gap-1 rounded-[5px] p-1"
+                style={{ backgroundColor: hexWithAlpha(palette.surface, 0.48) }}
+              >
+                {ALL_DIALECTS.map((d) => {
+                  const active = selected.dialect === d;
+                  const meta = SQL_DIALECT_META[d];
+                  return (
+                    <button
+                      key={d}
+                      type="button"
+                      onClick={() =>
+                        updateConnection(selected.id, {
+                          dialect: d,
+                          port: meta.defaultPort,
+                        })
+                      }
+                      className="flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-[4px] px-2.5 py-1 text-[11px] font-medium transition-colors"
+                      style={{
+                        backgroundColor: active ? palette.bg : 'transparent',
+                        color: active ? palette.text : palette.muted,
+                      }}
+                    >
+                      <span
+                        className="h-1.5 w-1.5 rounded-full"
+                        style={{ backgroundColor: meta.color, opacity: active ? 1 : 0.55 }}
+                      />
+                      <span>{meta.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Borderless Soft-Fill Form Fields */}
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              <label className="space-y-1 sm:col-span-2">
                 <span className="text-[10.5px] font-medium" style={{ color: palette.muted }}>
-                  Connection Name
+                  Profile Name
                 </span>
                 <input
                   value={selected.name}
                   onChange={(e) => updateConnection(selected.id, { name: e.target.value })}
-                  className="w-full rounded-lg px-3 py-1.5 text-xs outline-none"
-                  style={inputStyle}
+                  className="w-full rounded-[5px] px-2.5 py-1.5 text-xs outline-none"
+                  style={fieldStyle}
                 />
-              </label>
-
-              <label className="space-y-1">
-                <span className="text-[10.5px] font-medium" style={{ color: palette.muted }}>
-                  Engine
-                </span>
-                <select
-                  value={selected.dialect}
-                  onChange={(e) => {
-                    const nextDialect = e.target.value as SqlDialect;
-                    updateConnection(selected.id, {
-                      dialect: nextDialect,
-                      port: SQL_DIALECT_META[nextDialect].defaultPort,
-                    });
-                  }}
-                  className="w-full rounded-lg px-3 py-1.5 text-xs outline-none"
-                  style={inputStyle}
-                >
-                  <option value="postgresql">PostgreSQL</option>
-                  <option value="mariadb">MariaDB</option>
-                  <option value="sqlite">SQLite</option>
-                  <option value="mysql">MySQL</option>
-                </select>
               </label>
 
               {selected.dialect === 'sqlite' ? (
@@ -404,8 +402,8 @@ export const DatabaseSettingsPanel: React.FC<DatabaseSettingsPanelProps> = ({
                       })
                     }
                     placeholder="./data/workspace.db"
-                    className="w-full rounded-lg px-3 py-1.5 font-mono text-xs outline-none"
-                    style={inputStyle}
+                    className="w-full rounded-[5px] px-2.5 py-1.5 font-mono text-xs outline-none"
+                    style={fieldStyle}
                   />
                 </label>
               ) : (
@@ -418,8 +416,8 @@ export const DatabaseSettingsPanel: React.FC<DatabaseSettingsPanelProps> = ({
                       value={selected.host}
                       onChange={(e) => updateConnection(selected.id, { host: e.target.value })}
                       placeholder="127.0.0.1"
-                      className="w-full rounded-lg px-3 py-1.5 font-mono text-xs outline-none"
-                      style={inputStyle}
+                      className="w-full rounded-[5px] px-2.5 py-1.5 font-mono text-xs outline-none"
+                      style={fieldStyle}
                     />
                   </label>
 
@@ -433,21 +431,21 @@ export const DatabaseSettingsPanel: React.FC<DatabaseSettingsPanelProps> = ({
                       onChange={(e) =>
                         updateConnection(selected.id, { port: Number(e.target.value) || 0 })
                       }
-                      className="w-full rounded-lg px-3 py-1.5 font-mono text-xs outline-none"
-                      style={inputStyle}
+                      className="w-full rounded-[5px] px-2.5 py-1.5 font-mono text-xs outline-none"
+                      style={fieldStyle}
                     />
                   </label>
 
                   <label className="space-y-1">
                     <span className="text-[10.5px] font-medium" style={{ color: palette.muted }}>
-                      Database Name
+                      Database
                     </span>
                     <input
                       value={selected.database}
                       onChange={(e) => updateConnection(selected.id, { database: e.target.value })}
                       placeholder="my_database"
-                      className="w-full rounded-lg px-3 py-1.5 font-mono text-xs outline-none"
-                      style={inputStyle}
+                      className="w-full rounded-[5px] px-2.5 py-1.5 font-mono text-xs outline-none"
+                      style={fieldStyle}
                     />
                   </label>
 
@@ -459,12 +457,12 @@ export const DatabaseSettingsPanel: React.FC<DatabaseSettingsPanelProps> = ({
                       value={selected.username}
                       onChange={(e) => updateConnection(selected.id, { username: e.target.value })}
                       placeholder={selected.dialect === 'postgresql' ? 'postgres' : 'root'}
-                      className="w-full rounded-lg px-3 py-1.5 font-mono text-xs outline-none"
-                      style={inputStyle}
+                      className="w-full rounded-[5px] px-2.5 py-1.5 font-mono text-xs outline-none"
+                      style={fieldStyle}
                     />
                   </label>
 
-                  <label className="space-y-1">
+                  <label className="space-y-1 sm:col-span-2">
                     <span className="text-[10.5px] font-medium" style={{ color: palette.muted }}>
                       Password
                     </span>
@@ -474,13 +472,13 @@ export const DatabaseSettingsPanel: React.FC<DatabaseSettingsPanelProps> = ({
                         value={selected.password}
                         onChange={(e) => updateConnection(selected.id, { password: e.target.value })}
                         placeholder="••••••••"
-                        className="w-full rounded-lg px-3 py-1.5 pr-9 font-mono text-xs outline-none"
-                        style={inputStyle}
+                        className="w-full rounded-[5px] px-2.5 py-1.5 pr-9 font-mono text-xs outline-none"
+                        style={fieldStyle}
                       />
                       <button
                         type="button"
                         onClick={() => setShowPassword((v) => !v)}
-                        className="absolute right-2 cursor-pointer opacity-70 hover:opacity-100"
+                        className="absolute right-2.5 cursor-pointer opacity-70 hover:opacity-100"
                         style={{ color: palette.muted }}
                       >
                         {showPassword ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
@@ -488,57 +486,90 @@ export const DatabaseSettingsPanel: React.FC<DatabaseSettingsPanelProps> = ({
                     </div>
                   </label>
 
-                  <label className="space-y-1">
+                  <div className="space-y-1 sm:col-span-2">
                     <span className="text-[10.5px] font-medium" style={{ color: palette.muted }}>
                       SSL Mode
                     </span>
-                    <select
-                      value={selected.sslMode}
-                      onChange={(e) =>
-                        updateConnection(selected.id, { sslMode: e.target.value as DatabaseSslMode })
-                      }
-                      className="w-full rounded-lg px-3 py-1.5 text-xs outline-none"
-                      style={inputStyle}
+                    <div
+                      className="flex flex-wrap gap-1 rounded-[5px] p-1"
+                      style={{ backgroundColor: hexWithAlpha(palette.surface, 0.48) }}
                     >
-                      {SSL_MODES.map((m) => (
-                        <option key={m} value={m}>
-                          {m}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
+                      {SSL_MODES.map((m) => {
+                        const active = selected.sslMode === m;
+                        return (
+                          <button
+                            key={m}
+                            type="button"
+                            onClick={() => updateConnection(selected.id, { sslMode: m })}
+                            className="flex-1 cursor-pointer rounded-[4px] px-2 py-1 font-mono text-[10.5px] font-medium transition-colors"
+                            style={{
+                              backgroundColor: active ? palette.bg : 'transparent',
+                              color: active ? palette.text : palette.muted,
+                            }}
+                          >
+                            {m}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
                 </>
               )}
             </div>
 
-            {/* Read-Only Toggle */}
-            <label className="flex cursor-pointer items-center gap-2 text-xs" style={{ color: palette.muted }}>
-              <input
-                type="checkbox"
-                checked={selected.readOnly}
-                onChange={(e) => updateConnection(selected.id, { readOnly: e.target.checked })}
-              />
-              <span>Read-only safety lock (blocks INSERT / UPDATE / DELETE / DROP)</span>
-            </label>
-
-            {/* Clean Live Tables List */}
+            {/* Borderless Read-Only Safety Switch */}
             <div
-              className="space-y-2 pt-3"
-              style={{ borderTop: `1px solid ${hexWithAlpha(palette.border, 0.3)}` }}
+              className="flex items-center justify-between gap-4 rounded-[5px] px-3 py-2"
+              style={{ backgroundColor: hexWithAlpha(palette.surface, 0.36) }}
             >
+              <div>
+                <div className="text-[12px] font-medium" style={{ color: palette.text }}>
+                  Read-only safety lock
+                </div>
+                <div className="text-[10.5px]" style={{ color: palette.muted }}>
+                  Blocks INSERT, UPDATE, DELETE, and DROP queries
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={selected.readOnly}
+                onClick={() => updateConnection(selected.id, { readOnly: !selected.readOnly })}
+                className="relative inline-flex h-[18px] w-[32px] shrink-0 cursor-pointer items-center rounded-full transition-colors duration-150"
+                style={{
+                  backgroundColor: selected.readOnly
+                    ? palette.accent
+                    : hexWithAlpha(palette.surface, 0.95),
+                }}
+              >
+                <span
+                  className="inline-block h-3 w-3 rounded-full bg-white transition-transform duration-150"
+                  style={{ transform: selected.readOnly ? 'translateX(16px)' : 'translateX(3px)' }}
+                />
+              </button>
+            </div>
+
+            {/* Borderless Live Schema Tables */}
+            <div className="space-y-2 pt-1">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-1.5 text-[11px] font-semibold" style={{ color: palette.text }}>
                   <Table2 className="h-3.5 w-3.5" style={{ color: SQL_DIALECT_META[selected.dialect].color }} />
-                  <span>Live Schema Tables ({schemaTables.length})</span>
+                  <span>Schema Tables ({schemaTables.length})</span>
                 </div>
                 <span className="text-[10.5px]" style={{ color: palette.muted }}>
-                  Click any table to open a query editor
+                  Click table to query
                 </span>
               </div>
 
               {schemaTables.length === 0 ? (
-                <div className="rounded-lg px-3 py-3 text-xs" style={{ backgroundColor: palette.bg, color: palette.muted }}>
-                  No tables loaded yet. Click <strong>Connect</strong> to inspect your live schema.
+                <div
+                  className="rounded-[5px] px-3 py-2.5 text-[11.5px]"
+                  style={{
+                    backgroundColor: hexWithAlpha(palette.surface, 0.36),
+                    color: palette.muted,
+                  }}
+                >
+                  Click <strong>Test</strong> to inspect tables on this database.
                 </div>
               ) : (
                 <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2 lg:grid-cols-3">
@@ -547,17 +578,14 @@ export const DatabaseSettingsPanel: React.FC<DatabaseSettingsPanelProps> = ({
                       key={tbl.name}
                       type="button"
                       onClick={() => handleOpenQueryEditor(selected, tbl.name)}
-                      className="flex cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-white/5"
-                      style={{
-                        backgroundColor: palette.bg,
-                        border: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
-                      }}
+                      className="flex cursor-pointer items-center justify-between gap-2 rounded-[5px] px-2.5 py-1.5 text-left transition-colors hover:bg-white/6"
+                      style={{ backgroundColor: hexWithAlpha(palette.surface, 0.48) }}
                     >
                       <span className="truncate font-mono text-[11px]" style={{ color: palette.text }}>
                         {tbl.name}
                       </span>
                       <span className="shrink-0 font-mono text-[10px]" style={{ color: palette.muted }}>
-                        {tbl.columns.length} cols
+                        {tbl.columns.length}c
                       </span>
                     </button>
                   ))}

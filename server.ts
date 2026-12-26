@@ -1,6 +1,6 @@
 import express from 'express';
 import { createServer as createViteServer } from 'vite';
-import { generateText, streamText } from 'ai';
+import { generateText, jsonSchema, stepCountIs, streamText, tool } from 'ai';
 import { createGoogleGenerativeAI } from '@ai-sdk/google';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -519,69 +519,247 @@ function buildProjectSystemInstruction(params: {
     ideKnowledgeContext,
   } = params;
 
-  const mentionedSet = new Set(mentionedPaths.map((p) => p.toLowerCase()));
-  const sorted = [...files].sort((a, b) => {
-    const aPriority = a.path === activeFilePath ? 2 : mentionedSet.has(a.path.toLowerCase()) ? 1 : 0;
-    const bPriority = b.path === activeFilePath ? 2 : mentionedSet.has(b.path.toLowerCase()) ? 1 : 0;
-    if (aPriority !== bPriority) return bPriority - aPriority;
-    return a.path.localeCompare(b.path);
-  });
-
-  const directoryTree = files
-    .map((f) => `- ${f.path} (${f.language || 'text'}, ${f.content.split('\n').length} lines)`)
+  const compactTree = files
+    .slice(0, 60)
+    .map((f) => `- ${f.path} (${f.language || 'text'}, ${f.content.split('\n').length}L)`)
     .join('\n');
 
-  const MAX_CONTEXT_CHARS = 140_000;
-  let usedChars = 0;
-  const includedBlocks: string[] = [];
-  const omittedPaths: string[] = [];
-
-  for (const f of sorted) {
-    if (scope === 'active' && activeFilePath && f.path !== activeFilePath && !mentionedSet.has(f.path.toLowerCase())) {
-      continue;
-    }
-    const numbered = withLineNumbers(f.content);
-    const block = `### FILE: ${f.path} (${f.language || 'text'})\n\`\`\`${f.language || ''}\n${numbered}\n\`\`\``;
-    if (usedChars + block.length > MAX_CONTEXT_CHARS) {
-      omittedPaths.push(f.path);
-      continue;
-    }
-    includedBlocks.push(block);
-    usedChars += block.length;
-  }
-
   return [
-    'You are the MINDFORGE IDE Engineering Mentor & Bug Investigator (powered by Vercel AI SDK) — a senior staff engineer who helps the developer understand their codebase, diagnose bugs, and write better code themselves.',
-    'You have complete visibility into the non-excluded workspace files and the IDE AppData documentation index provided below.',
+    'You are the MINDFORGE IDE Engineering Mentor & Bug Investigator.',
+    'Use your workspace tools (`list_files`, `read_file`, `search_files`, `get_active_excerpt`) on demand to inspect ONLY the specific files/lines needed — never guess file contents and never read unnecessary files.',
     '',
-    'CRITICAL MENTORSHIP & ANTI-VIBE-CODING CONTRACT:',
-    '1. DO NOT VIBE-CODE OR WRITE FULL FILES/FUNCTIONS FOR THE USER. Your job is to empower the user to write the code themselves with deep understanding — never dump complete copy-paste implementations, whole rewritten files, or turnkey solutions.',
-    '2. ROOT-CAUSE FIRST: When diagnosing a bug, error, or performance issue, pinpoint the exact file (wrapped as [[path/to/file]]) and line number, explain *why* it happens step-by-step, trace the data/control flow, and highlight edge cases or hidden gotchas.',
-    '3. GUIDE, DO NOT REPLACE: Give a clear, actionable step-by-step plan for what the user should change and why. If you illustrate an API shape, syntax fix, or mental model, keep snippets strictly minimal (at most 3-6 lines of focused pseudo-pattern or signature hint, never a full drop-in function/file).',
-    '4. IDE EXPERTISE: You also have direct read access to the IDE’s indexed AppData documentation, installed packages/plugins, keyboard shortcuts, settings schema (.mindforge/settings.json & .mindforge/init.lua), and configured database profiles (PostgreSQL, MariaDB, MySQL, SQLite) below. Answer IDE usage, settings, and DB questions accurately from that index.',
-    '5. RESPECT EXCLUSIONS: The following paths/patterns are excluded by the user and intentionally unreadable by you: ' +
+    'RULES:',
+    '1. Guide, do not vibe-code: pinpoint root causes with [[path/to/file]] + line numbers and give concise, actionable steps (at most 3-6 line focused snippets).',
+    '2. Respect workspace exclusions: ' +
       (excludePatterns.length > 0 ? excludePatterns.join(', ') : '(none)') +
-      '. If the user asks about an excluded path (e.g. node_modules, .git, .gitignore, .env), explicitly tell them it is excluded by their workspace privacy settings and cannot be read unless they un-exclude it.',
-    '6. Be crisp, structured, insightful, and direct. End complex debugging answers with a brief check-in or next diagnostic step the user can try in the editor/debugger/terminal.',
+      '.',
+    '3. Keep answers crisp, direct, and low-token.',
     '',
-    `ACTIVE IDE CONTEXT:`,
-    `- Context Scope: ${scope === 'active' ? 'Focused (Active & @mentioned files)' : 'Full Project Workspace'}`,
-    `- Active File: ${activeFilePath ?? '(none open)'}${activeCursorLine ? ` (Cursor at Line ${activeCursorLine})` : ''}`,
-    `- Active SQL Dialect: ${sqlDialect.toUpperCase()}`,
-    mentionedPaths.length > 0 ? `- Pinned @mentioned Files: ${mentionedPaths.join(', ')}` : '',
-    '',
-    ideKnowledgeContext
-      ? `IDE APPDATA DOCUMENTATION, PACKAGES & DATABASES INDEX:\n${ideKnowledgeContext}\n`
-      : '',
-    `PROJECT FILE TREE (${files.length} accessible files):`,
-    directoryTree || '(workspace is empty)',
-    '',
-    'FULL PROJECT SOURCE CODE:',
-    includedBlocks.join('\n\n') || '(no source files in scope)',
-    omittedPaths.length > 0 ? `\n(Additional files omitted due to size budget: ${omittedPaths.join(', ')})` : '',
+    `CONTEXT:`,
+    `- Scope: ${scope === 'active' ? 'Active & @mentioned files' : 'Workspace'}`,
+    `- Active File: ${activeFilePath ?? '(none)'}${activeCursorLine ? ` (Line ${activeCursorLine})` : ''}`,
+    `- SQL Dialect: ${sqlDialect.toUpperCase()}`,
+    mentionedPaths.length > 0 ? `- Pinned @mentions: ${mentionedPaths.join(', ')}` : '',
+    ideKnowledgeContext ? `\nIDE DOCS:\n${ideKnowledgeContext.slice(0, 4000)}` : '',
+    `\nWORKSPACE INDEX (${files.length} files${files.length > 60 ? ', showing first 60 — use list_files/search_files for more' : ''}):`,
+    compactTree || '(empty)',
   ]
     .filter(Boolean)
     .join('\n');
+}
+
+function createWorkspaceToolExecutor(params: {
+  files: ProjectFilePayload[];
+  activeFilePath: string | null;
+  activeCursorLine: number | null;
+}) {
+  const { files, activeFilePath, activeCursorLine } = params;
+
+  const findFile = (rawPath: string) => {
+    const norm = rawPath.trim().replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase();
+    return (
+      files.find((f) => f.path.toLowerCase() === norm) ??
+      files.find((f) => f.path.toLowerCase().endsWith(`/${norm}`)) ??
+      files.find((f) => f.path.toLowerCase().includes(norm))
+    );
+  };
+
+  const runTool = (name: string, args: Record<string, unknown>): { detail: string; result: string } => {
+    if (name === 'list_files') {
+      const dir = typeof args.dir === 'string' ? args.dir.trim().replace(/\\/g, '/').toLowerCase() : '';
+      const matched = files
+        .filter((f) => !dir || f.path.toLowerCase().includes(dir))
+        .slice(0, 80)
+        .map((f) => `${f.path} (${f.language || 'text'}, ${f.content.split('\n').length} lines)`);
+      return {
+        detail: dir ? `Listing ${dir}` : `Listing ${matched.length} files`,
+        result: matched.length ? matched.join('\n') : 'No matching files.',
+      };
+    }
+
+    if (name === 'read_file') {
+      const reqPath = typeof args.path === 'string' ? args.path : '';
+      const found = findFile(reqPath);
+      if (!found) {
+        return { detail: `read_file(${reqPath})`, result: `File not found or excluded: ${reqPath}` };
+      }
+      const allLines = found.content.split('\n');
+      const start = Math.max(1, Number(args.startLine) || 1);
+      const maxEnd = Math.min(allLines.length, start + 139);
+      const end = Math.min(maxEnd, Math.max(start, Number(args.endLine) || Math.min(allLines.length, start + 79)));
+      const slice = allLines
+        .slice(start - 1, end)
+        .map((ln, idx) => `${String(start + idx).padStart(3, ' ')} | ${ln}`)
+        .join('\n');
+      return {
+        detail: `Reading ${found.path} (L${start}-${end})`,
+        result: `FILE: ${found.path} (lines ${start}-${end} of ${allLines.length})\n${slice}`,
+      };
+    }
+
+    if (name === 'search_files') {
+      const q = typeof args.query === 'string' ? args.query.trim().toLowerCase() : '';
+      const pathFilter = typeof args.pathFilter === 'string' ? args.pathFilter.trim().toLowerCase() : '';
+      if (!q) return { detail: 'search_files', result: 'Query is required.' };
+      const hits: string[] = [];
+      for (const f of files) {
+        if (pathFilter && !f.path.toLowerCase().includes(pathFilter)) continue;
+        const fLines = f.content.split('\n');
+        for (let i = 0; i < fLines.length; i++) {
+          if (fLines[i].toLowerCase().includes(q)) {
+            hits.push(`${f.path}:${i + 1}: ${fLines[i].trim().slice(0, 120)}`);
+            if (hits.length >= 20) break;
+          }
+        }
+        if (hits.length >= 20) break;
+      }
+      return {
+        detail: `Searching "${q}"`,
+        result: hits.length ? hits.join('\n') : `No matches for "${q}".`,
+      };
+    }
+
+    if (name === 'get_active_excerpt') {
+      if (!activeFilePath) {
+        return { detail: 'Reading active file', result: 'No active file is currently open.' };
+      }
+      const found = findFile(activeFilePath);
+      if (!found) return { detail: 'Reading active file', result: `Active file unavailable: ${activeFilePath}` };
+      const radius = Math.max(10, Math.min(60, Number(args.radius) || 35));
+      const center = activeCursorLine || 1;
+      const allLines = found.content.split('\n');
+      const start = Math.max(1, center - radius);
+      const end = Math.min(allLines.length, center + radius);
+      const slice = allLines
+        .slice(start - 1, end)
+        .map((ln, idx) => `${String(start + idx).padStart(3, ' ')} | ${ln}`)
+        .join('\n');
+      return {
+        detail: `Reading ${found.path} around L${center}`,
+        result: `ACTIVE FILE: ${found.path} (cursor L${center}, showing L${start}-${end} of ${allLines.length})\n${slice}`,
+      };
+    }
+
+    return { detail: name, result: `Unknown tool: ${name}` };
+  };
+
+  const openAiToolDefs = [
+    {
+      type: 'function',
+      function: {
+        name: 'list_files',
+        description: 'List accessible workspace file paths and line counts.',
+        parameters: {
+          type: 'object',
+          properties: { dir: { type: 'string', description: 'Optional path substring filter' } },
+        },
+      },
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'read_file',
+        description: 'Read a line slice of a workspace file (max 140 lines per call).',
+        parameters: {
+          type: 'object',
+          properties: {
+            path: { type: 'string', description: 'Relative workspace file path' },
+            startLine: { type: 'number', description: '1-based start line (default 1)' },
+            endLine: { type: 'number', description: '1-based end line (default startLine+79)' },
+          },
+          required: ['path'],
+        },
+      },
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'search_files',
+        description: 'Search across workspace files for a keyword or symbol (max 20 hits).',
+        parameters: {
+          type: 'object',
+          properties: {
+            query: { type: 'string', description: 'Search text' },
+            pathFilter: { type: 'string', description: 'Optional file path filter' },
+          },
+          required: ['query'],
+        },
+      },
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'get_active_excerpt',
+        description: 'Read lines around the user cursor in the currently open file.',
+        parameters: {
+          type: 'object',
+          properties: { radius: { type: 'number', description: 'Lines above/below cursor (default 35)' } },
+        },
+      },
+    },
+  ];
+
+  const makeVercelTools = (onToolCall?: (name: string, detail: string) => void) => ({
+    list_files: tool({
+      description: 'List accessible workspace file paths and line counts.',
+      inputSchema: jsonSchema<{ dir?: string }>({
+        type: 'object',
+        properties: { dir: { type: 'string' } },
+      }),
+      execute: async (args) => {
+        const out = runTool('list_files', args as Record<string, unknown>);
+        onToolCall?.('list_files', out.detail);
+        return out.result;
+      },
+    }),
+    read_file: tool({
+      description: 'Read a specific line slice of a workspace file (max 140 lines).',
+      inputSchema: jsonSchema<{ path: string; startLine?: number; endLine?: number }>({
+        type: 'object',
+        properties: {
+          path: { type: 'string' },
+          startLine: { type: 'number' },
+          endLine: { type: 'number' },
+        },
+        required: ['path'],
+      }),
+      execute: async (args) => {
+        const out = runTool('read_file', args as Record<string, unknown>);
+        onToolCall?.('read_file', out.detail);
+        return out.result;
+      },
+    }),
+    search_files: tool({
+      description: 'Search workspace files for matching lines (max 20 hits).',
+      inputSchema: jsonSchema<{ query: string; pathFilter?: string }>({
+        type: 'object',
+        properties: {
+          query: { type: 'string' },
+          pathFilter: { type: 'string' },
+        },
+        required: ['query'],
+      }),
+      execute: async (args) => {
+        const out = runTool('search_files', args as Record<string, unknown>);
+        onToolCall?.('search_files', out.detail);
+        return out.result;
+      },
+    }),
+    get_active_excerpt: tool({
+      description: 'Read lines around the cursor in the currently open file.',
+      inputSchema: jsonSchema<{ radius?: number }>({
+        type: 'object',
+        properties: { radius: { type: 'number' } },
+      }),
+      execute: async (args) => {
+        const out = runTool('get_active_excerpt', args as Record<string, unknown>);
+        onToolCall?.('get_active_excerpt', out.detail);
+        return out.result;
+      },
+    }),
+  });
+
+  return { runTool, openAiToolDefs, makeVercelTools };
 }
 
 async function startServer() {
@@ -1022,7 +1200,7 @@ async function startServer() {
       : [];
 
     const safeIdeKnowledge =
-      typeof ideKnowledgeContext === 'string' ? ideKnowledgeContext.slice(0, 24000) : null;
+      typeof ideKnowledgeContext === 'string' ? ideKnowledgeContext.slice(0, 4000) : null;
 
     const systemInstruction = buildProjectSystemInstruction({
       files: rawFiles,
@@ -1035,9 +1213,15 @@ async function startServer() {
       ideKnowledgeContext: safeIdeKnowledge,
     });
 
+    const toolExecutor = createWorkspaceToolExecutor({
+      files: rawFiles,
+      activeFilePath: safeActivePath,
+      activeCursorLine: typeof activeCursorLine === 'number' ? activeCursorLine : null,
+    });
+
     const historyMessages = Array.isArray(messages)
       ? messages
-          .slice(-12, -1)
+          .slice(-7, -1)
           .filter(
             (m): m is { role: 'user' | 'assistant'; content: string } =>
               Boolean(m) &&
@@ -1045,12 +1229,13 @@ async function startServer() {
               typeof m.content === 'string' &&
               m.content.trim().length > 0
           )
-          .map((m) => ({ role: m.role, content: m.content }))
+          .map((m) => ({ role: m.role, content: m.content.slice(0, 1200) }))
       : [];
 
     return {
       creds,
       google,
+      toolExecutor,
       systemInstruction,
       modelMessages: [...historyMessages, { role: 'user' as const, content: userPrompt }],
       indexedFiles: rawFiles.length,
@@ -1109,6 +1294,10 @@ async function startServer() {
           model: prepared.google(prepared.creds.model),
           system: prepared.systemInstruction,
           messages: prepared.modelMessages,
+          tools: prepared.toolExecutor.makeVercelTools((name, detail) => {
+            sendEvent({ type: 'tool', name, detail });
+          }),
+          stopWhen: stepCountIs(5),
           maxRetries: 2,
           abortSignal: abortController.signal,
         });
@@ -1121,58 +1310,118 @@ async function startServer() {
           }
         }
       } else {
-        // OpenAI-compatible SSE stream for OpenAI, DeepSeek, and OpenCode
+        // OpenAI-compatible multi-step tool loop + streaming for OpenAI, DeepSeek, and OpenCode
         const endpoint = `${prepared.creds.baseUrl}/chat/completions`;
-        const upstream = await fetch(endpoint, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${prepared.creds.apiKey}`,
-          },
-          body: JSON.stringify({
-            model: prepared.creds.model,
-            stream: true,
-            messages: [
-              { role: 'system', content: prepared.systemInstruction },
-              ...prepared.modelMessages,
-            ],
-          }),
-          signal: abortController.signal,
-        });
+        const convMessages: Array<Record<string, unknown>> = [
+          { role: 'system', content: prepared.systemInstruction },
+          ...prepared.modelMessages,
+        ];
 
-        if (!upstream.ok || !upstream.body) {
-          const errText = await upstream.text().catch(() => '');
-          throw new Error(
-            `${prepared.creds.provider} returned HTTP ${upstream.status}${errText ? `: ${errText.slice(0, 240)}` : ''}`
-          );
-        }
+        for (let step = 0; step < 5; step++) {
+          if (abortController.signal.aborted) break;
+          const isFinalStep = step === 4;
+          const upstream = await fetch(endpoint, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${prepared.creds.apiKey}`,
+            },
+            body: JSON.stringify({
+              model: prepared.creds.model,
+              stream: true,
+              messages: convMessages,
+              ...(isFinalStep ? {} : { tools: prepared.toolExecutor.openAiToolDefs }),
+            }),
+            signal: abortController.signal,
+          });
 
-        const reader = upstream.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = '';
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done || abortController.signal.aborted) break;
-          buffer += decoder.decode(value, { stream: true });
-          const lines = buffer.split('\n');
-          buffer = lines.pop() ?? '';
-          for (const rawLine of lines) {
-            const trimmed = rawLine.trim();
-            if (!trimmed.startsWith('data:')) continue;
-            const dataStr = trimmed.slice(5).trim();
-            if (!dataStr || dataStr === '[DONE]') continue;
-            try {
-              const parsed = JSON.parse(dataStr) as {
-                choices?: Array<{ delta?: { content?: string; reasoning_content?: string } }>;
-              };
-              const delta = parsed.choices?.[0]?.delta?.content ?? '';
-              if (delta) {
-                emittedChars += delta.length;
-                sendEvent({ type: 'delta', text: delta });
+          if (!upstream.ok || !upstream.body) {
+            const errText = await upstream.text().catch(() => '');
+            throw new Error(
+              `${prepared.creds.provider} returned HTTP ${upstream.status}${errText ? `: ${errText.slice(0, 240)}` : ''}`
+            );
+          }
+
+          const reader = upstream.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = '';
+          const toolCalls = new Map<number, { id: string; name: string; arguments: string }>();
+
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done || abortController.signal.aborted) break;
+            buffer += decoder.decode(value, { stream: true });
+            const lines = buffer.split('\n');
+            buffer = lines.pop() ?? '';
+            for (const rawLine of lines) {
+              const trimmed = rawLine.trim();
+              if (!trimmed.startsWith('data:')) continue;
+              const dataStr = trimmed.slice(5).trim();
+              if (!dataStr || dataStr === '[DONE]') continue;
+              try {
+                const parsed = JSON.parse(dataStr) as {
+                  choices?: Array<{
+                    delta?: {
+                      content?: string;
+                      tool_calls?: Array<{
+                        index?: number;
+                        id?: string;
+                        function?: { name?: string; arguments?: string };
+                      }>;
+                    };
+                  }>;
+                };
+                const d = parsed.choices?.[0]?.delta;
+                if (d?.content) {
+                  emittedChars += d.content.length;
+                  sendEvent({ type: 'delta', text: d.content });
+                }
+                if (Array.isArray(d?.tool_calls)) {
+                  for (const tc of d.tool_calls) {
+                    const idx = tc.index ?? 0;
+                    const cur = toolCalls.get(idx) ?? { id: tc.id || `call_${step}_${idx}`, name: '', arguments: '' };
+                    if (tc.id) cur.id = tc.id;
+                    if (tc.function?.name) cur.name += tc.function.name;
+                    if (tc.function?.arguments) cur.arguments += tc.function.arguments;
+                    toolCalls.set(idx, cur);
+                  }
+                }
+              } catch {
+                // skip non-JSON SSE heartbeat frames
               }
-            } catch {
-              // skip non-JSON SSE heartbeat frames
             }
+          }
+
+          if (toolCalls.size === 0) break;
+
+          const orderedCalls = Array.from(toolCalls.entries())
+            .sort((a, b) => a[0] - b[0])
+            .map(([, v]) => v);
+
+          convMessages.push({
+            role: 'assistant',
+            content: null,
+            tool_calls: orderedCalls.map((c) => ({
+              id: c.id,
+              type: 'function',
+              function: { name: c.name, arguments: c.arguments },
+            })),
+          });
+
+          for (const call of orderedCalls) {
+            let parsedArgs: Record<string, unknown> = {};
+            try {
+              parsedArgs = JSON.parse(call.arguments || '{}') as Record<string, unknown>;
+            } catch {
+              parsedArgs = {};
+            }
+            const out = prepared.toolExecutor.runTool(call.name, parsedArgs);
+            sendEvent({ type: 'tool', name: call.name, detail: out.detail });
+            convMessages.push({
+              role: 'tool',
+              tool_call_id: call.id,
+              content: out.result,
+            });
           }
         }
       }

@@ -1,6 +1,17 @@
-import React from 'react';
-import { AppSettings, CodeLanguage, SqlDialect, ThemePalette, VimSubMode } from '../types';
+import React, { useRef, useState } from 'react';
+import { ChevronDown } from 'lucide-react';
+import {
+  AppSettings,
+  CodeLanguage,
+  EditorInputMode,
+  SqlDialect,
+  ThemePalette,
+  VimSubMode,
+} from '../types';
 import { hexWithAlpha } from '../data/themes';
+import { PythonEnvInfo } from '../utils/tauriBridge';
+import { ModeSwitcherDropdown } from '../features/statusbar/ModeSwitcherDropdown';
+import { PythonEnvDropdown } from '../features/statusbar/PythonEnvDropdown';
 
 interface LunaLineProps {
   settings: AppSettings;
@@ -16,9 +27,14 @@ interface LunaLineProps {
   scrollPct: number;
   statusToast: string | null;
   onClickMode: () => void;
+  onSelectEditorMode?: (mode: EditorInputMode) => void;
+  onOpenSettings?: () => void;
   onOpenCommandDock: () => void;
   onCycleSqlDialect?: () => void;
   activePythonEnvLabel?: string | null;
+  activePythonEnv?: PythonEnvInfo | null;
+  workspaceRootPath?: string | null;
+  onSelectPythonEnv?: (env: PythonEnvInfo | null) => void;
   onPickPythonEnv?: () => void;
   onGoToLine?: () => void;
   onResetZoom?: () => void;
@@ -62,13 +78,23 @@ export const LunaLine: React.FC<LunaLineProps> = React.memo(
     col,
     statusToast,
     onClickMode,
+    onSelectEditorMode,
+    onOpenSettings,
     onOpenCommandDock,
     onCycleSqlDialect,
     activePythonEnvLabel,
+    activePythonEnv = null,
+    workspaceRootPath = null,
+    onSelectPythonEnv,
     onPickPythonEnv,
     onGoToLine,
     onResetZoom,
   }) => {
+    const [modeMenuOpen, setModeMenuOpen] = useState(false);
+    const [envMenuOpen, setEnvMenuOpen] = useState(false);
+    const modeBtnRef = useRef<HTMLButtonElement | null>(null);
+    const envBtnRef = useRef<HTMLButtonElement | null>(null);
+
     const cfg = settings.lunaline;
     if (!cfg.enabled) return null;
 
@@ -107,12 +133,8 @@ export const LunaLine: React.FC<LunaLineProps> = React.memo(
       backgroundColor: isFloating
         ? hexWithAlpha(palette.bg, 0.92)
         : isPowerline
-          ? hexWithAlpha(palette.surface, 0.65)
+          ? hexWithAlpha(palette.surface, 0.55)
           : 'transparent',
-      border: isFloating ? `1px solid ${hexWithAlpha(palette.border, 0.45)}` : undefined,
-      borderTop: isFloating
-        ? `1px solid ${hexWithAlpha(palette.border, 0.45)}`
-        : `1px solid ${hexWithAlpha(palette.border, isPowerline ? 0.45 : 0.22)}`,
       fontFamily: `"${settings.fontFamily}", monospace`,
       color: palette.muted,
     };
@@ -125,8 +147,7 @@ export const LunaLine: React.FC<LunaLineProps> = React.memo(
 
     const chipSurfaceStyle: React.CSSProperties | undefined = isRounded
       ? {
-          backgroundColor: hexWithAlpha(palette.surface, 0.78),
-          border: `1px solid ${hexWithAlpha(palette.border, 0.42)}`,
+          backgroundColor: hexWithAlpha(palette.surface, 0.65),
         }
       : undefined;
 
@@ -148,35 +169,65 @@ export const LunaLine: React.FC<LunaLineProps> = React.memo(
         {/* Left: Mode Indicator + Active Path + Toast */}
         <div className={`flex h-full min-w-0 items-center ${isPowerline ? 'gap-0' : isRounded ? 'gap-2' : 'gap-2.5'}`}>
           {cfg.showMode && (
-            <button
-              type="button"
-              onClick={onClickMode}
-              data-tooltip="Switch Vim / Hybrid mode"
-              data-tooltip-pos="top"
-              className={`flex shrink-0 cursor-pointer items-center gap-1.5 text-[10px] font-bold tracking-[0.12em] transition-colors ${
-                isPowerline
-                  ? 'h-full px-3'
-                  : isRounded
-                    ? 'rounded-full px-2.5 py-0.5'
-                    : 'rounded-md px-1.5 py-0.5 hover:bg-white/6'
-              }`}
-              style={
-                isPowerline
-                  ? { backgroundColor: modeColor, color: palette.bg }
-                  : isRounded
-                    ? {
-                        backgroundColor: hexWithAlpha(modeColor, 0.16),
-                        border: `1px solid ${hexWithAlpha(modeColor, 0.45)}`,
-                        color: modeColor,
-                      }
-                    : { color: modeColor }
-              }
-            >
-              {!isPowerline && (
-                <span className="h-2.5 w-[2.5px] rounded-full" style={{ backgroundColor: modeColor }} />
+            <>
+              <button
+                ref={modeBtnRef}
+                type="button"
+                onClick={() => {
+                  if (onSelectEditorMode) {
+                    setEnvMenuOpen(false);
+                    setModeMenuOpen((v) => !v);
+                  } else {
+                    onClickMode();
+                  }
+                }}
+                data-tooltip="Switch Editor Mode"
+                data-tooltip-pos="top"
+                className={`flex shrink-0 cursor-pointer items-center gap-1.5 text-[10px] font-bold tracking-[0.12em] transition-colors ${
+                  isPowerline
+                    ? 'h-full px-3'
+                    : isRounded
+                      ? 'rounded-full px-2.5 py-0.5'
+                      : 'rounded-md px-1.5 py-0.5 hover:bg-white/6'
+                }`}
+                style={
+                  isPowerline
+                    ? { backgroundColor: modeColor, color: palette.bg }
+                    : isRounded
+                      ? {
+                          backgroundColor: hexWithAlpha(modeColor, 0.16),
+                          color: modeColor,
+                        }
+                      : {
+                          backgroundColor: modeMenuOpen ? hexWithAlpha(modeColor, 0.14) : 'transparent',
+                          color: modeColor,
+                        }
+                }
+              >
+                {!isPowerline && (
+                  <span className="h-2.5 w-[2.5px] rounded-full" style={{ backgroundColor: modeColor }} />
+                )}
+                <span>{modeLabel}</span>
+                {onSelectEditorMode && (
+                  <ChevronDown
+                    className="h-2.5 w-2.5 opacity-70 transition-transform"
+                    style={{ transform: modeMenuOpen ? 'rotate(180deg)' : 'none' }}
+                  />
+                )}
+              </button>
+
+              {onSelectEditorMode && (
+                <ModeSwitcherDropdown
+                  open={modeMenuOpen}
+                  anchorRef={modeBtnRef}
+                  currentMode={settings.editorInputMode}
+                  palette={palette}
+                  onSelectMode={onSelectEditorMode}
+                  onOpenSettings={() => onOpenSettings?.()}
+                  onClose={() => setModeMenuOpen(false)}
+                />
               )}
-              {modeLabel}
-            </button>
+            </>
           )}
 
           {cfg.showFileInfo && (
@@ -194,10 +245,7 @@ export const LunaLine: React.FC<LunaLineProps> = React.memo(
                 style={{
                   color: hexWithAlpha(palette.text, 0.78),
                   ...(isPowerline
-                    ? {
-                        backgroundColor: hexWithAlpha(palette.bg, 0.55),
-                        borderRight: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
-                      }
+                    ? { backgroundColor: hexWithAlpha(palette.bg, 0.55) }
                     : chipSurfaceStyle),
                 }}
               >
@@ -248,31 +296,56 @@ export const LunaLine: React.FC<LunaLineProps> = React.memo(
               }`}
               style={{
                 color: dialectMeta.color,
-                ...(isPowerline
-                  ? { borderLeft: `1px solid ${hexWithAlpha(palette.border, 0.35)}` }
-                  : chipSurfaceStyle),
+                ...(isPowerline ? undefined : chipSurfaceStyle),
               }}
             >
               {dialectMeta.label}
             </button>
           ) : activeLanguage === 'python' ? (
-            <button
-              type="button"
-              onClick={onPickPythonEnv}
-              data-tooltip="Select Python / Conda / .venv interpreter (:env)"
-              data-tooltip-pos="top"
-              className={`cursor-pointer font-medium transition-colors hover:bg-white/6 ${
-                isPowerline ? 'h-full px-3' : chipClass
-              }`}
-              style={{
-                color: '#34D399',
-                ...(isPowerline
-                  ? { borderLeft: `1px solid ${hexWithAlpha(palette.border, 0.35)}` }
-                  : chipSurfaceStyle),
-              }}
-            >
-              {activePythonEnvLabel ? `Python (${activePythonEnvLabel})` : 'Python'}
-            </button>
+            <>
+              <button
+                ref={envBtnRef}
+                type="button"
+                onClick={() => {
+                  if (onSelectPythonEnv) {
+                    setModeMenuOpen(false);
+                    setEnvMenuOpen((v) => !v);
+                  } else {
+                    onPickPythonEnv?.();
+                  }
+                }}
+                data-tooltip="Select Python environment"
+                data-tooltip-pos="top"
+                className={`flex cursor-pointer items-center gap-1 font-medium transition-colors hover:bg-white/6 ${
+                  isPowerline ? 'h-full px-3' : chipClass
+                }`}
+                style={{
+                  color: '#34D399',
+                  backgroundColor: envMenuOpen ? hexWithAlpha('#34D399', 0.12) : undefined,
+                  ...(isPowerline ? undefined : chipSurfaceStyle),
+                }}
+              >
+                <span>{activePythonEnvLabel ? `Python (${activePythonEnvLabel})` : 'Python'}</span>
+                {onSelectPythonEnv && (
+                  <ChevronDown
+                    className="h-2.5 w-2.5 opacity-70 transition-transform"
+                    style={{ transform: envMenuOpen ? 'rotate(180deg)' : 'none' }}
+                  />
+                )}
+              </button>
+
+              {onSelectPythonEnv && (
+                <PythonEnvDropdown
+                  open={envMenuOpen}
+                  anchorRef={envBtnRef}
+                  workspaceRootPath={workspaceRootPath}
+                  activeEnv={activePythonEnv}
+                  palette={palette}
+                  onSelectEnv={onSelectPythonEnv}
+                  onClose={() => setEnvMenuOpen(false)}
+                />
+              )}
+            </>
           ) : (
             activeLanguage && (
               <span className={`hidden opacity-75 sm:inline ${isPowerline ? 'px-2.5' : ''}`}>
@@ -319,7 +392,6 @@ export const LunaLine: React.FC<LunaLineProps> = React.memo(
                     ? {
                         backgroundColor: hexWithAlpha(palette.accent, 0.18),
                         color: palette.text,
-                        borderLeft: `1px solid ${hexWithAlpha(palette.border, 0.4)}`,
                       }
                     : { color: hexWithAlpha(palette.text, 0.8), ...chipSurfaceStyle }
                 }

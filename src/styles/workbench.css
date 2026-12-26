@@ -10,16 +10,18 @@ body {
   text-rendering: optimizeLegibility;
 }
 
-*:focus:not(:focus-visible) {
+/* Borderless focus treatment: no harsh click/focus wireframe boxes */
+*:focus,
+*:focus-visible {
   outline: none;
 }
 
 .mf-hairline-b {
-  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  border-bottom: none;
 }
 
 .mf-hairline-t {
-  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  border-top: none;
 }
 
 /* Crisp spring-eased entrance for all portaled dropdowns, menus, and tooltips */
@@ -39,12 +41,12 @@ body {
   transform-origin: top center;
 }
 
-/* Subtle, consistent focus ring for keyboard navigation */
+/* Subtle hover surface shift instead of harsh border outlines */
 button:focus-visible,
 [role="menuitem"]:focus-visible,
 [role="option"]:focus-visible {
-  outline: 1.5px solid rgba(56, 189, 248, 0.55);
-  outline-offset: -1px;
+  outline: none;
+  background-color: rgba(255, 255, 255, 0.06);
 }
 
 /* Refined thin desktop scrollbars */

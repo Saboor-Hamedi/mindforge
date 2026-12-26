@@ -112,7 +112,6 @@ export const StudioMenuDropdown: React.FC<StudioMenuDropdownProps> = ({
         left: coords.left,
         width: widthPx,
         backgroundColor: palette.surface,
-        border: `1px solid ${hexWithAlpha(palette.border, 0.65)}`,
         boxShadow: `0 20px 48px -12px ${hexWithAlpha('#000000', 0.65)}`,
         fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
       }}
@@ -164,8 +163,7 @@ export const StudioMenuDropdown: React.FC<StudioMenuDropdownProps> = ({
                     <kbd
                       className="shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px]"
                       style={{
-                        backgroundColor: hexWithAlpha(palette.bg, 0.65),
-                        border: `1px solid ${hexWithAlpha(palette.border, 0.4)}`,
+                        backgroundColor: hexWithAlpha(palette.bg, 0.55),
                         color: active ? palette.text : hexWithAlpha(palette.muted, 0.85),
                       }}
                     >

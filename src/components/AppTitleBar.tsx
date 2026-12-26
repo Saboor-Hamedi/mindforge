@@ -1,12 +1,15 @@
-import React, { useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   BarChart3,
   BookOpen,
+  Bot,
   Braces,
+  Check,
   Command,
   Download,
   EyeOff,
   FileCode2,
+  KeyRound,
   Maximize2,
   Minimize2,
   Minus,
@@ -17,8 +20,8 @@ import {
   Settings,
   Shield,
   SlidersHorizontal,
-  Sparkles,
   Square,
+  Tag,
   Terminal as TerminalIcon,
   X,
 } from 'lucide-react';
@@ -33,7 +36,6 @@ import {
 } from '../types';
 import { hexWithAlpha } from '../data/themes';
 import { SettingsSection } from './SettingsStudio';
-import { EditorTabBar } from './EditorTabBar';
 import { GlobalErrorBell } from '../features/errors/GlobalErrorBell';
 import { StudioMenuDropdown } from '../features/menus/StudioMenuDropdown';
 import {
@@ -42,6 +44,11 @@ import {
   tauriMinimizeWindow,
   tauriStartDragging,
 } from '../utils/tauriBridge';
+import {
+  detectHostPlatform,
+  fetchLiveReleaseInfo,
+  LiveReleaseInfo,
+} from '../features/updater/releaseClient';
 
 interface AppTitleBarProps {
   settings: AppSettings;
@@ -139,11 +146,55 @@ export const AppTitleBar: React.FC<AppTitleBarProps> = ({
   showToast,
 }) => {
   const studioMenuBtnRef = useRef<HTMLButtonElement | null>(null);
+  const [availableUpdate, setAvailableUpdate] = useState<LiveReleaseInfo | null>(null);
+  const [downloadingUpdate, setDownloadingUpdate] = useState(false);
+
+  void setUpdateWizardOpen;
+
+  // Silently check for a newer release in the background; show header update pill ONLY when an update exists
+  useEffect(() => {
+    let alive = true;
+    void fetchLiveReleaseInfo().then((info) => {
+      if (!alive) return;
+      if (info.hasUpdate) setAvailableUpdate(info);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const handleHeaderDownloadUpdate = () => {
+    if (!availableUpdate) return;
+    const platform = detectHostPlatform();
+    const asset =
+      availableUpdate.assets.find((a) => a.platform === platform) ??
+      availableUpdate.assets[0] ??
+      null;
+    const url = asset?.url ?? availableUpdate.releaseUrl;
+    setDownloadingUpdate(true);
+    try {
+      const link = document.createElement('a');
+      link.href = url;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      if (asset?.name) link.download = asset.name;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      showToast(
+        asset
+          ? `Downloading MF IDE v${availableUpdate.version} (${asset.name})…`
+          : `Opening MF IDE v${availableUpdate.version} download…`
+      );
+    } finally {
+      window.setTimeout(() => setDownloadingUpdate(false), 2400);
+    }
+  };
+
   return (
     <header
       data-tauri-drag-region
-      onMouseDown={(e) => {
-        if (!isTauriRuntime()) return;
+      onDoubleClick={(e) => {
         const target = e.target as HTMLElement | null;
         if (
           target?.closest(
@@ -152,22 +203,47 @@ export const AppTitleBar: React.FC<AppTitleBarProps> = ({
         ) {
           return;
         }
-        if (e.buttons === 1) {
-          if (e.detail === 2) {
-            void handleToggleMaximizeWindow();
-          } else {
+        e.preventDefault();
+        void handleToggleMaximizeWindow();
+      }}
+      onMouseDown={(e) => {
+        if (!isTauriRuntime() || e.button !== 0 || e.detail !== 1) return;
+        const target = e.target as HTMLElement | null;
+        if (
+          target?.closest(
+            'button, input, textarea, a, [role="button"], [role="tab"], [role="listbox"], [role="option"], [data-tab-item], [data-dropdown], [data-no-drag], [draggable="true"]'
+          )
+        ) {
+          return;
+        }
+        const startX = e.clientX;
+        const startY = e.clientY;
+        let started = false;
+        const onMove = (mv: MouseEvent) => {
+          if (started || (mv.buttons & 1) === 0) {
+            cleanup();
+            return;
+          }
+          if (Math.hypot(mv.clientX - startX, mv.clientY - startY) >= 4) {
+            started = true;
+            cleanup();
             void tauriStartDragging();
           }
-        }
+        };
+        const cleanup = () => {
+          window.removeEventListener('mousemove', onMove);
+          window.removeEventListener('mouseup', cleanup);
+        };
+        window.addEventListener('mousemove', onMove);
+        window.addEventListener('mouseup', cleanup);
       }}
-      className="mf-no-scrollbar relative z-30 flex h-10 shrink-0 items-center justify-between gap-2 pl-2.5 pr-1 text-xs select-none"
+      className="mf-no-scrollbar relative z-30 flex h-9 shrink-0 items-center justify-between gap-2 pl-2.5 pr-1 text-xs select-none"
       style={{
         backgroundColor: palette.sidebarBg,
-        borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.34)}`,
         fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
       }}
     >
-      {/* Left: Unified MF Avatar + Sidebar Toggle (Ctrl+B) */}
+      {/* Left: Borderless MF Avatar + Sidebar Toggle */}
       <div className="flex shrink-0 items-center">
         <button
           type="button"
@@ -180,38 +256,18 @@ export const AppTitleBar: React.FC<AppTitleBarProps> = ({
             }
           }}
           data-tooltip={settings.sidebarOpen && appMode === 'normal' ? 'Hide sidebar' : 'Show sidebar'}
+          data-shortcut-action="toggleSidebar"
           data-shortcut={getShortcutLabel('toggleSidebar') ?? 'Ctrl+B'}
           aria-label="Toggle sidebar"
-          className="group relative flex h-7 cursor-pointer items-center gap-1.5 overflow-hidden rounded-lg px-2 text-[10.5px] font-bold tracking-tight transition-all hover:opacity-100"
+          className="group relative flex h-7 cursor-pointer items-center gap-1.5 overflow-hidden rounded-lg px-2 text-[10.5px] font-bold tracking-tight transition-colors hover:bg-white/6"
           style={{
-            backgroundColor:
-              settings.sidebarOpen && appMode === 'normal'
-                ? hexWithAlpha(palette.bg, 0.88)
-                : hexWithAlpha(palette.bg, 0.48),
-            border: `1px solid ${
-              settings.sidebarOpen && appMode === 'normal'
-                ? hexWithAlpha(palette.border, 0.58)
-                : hexWithAlpha(palette.border, 0.34)
-            }`,
+            backgroundColor: 'transparent',
             color: palette.text,
           }}
         >
-          <span
-            aria-hidden="true"
-            className="absolute top-1.5 bottom-1.5 left-0 w-[2px] rounded-r-full transition-opacity"
-            style={{
-              backgroundColor: palette.accent,
-              opacity: settings.sidebarOpen && appMode === 'normal' ? 0.95 : 0,
-            }}
-          />
           <span className="transition-transform group-hover:scale-105">
             M<span style={{ color: palette.accent }}>F</span>
           </span>
-          <span
-            aria-hidden="true"
-            className="h-3 w-[1px]"
-            style={{ backgroundColor: hexWithAlpha(palette.border, 0.55) }}
-          />
           {settings.sidebarOpen && appMode === 'normal' ? (
             <PanelLeftClose className="h-3.5 w-3.5 transition-colors" style={{ color: palette.accent }} />
           ) : (
@@ -220,40 +276,56 @@ export const AppTitleBar: React.FC<AppTitleBarProps> = ({
         </button>
       </div>
 
-      {/* Center: Scrollable, Reorderable Open File Strip + Closable Studio View Tab */}
-      <EditorTabBar
-        tabs={tabs}
-        files={files}
-        activeFileId={activeFileId}
-        appMode={appMode}
-        showTabs={settings.showTabs}
-        savedBaselines={savedBaselines}
-        closedTabsCount={closedTabsCount}
-        palette={palette}
-        fontFamily={settings.fontFamily}
-        newFileShortcut={getShortcutLabel('newFile') ?? 'Ctrl+N'}
-        onSelectTab={openFileById}
-        onCloseTab={closeTab}
-        onCloseOtherTabs={closeOtherTabs}
-        onCloseTabsToRight={closeTabsToRight}
-        onCloseSavedTabs={closeSavedTabs}
-        onCloseAllTabs={closeAllTabs}
-        onReopenClosedTab={reopenClosedTab}
-        onReorderTabs={reorderTabs}
-        onSplitTab={openInSplitPane}
-        splitOpen={Boolean(splitFile)}
-        onToggleSplit={toggleSplitEditor}
-        onCloseAppMode={() => setAppMode('normal')}
-        onNewFile={() => setCreateRequest({ kind: 'file', parentId: null, parentPath: '' })}
-        onCopyPath={copyPathToClipboard}
-      />
+      {/* Center: Clean Drag Area (tabs now live parallel to the sidebar below) */}
+      <div
+        data-tauri-drag-region
+        className="flex h-full min-w-0 flex-1 items-center justify-center px-2"
+      >
+        <button
+          type="button"
+          onClick={() => setPaletteModal({ open: true, mode: 'files' })}
+          data-tooltip="Search files & commands"
+          data-shortcut-action="quickOpen"
+          data-shortcut={getShortcutLabel('quickOpen') ?? 'Ctrl+P'}
+          className="flex max-w-[360px] cursor-pointer items-center gap-2 rounded-[5px] px-4 py-1 text-[11px] transition-colors hover:bg-white/8"
+          style={{
+            backgroundColor: hexWithAlpha(palette.bg, 0.38),
+            color: hexWithAlpha(palette.muted, 0.8),
+          }}
+        >
+          <span className="truncate font-medium">
+            {activeFileId ? files.find((f) => f.id === activeFileId)?.name ?? 'MindForge' : 'MindForge'}
+          </span>
+        </button>
+      </div>
 
       {/* Right: Quiet, Minimal Utility Icon Strip */}
       <div className="flex shrink-0 items-center gap-0.5">
+        {availableUpdate && (
+          <button
+            type="button"
+            onClick={handleHeaderDownloadUpdate}
+            data-tooltip={`Download MF IDE v${availableUpdate.version} (current v${availableUpdate.currentVersion})`}
+            className="mr-1 flex h-6 cursor-pointer items-center gap-1.5 rounded-[5px] px-2.5 text-[11px] font-semibold transition-opacity hover:opacity-90"
+            style={{
+              backgroundColor: palette.accent,
+              color: palette.bg,
+            }}
+          >
+            {downloadingUpdate ? (
+              <Check className="h-3 w-3" />
+            ) : (
+              <Download className="h-3 w-3" />
+            )}
+            <span>{downloadingUpdate ? 'Downloading…' : `Update v${availableUpdate.version}`}</span>
+          </button>
+        )}
+
         <button
           type="button"
           onClick={() => setPaletteModal({ open: true, mode: 'files' })}
           data-tooltip="Quick Open & Commands"
+          data-shortcut-action="quickOpen"
           data-shortcut={getShortcutLabel('quickOpen') ?? 'Ctrl+P'}
           className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg opacity-70 transition-all hover:opacity-100"
           style={{ color: palette.muted }}
@@ -286,6 +358,7 @@ export const AppTitleBar: React.FC<AppTitleBarProps> = ({
             }
           }}
           data-tooltip="AI & Inspector"
+          data-shortcut-action="openAi"
           data-shortcut={getShortcutLabel('openAi') ?? 'Ctrl+Shift+A'}
           className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg transition-all hover:opacity-100"
           style={{
@@ -293,13 +366,14 @@ export const AppTitleBar: React.FC<AppTitleBarProps> = ({
             color: rightPaneOpen ? palette.accent : hexWithAlpha(palette.muted, 0.78),
           }}
         >
-          <Sparkles className="h-3.5 w-3.5" />
+          <Bot className="h-3.5 w-3.5" />
         </button>
 
         <button
           type="button"
           onClick={() => setTerminalOpen((v) => !v)}
           data-tooltip="Terminal"
+          data-shortcut-action="toggleTerminal"
           data-shortcut={getShortcutLabel('toggleTerminal') ?? 'Ctrl+J'}
           className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg transition-all hover:opacity-100"
           style={{
@@ -324,6 +398,7 @@ export const AppTitleBar: React.FC<AppTitleBarProps> = ({
             type="button"
             onClick={() => setStudioMenuOpen((v) => !v)}
             data-tooltip="Settings & Studio Menu"
+            data-shortcut-action="openSettings"
             data-shortcut={getShortcutLabel('openSettings') ?? 'Ctrl+,'}
             className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg transition-all hover:opacity-100"
             style={{
@@ -360,7 +435,7 @@ export const AppTitleBar: React.FC<AppTitleBarProps> = ({
                 section: 'Workspace',
                 label: 'AI Agent & Keys',
                 shortcut: getShortcutLabel('openAi') ?? 'Ctrl+Shift+A',
-                icon: <Sparkles className="h-3.5 w-3.5" />,
+                icon: <KeyRound className="h-3.5 w-3.5" />,
                 onClick: () => {
                   setSettingsInitialSection('agent');
                   setAppMode('settings');
@@ -426,7 +501,7 @@ export const AppTitleBar: React.FC<AppTitleBarProps> = ({
                 section: 'Tools',
                 label: 'Release Notes',
                 shortcut: ':changelog',
-                icon: <Sparkles className="h-3.5 w-3.5" />,
+                icon: <Tag className="h-3.5 w-3.5" />,
                 onClick: () => setAppMode('changelog'),
               },
               {
@@ -439,14 +514,6 @@ export const AppTitleBar: React.FC<AppTitleBarProps> = ({
                   setDocsInitialPageId(undefined);
                   setAppMode('doc');
                 },
-              },
-              {
-                id: 'updates',
-                section: 'Tools',
-                label: 'Updates & Install',
-                shortcut: ':update',
-                icon: <Download className="h-3.5 w-3.5" />,
-                onClick: () => setUpdateWizardOpen(true),
               },
               {
                 id: 'scan',

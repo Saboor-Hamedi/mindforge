@@ -8,8 +8,43 @@
  *  - src/components/CodeEditor.tsx (editor surface, syntax, Vim, breadcrumbs)
  *  - src/features/learn/LearnerWelcomeCard.tsx (empty workspace onboarding)
  */
-import React from 'react';
-import { ArrowLeftRight, X } from 'lucide-react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  ArrowLeftRight,
+  Columns2,
+  PanelBottom,
+  PanelLeft,
+  PanelRight,
+  PanelTop,
+  Rows2,
+  X,
+} from 'lucide-react';
+import {
+  MINDFORGE_DRAG_MIME,
+  SPLIT_DRAG_EVENT,
+  SplitDragEventDetail,
+  getActiveMindforgeDrag,
+  setActiveMindforgeDrag,
+} from '../utils/dragBus';
+
+type DropZone = 'left' | 'right' | 'top' | 'bottom' | 'center';
+type SplitLayout = 'row' | 'row-reverse' | 'column' | 'column-reverse';
+
+function computeDropZone(relX: number, relY: number): DropZone {
+  const edge = 0.24;
+  if (relX >= edge && relX <= 1 - edge && relY >= edge && relY <= 1 - edge) {
+    return 'center';
+  }
+  const dLeft = relX;
+  const dRight = 1 - relX;
+  const dTop = relY;
+  const dBottom = 1 - relY;
+  const min = Math.min(dLeft, dRight, dTop, dBottom);
+  if (min === dLeft) return 'left';
+  if (min === dRight) return 'right';
+  if (min === dTop) return 'top';
+  return 'bottom';
+}
 import {
   AppMode,
   AppSettings,
@@ -21,6 +56,7 @@ import {
   ThemePalette,
 } from '../types';
 import { hexWithAlpha } from '../data/themes';
+import { getLanguageBadge } from '../utils/workspace';
 import { VimState } from '../utils/vimEngine';
 import { FileSnapshot } from '../utils/fileHistory';
 import { SymbolLocation } from '../utils/symbolNav';
@@ -36,6 +72,7 @@ interface GutterTestItem {
 }
 
 export interface AppEditorPaneProps {
+  tabBarNode?: React.ReactNode;
   activeFile: FileWithPath | null;
   splitFile: FileWithPath | null;
   files: FileWithPath[];
@@ -112,6 +149,7 @@ export interface AppEditorPaneProps {
 }
 
 export const AppEditorPane: React.FC<AppEditorPaneProps> = ({
+  tabBarNode,
   activeFile,
   splitFile,
   files,
@@ -176,54 +214,317 @@ export const AppEditorPane: React.FC<AppEditorPaneProps> = ({
   setAppMode,
   showToast,
 }) => {
+  const paneRootRef = useRef<HTMLDivElement | null>(null);
+  const [dropZone, setDropZone] = useState<DropZone | null>(null);
+  const [dropLabel, setDropLabel] = useState<string>('');
+  const [splitLayout, setSplitLayout] = useState<SplitLayout>('row');
+  const [localRatio, setLocalRatio] = useState<number>(splitRatio);
+  const [resizingSplit, setResizingSplit] = useState(false);
+
+  const isVerticalSplit = splitLayout === 'column' || splitLayout === 'column-reverse';
+  const isReversedSplit = splitLayout === 'row-reverse' || splitLayout === 'column-reverse';
+
+  useEffect(() => {
+    setLocalRatio(splitRatio);
+  }, [splitRatio]);
+
+  // Ensure the drop overlay never gets stuck if a drag ends outside the pane
+  useEffect(() => {
+    if (!dropZone) return;
+    const clear = () => setDropZone(null);
+    window.addEventListener('dragend', clear);
+    window.addEventListener('drop', clear);
+    return () => {
+      window.removeEventListener('dragend', clear);
+      window.removeEventListener('drop', clear);
+    };
+  }, [dropZone]);
+
+  const handleSplitPointerResize = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      const container = splitContainerRef.current;
+      if (!container) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const rect = container.getBoundingClientRect();
+      setResizingSplit(true);
+      document.body.style.cursor = isVerticalSplit ? 'row-resize' : 'col-resize';
+      document.body.style.userSelect = 'none';
+
+      const onMove = (ev: PointerEvent) => {
+        let ratio = isVerticalSplit
+          ? (ev.clientY - rect.top) / Math.max(1, rect.height)
+          : (ev.clientX - rect.left) / Math.max(1, rect.width);
+        if (isReversedSplit) ratio = 1 - ratio;
+        setLocalRatio(Math.max(0.2, Math.min(0.8, ratio)));
+      };
+
+      const onUp = () => {
+        setResizingSplit(false);
+        document.body.style.cursor = '';
+        document.body.style.userSelect = '';
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onUp);
+      };
+
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onUp);
+    },
+    [splitContainerRef, isVerticalSplit, isReversedSplit]
+  );
+
+  const applyDroppedFiles = useCallback(
+    (ids: string[], zone: DropZone) => {
+      const validIds = ids.filter((id) => files.some((f) => f.id === id));
+      if (validIds.length === 0) {
+        showToast('Drag a file (not a folder) to open or split');
+        return;
+      }
+      if (!activeFile || zone === 'center') {
+        for (const id of validIds) openFileById(id);
+        setActivePane('primary');
+        return;
+      }
+      const nextLayout: SplitLayout =
+        zone === 'right'
+          ? 'row'
+          : zone === 'left'
+            ? 'row-reverse'
+            : zone === 'bottom'
+              ? 'column'
+              : 'column-reverse';
+      setSplitLayout(nextLayout);
+      setLocalRatio(0.5);
+      openInSplitPane(validIds[0]);
+      if (validIds.length > 1) {
+        for (const id of validIds.slice(1)) openFileById(id);
+      }
+    },
+    [files, activeFile, openFileById, setActivePane, openInSplitPane, showToast]
+  );
+
+  // Listen to pointer-based tab-to-split drag events from EditorTabBar (100% reliable in Tauri v2)
+  useEffect(() => {
+    const onSplitDrag = (ev: Event) => {
+      const detail = (ev as CustomEvent<SplitDragEventDetail>).detail;
+      if (!detail) return;
+      if (detail.phase === 'cancel') {
+        setDropZone(null);
+        setDropLabel('');
+        return;
+      }
+      const hostEl = paneRootRef.current ?? splitContainerRef.current;
+      if (!hostEl) {
+        setDropZone(null);
+        return;
+      }
+      const rect = hostEl.getBoundingClientRect();
+      const inside =
+        detail.clientX >= rect.left &&
+        detail.clientX <= rect.right &&
+        detail.clientY >= rect.top &&
+        detail.clientY <= rect.bottom;
+      if (!inside) {
+        setDropZone(null);
+        return;
+      }
+      const relX = Math.max(0, Math.min(1, (detail.clientX - rect.left) / Math.max(1, rect.width)));
+      const relY = Math.max(0, Math.min(1, (detail.clientY - rect.top) / Math.max(1, rect.height)));
+      const zone = computeDropZone(relX, relY);
+
+      if (detail.phase === 'move') {
+        setDropZone(zone);
+        setDropLabel(detail.label);
+      } else if (detail.phase === 'drop') {
+        setDropZone(null);
+        setDropLabel('');
+        applyDroppedFiles(detail.fileIds, zone);
+      }
+    };
+    window.addEventListener(SPLIT_DRAG_EVENT, onSplitDrag);
+    return () => window.removeEventListener(SPLIT_DRAG_EVENT, onSplitDrag);
+  }, [applyDroppedFiles, splitContainerRef]);
+
+  // Fallback reference to prop so unused lint warnings stay clean
+  void startSplitResize;
+
+  const isMindforgeDrag = (dt: DataTransfer): boolean =>
+    Array.from(dt.types).includes(MINDFORGE_DRAG_MIME) || Boolean(getActiveMindforgeDrag());
+
+  const handlePaneDragOver = (e: React.DragEvent<HTMLDivElement>) => {
+    if (!isMindforgeDrag(e.dataTransfer)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.dataTransfer.dropEffect = 'copy';
+    const rect = e.currentTarget.getBoundingClientRect();
+    const relX = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+    const relY = Math.max(0, Math.min(1, (e.clientY - rect.top) / Math.max(1, rect.height)));
+    const nextZone = computeDropZone(relX, relY);
+    if (nextZone !== dropZone) setDropZone(nextZone);
+    const active = getActiveMindforgeDrag();
+    if (active && active.label !== dropLabel) setDropLabel(active.label);
+  };
+
+  const handlePaneDragLeave = (e: React.DragEvent<HTMLDivElement>) => {
+    if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+    setDropZone(null);
+    setDropLabel('');
+  };
+
+  const handlePaneDrop = (e: React.DragEvent<HTMLDivElement>) => {
+    if (!isMindforgeDrag(e.dataTransfer)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const zone = dropZone ?? 'center';
+    const fallbackIds = getActiveMindforgeDrag()?.fileIds ?? [];
+    setDropZone(null);
+    setDropLabel('');
+    setActiveMindforgeDrag(null);
+    try {
+      const raw = e.dataTransfer.getData(MINDFORGE_DRAG_MIME);
+      const ids = raw ? (JSON.parse(raw) as string[]) : fallbackIds;
+      if (!Array.isArray(ids)) return;
+      applyDroppedFiles(ids, zone);
+    } catch {
+      // ignore malformed payload
+    }
+  };
+
+  const renderDropOverlay = (zone: DropZone, isEmptyState = false) => {
+    const baseLabel = isEmptyState
+      ? 'Drop to open file'
+      : zone === 'right'
+        ? 'Split Right'
+        : zone === 'left'
+          ? 'Split Left'
+          : zone === 'top'
+            ? 'Split Top'
+            : zone === 'bottom'
+              ? 'Split Bottom'
+              : 'Open in Tab';
+    const label = dropLabel ? `${baseLabel} · ${dropLabel}` : baseLabel;
+
+    const Icon =
+      zone === 'right'
+        ? PanelRight
+        : zone === 'left'
+          ? PanelLeft
+          : zone === 'top'
+            ? PanelTop
+            : zone === 'bottom'
+              ? PanelBottom
+              : Columns2;
+
+    const bounds: React.CSSProperties =
+      isEmptyState || zone === 'center'
+        ? { top: '8px', bottom: '8px', left: '8px', right: '8px' }
+        : zone === 'right'
+          ? { top: '8px', bottom: '8px', left: '50%', right: '8px' }
+          : zone === 'left'
+            ? { top: '8px', bottom: '8px', left: '8px', right: '50%' }
+            : zone === 'bottom'
+              ? { top: '50%', bottom: '8px', left: '8px', right: '8px' }
+              : { top: '8px', bottom: '50%', left: '8px', right: '8px' };
+
+    return (
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute z-40 flex items-center justify-center rounded-[5px] border border-dashed backdrop-blur-[1px]"
+        style={{
+          ...bounds,
+          borderColor: palette.accent,
+          backgroundColor: hexWithAlpha(palette.accent, 0.12),
+          color: palette.accent,
+          transition: 'all 120ms cubic-bezier(0.16, 1, 0.3, 1)',
+        }}
+      >
+        <span
+          className="flex items-center gap-1.5 rounded-[5px] px-3 py-1.5 text-[11.5px] font-semibold shadow-sm"
+          style={{
+            backgroundColor: hexWithAlpha(palette.bg, 0.92),
+            color: palette.accent,
+            boxShadow: `0 6px 18px rgba(0, 0, 0, 0.35), 0 0 0 1px ${hexWithAlpha(palette.accent, 0.35)}`,
+            fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
+          }}
+        >
+          <Icon className="h-3.5 w-3.5" />
+          {label}
+        </span>
+      </div>
+    );
+  };
+
   if (!activeFile) {
     return (
-      <LearnerWelcomeCard
-        palette={palette}
-        onNewPythonFile={() =>
-          createNodeByPath(
-            'file',
-            null,
-            'main.py',
-            '# Write your Python code here and press F5 to run!\n\ndef main() -> None:\n    print("Hello from MindForge!")\n\n\nif __name__ == "__main__":\n    main()\n'
-          )
-        }
-        onNewSqlQuery={() => {
-          const dbName = activeDatabase?.name ?? 'Database';
-          createNodeByPath(
-            'file',
-            null,
-            `query_${Date.now().toString(36).slice(-4)}.sql`,
-            `-- ${dbName}\n-- Highlight a query or place cursor on a line and press Ctrl+Enter to run.\n\n`
-          );
-        }}
-        onConnectDatabase={() => {
-          setSettingsInitialSection('databases');
-          setAppMode('settings');
-        }}
-        onOpenSnippet={(snippet) => {
-          createNodeByPath('file', null, snippet.fileName, snippet.content);
-          showToast(`Opened practice snippet: ${snippet.title}`);
-        }}
-      />
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+        {tabBarNode}
+        <div
+          ref={paneRootRef}
+          className="relative flex min-h-0 flex-1 flex-col overflow-hidden"
+          onDragOver={handlePaneDragOver}
+          onDragLeave={handlePaneDragLeave}
+          onDrop={handlePaneDrop}
+        >
+        <LearnerWelcomeCard
+          palette={palette}
+          onNewPythonFile={() =>
+            createNodeByPath(
+              'file',
+              null,
+              'main.py',
+              '# Write your Python code here and press F5 to run!\n\ndef main() -> None:\n    print("Hello from MindForge!")\n\n\nif __name__ == "__main__":\n    main()\n'
+            )
+          }
+          onNewSqlQuery={() => {
+            const dbName = activeDatabase?.name ?? 'Database';
+            createNodeByPath(
+              'file',
+              null,
+              `query_${Date.now().toString(36).slice(-4)}.sql`,
+              `-- ${dbName}\n-- Highlight a query or place cursor on a line and press Ctrl+Enter to run.\n\n`
+            );
+          }}
+          onConnectDatabase={() => {
+            setSettingsInitialSection('databases');
+            setAppMode('settings');
+          }}
+          onOpenSnippet={(snippet) => {
+            createNodeByPath('file', null, snippet.fileName, snippet.content);
+            showToast(`Opened practice snippet: ${snippet.title}`);
+          }}
+        />
+        {dropZone && renderDropOverlay(dropZone, true)}
+        </div>
+      </div>
     );
   }
 
   return (
-    <div ref={splitContainerRef} className="flex min-h-0 flex-1 overflow-hidden">
-      {/* Primary Editor Pane */}
+    <div
+      ref={(el) => {
+        paneRootRef.current = el;
+        if (splitContainerRef && 'current' in splitContainerRef) {
+          (splitContainerRef as React.MutableRefObject<HTMLDivElement | null>).current = el;
+        }
+      }}
+      className="relative flex min-h-0 flex-1 overflow-hidden"
+      style={{ flexDirection: splitFile ? splitLayout : 'row' }}
+      onDragOver={handlePaneDragOver}
+      onDragLeave={handlePaneDragLeave}
+      onDrop={handlePaneDrop}
+    >
+      {/* Primary Editor Pane — owns its own h-9 EditorTabBar so breadcrumbs & code align 1:1 with split pane */}
       <div
         className="flex min-h-0 min-w-0 flex-col overflow-hidden"
         style={{
-          width: splitFile ? `${splitRatio * 100}%` : '100%',
-          borderTop:
-            splitFile && activePane === 'primary'
-              ? `1.5px solid ${palette.accent}`
-              : splitFile
-                ? '1.5px solid transparent'
-                : undefined,
+          width: splitFile && !isVerticalSplit ? `${localRatio * 100}%` : '100%',
+          height: splitFile && isVerticalSplit ? `${localRatio * 100}%` : '100%',
+          flexShrink: splitFile ? 0 : undefined,
         }}
       >
+        {tabBarNode}
         <CodeEditor
           file={activeFile}
           files={files}
@@ -291,75 +592,143 @@ export const AppEditorPane: React.FC<AppEditorPaneProps> = ({
         />
       </div>
 
-      {/* Side-by-Side Split Pane */}
+      {/* Split Pane (Left / Right / Top / Bottom) */}
       {splitFile && (
         <>
           <div
             role="separator"
-            aria-orientation="vertical"
-            onMouseDown={startSplitResize}
-            title="Drag to resize split panes"
-            className="group relative z-20 -mx-[3px] flex w-[7px] shrink-0 cursor-col-resize items-center justify-center"
+            aria-orientation={isVerticalSplit ? 'horizontal' : 'vertical'}
+            onPointerDown={handleSplitPointerResize}
+            onDoubleClick={() => setLocalRatio(0.5)}
+            title="Drag to resize split panes (double-click to reset)"
+            className={
+              isVerticalSplit
+                ? 'group relative z-20 -my-[3px] flex h-[7px] w-full shrink-0 cursor-row-resize items-center justify-center'
+                : 'group relative z-20 -mx-[3px] flex h-full w-[7px] shrink-0 cursor-col-resize items-center justify-center'
+            }
           >
             <span
-              className="h-full w-px transition-colors group-hover:w-[2px]"
-              style={{ backgroundColor: hexWithAlpha(palette.border, 0.55) }}
+              className={
+                isVerticalSplit
+                  ? 'h-px w-full transition-colors group-hover:h-[2px]'
+                  : 'h-full w-px transition-colors group-hover:w-[2px]'
+              }
+              style={{
+                backgroundColor: resizingSplit
+                  ? palette.accent
+                  : hexWithAlpha(palette.border, 0.55),
+              }}
             />
           </div>
 
-          <div
-            className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
-            style={{
-              borderTop:
-                activePane === 'split'
-                  ? `1.5px solid ${palette.accent}`
-                  : '1.5px solid transparent',
-            }}
-          >
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+            {/* Exact h-9 (36px) height matching EditorTabBar so BreadcrumbBar & line 1 align pixel-for-pixel */}
             <div
-              className="flex h-8 shrink-0 items-center justify-between gap-2 px-2.5 text-[11px] select-none"
+              className="flex h-9 shrink-0 items-center justify-between gap-2 px-1.5 text-[11.5px] select-none"
               style={{
-                backgroundColor: hexWithAlpha(palette.surface, 0.55),
-                borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
-                fontFamily: "'Plus Jakarta Sans', system-ui, sans-serif",
+                backgroundColor: hexWithAlpha(palette.sidebarBg, 0.38),
+                fontFamily: `"${settings.fontFamily}", monospace`,
               }}
             >
-              <div className="flex min-w-0 items-center gap-1.5">
+              {/* Clean borderless tab pill matching EditorTabBar (with close × button right on the tab!) */}
+              <div
+                role="tab"
+                aria-selected={activePane === 'split'}
+                onClick={() => setActivePane('split')}
+                onMouseDown={(e) => {
+                  if (e.button === 1) e.preventDefault();
+                }}
+                onAuxClick={(e) => {
+                  if (e.button === 1) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setSplitFileId(null);
+                    setActivePane('primary');
+                  }
+                }}
+                className="group relative flex h-7 max-w-[220px] min-w-0 cursor-pointer items-center gap-1.5 rounded-[5px] px-2.5 text-[11.5px] transition-colors"
+                style={{
+                  backgroundColor:
+                    activePane === 'split' ? palette.bg : 'transparent',
+                  color: activePane === 'split' ? palette.text : hexWithAlpha(palette.muted, 0.72),
+                  boxShadow: activePane === 'split' ? '0 1px 4px rgba(0, 0, 0, 0.28)' : 'none',
+                }}
+                title={splitFile.path}
+              >
                 <span
                   className="h-1.5 w-1.5 shrink-0 rounded-full"
                   style={{
-                    backgroundColor:
-                      activePane === 'split' ? palette.accent : hexWithAlpha(palette.muted, 0.45),
+                    backgroundColor: getLanguageBadge(splitFile.language).color,
+                    opacity: activePane === 'split' ? 1 : 0.65,
                   }}
                 />
-                <select
-                  aria-label="Split pane file"
-                  value={splitFile.id}
-                  onChange={(e) => {
-                    setSplitFileId(e.target.value);
-                    setSplitCursor(0);
-                    setActivePane('split');
+                <span className="truncate">{splitFile.name}</span>
+                {savedBaselines[splitFile.id] !== undefined &&
+                  savedBaselines[splitFile.id] !== splitFile.content && (
+                    <span
+                      className="h-1.5 w-1.5 shrink-0 rounded-full"
+                      style={{ backgroundColor: palette.accent }}
+                    />
+                  )}
+                <button
+                  type="button"
+                  aria-label={`Close ${splitFile.name}`}
+                  data-tooltip="Close split tab"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setSplitFileId(null);
+                    setActivePane('primary');
                   }}
-                  className="max-w-[220px] cursor-pointer truncate rounded bg-transparent py-0.5 text-[11.5px] font-medium outline-none"
-                  style={{ color: palette.text }}
+                  className={`flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded transition-all hover:bg-white/10 hover:opacity-100 ${
+                    activePane === 'split'
+                      ? 'opacity-65 group-hover:opacity-95'
+                      : 'opacity-40 group-hover:opacity-80'
+                  }`}
+                  style={{
+                    color: activePane === 'split' ? palette.text : palette.muted,
+                  }}
                 >
-                  {visibleFiles.map((f) => (
-                    <option
-                      key={f.id}
-                      value={f.id}
-                      style={{ backgroundColor: palette.surface, color: palette.text }}
-                    >
-                      {f.path}
-                    </option>
-                  ))}
-                </select>
+                  <X className="h-3 w-3" />
+                </button>
+                {activePane === 'split' && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute right-2 bottom-0 left-2 h-[1.5px] rounded-full"
+                    style={{ backgroundColor: palette.accent }}
+                  />
+                )}
               </div>
 
               <div className="flex shrink-0 items-center gap-0.5">
                 <button
                   type="button"
+                  onClick={() =>
+                    setSplitLayout((prev) =>
+                      prev === 'row'
+                        ? 'column'
+                        : prev === 'row-reverse'
+                          ? 'column-reverse'
+                          : prev === 'column'
+                            ? 'row'
+                            : 'row-reverse'
+                    )
+                  }
+                  data-tooltip={
+                    isVerticalSplit ? 'Switch to side-by-side split' : 'Switch to top/bottom split'
+                  }
+                  className="flex h-6 w-6 cursor-pointer items-center justify-center rounded opacity-65 transition-opacity hover:opacity-100"
+                  style={{ color: palette.muted }}
+                >
+                  {isVerticalSplit ? (
+                    <Columns2 className="h-3 w-3" />
+                  ) : (
+                    <Rows2 className="h-3 w-3" />
+                  )}
+                </button>
+                <button
+                  type="button"
                   onClick={swapSplitPanes}
-                  data-tooltip="Swap left & right panes"
+                  data-tooltip={isVerticalSplit ? 'Swap top & bottom panes' : 'Swap left & right panes'}
                   className="flex h-6 w-6 cursor-pointer items-center justify-center rounded opacity-65 transition-opacity hover:opacity-100"
                   style={{ color: palette.muted }}
                 >
@@ -453,6 +822,9 @@ export const AppEditorPane: React.FC<AppEditorPaneProps> = ({
           </div>
         </>
       )}
+
+      {/* Visual 5-Zone Drop Placeholder Overlay for Explorer File Drag-and-Drop */}
+      {dropZone && renderDropOverlay(dropZone, false)}
     </div>
   );
 };

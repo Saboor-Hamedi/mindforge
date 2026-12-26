@@ -93,7 +93,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
   installedPlugins,
   disabledPlugins,
   activeCustomThemeId,
-  sidebarWidth = 248,
+  sidebarWidth = 228,
   onResizeSidebarWidth,
   palette,
   onInstallPlugin,
@@ -411,39 +411,31 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
         ) : null
       }
       contentClassName="mf-no-scrollbar min-h-0 flex-1 overflow-y-auto px-8 py-7 sm:px-11"
+      sidebarSubHeader={
+        <div className="flex w-full items-center gap-1.5 px-1">
+          <Search className="h-3 w-3 shrink-0 opacity-50" style={{ color: palette.muted }} />
+          <input
+            ref={searchInputRef}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search extensions & themes..."
+            className="min-w-0 flex-1 bg-transparent text-[11px] outline-none"
+            style={{ color: palette.text }}
+          />
+          {query && (
+            <button
+              type="button"
+              onClick={() => setQuery('')}
+              className="cursor-pointer opacity-60 hover:opacity-100"
+              style={{ color: palette.muted }}
+            >
+              <X className="h-3 w-3" />
+            </button>
+          )}
+        </div>
+      }
       sidebarBody={
         <>
-          {/* Compact VS Code Search Input */}
-          <div className="px-2 pt-2 pb-1.5">
-            <div
-              className="flex items-center gap-1.5 rounded-md px-2 py-1"
-              style={{
-                backgroundColor: hexWithAlpha(palette.bg, 0.72),
-                border: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
-              }}
-            >
-              <Search className="h-3.5 w-3.5 shrink-0 opacity-50" style={{ color: palette.muted }} />
-              <input
-                ref={searchInputRef}
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search Extensions & Themes"
-                className="min-w-0 flex-1 bg-transparent text-[11.5px] outline-none"
-                style={{ color: palette.text }}
-              />
-              {query && (
-                <button
-                  type="button"
-                  onClick={() => setQuery('')}
-                  className="cursor-pointer opacity-60 hover:opacity-100"
-                  style={{ color: palette.muted }}
-                >
-                  <X className="h-3 w-3" />
-                </button>
-              )}
-            </div>
-          </div>
-
           {/* Scrollable Sections: INSTALLED + MARKETPLACE */}
           <div ref={railScrollRef} className="mf-no-scrollbar min-h-0 flex-1 overflow-y-auto">
           {/* INSTALLED SECTION */}
@@ -453,7 +445,6 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
             className="flex w-full cursor-pointer items-center justify-between px-3 py-1.5 text-[10.5px] font-semibold uppercase tracking-wider hover:bg-white/5"
             style={{
               color: palette.muted,
-              borderTop: `1px solid ${hexWithAlpha(palette.border, 0.25)}`,
             }}
           >
             <span className="flex items-center gap-1">

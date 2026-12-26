@@ -202,6 +202,11 @@ export function evaluateLuaConfig(source: string): LuaEvalResult {
         settingsPatch.showCmdHud = b;
         appliedCount++;
       }
+    } else if (lowKey === 'selectionbg' || lowKey === 'selection_bg' || lowKey === 'visualbg') {
+      const rawSel = unquote(valRaw);
+      settingsPatch.selectionBackground =
+        !rawSel || rawSel === 'nil' || rawSel === 'none' || rawSel === 'default' ? null : rawSel;
+      appliedCount++;
     } else if (KNOWN_NEOVIM_COMPAT_OPTS.has(lowKey)) {
       // Standard Neovim desktop option — accept gracefully without red errors
       diagnostics.push({
@@ -651,6 +656,7 @@ export function serializeSettingsToLua(settings: AppSettings, keymaps: CustomKey
     `vim.opt.font = "${settings.fontFamily}"`,
     `vim.opt.wrap = ${settings.wordWrap}`,
     `vim.opt.cursorline = ${settings.highlightActiveLine}`,
+    `vim.opt.selectionbg = ${settings.selectionBackground ? `"${settings.selectionBackground}"` : 'nil'}`,
     '',
     '-- Active IDE Extensions',
     ...pluginLines,

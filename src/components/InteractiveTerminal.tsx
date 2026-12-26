@@ -2,14 +2,12 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   ChevronRight,
   Database,
-  GripHorizontal,
   GripVertical,
   Loader2,
   Maximize2,
   Minimize2,
   PanelLeft,
   Plus,
-  Sparkles,
   Square,
   Table2,
   Terminal as TerminalIcon,
@@ -335,42 +333,30 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
       style={{
         height: isMaximized ? '62vh' : `${panelHeight}px`,
         backgroundColor: palette.sidebarBg,
-        borderTop: `1px solid ${isResizingHeight ? palette.accent : palette.border}`,
       }}
     >
-      {/* Top Vertical Resize Bar + Centered Tactile Knob */}
+      {/* Centered pill resize knob matching ExplorerSidebar (no full horizontal line) */}
       <div
         onPointerDown={startHeightResize}
         onDoubleClick={() => {
           setIsMaximized(false);
           setPanelHeight(264);
         }}
-        title="Drag to resize terminal height (double-click to reset)"
+        data-tooltip="Drag to resize terminal (double-click to reset)"
         className="group relative flex h-2.5 shrink-0 cursor-ns-resize items-center justify-center select-none"
-        style={{
-          backgroundColor: isResizingHeight ? hexWithAlpha(palette.accent, 0.14) : 'transparent',
-        }}
       >
-        <div
-          className="flex h-1.5 w-12 items-center justify-center rounded-full transition-colors"
+        <span
+          className="h-1 w-12 rounded-full transition-all group-hover:w-16"
           style={{
             backgroundColor: isResizingHeight
               ? palette.accent
-              : hexWithAlpha(palette.border, 0.85),
+              : hexWithAlpha(palette.border, 0.72),
           }}
-        >
-          <GripHorizontal
-            className="h-3 w-3 opacity-75 group-hover:opacity-100"
-            style={{ color: isResizingHeight ? palette.bg : palette.muted }}
-          />
-        </div>
+        />
       </div>
 
-      {/* Top Bar: Console / SQL Results Tabs + Controls */}
-      <div
-        className="flex h-8 shrink-0 items-center justify-between gap-2 px-3 text-[11px] select-none"
-        style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.55)}` }}
-      >
+      {/* Sidebar-style clean borderless header */}
+      <div className="flex h-8 shrink-0 items-center justify-between gap-2 px-2.5 text-[11px] select-none">
         <div className="flex items-center gap-1">
           <button
             type="button"
@@ -620,8 +606,7 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
             <div
               className="flex shrink-0 items-center gap-2 px-3.5 py-1.5 text-xs"
               style={{
-                borderTop: `1px solid ${hexWithAlpha(palette.border, 0.4)}`,
-                backgroundColor: hexWithAlpha(palette.bg, 0.5),
+                backgroundColor: hexWithAlpha(palette.bg, 0.4),
                 fontFamily: `"${fontFamily}", monospace`,
               }}
             >

@@ -105,6 +105,29 @@ export function filterSettingsJsonPatchForMode(
 }
 
 /**
+ * Layout, panel geometry, and theme keys that stay locked to the user's live session
+ * when switching between Hybrid and Neovim modes so neither the sidebar nor the active
+ * theme changes — only the editor mode & behavior update.
+ */
+const PRESERVED_LAYOUT_ON_MODE_SWITCH: ReadonlyArray<keyof AppSettings> = [
+  'sidebarWidth',
+  'sidebarOpen',
+  'zenMode',
+  'showTitlebar',
+  'themeKind',
+  'customThemeId',
+  'accentOverrides',
+];
+
+function stripLayoutKeys(patch: Partial<AppSettings>): Partial<AppSettings> {
+  const out: Partial<AppSettings> = { ...patch };
+  for (const k of PRESERVED_LAYOUT_ON_MODE_SWITCH) {
+    delete out[k];
+  }
+  return out;
+}
+
+/**
  * Atomically resolves all settings, keymaps, and diagnostics when switching between
  * Hybrid (`settings.json`) and Neovim (`init.lua`) modes.
  */
@@ -128,8 +151,7 @@ export function resolveModeSwitch(args: {
     if (initLuaContent) {
       const luaRes = resolveLuaPatchWithReverts(initLuaContent, null);
       return {
-        settingsPatch: { ...luaRes.patch, editorInputMode: 'vim' },
-        accentPatch: luaRes.accentPatch,
+        settingsPatch: { ...stripLayoutKeys(luaRes.patch), editorInputMode: 'vim' },
         lunalinePatch: luaRes.lunalinePatch,
         keymaps: luaRes.keymaps,
         diagnostics: luaRes.diagnostics,
@@ -143,12 +165,12 @@ export function resolveModeSwitch(args: {
     };
   }
 
-  // Switching to Hybrid mode -> settings.json owns all editor & UI settings
+  // Switching to Hybrid mode -> settings.json owns all editor & UI settings (preserving live sidebar geometry)
   if (settingsJsonContent) {
     const jsonRes = importVsCodeSettingsJson(settingsJsonContent, currentSettings);
     if (jsonRes.ok) {
       return {
-        settingsPatch: { ...jsonRes.patch, editorInputMode: 'hybrid' },
+        settingsPatch: { ...stripLayoutKeys(jsonRes.patch), editorInputMode: 'hybrid' },
         toastMessage: 'Switched to Hybrid mode · Config owned by settings.json',
       };
     }

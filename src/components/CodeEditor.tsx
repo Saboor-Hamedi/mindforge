@@ -8,11 +8,11 @@ import {
   ChevronUp,
   History,
   Link2,
+  MessageSquare,
   Play,
   RefreshCw,
   Replace,
   Search,
-  Sparkles,
   X,
 } from 'lucide-react';
 import {
@@ -35,7 +35,7 @@ import {
   resolveFileWikilink,
 } from '../utils/workspace';
 import { getTokenColor, SyntaxToken, tokenizeDocument } from '../utils/syntaxHighlighter';
-import { getCodeCompletions } from '../utils/completionEngine';
+import { getCodeCompletions, insertAutoImportIntoPython } from '../utils/completionEngine';
 import { analyzePythonCode, formatPythonCode } from '../utils/pythonEngine';
 import { analyzeSqlCode, formatSqlCode } from '../utils/sqlEngine';
 import { analyzeSettingsJson } from '../utils/vscodeImport';
@@ -61,6 +61,7 @@ import {
 import { FileSnapshot } from '../utils/fileHistory';
 import { getIdentifierAtOffset, SymbolLocation } from '../utils/symbolNav';
 import { BreadcrumbBar } from '../features/breadcrumb';
+import { EditorActionBar } from '../features/editorActions';
 import { EditorFindBar } from '../features/editor/EditorFindBar';
 import { isProtectedReferencePath } from '../features/settings/defaultSettingsRef';
 
@@ -429,9 +430,14 @@ interface CodeLineRowProps {
   showIndentGuides: boolean;
   highlightTodos: boolean;
   bracketCols: number[];
+  diagSeverity?: 'error' | 'warning' | 'info' | null;
+  diagMessage?: string | null;
+  diagSymbol?: string | null;
+  diagUnused?: boolean;
   selStartCol: number;
   selEndCol: number;
   selFullLine: boolean;
+  selectionBg: string;
   palette: ThemePalette;
   resolvedWikiSet: Set<string>;
 }
@@ -454,9 +460,14 @@ const MemoizedCodeLine = React.memo<CodeLineRowProps>(
     showIndentGuides,
     highlightTodos,
     bracketCols,
+    diagSeverity = null,
+    diagMessage = null,
+    diagSymbol = null,
+    diagUnused = false,
     selStartCol,
     selEndCol,
     selFullLine,
+    selectionBg,
     palette,
     resolvedWikiSet,
   }) => {
@@ -510,28 +521,28 @@ const MemoizedCodeLine = React.memo<CodeLineRowProps>(
           />
         )}
 
-        {/* Seamless Full-Line Visual Selection (zero overlap seam between consecutive lines) */}
+        {/* Seamless Full-Line Visual Selection (renders strictly BEHIND text) */}
         {selFullLine && (
           <span
             aria-hidden="true"
-            className="pointer-events-none absolute top-0 bottom-0"
+            className="pointer-events-none absolute top-0 bottom-0 z-0"
             style={{
               left: `${-CODE_PAD_LEFT}px`,
               right: '-48px',
-              backgroundColor: hexWithAlpha(palette.accent, palette.isLight ? 0.22 : 0.28),
+              backgroundColor: selectionBg,
             }}
           />
         )}
 
-        {/* Unified Crisp Character Selection Layer (Mouse Drag + Vim Visual — zero overlap seam) */}
+        {/* Unified Crisp Character Selection Layer (renders strictly BEHIND text) */}
         {hasSel && !selFullLine && visualEnd > visualStart && (
           <span
             aria-hidden="true"
-            className="pointer-events-none absolute top-0 bottom-0"
+            className="pointer-events-none absolute top-0 bottom-0 z-0"
             style={{
               left: `${visualStart * charWidth}px`,
               width: `${Math.max(1, visualEnd - visualStart) * charWidth}px`,
-              backgroundColor: hexWithAlpha(palette.accent, palette.isLight ? 0.24 : 0.32),
+              backgroundColor: selectionBg,
             }}
           />
         )}
@@ -624,11 +635,39 @@ const MemoizedCodeLine = React.memo<CodeLineRowProps>(
             );
           })}
 
-        {/* Strict 400 normal weight/style on all spans so <pre> and <textarea> align to 0.00px */}
+        {/* Strict 400 normal weight/style on all spans; targeted token underline instead of noisy full-line underline */}
+        <span
+          className="relative z-[1]"
+          style={diagUnused ? { opacity: 0.54 } : undefined}
+        >
         {tokens.length === 0 ? (
           '\u200B'
-        ) : (
-          tokens.map((tok, ti) => {
+        ) : (() => {
+          const diagColor =
+            diagSeverity === 'error'
+              ? '#FB7185'
+              : diagSeverity === 'warning'
+                ? '#F59E0B'
+                : diagSeverity === 'info'
+                  ? '#38BDF8'
+                  : null;
+          const firstNonWsIdx = tokens.findIndex((t) => t.value.trim().length > 0 && t.kind !== 'comment');
+          const symbolIdx = diagSymbol
+            ? tokens.findIndex((t) => t.kind !== 'comment' && (t.value === diagSymbol || t.value.includes(diagSymbol)))
+            : -1;
+          const underlineIdx = diagColor ? (symbolIdx !== -1 ? symbolIdx : firstNonWsIdx) : -1;
+
+          return tokens.map((tok, ti) => {
+            const underlineStyle: React.CSSProperties | undefined =
+              ti === underlineIdx && diagColor
+                ? {
+                    textDecorationLine: 'underline',
+                    textDecorationStyle: 'wavy',
+                    textDecorationColor: diagColor,
+                    textUnderlineOffset: '3px',
+                  }
+                : undefined;
+
             if (tok.kind === 'comment-wikilink' || tok.kind === 'markdown-wikilink') {
               const exists = tok.wikiTarget ? resolvedWikiSet.has(tok.wikiTarget.toLowerCase()) : false;
               return (
@@ -683,12 +722,32 @@ const MemoizedCodeLine = React.memo<CodeLineRowProps>(
                 style={{
                   color: getTokenColor(tok.kind, palette),
                   opacity: tok.kind === 'comment' ? 0.78 : 1,
+                  ...underlineStyle,
                 }}
               >
                 {tok.value}
               </span>
             );
-          })
+          });
+        })()}
+        </span>
+
+        {/* Neovim-style Inline Virtual-Text Diagnostic (zero popups, zero hover required, zero layout shift) */}
+        {diagMessage && foldedHiddenCount === 0 && (
+          <span
+            aria-hidden="true"
+            className="pointer-events-none ml-5 inline-block text-[0.84em] whitespace-pre select-none"
+            style={{
+              color:
+                diagSeverity === 'error'
+                  ? hexWithAlpha('#FB7185', 0.82)
+                  : diagSeverity === 'warning'
+                    ? hexWithAlpha('#F59E0B', 0.76)
+                    : hexWithAlpha('#38BDF8', 0.76),
+            }}
+          >
+            ■ {diagMessage}
+          </span>
         )}
 
         {/* Inline Folded Block Hint (pure visual decoration outside caret track) */}
@@ -785,7 +844,19 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   const suppressNextSelectOffsetRef = useRef<number | null>(null);
   const lastKeyEventRef = useRef<{ key: string; repeat: boolean }>({ key: '', repeat: false });
 
-  const [focused, setFocused] = useState(true);
+  const [focused, setFocused] = useState(false);
+
+  // Focus the editor textarea on initial load/reload so keys work immediately
+  // without showing a misleading fake caret when the DOM isn't actually focused.
+  useEffect(() => {
+    const ta = textareaRef.current;
+    if (!ta) return;
+    const active = document.activeElement;
+    if (!active || active === document.body || active === document.documentElement) {
+      ta.focus({ preventScroll: true });
+    }
+    setFocused(document.activeElement === ta);
+  }, []);
   const [autocomplete, setAutocomplete] = useState<AutocompleteState | null>(null);
   const [autocompleteScrollRev, setAutocompleteScrollRev] = useState(0);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -940,10 +1011,10 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
 
   const gutterExtra =
     (isPythonFile && onToggleBreakpoint ? 14 : 0) +
-    (testByLine.size > 0 ? 16 : 0) +
-    (foldRanges.size > 0 ? 14 : 0);
+    (testByLine.size > 0 ? 14 : 0) +
+    (foldRanges.size > 0 ? 12 : 0);
   const gutterWidth = settings.showLineNumbers
-    ? Math.max(58, Math.ceil(lineDigits * charWidth + 28 + gutterExtra))
+    ? Math.max(54, Math.ceil(lineDigits * charWidth + 24 + gutterExtra))
     : 0;
   const showMinimap = activePlugins.has('wfxr.minimap');
   const showGitGutter = activePlugins.has('lewis6991.gitsigns');
@@ -956,12 +1027,28 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
 
   const liveVimCursorRef = useRef<number>(cursor);
   const liveVimStateRef = useRef<VimState>(vim);
+  const inFlightVimCursorRef = useRef<number | null>(null);
+  const prevPropsCursorRef = useRef<number>(cursor);
+  const prevPropsFileIdRef = useRef<string>(file.id);
   const vimRepeatFlushRafRef = useRef<number | null>(null);
   const pendingVimFlushRef = useRef<{ cursor: number; vim: VimState; pct: number } | null>(null);
 
-  // Keep synchronous Vim refs locked to committed props when no repeat flush is pending
-  if (pendingVimFlushRef.current === null) {
+  // Keep synchronous Vim refs locked to committed props without ever snapping backward mid-repeat
+  if (prevPropsFileIdRef.current !== file.id) {
+    prevPropsFileIdRef.current = file.id;
+    prevPropsCursorRef.current = cursor;
+    inFlightVimCursorRef.current = null;
+    pendingVimFlushRef.current = null;
     liveVimCursorRef.current = cursor;
+    liveVimStateRef.current = vim;
+  } else if (prevPropsCursorRef.current !== cursor) {
+    prevPropsCursorRef.current = cursor;
+    if (inFlightVimCursorRef.current === null || inFlightVimCursorRef.current === cursor) {
+      inFlightVimCursorRef.current = null;
+      liveVimCursorRef.current = cursor;
+      liveVimStateRef.current = vim;
+    }
+  } else if (inFlightVimCursorRef.current === null && pendingVimFlushRef.current === null) {
     liveVimStateRef.current = vim;
   }
 
@@ -1448,7 +1535,10 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       }
       liveOffset = target;
     } else if (isBlockCursor) {
-      liveOffset = Math.max(0, Math.min(viewCursor, liveText.length));
+      // Always read the latest synchronous Vim cursor (never yank backward to a stale prop mid-repeat!)
+      const latestReal = inFlightVimCursorRef.current ?? liveVimCursorRef.current ?? cursor;
+      const latestView = realOffsetToViewOffset(latestReal, lines, foldProjection);
+      liveOffset = Math.max(0, Math.min(latestView, liveText.length));
     } else if (document.activeElement === ta && ta.selectionStart === ta.selectionEnd) {
       liveOffset = ta.selectionStart;
     } else {
@@ -1509,8 +1599,15 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
 
     const viewX = contentX - ta.scrollLeft;
     const viewY = contentY - ta.scrollTop;
+    const prevCoords = caretCoordsRef.current;
+    const coordsChanged =
+      Math.abs(prevCoords.x - viewX) > 0.5 || Math.abs(prevCoords.y - viewY) > 0.5;
     caretCoordsRef.current = { x: viewX, y: viewY };
-    caretRef.current?.setPosition(viewX, viewY, cursorChanged);
+    if (fileChanged || focusSignalChanged) {
+      caretRef.current?.setPosition(viewX, viewY, false, false);
+    } else if (coordsChanged) {
+      caretRef.current?.setPosition(viewX, viewY, cursorChanged, cursorChanged);
+    }
   }, [
     cursor,
     file.id,
@@ -1646,17 +1743,32 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     soundEngine.play(settings.soundProfile, { kind, isRepeat });
   };
 
-  const snapCaretImmediately = (text: string, offset: number, ta: HTMLTextAreaElement | null) => {
-    if (!ta || settings.wordWrap) return;
-    const fast = computeFastMonospaceCaret(
-      text,
-      offset,
-      lineHeight,
-      charWidth,
-      settings.tabSize,
-      ta.scrollLeft,
-      ta.scrollTop
-    );
+  const snapCaretImmediately = (
+    text: string,
+    offset: number,
+    ta: HTMLTextAreaElement | null,
+    animate = true
+  ) => {
+    if (!ta) return;
+    const fast = !settings.wordWrap
+      ? computeFastMonospaceCaret(
+          text,
+          offset,
+          lineHeight,
+          charWidth,
+          settings.tabSize,
+          ta.scrollLeft,
+          ta.scrollTop
+        )
+      : (() => {
+          const measured = measureWrappedTextareaCaret(ta, offset);
+          return {
+            x: measured.x,
+            y: measured.y,
+            contentX: measured.x + ta.scrollLeft,
+            contentY: measured.y + ta.scrollTop,
+          };
+        })();
     const scrollOffY = Math.min(lineHeight * 3, Math.floor(ta.clientHeight * 0.25));
     let nextTop = ta.scrollTop;
     if (fast.contentY < ta.scrollTop + scrollOffY) {
@@ -1665,11 +1777,13 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       nextTop = Math.max(0, fast.contentY + lineHeight + scrollOffY - ta.clientHeight);
     }
     let nextLeft = ta.scrollLeft;
-    const marginX = Math.max(36, charWidth * 4);
-    if (fast.contentX < ta.scrollLeft + marginX) {
-      nextLeft = Math.max(0, fast.contentX - marginX);
-    } else if (fast.contentX + charWidth > ta.scrollLeft + ta.clientWidth - marginX) {
-      nextLeft = Math.max(0, fast.contentX + charWidth + marginX - ta.clientWidth);
+    if (!settings.wordWrap) {
+      const marginX = Math.max(36, charWidth * 4);
+      if (fast.contentX < ta.scrollLeft + marginX) {
+        nextLeft = Math.max(0, fast.contentX - marginX);
+      } else if (fast.contentX + charWidth > ta.scrollLeft + ta.clientWidth - marginX) {
+        nextLeft = Math.max(0, fast.contentX + charWidth + marginX - ta.clientWidth);
+      }
     }
     if (Math.abs(nextTop - ta.scrollTop) > 0.5 || Math.abs(nextLeft - ta.scrollLeft) > 0.5) {
       ta.scrollTop = nextTop;
@@ -1679,11 +1793,36 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     const viewX = fast.contentX - ta.scrollLeft;
     const viewY = fast.contentY - ta.scrollTop;
     caretCoordsRef.current = { x: viewX, y: viewY };
-    caretRef.current?.setPosition(viewX, viewY, true);
+    caretRef.current?.setPosition(viewX, viewY, true, animate);
   };
+
+  const lastUndoCheckpointTsRef = useRef<number>(0);
+
+  const recordUndoCheckpoint = useCallback(
+    (forceImmediate = false, boundaryChar = '') => {
+      const curVim = liveVimStateRef.current;
+      const top = curVim.undoStack[curVim.undoStack.length - 1];
+      if (top && top.text === file.content) return;
+      const now = performance.now();
+      const isWordBoundary = boundaryChar === '\n' || boundaryChar === ' ' || boundaryChar === '\t';
+      if (!forceImmediate && !isWordBoundary && now - lastUndoCheckpointTsRef.current < 650) {
+        return;
+      }
+      lastUndoCheckpointTsRef.current = now;
+      const nextVim: VimState = {
+        ...curVim,
+        undoStack: [...curVim.undoStack.slice(-79), { text: file.content, cursor }],
+        redoStack: [],
+      };
+      liveVimStateRef.current = nextVim;
+      onVimChange(nextVim);
+    },
+    [file.content, cursor, onVimChange]
+  );
 
   const acceptCompletion = (item: CompletionItem) => {
     if (!autocomplete) return;
+    recordUndoCheckpoint(true);
     const ta = textareaRef.current;
     const liveVal = ta ? ta.value : file.content;
     const currentOffset =
@@ -1692,8 +1831,19 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
         : cursor;
     const before = liveVal.slice(0, autocomplete.triggerOffset);
     const after = liveVal.slice(currentOffset);
-    const nextContent = before + item.insertText + after;
-    const nextCursor = before.length + item.insertText.length - (item.cursorBack ?? 0);
+    let nextContent = before + item.insertText + after;
+    let nextCursor = before.length + item.insertText.length - (item.cursorBack ?? 0);
+
+    // Automatically insert missing Python import at top of file without shifting active token caret
+    if (file.language === 'python' && item.autoImportText && !foldProjection.isFolded) {
+      const imported = insertAutoImportIntoPython(nextContent, item.autoImportText, nextCursor);
+      nextContent = imported.nextText;
+      nextCursor += imported.cursorDelta;
+      if (imported.cursorDelta > 0) {
+        onStatusToast(`Auto-imported: ${item.autoImportText}`);
+      }
+    }
+
     pendingProgrammaticCursorRef.current = nextCursor;
     snapCaretImmediately(nextContent, nextCursor, ta);
     setAutocomplete(null);
@@ -1715,6 +1865,55 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
 
   const handleKeyDownShared = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     const mod = e.ctrlKey || e.metaKey;
+    const isInsertOrHybrid = settings.editorInputMode === 'hybrid' || vim.subMode === 'insert';
+
+    // Unified Undo / Redo in Hybrid & Insert mode (handles native typing AND programmatic edits like autopairs/Enter/Tab/completions!)
+    if (mod && !e.altKey && isInsertOrHybrid && (e.key.toLowerCase() === 'z' || e.key.toLowerCase() === 'y')) {
+      const wantRedo = e.key.toLowerCase() === 'y' || e.shiftKey;
+      const curVim = liveVimStateRef.current;
+      if (!wantRedo) {
+        if (curVim.undoStack.length > 0) {
+          e.preventDefault();
+          e.stopPropagation();
+          // Skip top snapshot if identical to current text (e.g. fresh insert entry before typing)
+          let idx = curVim.undoStack.length - 1;
+          while (idx > 0 && curVim.undoStack[idx].text === file.content) idx--;
+          const prevSnap = curVim.undoStack[idx];
+          if (prevSnap && prevSnap.text !== file.content) {
+            const nextVim: VimState = {
+              ...curVim,
+              undoStack: curVim.undoStack.slice(0, idx),
+              redoStack: [...curVim.redoStack, { text: file.content, cursor }],
+            };
+            liveVimStateRef.current = nextVim;
+            liveVimCursorRef.current = prevSnap.cursor;
+            onVimChange(nextVim);
+            pendingProgrammaticCursorRef.current = prevSnap.cursor;
+            snapCaretImmediately(prevSnap.text, prevSnap.cursor, e.currentTarget, true);
+            onChangeContent(prevSnap.text, prevSnap.cursor);
+          } else {
+            onStatusToast('Already at oldest change');
+          }
+          return;
+        }
+      } else if (curVim.redoStack.length > 0) {
+        e.preventDefault();
+        e.stopPropagation();
+        const nextSnap = curVim.redoStack[curVim.redoStack.length - 1];
+        const nextVim: VimState = {
+          ...curVim,
+          undoStack: [...curVim.undoStack, { text: file.content, cursor }],
+          redoStack: curVim.redoStack.slice(0, -1),
+        };
+        liveVimStateRef.current = nextVim;
+        liveVimCursorRef.current = nextSnap.cursor;
+        onVimChange(nextVim);
+        pendingProgrammaticCursorRef.current = nextSnap.cursor;
+        snapCaretImmediately(nextSnap.text, nextSnap.cursor, e.currentTarget, true);
+        onChangeContent(nextSnap.text, nextSnap.cursor);
+        return;
+      }
+    }
 
     if (mod && (e.key === '=' || e.key === '+' || e.key === '-' || e.key === '0')) {
       e.preventDefault();
@@ -1786,6 +1985,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       }
       const nextContent = allLines.join('\n');
       const nextCursor = Math.max(0, Math.min(nextContent.length, sStart + delta));
+      recordUndoCheckpoint(true);
       pendingProgrammaticCursorRef.current = nextCursor;
       snapCaretImmediately(nextContent, nextCursor, ta);
       setMouseSelection(null);
@@ -1806,6 +2006,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       const colInLine = pos - lineStart;
       const swapIdx = e.key === 'ArrowUp' ? lineIdx - 1 : lineIdx + 1;
       if (swapIdx >= 0 && swapIdx < allLines.length) {
+        recordUndoCheckpoint(true);
         [allLines[lineIdx], allLines[swapIdx]] = [allLines[swapIdx], allLines[lineIdx]];
         const nextContent = allLines.join('\n');
         let newLineStart = 0;
@@ -1823,6 +2024,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     if (mod && e.shiftKey && e.key.toLowerCase() === 'd') {
       e.preventDefault();
       e.stopPropagation();
+      recordUndoCheckpoint(true);
       const ta = e.currentTarget;
       const liveVal = ta.value;
       const pos = ta.selectionStart ?? cursor;
@@ -2091,25 +2293,25 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
 
     // nvim-autopairs plugin (live DOM value + synchronous programmatic caret sync)
     if (isInsertLike && activePlugins.has('windwp.nvim-autopairs') && !mod && !e.altKey) {
-      // Single-press Backspace inside an empty pair deletes both brackets cleanly;
-      // held Backspace (e.repeat) falls through to native browser repeat for 60Hz speed.
-      if (e.key === 'Backspace' && !e.repeat && selStart === selEnd && selStart > 0) {
+      const nextChar = liveVal[selEnd];
+      // Auto-delete matching empty pair on Backspace: `[]`, `()`, `{}`, `""`, `''`
+      if (e.key === 'Backspace' && selStart === selEnd && selStart > 0) {
         const prevChar = liveVal[selStart - 1];
-        const nextChar = liveVal[selStart];
-        if (prevChar && AUTO_PAIR_MAP[prevChar] === nextChar) {
+        const expectedClosing = AUTO_PAIR_MAP[prevChar];
+        if (expectedClosing && nextChar === expectedClosing) {
           e.preventDefault();
-          const nextContent = liveVal.slice(0, selStart - 1) + liveVal.slice(selStart + 1);
+          recordUndoCheckpoint(true);
+          const nextContent = liveVal.slice(0, selStart - 1) + liveVal.slice(selEnd + 1);
           const nextCursor = selStart - 1;
           pendingProgrammaticCursorRef.current = nextCursor;
-          snapCaretImmediately(nextContent, nextCursor, ta);
+          snapCaretImmediately(nextContent, nextCursor, ta, true);
           setMouseSelection(null);
           onChangeContent(nextContent, nextCursor);
-          playTypingSound(false, 'delete');
+          playTypingSound(e.repeat, 'delete');
           return;
         }
       }
 
-      const nextChar = liveVal[selEnd];
       if (selStart === selEnd && CLOSING_CHARS.has(e.key) && nextChar === e.key) {
         e.preventDefault();
         const nextPos = selStart + 1;
@@ -2123,8 +2325,17 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       }
 
       const closing = AUTO_PAIR_MAP[e.key];
-      if (closing && ((e.key !== '"' && e.key !== "'") || !/[A-Za-z0-9_]/.test(liveVal[selStart - 1] ?? ''))) {
+      const beforeCursor = liveVal.slice(Math.max(0, selStart - 3), selStart);
+      const isPythonStringPrefix =
+        (e.key === '"' || e.key === "'") &&
+        /(?:^|[^A-Za-z0-9_])(?:[fFrRbBuU]|[rR][fF]|[fF][rR]|[rR][bB]|[bB][rR])$/.test(beforeCursor);
+      const allowQuotePair =
+        (e.key !== '"' && e.key !== "'") ||
+        isPythonStringPrefix ||
+        !/[A-Za-z0-9_]/.test(liveVal[selStart - 1] ?? '');
+      if (closing && allowQuotePair) {
         e.preventDefault();
+        recordUndoCheckpoint(true);
         const selectedText = liveVal.slice(selStart, selEnd);
         const nextContent =
           liveVal.slice(0, selStart) + e.key + selectedText + closing + liveVal.slice(selEnd);
@@ -2141,6 +2352,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     // Smart Auto-Indent on Enter (including clean pair expansion for {}, (), [])
     if (e.key === 'Enter' && isInsertLike && !e.shiftKey) {
       e.preventDefault();
+      recordUndoCheckpoint(true);
       const lineStart = liveVal.lastIndexOf('\n', selStart - 1) + 1;
       const beforeInLine = liveVal.slice(lineStart, selStart);
       const baseIndent = beforeInLine.match(/^(\s*)/)?.[1] ?? '';
@@ -2186,6 +2398,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     // Tab indentation
     if (e.key === 'Tab' && isInsertLike) {
       e.preventDefault();
+      recordUndoCheckpoint(true);
       const spaces = ' '.repeat(settings.tabSize);
       const nextContent = liveVal.slice(0, selStart) + spaces + liveVal.slice(selEnd);
       const nextCursor = selStart + spaces.length;
@@ -2283,7 +2496,10 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
           }
           liveVimCursorRef.current = res.cursor;
           liveVimStateRef.current = res.vim;
+          inFlightVimCursorRef.current = res.cursor;
           pendingProgrammaticCursorRef.current = res.cursor;
+          const savedScrollTop = ta.scrollTop;
+          const savedScrollLeft = ta.scrollLeft;
           // Sync native textarea selection in visual mode so copy/onSelect stay exact
           if (
             res.vim.subMode === 'visual' ||
@@ -2298,12 +2514,15 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
             suppressNextSelectOffsetRef.current = vPos;
             ta.setSelectionRange(vPos, vPos);
           }
-          // Instant 0ms GPU caret snap + smooth 1-line auto-scroll BEFORE React renders
+          // Restore scroll position before scrolloff calc so native textarea scroll never causes a double jump
+          if (ta.scrollTop !== savedScrollTop) ta.scrollTop = savedScrollTop;
+          if (ta.scrollLeft !== savedScrollLeft) ta.scrollLeft = savedScrollLeft;
+          // Instant 0ms GPU caret glide + smooth 1-line scrolloff auto-scroll BEFORE React renders
           if (res.text === file.content) {
             const snapOffset = realOffsetToViewOffset(res.cursor, lines, foldProjection);
-            snapCaretImmediately(foldProjection.viewText, snapOffset, ta);
+            snapCaretImmediately(foldProjection.viewText, snapOffset, ta, true);
           } else {
-            snapCaretImmediately(res.text, res.cursor, ta);
+            snapCaretImmediately(res.text, res.cursor, ta, true);
           }
           const isPureRepeatMotion =
             e.repeat &&
@@ -2466,26 +2685,32 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     const liveOffset =
       pendingProgrammaticCursorRef.current !== null
         ? realOffsetToViewOffset(pendingProgrammaticCursorRef.current, lines, foldProjection)
-        : !isBlockCursor && document.activeElement === el && el.selectionStart === el.selectionEnd
-          ? el.selectionStart
-          : viewCursor;
-    if (!settings.wordWrap) {
-      const fast = computeFastMonospaceCaret(
-        el.value,
-        liveOffset,
-        lineHeight,
-        charWidth,
-        settings.tabSize,
-        left,
-        top
-      );
-      caretCoordsRef.current = { x: fast.x, y: fast.y };
-      caretRef.current?.setPosition(fast.x, fast.y, false);
-    } else {
-      const measured = measureWrappedTextareaCaret(el, liveOffset);
-      caretCoordsRef.current = measured;
-      caretRef.current?.setPosition(measured.x, measured.y, false);
-    }
+        : isBlockCursor
+          ? realOffsetToViewOffset(
+              inFlightVimCursorRef.current ?? liveVimCursorRef.current ?? cursor,
+              lines,
+              foldProjection
+            )
+          : document.activeElement === el && el.selectionStart === el.selectionEnd
+            ? el.selectionStart
+            : viewCursor;
+      if (!settings.wordWrap) {
+        const fast = computeFastMonospaceCaret(
+          el.value,
+          liveOffset,
+          lineHeight,
+          charWidth,
+          settings.tabSize,
+          left,
+          top
+        );
+        caretCoordsRef.current = { x: fast.x, y: fast.y };
+        caretRef.current?.setPosition(fast.x, fast.y, false, false);
+      } else {
+        const measured = measureWrappedTextareaCaret(el, liveOffset);
+        caretCoordsRef.current = measured;
+        caretRef.current?.setPosition(measured.x, measured.y, false, false);
+      }
 
     if (autocomplete) {
       setAutocompleteScrollRev((r) => r + 1);
@@ -2593,26 +2818,10 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     settings.tabSize,
   ]);
 
-  const showCustomCaret =
-    focused &&
-    multiRanges.length < 2 &&
-    (settings.caretAnimations || isBlockCursor || settings.caretKind !== 'beam');
+  const showCustomCaret = focused && multiRanges.length < 2;
   const errorCount = diagnostics.filter((d) => d.severity === 'error').length;
   const warnCount = diagnostics.filter((d) => d.severity === 'warning').length;
   const infoCount = diagnostics.filter((d) => d.severity === 'info').length;
-  const hasFloatingActions =
-    isLuaConfig ||
-    isSettingsJson ||
-    isSqlFile ||
-    isPythonFile ||
-    isRunnableJs ||
-    errorCount > 0 ||
-    warnCount > 0 ||
-    infoCount > 0 ||
-    multiRanges.length > 1 ||
-    foldedStarts.size > 0 ||
-    Boolean(activeSelection && onAskMentorSelection) ||
-    Boolean(onRestoreSnapshot);
 
   return (
     <div
@@ -2640,7 +2849,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
         MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM
       </span>
 
-      {/* Interactive Breadcrumb Bar & Unified Dropdown */}
+      {/* Single Unified Breadcrumb & Compact Actions Row (eliminates redundant 28px 3rd header bar!) */}
       <BreadcrumbBar
         file={file}
         files={files}
@@ -2655,6 +2864,146 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
         onOpenFileById={onOpenFileById}
         onOpenWikilink={onOpenWikilink}
         onFocusEditor={() => textareaRef.current?.focus({ preventScroll: true })}
+        trailingActions={
+          <EditorActionBar
+            palette={palette}
+            canFormat={(isPythonFile && blackFormatterActive) || isSqlFile}
+            onFormat={() => {
+              const formatted = isSqlFile
+                ? formatSqlCode(file.content, settings.sqlFormatUppercase ?? true)
+                : formatPythonCode(file.content);
+              if (formatted === file.content) {
+                onStatusToast(isSqlFile ? 'SQL already formatted' : 'Already formatted');
+              } else {
+                recordUndoCheckpoint(true);
+                onChangeContent(formatted, Math.min(cursor, formatted.length));
+                onStatusToast(isSqlFile ? `Formatted SQL (${settings.sqlDialect})` : 'Formatted Python');
+              }
+            }}
+            canShowHistory={Boolean(onRestoreSnapshot)}
+            historyOpen={historyOpen}
+            onToggleHistory={() => setHistoryOpen((v) => !v)}
+            canDebug={Boolean(isPythonFile && onDebugCodeFile)}
+            isDebugging={Boolean(debugActiveLine)}
+            onDebug={onDebugCodeFile}
+            canRun={Boolean((isPythonFile || isRunnableJs || isSqlFile) && onRunCodeFile)}
+            isSqlFile={isSqlFile}
+            isPythonFile={isPythonFile}
+            onRun={onRunCodeFile}
+            leading={
+              <>
+                {(errorCount > 0 || warnCount > 0 || infoCount > 0) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const first = diagnostics[0];
+                      if (first) jumpToLine(first.line - 1);
+                    }}
+                    data-tooltip={diagnostics[0]?.message || 'Jump to first diagnostic'}
+                    className="flex cursor-pointer items-center gap-1.5 rounded-[5px] px-1.5 py-0.5 whitespace-nowrap hover:bg-white/6"
+                  >
+                    {errorCount > 0 && (
+                      <span className="flex items-center gap-0.5 text-rose-400 tabular-nums">
+                        <AlertCircle className="h-3 w-3" />
+                        {errorCount}
+                      </span>
+                    )}
+                    {warnCount > 0 && (
+                      <span className="flex items-center gap-0.5 text-amber-400 tabular-nums">
+                        <AlertTriangle className="h-3 w-3" />
+                        {warnCount}
+                      </span>
+                    )}
+                    {infoCount > 0 && errorCount === 0 && warnCount === 0 && (
+                      <span className="font-mono text-[10px] tabular-nums" style={{ color: palette.muted }}>
+                        {infoCount}
+                      </span>
+                    )}
+                  </button>
+                )}
+
+                {isLuaConfig && savedContentBaseline !== undefined && file.content !== savedContentBaseline && (
+                  <button
+                    type="button"
+                    onClick={onApplyLuaConfig}
+                    data-tooltip="Apply init.lua live"
+                    data-shortcut-action="saveFile"
+                    data-shortcut="Ctrl+S"
+                    className="flex cursor-pointer items-center gap-1 rounded-[5px] px-2 py-0.5 text-[10.5px] font-semibold whitespace-nowrap transition-opacity hover:opacity-90"
+                    style={{ backgroundColor: palette.accent, color: palette.bg }}
+                  >
+                    <RefreshCw className="h-3 w-3" />
+                    Apply
+                  </button>
+                )}
+
+                {isSettingsJson && savedContentBaseline !== undefined && file.content !== savedContentBaseline && onApplySettingsJson && (
+                  <button
+                    type="button"
+                    onClick={onApplySettingsJson}
+                    data-tooltip="Apply settings.json live"
+                    data-shortcut-action="saveFile"
+                    data-shortcut="Ctrl+S"
+                    className="flex cursor-pointer items-center gap-1 rounded-[5px] px-2 py-0.5 text-[10.5px] font-semibold whitespace-nowrap transition-opacity hover:opacity-90"
+                    style={{ backgroundColor: palette.accent, color: palette.bg }}
+                  >
+                    <RefreshCw className="h-3 w-3" />
+                    Apply
+                  </button>
+                )}
+
+                {multiRanges.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => setMultiRanges([])}
+                    data-tooltip="Collapse multi-cursors (Esc)"
+                    className="cursor-pointer rounded-[5px] px-1.5 py-0.5 font-mono text-[10.5px] font-medium tabular-nums whitespace-nowrap"
+                    style={{
+                      backgroundColor: hexWithAlpha(palette.accent, 0.16),
+                      color: palette.accent,
+                    }}
+                  >
+                    {multiRanges.length} cursors
+                  </button>
+                )}
+
+                {foldedStarts.size > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setFoldedStarts(new Set())}
+                    data-tooltip="Unfold all blocks"
+                    className="cursor-pointer rounded-[5px] px-1.5 py-0.5 text-[10.5px] font-medium whitespace-nowrap hover:bg-white/6"
+                    style={{ color: palette.muted }}
+                  >
+                    Unfold ({foldedStarts.size})
+                  </button>
+                )}
+
+                {activeSelection && onAskMentorSelection && (
+                  <button
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => {
+                      const startReal = foldProjection.viewToRealLine[activeSelection.startLine] ?? activeSelection.startLine;
+                      const endReal = foldProjection.viewToRealLine[activeSelection.endLine] ?? activeSelection.endLine;
+                      const snippet = lines.slice(startReal, endReal + 1).join('\n');
+                      onAskMentorSelection(snippet, startReal + 1, endReal + 1);
+                    }}
+                    data-tooltip="Ask AI Mentor to explain or review selected lines"
+                    className="flex cursor-pointer items-center gap-1 rounded-[5px] px-2 py-0.5 text-[10.5px] font-medium whitespace-nowrap"
+                    style={{
+                      backgroundColor: hexWithAlpha(palette.accent, 0.16),
+                      color: palette.accent,
+                    }}
+                  >
+                    <MessageSquare className="h-3 w-3" />
+                    Ask Mentor
+                  </button>
+                )}
+              </>
+            }
+          />
+        }
       />
 
       {/* Read-Only Protected Reference File Banner */}
@@ -2672,201 +3021,6 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
             <strong style={{ color: palette.accent }}>Read-Only Reference</strong> — Default settings cannot be edited, renamed, or deleted. Copy any key into{' '}
             <code className="font-mono">.mindforge/settings.json</code>.
           </span>
-        </div>
-      )}
-
-      {/* Whisper-quiet floating contextual action dock (fades softly until hovered) */}
-      {hasFloatingActions && (
-        <div
-          className="absolute top-9 right-5 z-25 flex items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] opacity-80 backdrop-blur-md transition-opacity hover:opacity-100 select-none"
-          style={{
-            backgroundColor: hexWithAlpha(palette.sidebarBg, 0.86),
-            border: `1px solid ${hexWithAlpha(palette.border, 0.45)}`,
-          }}
-        >
-          {(errorCount > 0 || warnCount > 0 || infoCount > 0) && (
-            <button
-              type="button"
-              onClick={() => {
-                const first = diagnostics[0];
-                if (first) jumpToLine(first.line - 1);
-              }}
-              data-tooltip={diagnostics[0]?.message || 'Jump to first diagnostic'}
-              className="flex cursor-pointer items-center gap-1.5 rounded px-1.5 py-0.5 whitespace-nowrap"
-            >
-              {errorCount > 0 && (
-                <span className="flex items-center gap-0.5 text-rose-400 tabular-nums">
-                  <AlertCircle className="h-3 w-3" />
-                  {errorCount}
-                </span>
-              )}
-              {warnCount > 0 && (
-                <span className="flex items-center gap-0.5 text-amber-400 tabular-nums">
-                  <AlertTriangle className="h-3 w-3" />
-                  {warnCount}
-                </span>
-              )}
-              {infoCount > 0 && errorCount === 0 && warnCount === 0 && (
-                <span className="font-mono text-[10px] tabular-nums" style={{ color: palette.muted }}>
-                  {infoCount} compat
-                </span>
-              )}
-            </button>
-          )}
-
-          {((isPythonFile && blackFormatterActive) || isSqlFile) && (
-            <button
-              type="button"
-              onClick={() => {
-                const formatted = isSqlFile
-                  ? formatSqlCode(file.content, settings.sqlFormatUppercase ?? true)
-                  : formatPythonCode(file.content);
-                if (formatted === file.content) {
-                  onStatusToast(isSqlFile ? 'SQL already formatted' : 'Already formatted');
-                } else {
-                  onChangeContent(formatted, Math.min(cursor, formatted.length));
-                  onStatusToast(isSqlFile ? `Formatted SQL (${settings.sqlDialect})` : 'Formatted Python');
-                }
-              }}
-              data-tooltip="Format file"
-              data-shortcut="Alt+Shift+F"
-              className="cursor-pointer rounded px-1.5 py-0.5 text-[10.5px] font-medium whitespace-nowrap transition-colors hover:opacity-100"
-              style={{ color: palette.muted }}
-            >
-              Format
-            </button>
-          )}
-
-          {isLuaConfig && savedContentBaseline !== undefined && file.content !== savedContentBaseline && (
-            <button
-              type="button"
-              onClick={onApplyLuaConfig}
-              data-tooltip="Apply init.lua live"
-              data-shortcut="Ctrl+S"
-              className="flex cursor-pointer items-center gap-1 rounded px-2 py-0.5 text-[10.5px] font-semibold whitespace-nowrap transition-opacity hover:opacity-90"
-              style={{ backgroundColor: palette.accent, color: palette.bg }}
-            >
-              <RefreshCw className="h-3 w-3" />
-              Apply
-            </button>
-          )}
-
-          {isSettingsJson && savedContentBaseline !== undefined && file.content !== savedContentBaseline && onApplySettingsJson && (
-            <button
-              type="button"
-              onClick={onApplySettingsJson}
-              data-tooltip="Apply settings.json live"
-              data-shortcut="Ctrl+S"
-              className="flex cursor-pointer items-center gap-1 rounded px-2 py-0.5 text-[10.5px] font-semibold whitespace-nowrap transition-opacity hover:opacity-90"
-              style={{ backgroundColor: palette.accent, color: palette.bg }}
-            >
-              <RefreshCw className="h-3 w-3" />
-              Apply
-            </button>
-          )}
-
-          {multiRanges.length > 1 && (
-            <button
-              type="button"
-              onClick={() => setMultiRanges([])}
-              data-tooltip="Collapse multi-cursors (Esc)"
-              className="cursor-pointer rounded px-1.5 py-0.5 font-mono text-[10.5px] font-medium tabular-nums whitespace-nowrap transition-colors"
-              style={{
-                backgroundColor: hexWithAlpha(palette.accent, 0.16),
-                color: palette.accent,
-              }}
-            >
-              {multiRanges.length} cursors
-            </button>
-          )}
-
-          {foldedStarts.size > 0 && (
-            <button
-              type="button"
-              onClick={() => setFoldedStarts(new Set())}
-              data-tooltip="Unfold all blocks"
-              className="cursor-pointer rounded px-1.5 py-0.5 text-[10.5px] font-medium whitespace-nowrap transition-colors hover:opacity-100"
-              style={{ color: palette.muted }}
-            >
-              Unfold ({foldedStarts.size})
-            </button>
-          )}
-
-          {activeSelection && onAskMentorSelection && (
-            <button
-              type="button"
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => {
-                const startReal = foldProjection.viewToRealLine[activeSelection.startLine] ?? activeSelection.startLine;
-                const endReal = foldProjection.viewToRealLine[activeSelection.endLine] ?? activeSelection.endLine;
-                const snippet = lines.slice(startReal, endReal + 1).join('\n');
-                onAskMentorSelection(snippet, startReal + 1, endReal + 1);
-              }}
-              data-tooltip="Ask AI Mentor to explain or review selected lines"
-              className="flex cursor-pointer items-center gap-1 rounded px-2 py-0.5 text-[10.5px] font-medium whitespace-nowrap transition-colors hover:opacity-100"
-              style={{
-                backgroundColor: hexWithAlpha(palette.accent, 0.16),
-                color: palette.accent,
-              }}
-            >
-              <Sparkles className="h-3 w-3" />
-              Ask Mentor
-            </button>
-          )}
-
-          {onRestoreSnapshot && (
-            <button
-              type="button"
-              onClick={() => setHistoryOpen((v) => !v)}
-              data-tooltip="File History & Inline Diff"
-              data-shortcut="Alt+H"
-              className="flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-medium whitespace-nowrap transition-colors hover:opacity-100"
-              style={{
-                backgroundColor: historyOpen ? hexWithAlpha(palette.accent, 0.18) : 'transparent',
-                color: historyOpen ? palette.accent : palette.muted,
-              }}
-            >
-              <History className="h-3 w-3" />
-              History
-            </button>
-          )}
-
-          {isPythonFile && onDebugCodeFile && (
-            <button
-              type="button"
-              onClick={onDebugCodeFile}
-              data-tooltip="Step-by-step Python Debugger"
-              data-shortcut="F5"
-              className="flex cursor-pointer items-center gap-1 rounded px-2 py-0.5 text-[10.5px] font-medium whitespace-nowrap transition-colors hover:bg-amber-500/20"
-              style={{
-                backgroundColor: debugActiveLine ? 'rgba(245, 158, 11, 0.2)' : 'transparent',
-                color: '#fbbf24',
-              }}
-            >
-              <Bug className="h-3 w-3" />
-              Debug
-            </button>
-          )}
-
-          {(isPythonFile || isRunnableJs || isSqlFile) && onRunCodeFile && (
-            <button
-              type="button"
-              onClick={onRunCodeFile}
-              data-tooltip={
-                isSqlFile
-                  ? 'Run SQL query (Ctrl+Enter runs selection or statement at cursor)'
-                  : isPythonFile
-                    ? 'Run Python file (F5)'
-                    : 'Run file (Ctrl+Enter)'
-              }
-              data-shortcut={isSqlFile ? 'Ctrl+Enter' : 'F5'}
-              className="flex cursor-pointer items-center gap-1 rounded px-2 py-0.5 text-[10.5px] font-semibold whitespace-nowrap transition-opacity hover:opacity-90"
-              style={{ backgroundColor: palette.accent, color: palette.bg }}
-            >
-              <Play className="h-3 w-3" />
-              {isSqlFile ? 'Run Query' : isPythonFile ? 'Run (F5)' : 'Run'}
-            </button>
-          )}
         </div>
       )}
 
@@ -2984,7 +3138,6 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
             style={{
               width: `${gutterWidth}px`,
               backgroundColor: 'transparent',
-              borderRight: `1px solid ${hexWithAlpha(palette.border, 0.18)}`,
               fontSize: `${Math.max(10, effectiveFontSize - 1.5)}px`,
               lineHeight: `${lineHeight}px`,
             }}
@@ -3018,7 +3171,9 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
                     onClick={() => jumpToLine(realLine)}
                     data-tooltip={diag ? `${diag.source.toUpperCase()}: ${diag.message}` : undefined}
                     data-tooltip-pos="right"
-                    className="group relative flex cursor-pointer items-center justify-end gap-1 border-0 pr-2 tabular-nums outline-none transition-colors"
+                    className={`group relative flex cursor-pointer items-center justify-end tabular-nums outline-none transition-colors ${
+                      foldRanges.size > 0 ? 'gap-0.5 pr-1' : 'gap-1 pr-2'
+                    }`}
                     style={{
                       height: `${lineHeight}px`,
                       backgroundColor: isDebugLine
@@ -3099,11 +3254,9 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
                       );
                     })()}
 
-                    {diag && (
-                      <span className="shrink-0 text-[9px] font-bold">
-                        {diag.severity === 'error' ? '!' : diag.severity === 'warning' ? '▲' : 'i'}
-                      </span>
-                    )}
+                    <span className="flex w-2.5 shrink-0 items-center justify-center text-[9px] font-bold">
+                      {diag ? (diag.severity === 'error' ? '!' : diag.severity === 'warning' ? '▲' : 'i') : null}
+                    </span>
 
                     {!diag && lineLinks && lineLinks.length > 0 && (
                       <button
@@ -3130,7 +3283,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
 
                     {/* Collapsible Code Folding Chevron */}
                     {foldRanges.size > 0 && (
-                      <span className="flex w-3.5 shrink-0 items-center justify-center">
+                      <span className="flex w-3 shrink-0 items-center justify-center">
                         {canFold ? (
                           <button
                             type="button"
@@ -3232,9 +3385,20 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
                     showIndentGuides={showIndentGuides}
                     highlightTodos={highlightTodos}
                     bracketCols={bracketByLine.get(realLineIdx) ?? EMPTY_NUM_ARR}
+                    diagSeverity={diagnosticsByLine.get(realLineIdx)?.severity ?? null}
+                    diagMessage={diagnosticsByLine.get(realLineIdx)?.message ?? null}
+                    diagSymbol={diagnosticsByLine.get(realLineIdx)?.symbol ?? null}
+                    diagUnused={diagnosticsByLine.get(realLineIdx)?.unused ?? false}
                     selStartCol={selStartCol}
                     selEndCol={selEndCol}
                     selFullLine={selFullLine}
+                    selectionBg={
+                      settings.selectionBackground
+                        ? /^#[0-9a-fA-F]{6}$/.test(settings.selectionBackground.trim())
+                          ? hexWithAlpha(settings.selectionBackground.trim(), 0.34)
+                          : settings.selectionBackground.trim()
+                        : hexWithAlpha(palette.accent, palette.isLight ? 0.22 : 0.28)
+                    }
                     palette={palette}
                     resolvedWikiSet={resolvedWikiSet}
                   />
@@ -3367,13 +3531,14 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
               const isDeleteKey =
                 lastKeyEventRef.current.key === 'Backspace' ||
                 lastKeyEventRef.current.key === 'Delete';
-              if (isDeleteKey && lastKeyEventRef.current.repeat) {
-                React.startTransition(() => {
-                  onChangeContent(nextFullText, realCursor);
-                });
-              } else {
-                onChangeContent(nextFullText, realCursor);
+              const typedChar = lastKeyEventRef.current.key.length === 1 ? lastKeyEventRef.current.key : '';
+              recordUndoCheckpoint(false, typedChar);
+              // Never defer controlled <textarea> value updates with startTransition:
+              // Chromium/WebView2 jumps the caret to value.length (very last line) on held Backspace.
+              if (isDeleteKey) {
+                pendingProgrammaticCursorRef.current = realCursor;
               }
+              onChangeContent(nextFullText, realCursor);
               // Keep key-repeat and Backspace/Delete silky-smooth at 60–120Hz:
               // never block the paint frame with synchronous full-workspace completion scans.
               if (acDebounceRef.current !== null) {
@@ -3400,6 +3565,16 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
               }
             }}
             onSelect={(e) => {
+              // In Vim Normal/Visual mode, vimEngine owns keyboard cursor movement; only accept mouse click/drag selection changes
+              if (
+                settings.editorInputMode === 'vim' &&
+                liveVimStateRef.current.subMode !== 'insert' &&
+                !isMouseDraggingRef.current
+              ) {
+                suppressNextSelectOffsetRef.current = null;
+                pendingProgrammaticCursorRef.current = null;
+                return;
+              }
               const el = e.currentTarget;
               const start = el.selectionStart ?? 0;
               const end = el.selectionEnd ?? 0;
@@ -3523,82 +3698,140 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
         );
       })()}
 
-      {/* BORDERLESS FLOATING LSP AUTOCOMPLETE & WIKILINK MENU */}
+      {/* COMPACT NVIM-CMP / BLINK.CMP TWO-PANE AUTOCOMPLETE + SIDE DETAIL SUB-MENU */}
       {autocomplete && autocompleteItems.length > 0 && (() => {
         const clampedIdx = Math.min(autocomplete.selectedIdx, autocompleteItems.length - 1);
         const activeItem = autocompleteItems[clampedIdx];
+        const hasSideDetail = Boolean(
+          activeItem && (activeItem.autoImportText || activeItem.documentation || activeItem.detail)
+        );
+        const listW = 276;
+        const sideW = 224;
+        const placeSideOnLeft =
+          autocompleteCoords.left + listW + sideW + 16 > containerSize.width &&
+          autocompleteCoords.left - sideW - 8 >= 8;
+
         return (
           <div
             ref={autocompleteBoxRef}
             onMouseDown={(e) => e.preventDefault()}
-            className="mf-tooltip-pop absolute z-40 w-[348px] overflow-hidden rounded-xl border-0 p-1.5"
+            className="mf-tooltip-pop absolute z-40 flex items-start gap-1"
             style={{
-              left: `${autocompleteCoords.left}px`,
+              left: `${placeSideOnLeft ? autocompleteCoords.left - sideW - 4 : autocompleteCoords.left}px`,
               top: autocompleteCoords.top !== undefined ? `${autocompleteCoords.top}px` : undefined,
               bottom: autocompleteCoords.bottom !== undefined ? `${autocompleteCoords.bottom}px` : undefined,
-              backgroundColor: palette.surface,
-              boxShadow: palette.isLight
-                ? '0 16px 40px rgba(15, 23, 42, 0.16), 0 4px 12px rgba(15, 23, 42, 0.08)'
-                : '0 20px 48px rgba(0, 0, 0, 0.56), 0 4px 14px rgba(0, 0, 0, 0.3)',
+              flexDirection: placeSideOnLeft ? 'row-reverse' : 'row',
             }}
           >
+            {/* Primary Completion List (fixed row heights — zero vertical jitter) */}
             <div
-              ref={autocompleteListRef}
-              onScroll={(e) => {
-                savedAutocompleteScrollTop.current = e.currentTarget.scrollTop;
+              className="overflow-hidden rounded-[5px] p-1"
+              style={{
+                width: `${listW}px`,
+                backgroundColor: palette.surface,
+                boxShadow: palette.isLight
+                  ? `0 14px 34px rgba(15, 23, 42, 0.16), 0 0 0 1px ${hexWithAlpha(palette.border, 0.35)}`
+                  : `0 18px 42px rgba(0, 0, 0, 0.58), 0 0 0 1px ${hexWithAlpha(palette.border, 0.24)}`,
               }}
-              className="mf-no-scrollbar overflow-y-auto"
-              style={{ maxHeight: `${autocompleteCoords.maxListH}px` }}
             >
-              {autocompleteItems.map((item, idx) => {
-                const active = idx === clampedIdx;
-                const badge = KIND_BADGE[item.kind];
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onMouseEnter={() =>
-                      setAutocomplete((p) => (p ? { ...p, selectedIdx: idx } : null))
-                    }
-                    onMouseDown={(e) => {
-                      e.preventDefault();
-                      acceptCompletion(item);
-                    }}
-                    className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors"
-                    style={{
-                      backgroundColor: active ? hexWithAlpha(palette.accent, 0.18) : 'transparent',
-                      color: active ? palette.accent : palette.text,
-                    }}
-                  >
-                    <div className="flex min-w-0 items-center gap-2">
-                      <span
-                        className="flex h-4 w-4 shrink-0 items-center justify-center rounded text-[9.5px] font-bold"
-                        style={{
-                          backgroundColor: hexWithAlpha(badge.color, 0.14),
-                          color: badge.color,
-                        }}
-                      >
-                        {badge.letter}
-                      </span>
-                      <span className="truncate font-medium">{item.label}</span>
-                    </div>
-                    <span className="max-w-[150px] shrink-0 truncate text-[10px]" style={{ color: palette.muted }}>
-                      {item.detail}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-            {activeItem?.documentation && (
               <div
-                className="mt-1 px-2.5 pt-1.5 pb-1 text-[10.5px] leading-relaxed"
+                ref={autocompleteListRef}
+                onScroll={(e) => {
+                  savedAutocompleteScrollTop.current = e.currentTarget.scrollTop;
+                }}
+                className="mf-no-scrollbar overflow-y-auto"
+                style={{ maxHeight: `${autocompleteCoords.maxListH}px` }}
+              >
+                {autocompleteItems.map((item, idx) => {
+                  const active = idx === clampedIdx;
+                  const badge = KIND_BADGE[item.kind];
+                  const isAutoImp = Boolean(item.autoImportText);
+                  const shortTail = isAutoImp
+                    ? 'auto-import'
+                    : item.detail.replace(/^stdlib\s*·\s*/i, '');
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onMouseEnter={() =>
+                        setAutocomplete((p) => (p ? { ...p, selectedIdx: idx } : null))
+                      }
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        acceptCompletion(item);
+                      }}
+                      className="flex h-[26px] w-full cursor-pointer items-center justify-between gap-2 rounded-[4px] px-2 text-left text-[11.5px] transition-colors"
+                      style={{
+                        backgroundColor: active ? hexWithAlpha(palette.accent, 0.18) : 'transparent',
+                        color: active ? palette.accent : palette.text,
+                      }}
+                    >
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        <span
+                          className="flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-[3px] text-[9px] font-bold"
+                          style={{
+                            backgroundColor: hexWithAlpha(badge.color, 0.16),
+                            color: badge.color,
+                          }}
+                        >
+                          {badge.letter}
+                        </span>
+                        <span className="truncate font-medium">{item.label}</span>
+                      </div>
+                      <span
+                        className="max-w-[96px] shrink-0 truncate rounded-[3px] px-1 text-[9.5px]"
+                        style={
+                          isAutoImp
+                            ? {
+                                backgroundColor: hexWithAlpha(palette.accent, 0.14),
+                                color: palette.accent,
+                              }
+                            : { color: palette.muted }
+                        }
+                      >
+                        {shortTail}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Attached Side Detail & Auto-Import Sub-Menu (nvim-cmp documentation window) */}
+            {hasSideDetail && activeItem && (
+              <div
+                className="flex flex-col gap-1.5 rounded-[5px] px-2.5 py-2 text-[10.5px]"
                 style={{
-                  borderTop: `1px solid ${hexWithAlpha(palette.border, 0.32)}`,
-                  color: palette.muted,
+                  width: `${sideW}px`,
+                  backgroundColor: palette.surface,
+                  boxShadow: palette.isLight
+                    ? `0 14px 34px rgba(15, 23, 42, 0.14), 0 0 0 1px ${hexWithAlpha(palette.border, 0.32)}`
+                    : `0 18px 42px rgba(0, 0, 0, 0.54), 0 0 0 1px ${hexWithAlpha(palette.border, 0.22)}`,
                   fontFamily: "'Plus Jakarta Sans', system-ui, sans-serif",
                 }}
               >
-                {activeItem.documentation}
+                <div
+                  className="truncate font-mono text-[10.5px] font-medium"
+                  style={{ color: palette.text }}
+                >
+                  {activeItem.detail.replace(/^auto-import\s*·\s*/i, '') || activeItem.label}
+                </div>
+                {activeItem.autoImportText && (
+                  <div
+                    className="truncate rounded-[4px] px-1.5 py-0.5 font-mono text-[10px]"
+                    style={{
+                      backgroundColor: hexWithAlpha('#10B981', 0.14),
+                      color: '#34D399',
+                    }}
+                  >
+                    + {activeItem.autoImportText}
+                  </div>
+                )}
+                {activeItem.documentation && (
+                  <div className="leading-snug" style={{ color: palette.muted }}>
+                    {activeItem.documentation}
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -3723,20 +3956,21 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
         </div>
       )}
 
-      {/* Floating Neovim ShowCmd Keystroke HUD */}
+      {/* Clean, Readable, Borderless Neovim showCmd HUD (offset clear of minimap) */}
       {settings.showCmdHud && settings.editorInputMode === 'vim' && (vim.pending || vim.lastHudKey) && (
         <div
-          className="pointer-events-none absolute right-5 bottom-6 z-30 flex items-center gap-2 rounded-lg px-3 py-1.5 text-xs shadow-lg"
+          className="pointer-events-none absolute bottom-4 z-30 flex items-center gap-2 rounded-[5px] px-3 py-1.5 text-xs"
           style={{
+            right: showMinimap ? '88px' : '16px',
             backgroundColor: hexWithAlpha(palette.surface, 0.94),
-            border: `1px solid ${hexWithAlpha(palette.border, 0.65)}`,
+            boxShadow: '0 8px 22px -6px rgba(0, 0, 0, 0.5)',
             color: palette.text,
           }}
         >
-          <span className="text-[10px] tracking-wide" style={{ color: palette.muted }}>
+          <span className="text-[10.5px] uppercase tracking-wider" style={{ color: palette.muted }}>
             {vim.subMode.replace('_', '-')}
           </span>
-          <span className="font-semibold" style={{ color: palette.accent }}>
+          <span className="font-mono text-[12px] font-semibold" style={{ color: palette.accent }}>
             {vim.pending || vim.lastHudKey}
           </span>
         </div>

@@ -176,7 +176,6 @@ import { useNodeOperations } from '../hooks/useNodeOperations';
 import { EditorTabBar } from '../components/EditorTabBar';
 import { CommandDock } from '../components/CommandDock';
 import { GlobalTooltipLayer } from '../components/IdeTooltip';
-import { UpdateWizardModal } from '../components/UpdateWizardModal';
 import { PythonDebugPane } from '../components/PythonDebugPane';
 import { usePythonDebugger } from '../hooks/usePythonDebugger';
 import { useTestRunner } from '../hooks/useTestRunner';
@@ -303,8 +302,11 @@ export function AppContainer() {
   const latestNodesRef = useRef(nodes);
   latestNodesRef.current = nodes;
 
-  // Remember exact caret offset per file & across modals / file creation / studio views
+  // Remember exact caret offset & per-buffer Vim undo/marks state across tabs, modals, and studio views
   const cursorByFileRef = useRef<Record<string, number>>({});
+  const vimByFileRef = useRef<Record<string, VimState>>({});
+  const prevPrimaryFileIdForVimRef = useRef<string | null>(activeFileId);
+  const prevSplitFileIdForVimRef = useRef<string | null>(splitFileId);
   const preModalFocusRef = useRef<{ pane: 'primary' | 'split'; fileId: string | null; cursor: number } | null>(null);
   const wasModalOpenRef = useRef(false);
   const prevAppModeRef = useRef<AppMode>(appMode);
@@ -392,6 +394,61 @@ export function AppContainer() {
     }
     wasModalOpenRef.current = anyModalOpen;
   }, [anyModalOpen, activePane, activeFileId, splitFileId, cursor, splitCursor, appMode, files]);
+
+  // Per-file Vim buffer isolation: each file keeps its own undoStack, redoStack, marks & mode,
+  // while sharing Neovim's global unnamed register, macro bank, and active search query.
+  useEffect(() => {
+    const prevId = prevPrimaryFileIdForVimRef.current;
+    if (prevId === activeFileId) return;
+    setVim((curVim) => {
+      if (prevId) {
+        vimByFileRef.current[prevId] = curVim;
+      }
+      if (!activeFileId) return curVim;
+      const saved = vimByFileRef.current[activeFileId] ?? createInitialVimState();
+      return {
+        ...saved,
+        subMode: saved.subMode === 'insert' ? 'normal' : saved.subMode,
+        pending: '',
+        anchor: null,
+        register: curVim.register,
+        registerLinewise: curVim.registerLinewise,
+        macros: curVim.macros,
+        lastMacroReg: curVim.lastMacroReg,
+        recordingMacro: curVim.recordingMacro,
+        searchQuery: curVim.searchQuery,
+      };
+    });
+    prevPrimaryFileIdForVimRef.current = activeFileId;
+  }, [activeFileId]);
+
+  useEffect(() => {
+    const prevId = prevSplitFileIdForVimRef.current;
+    if (prevId === splitFileId) return;
+    setSplitVim((curVim) => {
+      if (prevId) {
+        vimByFileRef.current[`split:${prevId}`] = curVim;
+      }
+      if (!splitFileId) return curVim;
+      const saved =
+        vimByFileRef.current[`split:${splitFileId}`] ??
+        vimByFileRef.current[splitFileId] ??
+        createInitialVimState();
+      return {
+        ...saved,
+        subMode: saved.subMode === 'insert' ? 'normal' : saved.subMode,
+        pending: '',
+        anchor: null,
+        register: curVim.register,
+        registerLinewise: curVim.registerLinewise,
+        macros: curVim.macros,
+        lastMacroReg: curVim.lastMacroReg,
+        recordingMacro: null,
+        searchQuery: curVim.searchQuery,
+      };
+    });
+    prevSplitFileIdForVimRef.current = splitFileId;
+  }, [splitFileId]);
 
   // Restore focus & remembered caret whenever returning from Settings / Docs / Graph / Marketplace
   useEffect(() => {
@@ -1495,7 +1552,10 @@ export function AppContainer() {
           createNodeByPath('file', null, fileName, content);
           setAppMode('normal');
         },
-        onOpenSchemaDiagram: (conn) => setSchemaDiagramConn(conn),
+        onOpenSchemaDiagram: (conn) => {
+          setSchemaDiagramConn(conn);
+          setAppMode('schema');
+        },
         onOpenDatabaseSettings: () => {
           setSettingsInitialSection('databases');
           setAppMode('settings');
@@ -1550,6 +1610,9 @@ export function AppContainer() {
       }}
       studioSurfaceProps={{
         appMode,
+        schemaDiagramConn: schemaDiagramConn ?? activeDatabase,
+        onClearSchemaDiagram: () => setSchemaDiagramConn(null),
+        runQuickSql,
         settings,
         palette,
         nodes,
@@ -1591,6 +1654,36 @@ export function AppContainer() {
         runWebScan,
         showToast,
       }}
+      tabBarNode={
+        appMode === 'normal' ? (
+          <EditorTabBar
+            tabs={tabs}
+            files={files}
+            activeFileId={activeFileId}
+            appMode={appMode}
+            showTabs={settings.showTabs}
+            savedBaselines={savedBaselines}
+            closedTabsCount={closedTabsHistory.length}
+            palette={palette}
+            fontFamily={settings.fontFamily}
+            newFileShortcut={getShortcutLabel('newFile') ?? 'Ctrl+N'}
+            onSelectTab={openFileById}
+            onCloseTab={closeTab}
+            onCloseOtherTabs={closeOtherTabs}
+            onCloseTabsToRight={closeTabsToRight}
+            onCloseSavedTabs={closeSavedTabs}
+            onCloseAllTabs={closeAllTabs}
+            onReopenClosedTab={reopenClosedTab}
+            onReorderTabs={reorderTabs}
+            onSplitTab={openInSplitPane}
+            splitOpen={Boolean(splitFile)}
+            onToggleSplit={toggleSplitEditor}
+            onCloseAppMode={() => setAppMode('normal')}
+            onNewFile={() => setCreateRequest({ kind: 'file', parentId: null, parentPath: '' })}
+            onCopyPath={copyPathToClipboard}
+          />
+        ) : null
+      }
       editorPaneProps={{
         activeFile,
         splitFile,
@@ -1737,6 +1830,10 @@ export function AppContainer() {
               onToggleCheckbox: toggleCheckboxAtLine,
               onApplyLuaConfig: () => applyLuaConfig(),
               onOpenExcludeSettings: handleOpenExcludeSettings,
+              onOpenAgentSettings: () => {
+                setSettingsInitialSection('agent');
+                setAppMode('settings');
+              },
               externalPromptRequest: externalMentorPrompt,
               onConsumeExternalPrompt: () => setExternalMentorPrompt(null),
             }
@@ -1760,12 +1857,48 @@ export function AppContainer() {
         statusToast,
         onClickMode: () => {
           const next = settings.editorInputMode === 'vim' ? 'hybrid' : 'vim';
+          const preservedCursor =
+            activeFileId !== null ? (cursorByFileRef.current[activeFileId] ?? cursor) : cursor;
           updateSettings({ editorInputMode: next });
+          if (activeFileId) {
+            setCursor(preservedCursor);
+            window.requestAnimationFrame(() => setEditorFocusSignal((s) => s + 1));
+          }
           showToast(`Switched to ${next.toUpperCase()} mode`);
+        },
+        onSelectEditorMode: (nextMode) => {
+          const preservedCursor =
+            activeFileId !== null ? (cursorByFileRef.current[activeFileId] ?? cursor) : cursor;
+          updateSettings({ editorInputMode: nextMode });
+          if (activeFileId) {
+            setCursor(preservedCursor);
+            window.requestAnimationFrame(() => setEditorFocusSignal((s) => s + 1));
+          }
+          showToast(`Switched to ${nextMode === 'vim' ? 'Neovim' : 'Hybrid'} mode`);
+        },
+        onOpenSettings: () => {
+          setSettingsInitialSection('appearance');
+          setAppMode('settings');
         },
         onOpenCommandDock: () => setCommandDockOpen(true),
         onCycleSqlDialect: cycleSqlDialect,
         activePythonEnvLabel: activePythonEnv ? `${activePythonEnv.kind}:${activePythonEnv.name}` : null,
+        activePythonEnv,
+        workspaceRootPath,
+        onSelectPythonEnv: (env) => {
+          setActivePythonEnv(env);
+          try {
+            if (env) {
+              window.localStorage.setItem('mindforge_python_env_v1', JSON.stringify(env));
+              showToast(`Python env: ${env.kind}:${env.name}`);
+            } else {
+              window.localStorage.removeItem('mindforge_python_env_v1');
+              showToast('Reset to system default Python');
+            }
+          } catch {
+            // ignore
+          }
+        },
         onPickPythonEnv: () => setPythonEnvPickerOpen(true),
         onGoToLine: () => setPaletteModal({ open: true, mode: 'line' }),
         onResetZoom: () => {

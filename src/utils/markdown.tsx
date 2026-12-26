@@ -61,10 +61,8 @@ export function renderInlineTokens(text: string, opts: InlineRenderOptions): Rea
       nodes.push(
         <code
           key={`c_${keyIdx++}`}
-          className="rounded px-1.5 py-0.5 text-[0.92em]"
+          className="font-mono text-[0.94em]"
           style={{
-            backgroundColor: hexWithAlpha(palette.surface, 0.95),
-            border: `1px solid ${hexWithAlpha(palette.border, 0.7)}`,
             color: palette.highlight,
           }}
         >
@@ -149,18 +147,16 @@ const CodeBlockCard: React.FC<{
 
   return (
     <div
-      className="my-3 overflow-hidden rounded-md"
+      className="my-3 overflow-hidden rounded-lg"
       style={{
-        backgroundColor: palette.surface,
-        border: `1px solid ${hexWithAlpha(palette.border, 0.85)}`,
+        backgroundColor: hexWithAlpha(palette.surface, 0.78),
       }}
     >
       <div
         className="flex items-center justify-between px-3 py-1.5 text-[11px] tracking-wide"
         style={{
-          backgroundColor: hexWithAlpha(palette.border, 0.35),
+          backgroundColor: hexWithAlpha(palette.bg, 0.35),
           color: palette.muted,
-          borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.55)}`,
         }}
       >
         <span>{lang || 'code'}</span>

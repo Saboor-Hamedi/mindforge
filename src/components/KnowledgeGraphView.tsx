@@ -6,13 +6,13 @@ import {
   Compass,
   Crosshair,
   GitBranch,
+  Layers,
   Maximize2,
   Orbit,
   Pin,
   PinOff,
   RotateCcw,
   Search,
-  Sparkles,
   X,
   ZoomIn,
   ZoomOut,
@@ -2164,7 +2164,7 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
                 color: showHulls ? palette.highlight : palette.muted,
               }}
             >
-              <Sparkles className="h-3 w-3" />
+              <Layers className="h-3 w-3" />
               Clusters
             </button>
           )}

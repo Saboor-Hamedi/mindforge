@@ -9,7 +9,7 @@
  *  - brain/changelog.md (served via GET /api/changelog)
  */
 import React, { useEffect, useMemo, useState } from 'react';
-import { ArrowLeft, Download, ExternalLink, RefreshCw, Sparkles, Tag } from 'lucide-react';
+import { ArrowLeft, Download, ExternalLink, RefreshCw, Tag } from 'lucide-react';
 import { ThemePalette } from '../../types';
 import { hexWithAlpha } from '../../data/themes';
 import { GITHUB_REPO } from '../updater/releaseClient';
@@ -243,7 +243,7 @@ export const ReleaseNotesView: React.FC<ReleaseNotesViewProps> = ({
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <div className="flex items-center gap-2">
-                    <Sparkles className="h-4 w-4" style={{ color: palette.accent }} />
+                    <Tag className="h-4 w-4" style={{ color: palette.accent }} />
                     <h1 className="text-xl font-semibold tracking-tight">
                       MF IDE {activeRelease.version}
                     </h1>

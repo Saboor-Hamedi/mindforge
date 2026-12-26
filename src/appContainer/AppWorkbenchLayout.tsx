@@ -35,6 +35,7 @@ import { AppModalsLayer, AppModalsLayerProps } from './AppModalsLayer';
 export interface AppWorkbenchLayoutProps {
   titleBarProps: React.ComponentProps<typeof AppTitleBar>;
   studioSurfaceProps: Omit<React.ComponentProps<typeof StudioMainSurface>, 'children'>;
+  tabBarNode?: React.ReactNode;
   editorPaneProps: AppEditorPaneProps;
   modalsProps: AppModalsLayerProps;
   explorerProps: Omit<
@@ -63,6 +64,7 @@ export interface AppWorkbenchLayoutProps {
 export const AppWorkbenchLayout: React.FC<AppWorkbenchLayoutProps> = ({
   titleBarProps,
   studioSurfaceProps,
+  tabBarNode,
   editorPaneProps,
   modalsProps,
   explorerProps,
@@ -175,7 +177,7 @@ export const AppWorkbenchLayout: React.FC<AppWorkbenchLayoutProps> = ({
       )}
 
       {/* Main Studio Row: Explorer Sidebar + Primary Surface + Optional Companion Drawer */}
-      <div className={`flex min-h-0 flex-1 overflow-hidden ${zenMode ? '' : 'gap-2 px-2 pt-2 pb-1.5'}`}>
+      <div className={`flex min-h-0 flex-1 overflow-hidden ${zenMode ? '' : 'gap-2 px-2 pt-1.5 pb-1.5'}`}>
         <ExplorerSidebar
           {...explorerProps}
           open={usesDedicatedSidebar ? false : explorerProps.open}
@@ -198,10 +200,14 @@ export const AppWorkbenchLayout: React.FC<AppWorkbenchLayoutProps> = ({
 
         <StudioMainSurface
           {...studioSurfaceProps}
+          tabBarNode={!zenMode ? tabBarNode : undefined}
           sidebarWidth={explorerProps.width}
           onResizeSidebarWidth={explorerProps.onResizeWidth}
         >
-          <AppEditorPane {...editorPaneProps} />
+          <AppEditorPane
+            {...editorPaneProps}
+            tabBarNode={!zenMode ? tabBarNode : undefined}
+          />
           {terminalOpen && !zenMode && <InteractiveTerminal {...terminalProps} />}
         </StudioMainSurface>
 
@@ -224,18 +230,21 @@ export const AppWorkbenchLayout: React.FC<AppWorkbenchLayoutProps> = ({
               className="group absolute top-0 bottom-0 -left-2 z-30 flex w-3 cursor-col-resize items-center justify-center"
             >
               <span
-                className="h-10 w-[3px] rounded-full transition-all group-hover:h-16"
+                className="h-12 w-1 rounded-full transition-all group-hover:h-16"
                 style={{
                   backgroundColor: resizingRight
                     ? palette.accent
-                    : hexWithAlpha(palette.muted, 0.32),
+                    : hexWithAlpha(palette.border, 0.72),
                 }}
               />
             </div>
 
             <div
-              className="flex h-full w-full min-w-0 overflow-hidden rounded-xl"
-              style={{ border: `1px solid ${hexWithAlpha(palette.border, 0.42)}` }}
+              className="flex h-full w-full min-w-0 overflow-hidden rounded-[5px]"
+              style={{
+                backgroundColor: palette.bg,
+                boxShadow: `0 8px 26px -8px rgba(0, 0, 0, 0.48), 0 0 0 1px ${hexWithAlpha(palette.border, 0.24)}`,
+              }}
             >
               {debugPaneProps ? (
                 <PythonDebugPane {...debugPaneProps} />
