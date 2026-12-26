@@ -272,14 +272,11 @@ export function useCommandExecutor({
           void import('../features/lsp/lspClient').then(async ({ fetchLspStatus }) => {
             const st = await fetchLspStatus();
             const installed = st.servers.filter((s) => s.installed);
-            const running = st.servers.filter((s) => s.running);
             if (installed.length === 0) {
-              showToast('LspInfo: 0 LSP servers installed — run :Mason or :LspInstall pyright');
+              showToast('No LSP installed — run :MasonInstall <pkg>');
             } else {
-              const names = installed
-                .map((s) => `${s.id}${s.running ? ' (running)' : ''}`)
-                .join(', ');
-              showToast(`LspInfo (${running.length} active / ${installed.length} installed): ${names}`);
+              const names = installed.map((s) => s.id).join(', ');
+              showToast(`✓ ${installed.length} LSP installed: ${names}`);
             }
           });
           break;
@@ -288,7 +285,7 @@ export function useCommandExecutor({
         case 'masoninstall': {
           const rawTokens = arg.split(/\s+/).map((t) => t.trim()).filter(Boolean);
           if (rawTokens.length === 0) {
-            showToast('Usage: :MasonInstall <pkg1> [pkg2...] (e.g. :MasonInstall html-lsp css-lsp emmet-language-server prettier)');
+            showToast('Usage: :MasonInstall <pkg1> [pkg2...]');
             break;
           }
           void Promise.all([
@@ -309,15 +306,21 @@ export function useCommandExecutor({
             const errList: string[] = [];
             for (let idx = 0; idx < targets.length; idx++) {
               const t = targets[idx];
-              showToast(`MasonInstall (${idx + 1}/${targets.length}): Installing ${t.label}…`);
+              showToast(`Installing ${t.label} (${idx + 1}/${targets.length})…`);
               const res = await installLspServer(t.id);
               if (res.ok) okList.push(t.label);
               else errList.push(`${t.label}: ${res.message}`);
             }
             if (errList.length === 0) {
-              showToast(`Mason installed: ${okList.join(', ')}`);
+              showToast(
+                okList.length === 1
+                  ? `✓ ${okList[0]} installed`
+                  : `✓ Installed: ${okList.join(', ')}`
+              );
+            } else if (okList.length > 0) {
+              showToast(`✓ ${okList.length} installed · ✗ ${errList[0]}`);
             } else {
-              showToast(`Mason: ${okList.length} installed · ${errList[0]}`);
+              showToast(`✗ ${errList[0]}`);
             }
           });
           break;
@@ -338,9 +341,9 @@ export function useCommandExecutor({
               const matched = findLspServerByQuery(tok);
               const id = matched ? matched.id : tok.toLowerCase();
               const res = await uninstallLspServer(id);
-              if (res.ok) removed.push(id);
+              if (res.ok) removed.push(matched ? matched.name : id);
             }
-            showToast(removed.length ? `Mason uninstalled: ${removed.join(', ')}` : 'Nothing uninstalled');
+            showToast(removed.length ? `✓ Uninstalled: ${removed.join(', ')}` : 'Nothing uninstalled');
           });
           break;
         }

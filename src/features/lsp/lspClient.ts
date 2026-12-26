@@ -5,7 +5,7 @@
  */
 import { CodeDiagnostic, CodeLanguage } from '../../types';
 import { isTauriRuntime } from '../../utils/tauriBridge';
-import { LspServerId, LspServerStatus, MASON_LSP_SERVERS } from './lspRegistry';
+import { LspServerId, LspServerStatus, MASON_LSP_SERVERS, findLspServerByQuery } from './lspRegistry';
 
 export interface LspStatusResponse {
   ok: boolean;
@@ -96,10 +96,11 @@ export async function installLspServer(serverId: LspServerId): Promise<LspInstal
     try {
       const { invoke } = await import('@tauri-apps/api/core');
       const row = await invoke<NativeMasonRow>('mason_install_server', { serverId });
+      const label = findLspServerByQuery(serverId)?.name ?? serverId;
       return {
         ok: true,
         serverId,
-        message: `Installed ${serverId} into ${row.installDir}`,
+        message: `✓ ${label} installed`,
         status: toServerStatus(row),
       };
     } catch (err) {
@@ -139,10 +140,11 @@ export async function uninstallLspServer(serverId: LspServerId): Promise<LspInst
     try {
       const { invoke } = await import('@tauri-apps/api/core');
       const row = await invoke<NativeMasonRow>('mason_uninstall_server', { serverId });
+      const label = findLspServerByQuery(serverId)?.name ?? serverId;
       return {
         ok: true,
         serverId,
-        message: `Uninstalled ${serverId}`,
+        message: `✓ ${label} uninstalled`,
         status: toServerStatus(row),
       };
     } catch (err) {
@@ -179,7 +181,7 @@ export async function uninstallLspServer(serverId: LspServerId): Promise<LspInst
 
 export async function restartLspServers(serverId?: LspServerId): Promise<{ ok: boolean; message: string }> {
   if (isTauriRuntime()) {
-    return { ok: true, message: serverId ? `Refreshed ${serverId}` : 'Refreshed Mason LSP servers' };
+    return { ok: true, message: serverId ? `✓ ${serverId} refreshed` : '✓ LSP refreshed' };
   }
   try {
     const resp = await fetch('/api/lsp/restart', {

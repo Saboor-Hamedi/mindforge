@@ -718,28 +718,60 @@ async fn mason_install_server(app: tauri::AppHandle, server_id: String) -> Resul
                     "tailwindcss-language-server" => vec![String::from("@tailwindcss/language-server")],
                     other => vec![other.to_string()],
                 };
-                #[cfg(target_os = "windows")]
-                let mut cmd = {
-                    let mut c = Command::new("cmd");
-                    c.args(["/C", "npm", "install", "--no-audit", "--no-fund"]);
-                    c.args(&pkgs);
-                    c
+                let run_npm = |extra_args: &[String]| -> Result<std::process::Output, String> {
+                    #[cfg(target_os = "windows")]
+                    let mut cmd = {
+                        let mut c = Command::new("cmd");
+                        c.args(["/C", "npm", "install", "--no-audit", "--no-fund", "--ignore-scripts"]);
+                        c.args(extra_args);
+                        c.args(&pkgs);
+                        c
+                    };
+                    #[cfg(not(target_os = "windows"))]
+                    let mut cmd = {
+                        let mut c = Command::new("npm");
+                        c.args(["install", "--no-audit", "--no-fund", "--ignore-scripts"]);
+                        c.args(extra_args);
+                        c.args(&pkgs);
+                        c
+                    };
+                    // Strip npm 12+ allow-scripts env vars leaked by parent npm/shell processes
+                    for (k, _) in std::env::vars() {
+                        let lower = k.to_ascii_lowercase();
+                        if lower.contains("allow_scripts") || lower == "npm_config_ignore_scripts" {
+                            cmd.env_remove(&k);
+                        }
+                    }
+                    cmd.current_dir(&dir)
+                        .output()
+                        .map_err(|e| format!("npm install failed (ensure Node.js is installed): {}", e))
                 };
-                #[cfg(not(target_os = "windows"))]
-                let mut cmd = {
-                    let mut c = Command::new("npm");
-                    c.args(["install", "--no-audit", "--no-fund"]);
-                    c.args(&pkgs);
-                    c
-                };
-                let out = cmd
-                    .current_dir(&dir)
-                    .output()
-                    .map_err(|e| format!("npm install failed (ensure Node.js is installed): {}", e))?;
+
+                let mut out = run_npm(&[])?;
+                if !out.status.success() {
+                    let err_txt = String::from_utf8_lossy(&out.stderr);
+                    // If user's ~/.npmrc or global npmrc sets allow-scripts, retry with an isolated clean npmrc
+                    if err_txt.contains("EALLOWSCRIPTS") {
+                        let clean_rc = dir.join(".npmrc-mason");
+                        let _ = fs::write(&clean_rc, "ignore-scripts=true\n");
+                        let rc_str = clean_rc.to_string_lossy().to_string();
+                        out = run_npm(&[
+                            String::from("--userconfig"),
+                            rc_str.clone(),
+                            String::from("--globalconfig"),
+                            rc_str,
+                        ])?;
+                    }
+                }
                 if !out.status.success() {
                     let err_txt = String::from_utf8_lossy(&out.stderr);
                     append_mason_log(&lsp_root, &format!("ERROR [MasonInstall] {}: {}", id, err_txt.trim()));
-                    return Err(format!("npm install failed for {}: {}", id, err_txt.trim()));
+                    let summary = err_txt
+                        .lines()
+                        .map(|l| l.trim())
+                        .find(|l| !l.is_empty() && !l.starts_with("npm error A complete log"))
+                        .unwrap_or("npm install failed");
+                    return Err(format!("{} install failed: {}", id, summary));
                 }
             }
         }

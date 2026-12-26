@@ -24,6 +24,18 @@ const IS_WIN = process.platform === 'win32';
  * `shell: true` throws `spawn EINVAL` on Windows. Running with `shell: IS_WIN`
  * and `cwd: installDir` avoids both `EINVAL` and spaces-in-path issues.
  */
+function sanitizedInstallerEnv(): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  // Strip npm 12+ allow-scripts env vars leaked by parent `npm run dev`
+  for (const key of Object.keys(env)) {
+    const lower = key.toLowerCase();
+    if (lower.includes('allow_scripts') || lower === 'npm_config_ignore_scripts') {
+      delete env[key];
+    }
+  }
+  return env;
+}
+
 function runInstallerCommand(
   cmd: string,
   args: string[],
@@ -32,6 +44,7 @@ function runInstallerCommand(
   return new Promise((resolve, reject) => {
     const child = spawn(cmd, args, {
       cwd: opts.cwd,
+      env: sanitizedInstallerEnv(),
       shell: IS_WIN,
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -123,6 +136,14 @@ function resolveMasonBin(id: LspServerId, lang?: CodeLanguage): { cmd: string; a
     const bin = path.join(npmBin, binName);
     if (fsSync.existsSync(bin)) return { cmd: bin, args: ['--stdio'] };
   }
+  if (id === 'emmet-language-server') {
+    const bin = path.join(npmBin, `emmet-language-server${ext}`);
+    if (fsSync.existsSync(bin)) return { cmd: bin, args: ['--stdio'] };
+  }
+  if (id === 'prettier') {
+    const bin = path.join(npmBin, `prettier${ext}`);
+    if (fsSync.existsSync(bin)) return { cmd: bin, args: [] };
+  }
   if (id === 'ruff') {
     const winBin = path.join(dir, 'bin', 'ruff.exe');
     const unixBin = path.join(dir, 'bin', 'ruff');
@@ -130,6 +151,17 @@ function resolveMasonBin(id: LspServerId, lang?: CodeLanguage): { cmd: string; a
     if (fsSync.existsSync(winBin)) return { cmd: winBin, args: ['server'] };
     if (fsSync.existsSync(unixBin)) return { cmd: unixBin, args: ['server'] };
     if (fsSync.existsSync(directWin)) return { cmd: directWin, args: ['server'] };
+  }
+  // Dynamic fallback: detect any binary installed under node_modules/.bin
+  if (fsSync.existsSync(npmBin)) {
+    try {
+      const bins = fsSync.readdirSync(npmBin).filter((f) => (IS_WIN ? f.endsWith('.cmd') : !f.endsWith('.ps1')));
+      if (bins.length > 0) {
+        return { cmd: path.join(npmBin, bins[0]), args: ['--stdio'] };
+      }
+    } catch {
+      // ignore
+    }
   }
   return null;
 }
@@ -404,41 +436,55 @@ export async function installServer(serverId: LspServerId): Promise<{
   status?: LspServerStatus;
 }> {
   const spec = MASON_LSP_SERVERS.find((s) => s.id === serverId);
-  if (!spec) {
-    return { ok: false, serverId, message: `Unknown LSP server: ${serverId}` };
-  }
+  const displayName = spec?.name ?? serverId;
+  const installer = spec?.installer ?? 'npm';
+  const packages = spec?.packages ?? [serverId];
 
   const installDir = getInstallDir(serverId);
   await fs.mkdir(installDir, { recursive: true });
 
-  if (spec.installer === 'npm') {
+  if (installer === 'npm') {
     // Ensure a local package.json exists so `npm install` installs cleanly inside `installDir`
     // without needing `--prefix` (which can break on Windows paths with spaces).
     const pkgJsonPath = path.join(installDir, 'package.json');
     if (!fsSync.existsSync(pkgJsonPath)) {
       await fs.writeFile(
         pkgJsonPath,
-        JSON.stringify({ name: `mf-lsp-${serverId}`, private: true }, null, 2),
+        JSON.stringify({ name: `mf-lsp-${serverId.replace(/[^a-z0-9-]/gi, '-')}`, private: true }, null, 2),
         'utf8'
       );
     }
+    const baseArgs = ['install', '--no-audit', '--no-fund', '--ignore-scripts', ...packages];
     try {
-      await runInstallerCommand('npm', ['install', '--no-audit', '--no-fund', ...spec.packages], {
-        cwd: installDir,
-        timeoutMs: 180_000,
-      });
+      await runInstallerCommand('npm', baseArgs, { cwd: installDir, timeoutMs: 180_000 });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      return { ok: false, serverId, message: `npm install failed for ${spec.name}: ${msg.slice(0, 220)}` };
+      if (msg.includes('EALLOWSCRIPTS')) {
+        // Retry with isolated clean npmrc if user's ~/.npmrc sets allow-scripts
+        const cleanRc = path.join(installDir, '.npmrc-mason');
+        await fs.writeFile(cleanRc, 'ignore-scripts=true\n', 'utf8');
+        try {
+          await runInstallerCommand(
+            'npm',
+            ['install', '--no-audit', '--no-fund', '--ignore-scripts', '--userconfig', cleanRc, '--globalconfig', cleanRc, ...packages],
+            { cwd: installDir, timeoutMs: 180_000 }
+          );
+        } catch (retryErr) {
+          const rMsg = retryErr instanceof Error ? retryErr.message : String(retryErr);
+          return { ok: false, serverId, message: `${displayName} install failed: ${rMsg.slice(0, 140)}` };
+        }
+      } else {
+        return { ok: false, serverId, message: `${displayName} install failed: ${msg.slice(0, 140)}` };
+      }
     }
-  } else if (spec.installer === 'pip') {
+  } else if (installer === 'pip') {
     const existing = await whichBinary('ruff');
     if (!existing) {
       const pipCmd = (await whichBinary('pip')) || (await whichBinary('pip3')) || 'pip';
       try {
         await runInstallerCommand(
           pipCmd,
-          ['install', '--upgrade', '--target', installDir, ...spec.packages],
+          ['install', '--upgrade', '--target', installDir, ...packages],
           { cwd: installDir, timeoutMs: 180_000 }
         );
       } catch (err) {
@@ -446,7 +492,7 @@ export async function installServer(serverId: LspServerId): Promise<{
         return {
           ok: false,
           serverId,
-          message: `pip install failed for ${spec.name}: ${msg.slice(0, 220)}`,
+          message: `${displayName} install failed: ${msg.slice(0, 140)}`,
         };
       }
     }
@@ -457,18 +503,17 @@ export async function installServer(serverId: LspServerId): Promise<{
         serverId === 'rust-analyzer'
           ? 'Run `rustup component add rust-analyzer` in Terminal'
           : 'Install `lua-language-server` via winget / brew / scoop and restart';
-      return { ok: false, serverId, message: `${spec.name} not found on PATH. ${hint}.` };
+      return { ok: false, serverId, message: `${displayName} not found. ${hint}.` };
     }
   }
 
   const all = await getAllLspStatus();
   const status = all.find((s) => s.id === serverId);
+  const installed = Boolean(status?.installed || resolveMasonBin(serverId));
   return {
-    ok: Boolean(status?.installed),
+    ok: installed,
     serverId,
-    message: status?.installed
-      ? `Installed ${spec.name} (${status.source === 'mason' ? '~/.mindforge/lsp' : 'system PATH'})`
-      : `${spec.name} installed but binary was not detected`,
+    message: installed ? `✓ ${displayName} installed` : `${displayName} binary not found`,
     status,
   };
 }
@@ -487,12 +532,12 @@ export async function uninstallServer(serverId: LspServerId): Promise<{
   const installDir = getInstallDir(serverId);
   try {
     await fs.rm(installDir, { recursive: true, force: true });
-    return { ok: true, serverId, message: `Removed ${serverId} from ~/.mindforge/lsp` };
+    return { ok: true, serverId, message: `✓ ${serverId} uninstalled` };
   } catch (err) {
     return {
       ok: false,
       serverId,
-      message: err instanceof Error ? err.message : 'Failed to uninstall LSP server',
+      message: err instanceof Error ? err.message : 'Uninstall failed',
     };
   }
 }
@@ -508,7 +553,7 @@ export function restartServers(serverId?: LspServerId | null): { ok: boolean; me
   }
   return {
     ok: true,
-    message: count > 0 ? `Restarted ${count} LSP session${count === 1 ? '' : 's'}` : 'LSP sessions reset',
+    message: count > 0 ? `✓ Restarted ${count} LSP` : '✓ LSP refreshed',
   };
 }
 

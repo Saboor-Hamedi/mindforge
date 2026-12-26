@@ -158,11 +158,12 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
   }, [query]);
 
   const handleInstallLsp = async (id: LspServerId) => {
+    const label = MASON_LSP_SERVERS.find((s) => s.id === id)?.name ?? id;
     setLspBusyId(id);
-    onStatusToast?.(`Installing ${id} into ~/.mindforge/lsp/${id}…`);
+    onStatusToast?.(`Installing ${label}…`);
     const res = await installLspServer(id);
     setLspBusyId(null);
-    onStatusToast?.(res.message);
+    onStatusToast?.(res.ok ? res.message : `✗ ${res.message}`);
     const refreshed = await fetchLspStatus();
     setLspStatuses(refreshed.servers);
   };
@@ -385,7 +386,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
       setInstalledThemes(loadInstalledOpenVsxThemes());
       if (added[0]) {
         onApplyCustomTheme?.(added[0].id);
-        onStatusToast?.(`Installed ${ext.displayName} · Applied "${added[0].label}"`);
+        onStatusToast?.(`✓ ${ext.displayName} installed`);
       }
     } catch (err) {
       onStatusToast?.(err instanceof Error ? err.message : `Failed to install ${ext.displayName}`);
@@ -399,7 +400,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
     const next = removeInstalledOpenVsxExtension(extId);
     setInstalledThemes(next);
     if (wasActive) onApplyCustomTheme?.(null);
-    onStatusToast?.(`Uninstalled ${displayName}`);
+    onStatusToast?.(`✓ ${displayName} uninstalled`);
   };
 
   const installedLspServers = useMemo(() => {

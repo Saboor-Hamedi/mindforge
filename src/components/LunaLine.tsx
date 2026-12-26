@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { ChevronDown } from 'lucide-react';
+import { Check, ChevronDown } from 'lucide-react';
 import {
   AppSettings,
   CodeLanguage,
@@ -243,12 +243,24 @@ export const LunaLine: React.FC<LunaLineProps> = React.memo(
           {statusToast && (
             <>
               {sep}
-              <span
-                className={`truncate text-[11px] font-medium ${isPowerline ? 'px-2.5' : ''}`}
-                style={{ color: palette.accent }}
-              >
-                {statusToast}
-              </span>
+              {statusToast.startsWith('✓') ? (
+                <span
+                  className={`flex min-w-0 items-center gap-1 truncate text-[11px] font-medium ${isPowerline ? 'px-2.5' : ''}`}
+                  style={{ color: palette.text }}
+                >
+                  <Check className="h-3.5 w-3.5 shrink-0 text-emerald-400" strokeWidth={2.75} />
+                  <span className="truncate">{statusToast.replace(/^✓\s*/, '')}</span>
+                </span>
+              ) : (
+                <span
+                  className={`truncate text-[11px] font-medium ${isPowerline ? 'px-2.5' : ''}`}
+                  style={{
+                    color: statusToast.startsWith('✗') ? '#FB7185' : palette.accent,
+                  }}
+                >
+                  {statusToast}
+                </span>
+              )}
             </>
           )}
         </div>
