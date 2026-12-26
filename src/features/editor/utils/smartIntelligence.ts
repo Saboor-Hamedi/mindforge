@@ -210,7 +210,20 @@ const CSS_EMMET_MAP: Record<string, { css: string; desc: string }> = {
   w100: { css: 'width: 100%;', desc: 'Full width' },
   h100: { css: 'height: 100%;', desc: 'Full height' },
   bg: { css: 'background: ;', desc: 'Background shorthand' },
+  bgc: { css: 'background-color: ;', desc: 'Background color' },
   c: { css: 'color: ;', desc: 'Foreground text color' },
+  m0a: { css: 'margin: 0 auto;', desc: 'Center block horizontally' },
+  bd: { css: 'border: 1px solid ;', desc: '1px solid border' },
+  bdrs: { css: 'border-radius: ;', desc: 'Border radius' },
+  bxsh: { css: 'box-shadow: 0 4px 16px rgba(0, 0, 0, 0.16);', desc: 'Drop shadow' },
+  trs: { css: 'transition: all 150ms ease;', desc: 'Smooth transition' },
+  tdn: { css: 'text-decoration: none;', desc: 'Remove text underline' },
+  tt: { css: 'text-transform: uppercase;', desc: 'Uppercase text' },
+  op: { css: 'opacity: ;', desc: 'Element opacity' },
+  z: { css: 'z-index: ;', desc: 'Stacking z-index' },
+  lh: { css: 'line-height: 1.5;', desc: 'Line height' },
+  gtc: { css: 'grid-template-columns: repeat(3, 1fr);', desc: 'Grid template columns' },
+  pi: { css: 'place-items: center;', desc: 'Center grid items' },
 };
 
 const VOID_HTML_TAGS = new Set(['img', 'input', 'br', 'hr', 'meta', 'link', 'source']);
@@ -222,6 +235,14 @@ const EMMET_TAG_PRESETS: Record<string, { html: string; cursorBack?: number; des
     cursorBack: 16,
     desc: 'HTML5 document boilerplate',
   },
+  'html:5': {
+    html:
+      '<!DOCTYPE html>\n<html lang="en">\n<head>\n  <meta charset="UTF-8" />\n  <meta name="viewport" content="width=device-width, initial-scale=1.0" />\n  <title>Document</title>\n</head>\n<body>\n  \n</body>\n</html>',
+    cursorBack: 16,
+    desc: 'HTML5 document boilerplate',
+  },
+  'style': { html: '<style>\n  \n</style>', cursorBack: 9, desc: 'Embedded CSS stylesheet' },
+  'script': { html: '<script>\n  \n</script>', cursorBack: 10, desc: 'Embedded JavaScript block' },
   'input:text': { html: '<input type="text" name="" id="" />', cursorBack: 14, desc: 'Text input element' },
   'input:email': { html: '<input type="email" name="" id="" />', cursorBack: 14, desc: 'Email input element' },
   'input:password': { html: '<input type="password" name="" id="" />', cursorBack: 14, desc: 'Password input element' },
@@ -242,8 +263,23 @@ function expandSingleEmmetAtom(atom: string, isJsx: boolean): string | null {
     return Array.from({ length: count }, () => preset.html).join('\n');
   }
 
+  // Extract optional `{text}` and `[attrs]` from atom: e.g. `a.btn[href="#"]{Click $}`
+  let work = base;
+  let textContent = '';
+  const textM = work.match(/\{([^{}]*)\}$/);
+  if (textM) {
+    textContent = textM[1];
+    work = work.slice(0, textM.index);
+  }
+  let extraAttrs = '';
+  const attrM = work.match(/\[([^\]]+)\]$/);
+  if (attrM) {
+    extraAttrs = ` ${attrM[1].trim()}`;
+    work = work.slice(0, attrM.index);
+  }
+
   // Parse tag#id.class1.class2
-  const m = base.match(/^([a-z][a-z0-9-]*)?(#[a-zA-Z0-9_-]+)?((?:\.[a-zA-Z0-9_-]+)*)$/);
+  const m = work.match(/^([a-z][a-z0-9-]*)?(#[a-zA-Z0-9_-]+)?((?:\.[a-zA-Z0-9_-]+)*)$/);
   if (!m) return null;
   const tag = m[1] || (m[2] || m[3] ? 'div' : '');
   if (!tag) return null;
@@ -252,11 +288,16 @@ function expandSingleEmmetAtom(atom: string, isJsx: boolean): string | null {
   const classList = m[3] ? m[3].slice(1).split('.').filter(Boolean).join(' ') : '';
   const classAttr = classList ? ` ${isJsx ? 'className' : 'class'}="${classList}"` : '';
 
-  const single = VOID_HTML_TAGS.has(tag)
-    ? `<${tag}${idAttr}${classAttr} />`
-    : `<${tag}${idAttr}${classAttr}></${tag}>`;
-
-  return Array.from({ length: count }, () => single).join('\n');
+  return Array.from({ length: count }, (_, idx) => {
+    const n = String(idx + 1);
+    const idFinal = idAttr.replace(/\$/g, n);
+    const classFinal = classAttr.replace(/\$/g, n);
+    const attrsFinal = extraAttrs.replace(/\$/g, n);
+    const textFinal = textContent.replace(/\$/g, n);
+    return VOID_HTML_TAGS.has(tag)
+      ? `<${tag}${idFinal}${classFinal}${attrsFinal} />`
+      : `<${tag}${idFinal}${classFinal}${attrsFinal}>${textFinal}</${tag}>`;
+  }).join('\n');
 }
 
 export function expandEmmetAbbreviation(
@@ -327,10 +368,14 @@ export function expandEmmetAbbreviation(
     };
   }
 
-  // Require an Emmet operator (`.`, `#`, `>`, `+`, `*`) in TS/JS so normal words don't spam Emmet
-  const hasEmmetOperator = /[.#>+*:]/.test(clean);
+  // Require an Emmet operator (`.`, `#`, `>`, `+`, `*`, `{`, `[`) in TS/JS so normal words don't spam Emmet
+  const hasEmmetOperator = /[.#>+*:{[\]]/.test(clean);
   if (isJsx && !hasEmmetOperator) return null;
-  if (language === 'html' && !hasEmmetOperator && !/^(?:div|span|section|header|footer|main|nav|article|ul|ol|li|button|form|input|label|h[1-6]|p|a|img|table|tr|td|th)$/.test(clean)) {
+  if (
+    language === 'html' &&
+    !hasEmmetOperator &&
+    !/^(?:html|head|body|title|meta|link|style|script|div|span|section|header|footer|main|nav|article|aside|ul|ol|li|button|form|input|label|textarea|select|option|fieldset|legend|h[1-6]|p|a|img|table|thead|tbody|tfoot|tr|td|th|svg|canvas|video|audio|iframe|figure|figcaption|code|pre|blockquote|strong|em|small|details|summary|dialog|template|br|hr)$/.test(clean)
+  ) {
     return null;
   }
 
@@ -381,8 +426,8 @@ export function getEmmetCompletion(
 ): { triggerStart: number; query: string; item: CompletionItem } | null {
   const m =
     language === 'css'
-      ? lineBefore.match(/(?:^|[\s;{])([a-z]{1,4}\d{0,4}[prv]?)$/)
-      : lineBefore.match(/(?:^|[\s(])(!|[a-zA-Z][a-zA-Z0-9._#>*+:-]*|\.[a-zA-Z0-9_-]+|#[a-zA-Z0-9_-]+)$/);
+      ? lineBefore.match(/(?:^|[\s;{"'])([a-z]{1,4}\d{0,4}[prv]?)$/)
+      : lineBefore.match(/(?:^|[\s(])(!|(?:[a-zA-Z.#])(?:[a-zA-Z0-9._#>*+:-]|\{[^{}]*\}|\[[^\]]*\])*)$/);
   if (!m) return null;
 
   const abbr = m[1];

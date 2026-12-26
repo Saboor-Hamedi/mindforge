@@ -386,6 +386,20 @@ export const TS_JS_MEMBER_POOLS: Record<string, CompletionItem[]> = {
     { id: 'con_error', label: 'error', insertText: 'error()', cursorBack: 1, kind: 'method', detail: 'console.error(...data)', documentation: 'Emit error message.' },
     { id: 'con_table', label: 'table', insertText: 'table()', cursorBack: 1, kind: 'method', detail: 'console.table(data)', documentation: 'Display tabular data.' },
   ],
+  document: [
+    { id: 'dom_qs', label: 'querySelector', insertText: 'querySelector("")', cursorBack: 2, kind: 'method', detail: '(selector: string) -> Element | null', documentation: 'Return first Element matching CSS selector.' },
+    { id: 'dom_qsa', label: 'querySelectorAll', insertText: 'querySelectorAll("")', cursorBack: 2, kind: 'method', detail: '(selector: string) -> NodeList', documentation: 'Return all Elements matching CSS selector.' },
+    { id: 'dom_byid', label: 'getElementById', insertText: 'getElementById("")', cursorBack: 2, kind: 'method', detail: '(id: string) -> HTMLElement | null', documentation: 'Find element by its id attribute.' },
+    { id: 'dom_create', label: 'createElement', insertText: 'createElement("")', cursorBack: 2, kind: 'method', detail: '(tagName: string) -> HTMLElement', documentation: 'Create a new HTML element node.' },
+    { id: 'dom_ael', label: 'addEventListener', insertText: 'addEventListener("DOMContentLoaded", () => {\n  \n})', cursorBack: 3, kind: 'method', detail: '(type, listener)', documentation: 'Register an event listener on the document.' },
+    { id: 'dom_body', label: 'body', insertText: 'body', kind: 'property', detail: 'HTMLElement', documentation: 'The document <body> element.' },
+  ],
+  window: [
+    { id: 'win_ael', label: 'addEventListener', insertText: 'addEventListener("", () => {})', cursorBack: 12, kind: 'method', detail: '(type, listener)', documentation: 'Register a global window event listener.' },
+    { id: 'win_fetch', label: 'fetch', insertText: 'fetch("")', cursorBack: 2, kind: 'method', detail: '(input, init?) -> Promise<Response>', documentation: 'Perform an HTTP network request.' },
+    { id: 'win_timeout', label: 'setTimeout', insertText: 'setTimeout(() => {}, 100)', cursorBack: 6, kind: 'method', detail: '(fn, ms) -> number', documentation: 'Schedule a delayed callback.' },
+    { id: 'win_loc', label: 'location', insertText: 'location', kind: 'property', detail: 'Location', documentation: 'Current document URL and navigation controls.' },
+  ],
   math: [
     { id: 'jsm_floor', label: 'floor', insertText: 'floor()', cursorBack: 1, kind: 'method', detail: 'Math.floor(x) -> number', documentation: 'Round downward to nearest integer.' },
     { id: 'jsm_ceil', label: 'ceil', insertText: 'ceil()', cursorBack: 1, kind: 'method', detail: 'Math.ceil(x) -> number', documentation: 'Round upward to nearest integer.' },

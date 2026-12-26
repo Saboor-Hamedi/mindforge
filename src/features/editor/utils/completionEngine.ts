@@ -35,6 +35,11 @@ import {
   getSmartPathCompletions,
   parseActiveTsJsImports,
 } from './smartIntelligence';
+import {
+  detectHtmlEmbeddedContext,
+  getCssContextCompletions,
+  getHtmlCompletions,
+} from './webIntelligence';
 
 export interface CodeCompletionResult {
   triggerStart: number;
@@ -506,7 +511,11 @@ export function getCodeCompletions(
           pool = wsMod ? extractBufferSymbols(wsMod.content, 'python', wsMod.path) : PYTHON_DEFAULT_MEMBERS;
         }
       }
-    } else if (language === 'typescript' || language === 'javascript') {
+    } else if (
+      language === 'typescript' ||
+      language === 'javascript' ||
+      (language === 'html' && detectHtmlEmbeddedContext(content, cursor) === 'script')
+    ) {
       const ownerBase = owner.split('.').pop() ?? '';
       pool = TS_JS_MEMBER_POOLS[ownerBase] ?? TS_JS_MEMBER_POOLS.default;
     } else if (language === 'sql') {
@@ -535,9 +544,24 @@ export function getCodeCompletions(
     }
   }
 
-  // 2.5 Emmet abbreviation expansion (HTML, JSX/TSX, CSS) before standard word filtering
+  // 2.4 Full-fledged HTML & CSS IntelliSense (tags, attributes, values, <style>, style="...", CSS properties/values/pseudos/at-rules, Emmet)
+  if (language === 'css') {
+    const cssRes = getCssContextCompletions(lineBefore, cursor, forceManual, false);
+    if (cssRes) return cssRes;
+  }
+  if (language === 'html') {
+    const embedded = detectHtmlEmbeddedContext(content, cursor);
+    if (embedded !== 'script') {
+      const htmlRes = getHtmlCompletions(content, lineBefore, cursor, forceManual);
+      if (htmlRes) return htmlRes;
+      return null;
+    }
+    // Inside <script>...</script>: fall through to JS/TS completion!
+  }
+
+  // 2.5 Emmet abbreviation expansion for JSX / TSX
   const emmet = getEmmetCompletion(lineBefore, cursor, language);
-  if (emmet && (language === 'html' || language === 'css' || /[.#>+*:]/.test(emmet.query))) {
+  if (emmet && /[.#>+*:{[\]]/.test(emmet.query)) {
     return {
       triggerStart: emmet.triggerStart,
       query: emmet.query,
@@ -653,7 +677,7 @@ export function getCodeCompletions(
       ...pyFiles,
       ...(activePlugins.has('ms-python.python-snippets') ? PYTHON_PLUGIN_SNIPPETS : []),
     ];
-  } else if (language === 'typescript' || language === 'javascript') {
+  } else if (language === 'typescript' || language === 'javascript' || language === 'html') {
     const activeImports = parseActiveTsJsImports(content);
     const bufferSyms = extractBufferSymbols(content, language);
     const bufferDefined = new Set(bufferSyms.map((s) => s.label));
