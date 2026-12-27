@@ -1675,6 +1675,30 @@ export function AppContainer() {
         testsFailedCount,
         onOpenInitLua: handleOpenInitLua,
         onOpenExcludeSettings: handleOpenExcludeSettings,
+        onToggleExcludePath: (relPath, isCurrentlyExcluded) => {
+          const norm = relPath.replace(/\\/g, '/').replace(/^\/+/, '').replace(/\/+$/, '');
+          const current = settings.excludePatterns ?? [];
+          if (isCurrentlyExcluded) {
+            const next = current.filter(
+              (p) =>
+                p.replace(/\\/g, '/').replace(/^\/+/, '').replace(/\/+$/, '').toLowerCase() !==
+                norm.toLowerCase()
+            );
+            // If removed pattern didn't match verbatim (e.g. matched a parent glob), notify clearly
+            if (next.length === current.length) {
+              showToast(`"${norm}" is hidden by a broader exclusion pattern — manage in Settings → Exclusions`);
+              return;
+            }
+            updateSettings({ excludePatterns: next });
+            showToast(`Visible again in Search & AI: ${norm}`);
+          } else {
+            const next = current.some((p) => p.toLowerCase() === norm.toLowerCase())
+              ? current
+              : [...current, norm];
+            updateSettings({ excludePatterns: next });
+            showToast(`Hidden from Search & AI: ${norm}`);
+          }
+        },
         onRefreshFromDisk: () => {
           if (!workspaceRootPath) return;
           void loadDiskWorkspaceFromRoot(workspaceRootPath)
@@ -1834,6 +1858,7 @@ export function AppContainer() {
         splitFile,
         files,
         visibleFiles,
+        workspaceRootPath,
         settings,
         activePlugins,
         palette,

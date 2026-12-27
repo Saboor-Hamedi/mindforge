@@ -63,6 +63,7 @@ import { VimState } from '../utils/vimEngine';
 import { FileSnapshot } from '../utils/fileHistory';
 import { SymbolLocation } from '../utils/symbolNav';
 import { CodeEditor } from '../components/CodeEditor';
+import { ImageViewer, isImageFileName } from '../components/ImageViewer';
 import { SettingsSection } from '../components/SettingsStudio';
 import { LearnerWelcomeCard } from '../features/learn/LearnerWelcomeCard';
 
@@ -79,6 +80,7 @@ export interface AppEditorPaneProps {
   splitFile: FileWithPath | null;
   files: FileWithPath[];
   visibleFiles: FileWithPath[];
+  workspaceRootPath?: string | null;
   settings: AppSettings;
   activePlugins: Set<string>;
   palette: ThemePalette;
@@ -155,6 +157,7 @@ export const AppEditorPane: React.FC<AppEditorPaneProps> = ({
   splitFile,
   files,
   visibleFiles,
+  workspaceRootPath,
   settings,
   activePlugins,
   palette,
@@ -569,6 +572,13 @@ export const AppEditorPane: React.FC<AppEditorPaneProps> = ({
           />
         )}
         {tabBarNode}
+        {isImageFileName(activeFile.name) ? (
+          <ImageViewer
+            file={activeFile}
+            workspaceRootPath={workspaceRootPath}
+            palette={palette}
+          />
+        ) : (
         <CodeEditor
           key={activeFile.id}
           file={activeFile}
@@ -634,6 +644,7 @@ export const AppEditorPane: React.FC<AppEditorPaneProps> = ({
           gutterTests={activeFileGutterTests}
           onRunSingleTest={(id) => void runSingleTest(id)}
         />
+        )}
       </div>
 
       {/* Split Pane (Left / Right / Top / Bottom) */}
@@ -818,6 +829,13 @@ export const AppEditorPane: React.FC<AppEditorPaneProps> = ({
               </div>
             </div>
 
+            {isImageFileName(splitFile.name) ? (
+              <ImageViewer
+                file={splitFile}
+                workspaceRootPath={workspaceRootPath}
+                palette={palette}
+              />
+            ) : (
             <CodeEditor
               key={`split:${splitFile.id}`}
               file={splitFile}
@@ -887,6 +905,7 @@ export const AppEditorPane: React.FC<AppEditorPaneProps> = ({
               gutterTests={splitFileGutterTests}
               onRunSingleTest={(id) => void runSingleTest(id)}
             />
+            )}
           </div>
 
           {/* Additional Multi-Instance Split Panes (same file or different files, horizontal or vertical) */}

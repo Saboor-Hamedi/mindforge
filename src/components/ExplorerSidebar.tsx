@@ -11,6 +11,7 @@ import {
   Copy,
   Database,
   Edit3,
+  Eye,
   EyeOff,
   FileCode2,
   FilePlus2,
@@ -48,9 +49,9 @@ import {
 import {
   countExcludedNodes,
   filterVisibleFiles,
-  filterVisibleNodes,
   filterWorkspaceUserFiles,
   filterWorkspaceUserNodes,
+  isPathExcluded,
 } from '../utils/excludeFilter';
 
 import { MINDFORGE_DRAG_MIME, setActiveMindforgeDrag } from '../utils/dragBus';
@@ -97,6 +98,7 @@ interface ExplorerSidebarProps {
   testsFailedCount?: number;
   onOpenInitLua: () => void;
   onOpenExcludeSettings?: () => void;
+  onToggleExcludePath?: (relPath: string, isCurrentlyExcluded: boolean) => void;
   workspaceRootPath?: string | null;
   onChooseProjectFolder?: () => void;
   onRefreshFromDisk?: () => void;
@@ -141,6 +143,7 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
   testsFailedCount = 0,
   onOpenInitLua,
   onOpenExcludeSettings,
+  onToggleExcludePath,
   workspaceRootPath,
   onChooseProjectFolder,
   onRefreshFromDisk,
@@ -384,7 +387,16 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
     }
     const nextPathMap = buildNodePathMap(nodes);
     const nextUserNodes = filterWorkspaceUserNodes(nodes, nextPathMap);
-    const nextVisibleNodes = filterVisibleNodes(nextUserNodes, excludePatterns, nextPathMap);
+    // Keep user-hidden files/folders visible (dimmed) in Explorer while still skipping massive system dirs for speed
+    const HEAVY_SKIP = new Set(['node_modules', '.git', '__pycache__', '.venv']);
+    const nextVisibleNodes = nextUserNodes.filter((n) => {
+      const p = (nextPathMap.get(n.id) ?? n.name).replace(/\\/g, '/');
+      const segs = p.split('/');
+      for (const s of segs) {
+        if (HEAVY_SKIP.has(s.toLowerCase()) && isPathExcluded(s, excludePatterns)) return false;
+      }
+      return true;
+    });
     const nextExcludedSummary = countExcludedNodes(nodes, excludePatterns, nextPathMap);
     const nextNodesById = new Map(nextVisibleNodes.map((n) => [n.id, n]));
     treeCacheRef.current = {
@@ -969,8 +981,14 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
                   });
                 }}
                 className="group relative flex cursor-pointer items-center justify-between rounded-[3px] py-[2.5px] pr-1.5 text-[11.5px] leading-[18px] transition-colors duration-100 hover:bg-white/[0.04]"
+                title={
+                  isPathExcluded(nodePathMap.get(node.id) ?? node.name, excludePatterns)
+                    ? `${nodePathMap.get(node.id) ?? node.name} (Hidden from search & AI)`
+                    : undefined
+                }
                 style={{
                   paddingLeft: `${depth * 12 + (isFolder ? 6 : 20)}px`,
+                  opacity: isPathExcluded(nodePathMap.get(node.id) ?? node.name, excludePatterns) ? 0.44 : 1,
                   backgroundColor: isDropHere
                     ? hexWithAlpha(palette.accent, 0.16)
                     : isSelected
@@ -1079,6 +1097,12 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
 
                 {!isRenaming && (
                   <div className="ml-1 flex shrink-0 items-center gap-0.5">
+                    {isPathExcluded(nodePathMap.get(node.id) ?? node.name, excludePatterns) && (
+                      <EyeOff
+                        className="mr-0.5 h-3 w-3 shrink-0 opacity-75 group-hover:hidden"
+                        style={{ color: palette.muted }}
+                      />
+                    )}
                     {isFolder && !isOpen && childCount > 0 && (
                       <span
                         className="mr-1 text-[10px] tabular-nums opacity-55 group-hover:hidden"
@@ -1900,6 +1924,20 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
                         onStatusToast(`Copied path: ${p}`);
                       },
                     });
+                    if (onToggleExcludePath) {
+                      const relPath = nodePathMap.get(node.id) ?? node.name;
+                      const currentlyHidden = isPathExcluded(relPath, excludePatterns);
+                      items.push({
+                        id: 'node_toggle_hide',
+                        label: currentlyHidden ? 'Show in Search & AI' : 'Hide from Search & AI',
+                        icon: currentlyHidden ? (
+                          <Eye className="h-3.5 w-3.5" />
+                        ) : (
+                          <EyeOff className="h-3.5 w-3.5" />
+                        ),
+                        onSelect: () => onToggleExcludePath(relPath, currentlyHidden),
+                      });
+                    }
                     items.push({ kind: 'separator', id: 'node_sep_2' });
                     items.push({
                       id: 'node_delete',

@@ -967,6 +967,78 @@ async function startServer() {
     }
   });
 
+  const RAW_IMAGE_MIME: Record<string, string> = {
+    '.png': 'image/png',
+    '.jpg': 'image/jpeg',
+    '.jpeg': 'image/jpeg',
+    '.gif': 'image/gif',
+    '.webp': 'image/webp',
+    '.svg': 'image/svg+xml',
+    '.ico': 'image/x-icon',
+    '.icns': 'image/icns',
+    '.bmp': 'image/bmp',
+    '.avif': 'image/avif',
+  };
+
+  app.get('/api/fs/raw', async (req, res) => {
+    try {
+      const rawRel = typeof req.query.path === 'string' ? req.query.path.trim() : '';
+      const rawRoot = typeof req.query.root === 'string' ? req.query.root.trim() : '';
+      if (!rawRel) {
+        res.status(400).json({ error: 'path is required' });
+        return;
+      }
+      const cleanRel = rawRel.replace(/\\/g, '/').replace(/^\/+/, '');
+      if (cleanRel.includes('\0') || cleanRel.split('/').includes('..')) {
+        res.status(400).json({ error: 'Invalid path' });
+        return;
+      }
+      const ext = path.extname(cleanRel).toLowerCase();
+      const mime = RAW_IMAGE_MIME[ext];
+      if (!mime) {
+        res.status(415).json({ error: 'Unsupported media type' });
+        return;
+      }
+      const candidateRoots = rawRoot
+        ? [path.resolve(rawRoot), path.resolve(process.cwd())]
+        : [path.resolve(process.cwd())];
+
+      let resolvedFile: string | null = null;
+      for (const root of candidateRoots) {
+        const target = path.resolve(root, cleanRel);
+        const relCheck = path.relative(root, target);
+        if (relCheck.startsWith('..') || path.isAbsolute(relCheck)) continue;
+        const ok = await fs.stat(target).then((s) => s.isFile()).catch(() => false);
+        if (ok) {
+          resolvedFile = target;
+          break;
+        }
+      }
+      // Also support public/<rel> fallback if file lives under /public
+      if (!resolvedFile && !cleanRel.startsWith('public/')) {
+        const pubRoot = path.resolve(process.cwd(), 'public');
+        const pubTarget = path.resolve(pubRoot, cleanRel);
+        const relCheck = path.relative(pubRoot, pubTarget);
+        if (!relCheck.startsWith('..') && !path.isAbsolute(relCheck)) {
+          const ok = await fs.stat(pubTarget).then((s) => s.isFile()).catch(() => false);
+          if (ok) resolvedFile = pubTarget;
+        }
+      }
+
+      if (!resolvedFile) {
+        res.status(404).json({ error: 'Image not found' });
+        return;
+      }
+      const buf = await fs.readFile(resolvedFile);
+      res.setHeader('Content-Type', mime);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Cache-Control', 'private, max-age=30');
+      res.send(buf);
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed reading image' });
+    }
+  });
+
   app.post('/api/fs/write-file', async (req, res) => {
     try {
       const filePath = typeof req.body?.filePath === 'string' ? req.body.filePath.trim() : '';

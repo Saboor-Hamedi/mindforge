@@ -1,0 +1,117 @@
+/**
+ * @file src/components/setting/SettingTabs.tsx
+ * @description Left-rail navigation tabs for Setting, organized cleanly into groups with crisp
+ * rounded-[5px] selection states and live summary labels.
+ */
+import React from 'react';
+import { AppSettings, ThemePalette } from '../../types';
+import { hexWithAlpha } from '../../data/themes';
+import { SettingNavItem, SettingTabId } from './SettingTypes';
+
+interface SettingTabsProps {
+  navItems: SettingNavItem[];
+  activeTab: SettingTabId;
+  quickSearch: string;
+  settings: AppSettings;
+  palette: ThemePalette;
+  onSelectTab: (tab: SettingTabId) => void;
+}
+
+const GROUPS: Array<SettingNavItem['group']> = ['Preferences', 'Integrations & System'];
+
+export const SettingTabs: React.FC<SettingTabsProps> = ({
+  navItems,
+  activeTab,
+  quickSearch,
+  settings,
+  palette,
+  onSelectTab,
+}) => {
+  const getSummary = (id: SettingTabId): string => {
+    switch (id) {
+      case 'appearance':
+        return `${settings.caretKind} caret · ${settings.soundProfile}`;
+      case 'editor':
+        return `${settings.fontFamily.split(' ')[0]} · ${settings.fontSize}px`;
+      case 'keybindings':
+        return `${settings.keybindings.length} shortcuts`;
+      case 'exclusions':
+        return `${(settings.excludePatterns ?? []).length} patterns`;
+      case 'databases':
+        return `${(settings.databaseConnections ?? []).length} profiles · ${settings.sqlDialect}`;
+      case 'agent':
+        return 'API keys & models';
+      case 'sync':
+        return 'JSON, Lua & backups';
+    }
+  };
+
+  return (
+    <nav
+      aria-label="Settings tabs"
+      className="mf-no-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto py-1"
+    >
+      {GROUPS.map((group, gIdx) => {
+        const groupItems = navItems.filter((item) => item.group === group);
+        return (
+          <div key={group}>
+            <div
+              className="px-3.5 pt-2.5 pb-1.5 text-[10px] font-bold tracking-[0.06em] uppercase"
+              style={{
+                color: hexWithAlpha(palette.muted, 0.9),
+                marginTop: gIdx > 0 ? '6px' : undefined,
+                borderTop: gIdx > 0 ? `1px solid ${hexWithAlpha(palette.border, 0.28)}` : undefined,
+              }}
+            >
+              {group}
+            </div>
+            <div className="space-y-0.5 px-1.5 pb-1">
+              {groupItems.map((item) => {
+                const active = !quickSearch.trim() && activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => onSelectTab(item.id)}
+                    className="flex w-full cursor-pointer items-center gap-2.5 rounded-[5px] px-2.5 py-2 text-left transition-colors hover:bg-white/[0.06]"
+                    style={{
+                      backgroundColor: active
+                        ? hexWithAlpha(palette.accent, 0.16)
+                        : 'transparent',
+                    }}
+                  >
+                    <div
+                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[5px]"
+                      style={{
+                        backgroundColor: active
+                          ? hexWithAlpha(palette.accent, 0.2)
+                          : hexWithAlpha(palette.surface, 0.7),
+                        color: active ? palette.accent : hexWithAlpha(palette.text, 0.65),
+                      }}
+                    >
+                      {item.icon}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div
+                        className="truncate text-[12px] font-semibold"
+                        style={{ color: active ? palette.text : hexWithAlpha(palette.text, 0.88) }}
+                      >
+                        {item.label}
+                      </div>
+                      <div
+                        className="truncate text-[10.5px]"
+                        style={{ color: hexWithAlpha(palette.muted, 0.9) }}
+                      >
+                        {getSummary(item.id)}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        );
+      })}
+    </nav>
+  );
+};

@@ -19,6 +19,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   RotateCw,
+  Search,
   Settings,
   Shield,
   SlidersHorizontal,
@@ -246,7 +247,7 @@ export const AppTitleBar: React.FC<AppTitleBarProps> = ({
         window.addEventListener('mousemove', onMove);
         window.addEventListener('mouseup', cleanup);
       }}
-      className="mf-no-scrollbar relative z-30 flex h-9 shrink-0 items-center justify-between gap-2 pl-2.5 pr-1 text-xs select-none"
+      className="mf-no-scrollbar relative z-30 grid h-9 shrink-0 grid-cols-[1fr_minmax(180px,420px)_1fr] items-center gap-2 pl-2.5 pr-1 text-xs select-none"
       style={{
         backgroundColor: palette.sidebarBg,
         borderBottom: `1px solid ${hexWithAlpha(palette.border, palette.isLight ? 0.35 : 0.22)}`,
@@ -286,32 +287,51 @@ export const AppTitleBar: React.FC<AppTitleBarProps> = ({
         </button>
       </div>
 
-      {/* Center: Clean Drag Area (tabs now live parallel to the sidebar below) */}
+      {/* Center: True Dead-Center Command Palette Trigger Pill */}
       <div
         data-tauri-drag-region
-        className="flex h-full min-w-0 flex-1 items-center justify-center px-2"
+        className="flex h-full w-full min-w-0 items-center justify-center px-1"
       >
         <button
           type="button"
-          onClick={() => setPaletteModal({ open: true, mode: 'files' })}
+          onClick={() => setPaletteModal({ open: true, mode: 'commands' })}
           data-tooltip="Search files & commands"
-          data-shortcut-action="quickOpen"
-          data-shortcut={getShortcutLabel('quickOpen') ?? 'Ctrl+P'}
-          className="mf-menu-row flex h-[22px] w-full max-w-[320px] cursor-pointer items-center justify-center gap-2 rounded-[5px] px-3 text-[11px]"
+          data-shortcut-action="commandPalette"
+          data-shortcut={getShortcutLabel('commandPalette') ?? 'Ctrl+Shift+P'}
+          className="group flex h-[24px] w-full max-w-[400px] cursor-pointer items-center justify-between gap-2 rounded-[6px] px-2.5 text-[11.5px] transition-all"
           style={{
-            backgroundColor: hexWithAlpha(palette.bg, palette.isLight ? 0.55 : 0.34),
-            border: `1px solid ${hexWithAlpha(palette.border, palette.isLight ? 0.35 : 0.22)}`,
-            color: hexWithAlpha(palette.muted, 0.85),
+            backgroundColor: hexWithAlpha(palette.bg, palette.isLight ? 0.72 : 0.46),
+            border: `1px solid ${hexWithAlpha(palette.border, palette.isLight ? 0.48 : 0.34)}`,
+            color: hexWithAlpha(palette.text, 0.8),
+            boxShadow: palette.isLight
+              ? 'inset 0 1px 2px rgba(15,23,42,0.04)'
+              : 'inset 0 1px 0 rgba(255,255,255,0.03)',
           }}
         >
-          <span className="truncate font-normal">
-            {activeFileId ? files.find((f) => f.id === activeFileId)?.name ?? 'MindForge' : 'MindForge'}
+          <span className="flex min-w-0 flex-1 items-center justify-center gap-1.5">
+            <Search
+              className="h-3 w-3 shrink-0 opacity-60 transition-opacity group-hover:opacity-95"
+              style={{ color: palette.accent }}
+            />
+            <span className="truncate font-normal opacity-85 group-hover:opacity-100">
+              {activeFileId ? files.find((f) => f.id === activeFileId)?.name ?? 'Search MindForge' : 'Search MindForge'}
+            </span>
           </span>
+          <kbd
+            className="hidden shrink-0 rounded-[4px] px-1.5 py-[1px] font-mono text-[9.5px] font-medium opacity-60 transition-opacity group-hover:opacity-95 sm:inline-block"
+            style={{
+              backgroundColor: hexWithAlpha(palette.surface, 0.8),
+              color: palette.muted,
+              border: `1px solid ${hexWithAlpha(palette.border, 0.3)}`,
+            }}
+          >
+            {getShortcutLabel('quickOpen') ?? 'Ctrl+P'}
+          </kbd>
         </button>
       </div>
 
       {/* Right: Quiet, Minimal Utility Icon Strip */}
-      <div className="flex shrink-0 items-center gap-0.5">
+      <div className="flex shrink-0 items-center justify-end gap-0.5">
         {availableUpdate && (
           <button
             type="button"
