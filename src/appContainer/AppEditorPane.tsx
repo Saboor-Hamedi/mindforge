@@ -140,6 +140,7 @@ export interface AppEditorPaneProps {
   triggerMentorPrompt: (prompt: string) => void;
   setReferencesPeek: (v: { symbol: string; title: string; items: SymbolLocation[] } | null) => void;
   handleJumpToSymbolLocation: (loc: SymbolLocation) => void;
+  onOpenDiskFile?: (absPath: string, relPath: string, content: string, line1Based: number, col1Based: number) => void;
   runSingleTest: (id: string) => Promise<void> | void;
   createNodeByPath: (
     kind: 'file' | 'folder',
@@ -213,6 +214,7 @@ export const AppEditorPane: React.FC<AppEditorPaneProps> = ({
   triggerMentorPrompt,
   setReferencesPeek,
   handleJumpToSymbolLocation,
+  onOpenDiskFile,
   runSingleTest,
   createNodeByPath,
   setSettingsInitialSection,
@@ -659,6 +661,8 @@ export const AppEditorPane: React.FC<AppEditorPaneProps> = ({
           referencesPeek={referencesPeek}
           onCloseReferencesPeek={() => setReferencesPeek(null)}
           onJumpToSymbolLocation={handleJumpToSymbolLocation}
+          onOpenDiskFile={onOpenDiskFile}
+          onApplyFileContent={(id, next) => handleChangeFileContent(id, next)}
           gutterTests={activeFileGutterTests}
           onRunSingleTest={(id) => void runSingleTest(id)}
         />
@@ -921,6 +925,9 @@ export const AppEditorPane: React.FC<AppEditorPaneProps> = ({
                   `Walk me through lines ${startLine}-${endLine} of \`${splitFile.path}\`, explain any edge cases or subtle bugs, and guide me on improvements without rewriting the whole block:\n\n\`\`\`${splitFile.language}\n${selectedCode}\n\`\`\``
                 )
               }
+              onJumpToSymbolLocation={handleJumpToSymbolLocation}
+              onOpenDiskFile={onOpenDiskFile}
+              onApplyFileContent={(id, next) => handleChangeFileContent(id, next)}
               gutterTests={splitFileGutterTests}
               onRunSingleTest={(id) => void runSingleTest(id)}
             />
@@ -1054,6 +1061,8 @@ export const AppEditorPane: React.FC<AppEditorPaneProps> = ({
                     }}
                     onGoToDefinition={handleGoToDefinition}
                     onFindReferences={handleFindReferences}
+                    onOpenDiskFile={onOpenDiskFile}
+                    onApplyFileContent={(id, next) => handleChangeFileContent(id, next)}
                   />
                 </div>
               </React.Fragment>

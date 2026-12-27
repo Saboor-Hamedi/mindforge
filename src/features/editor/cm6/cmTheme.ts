@@ -291,7 +291,7 @@ export function buildMfEditorTheme(opts: CmThemeOptions): Extension {
         padding: '0 2px',
       },
       '.mf-indent-guide': {
-        borderLeft: `1px solid ${hexWithAlpha(palette.border, isLight ? 0.55 : 0.36)}`,
+        boxShadow: `inset 1px 0 0 ${hexWithAlpha(palette.border, isLight ? 0.58 : 0.4)}`,
       },
       '.cm-lintRange-error': {
         textDecoration: 'wavy underline #FB7185',

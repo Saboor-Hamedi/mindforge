@@ -25,16 +25,31 @@ import {
 } from '../../../utils/completionEngine';
 import { analyzePythonCode } from '../../../utils/pythonEngine';
 import { analyzeSqlCode } from '../../../utils/sqlEngine';
-import { SymbolLocation } from '../../../utils/symbolNav';
+import { getIdentifierAtOffset, SymbolLocation } from '../../../utils/symbolNav';
+import { fsReadTextFile, fsWriteTextFile } from '../../../utils/tauriBridge';
 import {
   LspCompletionResultItem,
   requestLspCompletion,
   requestLspDefinition,
   requestLspHover,
+  requestLspRename,
   subscribeLspDiagnostics,
   syncLspDocument,
 } from '../../lsp/lspClient';
 import { offsetToLspPosition } from '../cm6/editorHelpers';
+import { applyLspTextEdits, computeMinimalChange } from '../cm6/editorDiff';
+
+export interface RenameSymbolState {
+  oldName: string;
+  newName: string;
+  offset: number;
+  line: number; // 0-based LSP line
+  character: number; // 0-based LSP char
+  left: number;
+  top: number;
+  submitting: boolean;
+  error: string | null;
+}
 
 export interface AutocompleteState {
   mode: 'code' | 'wikilink';
@@ -81,6 +96,8 @@ interface UseEditorIntelligenceArgs {
   onStatusToastRef: React.MutableRefObject<(msg: string) => void>;
   onGoToDefinition?: (symbolName: string) => void;
   onJumpToSymbolLocation?: (loc: SymbolLocation) => void;
+  onOpenDiskFile?: (absPath: string, relPath: string, content: string, line1Based: number, col1Based: number) => void;
+  onApplyFileContent?: (fileId: string, nextContent: string) => void;
   getCoordsRelativeToContainer: (pos: number) => { left: number; top: number };
 }
 
@@ -108,6 +125,8 @@ export function useEditorIntelligence({
   onStatusToastRef,
   onGoToDefinition,
   onJumpToSymbolLocation,
+  onOpenDiskFile,
+  onApplyFileContent,
   getCoordsRelativeToContainer,
 }: UseEditorIntelligenceArgs) {
   const [lspDiagnostics, setLspDiagnostics] = useState<CodeDiagnostic[]>([]);
@@ -116,6 +135,7 @@ export function useEditorIntelligence({
   const [autocomplete, setAutocomplete] = useState<AutocompleteState | null>(null);
   const [autocompletePos, setAutocompletePos] = useState<{ left: number; top: number }>({ left: 24, top: 60 });
   const [quickFixMenu, setQuickFixMenu] = useState<QuickFixMenuState | null>(null);
+  const [renameState, setRenameState] = useState<RenameSymbolState | null>(null);
   const autocompleteListRef = useRef<HTMLDivElement | null>(null);
   const autocompleteRef = useRef(autocomplete);
   autocompleteRef.current = autocomplete;
@@ -127,6 +147,7 @@ export function useEditorIntelligence({
     setLspCompletions([]);
     setAutocomplete(null);
     setQuickFixMenu(null);
+    setRenameState(null);
   }, [file.id, file.language]);
 
   // Subscribe to native Rust LSP push diagnostics
@@ -268,14 +289,228 @@ export function useEditorIntelligence({
             });
             return;
           }
+        } else if (onOpenDiskFile) {
+          // Cross-file disk-read fallback for symbols outside currently loaded files[]
+          const diskPath = decodedPath
+            .replace(/^file:\/\/\/?/i, '')
+            .replace(/^\/([a-zA-Z]:\/)/, '$1');
+          const diskContent = await fsReadTextFile(diskPath, workspaceRootPath);
+          if (diskContent !== null) {
+            const relClean =
+              normRoot && normTarget.startsWith(`${normRoot}/`)
+                ? diskPath.replace(/\\/g, '/').slice(normRoot.length + 1)
+                : diskPath.split(/[\\/]/).pop() || relTarget;
+            onOpenDiskFile(diskPath, relClean, diskContent, loc.line, loc.col);
+            return;
+          }
         }
       }
       if (fallbackSymbol && onGoToDefinition) {
         onGoToDefinition(fallbackSymbol);
       }
     },
-    [isLspSupportedLang, file.language, file.path, workspaceRootPath, onJumpToSymbolLocation, onGoToDefinition, contentRef, filesRef]
+    [
+      isLspSupportedLang,
+      file.id,
+      file.language,
+      file.path,
+      workspaceRootPath,
+      onJumpToSymbolLocation,
+      onOpenDiskFile,
+      onGoToDefinition,
+      contentRef,
+      filesRef,
+    ]
   );
+
+  const openRenameAtCursor = useCallback(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    const head = view.state.selection.main.head;
+    const ident = getIdentifierAtOffset(view.state.doc.toString(), head);
+    if (!ident) {
+      onStatusToastRef.current('Place cursor on a symbol to rename');
+      return;
+    }
+    const pos = offsetToLspPosition(view.state.doc.toString(), head);
+    const coords = getCoordsRelativeToContainer(ident.start);
+    setAutocomplete(null);
+    setQuickFixMenu(null);
+    setLspHoverCard(null);
+    setRenameState({
+      oldName: ident.name,
+      newName: ident.name,
+      offset: head,
+      line: pos.line,
+      character: pos.character,
+      left: coords.left,
+      top: coords.top,
+      submitting: false,
+      error: null,
+    });
+  }, [viewRef, getCoordsRelativeToContainer, onStatusToastRef]);
+
+  const submitRename = useCallback(
+    async (rawNextName: string) => {
+      const state = renameState;
+      const view = viewRef.current;
+      if (!state || !view) return;
+      const nextName = rawNextName.trim();
+      if (!nextName) {
+        setRenameState((p) => (p ? { ...p, error: 'Symbol name cannot be empty' } : null));
+        return;
+      }
+      if (!/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(nextName)) {
+        setRenameState((p) => (p ? { ...p, error: 'Invalid identifier name' } : null));
+        return;
+      }
+      if (nextName === state.oldName) {
+        setRenameState(null);
+        view.focus();
+        return;
+      }
+
+      setRenameState((p) => (p ? { ...p, submitting: true, error: null } : null));
+
+      const applyLocalWordBoundaryFallback = () => {
+        const doc = view.state.doc.toString();
+        const escaped = state.oldName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const re = new RegExp(`\\b${escaped}\\b`, 'g');
+        let count = 0;
+        const nextDoc = doc.replace(re, () => {
+          count++;
+          return nextName;
+        });
+        if (nextDoc !== doc && count > 0) {
+          const diff = computeMinimalChange(doc, nextDoc);
+          if (diff) {
+            view.dispatch({ changes: diff });
+          }
+          onStatusToastRef.current(`Renamed ${count} ${count === 1 ? 'occurrence' : 'occurrences'} in ${file.name}`);
+        } else {
+          onStatusToastRef.current(`No occurrences of "${state.oldName}" found`);
+        }
+        setRenameState(null);
+        view.focus();
+      };
+
+      if (!isLspSupportedLang) {
+        applyLocalWordBoundaryFallback();
+        return;
+      }
+
+      const res = await requestLspRename({
+        language: file.language,
+        filePath: file.path,
+        content: contentRef.current,
+        line: state.line,
+        character: state.character,
+        newName: nextName,
+        workspaceRoot: workspaceRootPath,
+      });
+
+      if (!res.ok || res.files.length === 0) {
+        // Gracefully fall back to safe in-file identifier rename when LSP isn't active (e.g. web preview)
+        applyLocalWordBoundaryFallback();
+        return;
+      }
+
+      const normRoot = (workspaceRootPath ?? '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+      let totalEdits = 0;
+      let filesChanged = 0;
+
+      for (const fileEdit of res.files) {
+        if (!fileEdit.edits || fileEdit.edits.length === 0) continue;
+        let decoded = fileEdit.filePath;
+        try {
+          decoded = decodeURIComponent(decoded);
+        } catch {
+          // keep original path
+        }
+        const diskPath = decoded
+          .replace(/^file:\/\/\/?/i, '')
+          .replace(/^\/([a-zA-Z]:\/)/, '$1');
+        const normTarget = diskPath.replace(/\\/g, '/').toLowerCase();
+        const relTarget =
+          normRoot && normTarget.startsWith(`${normRoot}/`)
+            ? normTarget.slice(normRoot.length + 1)
+            : normTarget;
+        const matched = filesRef.current.find((f) => {
+          const fp = f.path.replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase();
+          return fp === relTarget || fp === normTarget || normTarget.endsWith(`/${fp}`);
+        });
+
+        const edits = fileEdit.edits.map((e) => ({
+          startLine: e.startLine,
+          startCol: e.startCol,
+          endLine: e.endLine,
+          endCol: e.endCol,
+          newText: e.newText,
+        }));
+
+        if (matched) {
+          const base = matched.id === file.id ? view.state.doc.toString() : matched.content;
+          const patched = applyLspTextEdits(base, edits);
+          if (patched !== base) {
+            filesChanged++;
+            totalEdits += edits.length;
+            if (matched.id === file.id) {
+              const diff = computeMinimalChange(base, patched);
+              if (diff) view.dispatch({ changes: diff });
+            } else if (onApplyFileContent) {
+              onApplyFileContent(matched.id, patched);
+            }
+          }
+        } else {
+          // Unloaded workspace file on disk
+          const diskContent = await fsReadTextFile(diskPath, workspaceRootPath);
+          if (diskContent !== null) {
+            const patched = applyLspTextEdits(diskContent, edits);
+            if (patched !== diskContent) {
+              await fsWriteTextFile(diskPath, patched);
+              filesChanged++;
+              totalEdits += edits.length;
+            }
+          }
+        }
+      }
+
+      setRenameState(null);
+      view.focus();
+      onStatusToastRef.current(
+        filesChanged > 0
+          ? `Renamed ${state.oldName} → ${nextName} (${totalEdits} ${totalEdits === 1 ? 'edit' : 'edits'} in ${filesChanged} ${filesChanged === 1 ? 'file' : 'files'})`
+          : `No edits applied for "${state.oldName}"`
+      );
+    },
+    [
+      renameState,
+      viewRef,
+      isLspSupportedLang,
+      file.id,
+      file.language,
+      file.name,
+      file.path,
+      contentRef,
+      workspaceRootPath,
+      filesRef,
+      onApplyFileContent,
+      onStatusToastRef,
+    ]
+  );
+
+  // Listen for :rn / :renamesymbol (and init.lua mappings) on the focused editor view
+  useEffect(() => {
+    const handler = () => {
+      const view = viewRef.current;
+      if (!view) return;
+      if (view.hasFocus || document.activeElement?.closest('.cm-editor') === view.dom) {
+        openRenameAtCursor();
+      }
+    };
+    window.addEventListener('mindforge:rename-symbol', handler);
+    return () => window.removeEventListener('mindforge:rename-symbol', handler);
+  }, [viewRef, openRenameAtCursor]);
 
   const handleTriggerLspHover = useCallback(
     async (realOffset: number, screenLeft: number, screenTop: number, quiet = false) => {
@@ -493,9 +728,10 @@ export function useEditorIntelligence({
             : insertAutoImportIntoTsJs(curDoc, item.autoImportText, rawCur);
         if (patched.nextText !== curDoc) {
           const nextCursor = Math.max(0, Math.min(patched.nextText.length, rawCur + patched.cursorDelta));
+          const diff = computeMinimalChange(curDoc, patched.nextText);
           isApplyingExternalRef.current = true;
           view.dispatch({
-            changes: { from: 0, to: curDoc.length, insert: patched.nextText },
+            ...(diff ? { changes: diff } : {}),
             selection: EditorSelection.cursor(nextCursor),
           });
           isApplyingExternalRef.current = false;
@@ -514,10 +750,12 @@ export function useEditorIntelligence({
       const view = viewRef.current;
       if (!view) return;
       const res = action.apply();
-      if (res.nextText !== view.state.doc.toString()) {
+      const curDoc = view.state.doc.toString();
+      if (res.nextText !== curDoc) {
         const curPos = Math.max(0, Math.min(res.nextCursor, res.nextText.length));
+        const diff = computeMinimalChange(curDoc, res.nextText);
         view.dispatch({
-          changes: { from: 0, to: view.state.doc.length, insert: res.nextText },
+          ...(diff ? { changes: diff } : {}),
           selection: EditorSelection.cursor(curPos),
         });
         onStatusToastRef.current(res.toast || `Applied: ${action.title}`);
@@ -550,6 +788,10 @@ export function useEditorIntelligence({
     autocompleteListRef,
     quickFixMenu,
     setQuickFixMenu,
+    renameState,
+    setRenameState,
+    openRenameAtCursor,
+    submitRename,
     handleLspJumpToDefinition,
     handleTriggerLspHover,
     updateAutocompleteAt,

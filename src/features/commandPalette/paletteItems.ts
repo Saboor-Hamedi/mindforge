@@ -60,6 +60,7 @@ const SHORTCUT_LOOKUP: Record<string, string> = {
   'color-theme': 'openThemePicker',
   find: 'globalSearch',
   graph: 'toggleGraph',
+  rn: 'renameSymbol',
 };
 
 const EXTRA_COMMANDS: Array<{
@@ -120,6 +121,14 @@ const EXTRA_COMMANDS: Array<{
     description: 'Open a fresh isolated window',
     category: 'Window',
     keywords: 'new window duplicate workspace',
+  },
+  {
+    cmd: 'rn',
+    usage: 'Editor: Rename Symbol (LSP)',
+    description: 'Rename symbol under cursor across workspace',
+    category: 'Editor',
+    keywords: 'rename symbol refactor lsp f2 variable function class',
+    fallbackShortcut: 'F2',
   },
   {
     cmd: 'reload',

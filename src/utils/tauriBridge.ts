@@ -354,6 +354,31 @@ export async function fsReadWorkspaceDir(rootPath: string): Promise<NativeFsEntr
   return data.entries ?? [];
 }
 
+export async function fsReadTextFile(
+  filePath: string,
+  workspaceRoot?: string | null
+): Promise<string | null> {
+  if (isTauriRuntime()) {
+    try {
+      return await tauriReadTextFile(filePath);
+    } catch {
+      // fall through to HTTP bridge
+    }
+  }
+  try {
+    const resp = await fetch('/api/fs/read-file', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ filePath, rootPath: workspaceRoot ?? null }),
+    });
+    if (!resp.ok) return null;
+    const data = (await resp.json()) as { content?: unknown };
+    return typeof data.content === 'string' ? data.content : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function fsWriteTextFile(filePath: string, content: string): Promise<void> {
   if (isTauriRuntime()) {
     try {

@@ -94,11 +94,13 @@ Open Settings with **`Ctrl + ,`** (renders instantaneously with zero blank flash
 
 ---
 
-## Code Folding & Large-File Performance
+## CodeMirror 6 Editor, Folding, LSP & Large-File Performance
 
-- **Code Folding**: Collapse/expand functions, classes, blocks, and multi-line comments via gutter hover chevrons, gutter double-click, the **Fold All / Unfold** toolbar button, **`Ctrl+Shift+[`** / **`Ctrl+Shift+]`** (block), **`Ctrl+Alt+[`** / **`Ctrl+Alt+]`** (all top-level), or Vim Normal-mode **`za`** / **`zc`** / **`zo`** / **`zM`** / **`zR`**.
+- **CodeMirror 6 Engine**: Virtualized editing with zero-shift viewport-only **indent guides**, inline `{...}` fold badges with **folded line counts** (e.g. `12 lines`), and O(n) **minimal diff-hunk edits** so Vim motions, auto-imports, and Quick Fixes preserve granular undo history even on huge files.
+- **Native Rust LSP & Cross-File Navigation**: `F12` / `gd` / `Ctrl+Click` Go-to-Definition now falls back to reading unloaded workspace files from disk, and **`F2`** (or **`:rn`** / **`:renamesymbol`**) opens an inline **Rename Symbol** popover backed by native LSP workspace edits (with smart word-boundary fallback in web preview).
+- **100% Dynamic Keymaps**: Rebind `F2` Rename Symbol, `F12` Go-to-Definition, `Ctrl+.` Quick Fix, `Ctrl+F`/`Ctrl+H`, and `Ctrl+=/- /0` zoom in **Settings (`Ctrl + ,`) → Shortcuts** (`Ctrl + ?`) or map commands in `init.lua` — updates apply live inside the editor.
+- **Code Folding**: Collapse/expand functions, classes, blocks, and multi-line comments via gutter hover chevrons, gutter double-click, **`Ctrl+Shift+[`** / **`Ctrl+Shift+]`** (block), **`Ctrl+Alt+[`** / **`Ctrl+Alt+]`** (all top-level), or Vim Normal-mode **`za`** / **`zc`** / **`zo`** / **`zM`** / **`zR`**.
 - **Lightweight Session Tab Restore**: Open tabs, active tab, split tab, and cursor offsets are saved per workspace root (paths & offsets only—never duplicating file contents) and restored cleanly after startup with a smooth workspace loading indicator.
-- **Snappy Large-File Scrolling**: Incremental syntax tokenization, canvas minimap, virtualized viewport rendering, O(1) GPU-aligned scroll caret updates, and debounced status-bar updates keep `Ctrl+P` opens and scrolling effortless even on multi-thousand-line files.
 
 ---
 

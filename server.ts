@@ -969,6 +969,39 @@ async function startServer() {
     }
   });
 
+  app.post('/api/fs/read-file', async (req, res) => {
+    try {
+      const rawPath = typeof req.body?.filePath === 'string' ? req.body.filePath.trim() : '';
+      const rawRoot = typeof req.body?.rootPath === 'string' ? req.body.rootPath.trim() : '';
+      if (!rawPath || rawPath.includes('\0')) {
+        res.status(400).json({ error: 'Valid filePath is required' });
+        return;
+      }
+      const rootDir = rawRoot ? path.resolve(rawRoot) : path.resolve(process.cwd());
+      const resolved = path.isAbsolute(rawPath)
+        ? path.resolve(rawPath)
+        : path.resolve(rootDir, rawPath);
+      const relCheck = path.relative(rootDir, resolved);
+      if (relCheck.startsWith('..') || path.isAbsolute(relCheck)) {
+        res.status(403).json({ error: 'Access outside workspace root is denied' });
+        return;
+      }
+      const stat = await fs.stat(resolved);
+      if (!stat.isFile()) {
+        res.status(404).json({ error: 'File not found' });
+        return;
+      }
+      if (stat.size > 512 * 1024) {
+        res.status(413).json({ error: 'File exceeds 512 KB limit' });
+        return;
+      }
+      const content = await fs.readFile(resolved, 'utf-8');
+      res.json({ path: resolved, content });
+    } catch (err) {
+      res.status(404).json({ error: err instanceof Error ? err.message : 'Failed reading file' });
+    }
+  });
+
   const RAW_IMAGE_MIME: Record<string, string> = {
     '.png': 'image/png',
     '.jpg': 'image/jpeg',

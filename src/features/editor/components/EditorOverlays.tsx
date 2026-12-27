@@ -19,7 +19,9 @@ import {
   AutocompleteState,
   LspHoverCardState,
   QuickFixMenuState,
+  RenameSymbolState,
 } from '../hooks/useEditorIntelligence';
+import { formatKeyComboDisplay } from '../../../utils/vscodeImport';
 
 interface EditorOverlaysProps {
   file: FileWithPath;
@@ -35,6 +37,10 @@ interface EditorOverlaysProps {
   applyAutocompleteItem: (item: CompletionItem) => void;
   quickFixMenu: QuickFixMenuState | null;
   applyQuickFix: (action: QuickFixAction) => void;
+  renameState: RenameSymbolState | null;
+  onChangeRenameValue: (next: string) => void;
+  onSubmitRename: (next: string) => void;
+  onCloseRename: () => void;
   lspHoverCard: LspHoverCardState | null;
   onCloseLspHover: () => void;
   popover: ActivePopoverState | null;
@@ -91,6 +97,10 @@ export const EditorOverlays: React.FC<EditorOverlaysProps> = ({
   applyAutocompleteItem,
   quickFixMenu,
   applyQuickFix,
+  renameState,
+  onChangeRenameValue,
+  onSubmitRename,
+  onCloseRename,
   lspHoverCard,
   onCloseLspHover,
   popover,
@@ -109,6 +119,21 @@ export const EditorOverlays: React.FC<EditorOverlaysProps> = ({
   onCloseReferencesPeek,
   onFocusEditor,
 }) => {
+  const renameInputRef = React.useRef<HTMLInputElement | null>(null);
+  const renameKeyLabel = React.useMemo(() => {
+    const found = settings.keybindings.find((k) => k.id === 'renameSymbol');
+    return found?.keys ? formatKeyComboDisplay(found.keys) : 'F2';
+  }, [settings.keybindings]);
+
+  React.useEffect(() => {
+    if (!renameState) return;
+    const raf = window.requestAnimationFrame(() => {
+      renameInputRef.current?.focus();
+      renameInputRef.current?.select();
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [renameState?.oldName, renameState?.offset]);
+
   return (
     <>
       {/* Autocomplete Popover (instant local + live native Rust LSP merged) */}
@@ -205,6 +230,72 @@ export const EditorOverlays: React.FC<EditorOverlaysProps> = ({
             </button>
           ))}
         </div>
+      )}
+
+      {/* Inline Rename Symbol Popover (LSP / dynamic keybinding, default F2) */}
+      {renameState && (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            onSubmitRename(renameState.newName);
+          }}
+          className="mf-tooltip-pop absolute z-40 w-72 rounded-[8px] p-2"
+          style={{
+            left: `${renameState.left}px`,
+            top: `${renameState.top}px`,
+            backgroundColor: palette.sidebarBg,
+            border: `1px solid ${hexWithAlpha(palette.accent, 0.55)}`,
+            boxShadow: palette.isLight
+              ? '0 14px 32px rgba(15, 23, 42, 0.16)'
+              : '0 18px 40px rgba(0, 0, 0, 0.58)',
+          }}
+        >
+          <div className="mb-1.5 flex items-center justify-between px-0.5 text-[10px]">
+            <span className="font-mono uppercase tracking-wider" style={{ color: palette.muted }}>
+              Rename <span style={{ color: palette.text }}>{renameState.oldName}</span>
+            </span>
+            <span className="font-mono opacity-65" style={{ color: palette.muted }}>
+              {renameKeyLabel}
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <input
+              ref={renameInputRef}
+              value={renameState.newName}
+              disabled={renameState.submitting}
+              onChange={(e) => onChangeRenameValue(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  onCloseRename();
+                  onFocusEditor();
+                }
+              }}
+              className="min-w-0 flex-1 rounded-[5px] px-2 py-1 font-mono text-[12px] outline-none"
+              style={{
+                backgroundColor: palette.bg,
+                color: palette.text,
+                border: `1px solid ${hexWithAlpha(renameState.error ? '#FB7185' : palette.border, 0.72)}`,
+              }}
+              placeholder="New symbol name"
+              aria-label="New symbol name"
+            />
+            <button
+              type="submit"
+              disabled={renameState.submitting}
+              className="shrink-0 cursor-pointer rounded-[5px] px-2.5 py-1 text-[11px] font-medium transition-opacity hover:opacity-90 disabled:opacity-50"
+              style={{ backgroundColor: palette.accent, color: '#0B0F17' }}
+            >
+              {renameState.submitting ? '…' : 'Rename'}
+            </button>
+          </div>
+          {renameState.error && (
+            <p className="mt-1 px-0.5 text-[10.5px]" style={{ color: '#FB7185' }}>
+              {renameState.error}
+            </p>
+          )}
+        </form>
       )}
 
       {/* Sleek Flat LSP Hover Card (K / mouse hover) */}

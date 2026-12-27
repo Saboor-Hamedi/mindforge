@@ -200,6 +200,21 @@ export function useIdeKeybindings({
         } else if (matchedAction === 'quickFix') {
           // Let CodeEditor handle Quick Fix cleanly when bound to its own key
           return;
+        } else if (matchedAction === 'renameSymbol') {
+          const target = e.target as HTMLElement | null;
+          const inEditor = Boolean(
+            target && (target.closest('.cm-editor') || target.getAttribute('data-editor-input') === 'true')
+          );
+          if (inEditor) {
+            // Let CodeEditor open inline LSP Rename Symbol popover right at cursor
+            return;
+          }
+          if (activeFile && (!target || target.tagName !== 'INPUT')) {
+            e.preventDefault();
+            e.stopPropagation();
+            setRenameTarget(activeFile);
+          }
+          return;
         } else {
           e.preventDefault();
           e.stopPropagation();
@@ -597,7 +612,7 @@ export function useIdeKeybindings({
         setAppMode((m) => (m === 'help' ? 'normal' : 'help'));
         return;
       }
-      if (e.key === 'F2' && activeFile) {
+      if (e.key === 'F2' && activeFile && !comboToAction.has('f2')) {
         const target = e.target as HTMLElement | null;
         if (!target || target.tagName !== 'INPUT') {
           e.preventDefault();

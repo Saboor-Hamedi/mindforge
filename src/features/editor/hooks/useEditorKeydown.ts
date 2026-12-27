@@ -22,6 +22,7 @@ import { eventToKeyCombo, normalizeKeyCombo } from '../../../utils/vscodeImport'
 import { handleVimKey, VimState } from '../../../utils/vimEngine';
 import { getVisualSelection } from '../../nvim/utils/vimTypesAndMotions';
 import { setVisualLinesEffect } from '../cm6/cmExtensions';
+import { computeMinimalChange } from '../cm6/editorDiff';
 import { KeySoundKind } from '../../../utils/soundEngine';
 import { getIdentifierAtOffset } from '../../../utils/symbolNav';
 import {
@@ -78,6 +79,7 @@ interface UseEditorKeydownArgs {
   showPopoverAt: (target: string, left: number, top: number, inComment: boolean, pinned: boolean) => void;
   handleLspJumpToDefinition: (realOffset: number, fallbackSymbol?: string) => Promise<void>;
   handleTriggerLspHover: (realOffset: number, left: number, top: number, quiet?: boolean) => Promise<boolean>;
+  openRenameAtCursor: () => void;
   updateAutocompleteAt: (docText: string, offset: number, forceManual?: boolean) => void;
   applyAutocompleteItem: (item: CompletionItem) => void;
   applyQuickFix: (action: QuickFixAction) => void;
@@ -122,6 +124,7 @@ export function useEditorKeydown({
   showPopoverAt,
   handleLspJumpToDefinition,
   handleTriggerLspHover,
+  openRenameAtCursor,
   updateAutocompleteAt,
   applyAutocompleteItem,
   applyQuickFix,
@@ -139,26 +142,37 @@ export function useEditorKeydown({
 
       const mod = e.ctrlKey || e.metaKey;
       const key = e.key.toLowerCase();
+      const pressedCombo = eventToKeyCombo(e.nativeEvent);
+      const matchesAction = (id: AppSettings['keybindings'][number]['id'], fallback: string) => {
+        if (!pressedCombo) return false;
+        const bound = settingsRef.current.keybindings.find((k) => k.id === id);
+        const combo = normalizeKeyCombo(bound ? bound.keys : fallback);
+        if (!combo || pressedCombo !== combo) return false;
+        const claimedByOther = settingsRef.current.keybindings.some(
+          (k) => k.id !== id && normalizeKeyCombo(k.keys) === pressedCombo
+        );
+        return !claimedByOther;
+      };
 
-      // Zoom shortcuts
-      if (mod && !e.altKey && (e.key === '=' || e.key === '+')) {
+      // Dynamic Zoom shortcuts
+      if (matchesAction('zoomIn', 'ctrl+=')) {
         e.preventDefault();
         onAdjustZoomRef.current(0.1);
         return;
       }
-      if (mod && !e.altKey && e.key === '-') {
+      if (matchesAction('zoomOut', 'ctrl+-')) {
         e.preventDefault();
         onAdjustZoomRef.current(-0.1);
         return;
       }
-      if (mod && !e.altKey && e.key === '0') {
+      if (matchesAction('zoomReset', 'ctrl+0')) {
         e.preventDefault();
         onAdjustZoomRef.current('reset');
         return;
       }
 
-      // Ctrl+F / Ctrl+H in-editor Find & Replace
-      if (mod && !e.shiftKey && !e.altKey && key === 'f') {
+      // Dynamic Find & Replace inside editor
+      if (matchesAction('findInFile', 'ctrl+f')) {
         e.preventDefault();
         e.stopPropagation();
         const sel = view.state.sliceDoc(view.state.selection.main.from, view.state.selection.main.to);
@@ -167,7 +181,7 @@ export function useEditorKeydown({
         setSearchFocusSignal((s) => s + 1);
         return;
       }
-      if (mod && !e.shiftKey && !e.altKey && key === 'h') {
+      if (matchesAction('replaceInFile', 'ctrl+h')) {
         e.preventDefault();
         e.stopPropagation();
         setSearchOpen(true);
@@ -176,12 +190,21 @@ export function useEditorKeydown({
         return;
       }
 
-      // F12 Go to Definition
-      if (e.key === 'F12' && !e.shiftKey && !e.altKey && !mod) {
+      // Dynamic Go to Definition (default F12)
+      if (matchesAction('goToDefinition', 'f12')) {
         e.preventDefault();
+        e.stopPropagation();
         const head = view.state.selection.main.head;
         const ident = getIdentifierAtOffset(view.state.doc.toString(), head);
         void handleLspJumpToDefinition(head, ident?.name);
+        return;
+      }
+
+      // Dynamic Rename Symbol (default F2)
+      if (matchesAction('renameSymbol', 'f2')) {
+        e.preventDefault();
+        e.stopPropagation();
+        openRenameAtCursor();
         return;
       }
 
@@ -192,16 +215,8 @@ export function useEditorKeydown({
         return;
       }
 
-      // Quick Fix (configurable, default Ctrl+.)
-      const pressedCombo = eventToKeyCombo(e.nativeEvent);
-      const qfKb = settingsRef.current.keybindings.find((k) => k.id === 'quickFix');
-      const qfCombo = normalizeKeyCombo(qfKb ? qfKb.keys : 'ctrl+.');
-      const qfClaimed =
-        Boolean(pressedCombo) &&
-        settingsRef.current.keybindings.some(
-          (k) => k.id !== 'quickFix' && normalizeKeyCombo(k.keys) === pressedCombo
-        );
-      if (qfCombo && pressedCombo === qfCombo && !qfClaimed) {
+      // Dynamic Quick Fix (default Ctrl+.)
+      if (matchesAction('quickFix', 'ctrl+.')) {
         e.preventDefault();
         e.stopPropagation();
         const docStr = view.state.doc.toString();
@@ -469,8 +484,9 @@ export function useEditorKeydown({
 
           isApplyingExternalRef.current = true;
           if (nextDoc !== docStr) {
+            const diff = computeMinimalChange(docStr, nextDoc);
             view.dispatch({
-              changes: { from: 0, to: docStr.length, insert: nextDoc },
+              ...(diff ? { changes: diff } : {}),
               selection,
               effects: [
                 setVisualLinesEffect.of(visualLinesRange),
@@ -573,6 +589,7 @@ export function useEditorKeydown({
       updateAutocompleteAt,
       handleLspJumpToDefinition,
       handleTriggerLspHover,
+      openRenameAtCursor,
       getCoordsRelativeToContainer,
       showPopoverAt,
       playTypingSound,

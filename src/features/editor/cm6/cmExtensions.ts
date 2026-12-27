@@ -271,19 +271,34 @@ export const inlineDiagnosticsDecorations: Extension = [
   }),
 ];
 
-/* ── Centered Chevron Fold Gutter + Inline {...} Fold Placeholder ── */
+/* ── Centered Chevron Fold Gutter + Inline {...} Fold Placeholder + Line Count ── */
 
 export function createMfFolding(): Extension {
   return [
     codeFolding({
-      placeholderDOM: (_view, onclick) => {
+      preparePlaceholder: (state, range) => {
+        const startLine = state.doc.lineAt(range.from).number;
+        const endLine = state.doc.lineAt(range.to).number;
+        return Math.max(1, endLine - startLine);
+      },
+      placeholderDOM: (_view, onclick, lineCount) => {
         const wrap = document.createElement('span');
         wrap.className = 'cm-foldPlaceholder';
-        wrap.title = 'Click to expand folded block';
+        const count = typeof lineCount === 'number' && lineCount > 0 ? lineCount : 0;
+        wrap.title =
+          count > 0
+            ? `Click to expand ${count} folded ${count === 1 ? 'line' : 'lines'}`
+            : 'Click to expand folded block';
         const pill = document.createElement('span');
         pill.className = 'mf-fold-badge';
         pill.textContent = '{...}';
         wrap.appendChild(pill);
+        if (count > 0) {
+          const meta = document.createElement('span');
+          meta.className = 'mf-fold-count';
+          meta.textContent = `${count} ${count === 1 ? 'line' : 'lines'}`;
+          wrap.appendChild(meta);
+        }
         wrap.onclick = (e) => {
           e.preventDefault();
           e.stopPropagation();
@@ -304,6 +319,57 @@ export function createMfFolding(): Extension {
       },
     }),
   ];
+}
+
+/* ── Viewport-only Indent Guides (zero layout shift via inset box-shadow) ── */
+
+const indentGuideDeco = Decoration.mark({ class: 'mf-indent-guide' });
+
+export function createIndentGuides(tabSize: number, enabled = true): Extension {
+  const step = Math.max(2, Math.min(8, Math.floor(tabSize) || 4));
+  if (!enabled) return [];
+  return ViewPlugin.fromClass(
+    class {
+      decorations: DecorationSet;
+      constructor(view: EditorView) {
+        this.decorations = this.build(view);
+      }
+      update(update: ViewUpdate) {
+        if (update.docChanged || update.viewportChanged) {
+          this.decorations = this.build(update.view);
+        }
+      }
+      build(view: EditorView): DecorationSet {
+        const builder = new RangeSetBuilder<Decoration>();
+        for (const { from, to } of view.visibleRanges) {
+          let pos = from;
+          while (pos <= to) {
+            const line = view.state.doc.lineAt(pos);
+            const text = line.text;
+            let leadLen = 0;
+            while (leadLen < text.length && (text.charCodeAt(leadLen) === 32 || text.charCodeAt(leadLen) === 9)) {
+              leadLen++;
+            }
+            // Draw guides only inside leading indentation of non-empty lines
+            if (leadLen > 0 && leadLen < text.length) {
+              let col = 0;
+              for (let i = 0; i < leadLen; i++) {
+                const isTab = text.charCodeAt(i) === 9;
+                if (col > 0 && col % step === 0) {
+                  builder.add(line.from + i, line.from + i + 1, indentGuideDeco);
+                }
+                col = isTab ? col + (step - (col % step)) : col + 1;
+              }
+            }
+            if (line.to >= to) break;
+            pos = line.to + 1;
+          }
+        }
+        return builder.finish();
+      }
+    },
+    { decorations: (v) => v.decorations }
+  );
 }
 
 /* ── Relative / Absolute Line Numbers ── */

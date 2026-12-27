@@ -1215,6 +1215,87 @@ export function AppContainer() {
     [files, openFileById, createNodeByPath]
   );
 
+  const handleOpenDiskFile = useCallback(
+    (_absPath: string, relPath: string, content: string, line1Based: number, col1Based: number) => {
+      const normalizedRel = relPath.replace(/\\/g, '/').replace(/^\/+/, '');
+      const targetLines = content.split('\n');
+      const lineIdx = Math.max(0, Math.min(line1Based - 1, targetLines.length - 1));
+      let offset = 0;
+      for (let i = 0; i < lineIdx; i++) offset += (targetLines[i]?.length ?? 0) + 1;
+      offset += Math.max(0, col1Based - 1);
+      const clampedOffset = Math.min(offset, content.length);
+
+      const existing = files.find(
+        (f) => f.path.replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase() === normalizedRel.toLowerCase()
+      );
+      if (existing) {
+        if (activeFileId) cursorByFileRef.current[activeFileId] = cursor;
+        navHistoryRef.current.push({ fileId: activeFileId ?? existing.id, offset: cursor });
+        cursorByFileRef.current[existing.id] = clampedOffset;
+        openFileById(existing.id);
+        setCursor(clampedOffset);
+        setEditorFocusSignal((s) => s + 1);
+        return;
+      }
+
+      const parts = normalizedRel.split('/').filter(Boolean);
+      if (parts.length === 0) return;
+      const now = new Date().toISOString();
+      const working = [...latestNodesRef.current];
+      let parentId: string | null = null;
+      for (let i = 0; i < parts.length - 1; i++) {
+        const seg = parts[i];
+        const foundDir = working.find(
+          (n) => n.kind === 'folder' && n.parentId === parentId && n.name.toLowerCase() === seg.toLowerCase()
+        );
+        if (foundDir) {
+          parentId = foundDir.id;
+        } else {
+          const folderNode: WorkspaceNode = {
+            id: `dir_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            name: seg,
+            kind: 'folder',
+            parentId,
+            createdAt: now,
+            updatedAt: now,
+          };
+          working.push(folderNode);
+          parentId = folderNode.id;
+        }
+      }
+      const fileName = parts[parts.length - 1];
+      const fileNode: WorkspaceNode = {
+        id: `file_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        name: fileName,
+        kind: 'file',
+        parentId,
+        language: inferLanguageFromName(fileName),
+        content,
+        createdAt: now,
+        updatedAt: now,
+      };
+      working.push(fileNode);
+      if (activeFileId) {
+        cursorByFileRef.current[activeFileId] = cursor;
+        navHistoryRef.current.push({ fileId: activeFileId, offset: cursor });
+      }
+      setNodes(working);
+      setSavedBaselines((prev) => ({ ...prev, [fileNode.id]: content }));
+      setTabs((prev) =>
+        prev.some((t) => t.fileId === fileNode.id)
+          ? prev
+          : [...prev, { fileId: fileNode.id, title: fileName, path: normalizedRel, isDirty: false }]
+      );
+      setActiveFileId(fileNode.id);
+      setAppMode('normal');
+      cursorByFileRef.current[fileNode.id] = clampedOffset;
+      setCursor(clampedOffset);
+      setEditorFocusSignal((s) => s + 1);
+      showToast(`Opened ${normalizedRel}:${line1Based}`);
+    },
+    [files, activeFileId, cursor, openFileById, showToast]
+  );
+
   const {
     closeTab,
     closeOtherTabs,
@@ -2102,6 +2183,7 @@ export function AppContainer() {
         triggerMentorPrompt,
         setReferencesPeek,
         handleJumpToSymbolLocation,
+        onOpenDiskFile: handleOpenDiskFile,
         runSingleTest,
         createNodeByPath,
         setSettingsInitialSection,

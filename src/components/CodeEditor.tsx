@@ -81,6 +81,8 @@ interface CodeEditorProps {
   referencesPeek?: { symbol: string; title: string; items: SymbolLocation[] } | null;
   onCloseReferencesPeek?: () => void;
   onJumpToSymbolLocation?: (loc: SymbolLocation) => void;
+  onOpenDiskFile?: (absPath: string, relPath: string, content: string, line1Based: number, col1Based: number) => void;
+  onApplyFileContent?: (fileId: string, nextContent: string) => void;
   workspaceRootPath?: string | null;
   gutterTests?: Array<{ id: string; name: string; line: number; status: 'idle' | 'running' | 'pass' | 'fail' }>;
   onRunSingleTest?: (testId: string) => void;
@@ -126,6 +128,8 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   referencesPeek,
   onCloseReferencesPeek,
   onJumpToSymbolLocation,
+  onOpenDiskFile,
+  onApplyFileContent,
   workspaceRootPath = null,
   gutterTests = [],
   onRunSingleTest,
@@ -333,6 +337,10 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     autocompleteListRef,
     quickFixMenu,
     setQuickFixMenu,
+    renameState,
+    setRenameState,
+    openRenameAtCursor,
+    submitRename,
     handleLspJumpToDefinition,
     handleTriggerLspHover,
     updateAutocompleteAt,
@@ -362,6 +370,8 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     onStatusToastRef,
     onGoToDefinition,
     onJumpToSymbolLocation,
+    onOpenDiskFile,
+    onApplyFileContent,
     getCoordsRelativeToContainer,
   });
 
@@ -460,6 +470,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     showPopoverAt,
     handleLspJumpToDefinition,
     handleTriggerLspHover,
+    openRenameAtCursor,
     updateAutocompleteAt,
     applyAutocompleteItem,
     applyQuickFix,
@@ -611,6 +622,12 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
         applyAutocompleteItem={applyAutocompleteItem}
         quickFixMenu={quickFixMenu}
         applyQuickFix={applyQuickFix}
+        renameState={renameState}
+        onChangeRenameValue={(next) =>
+          setRenameState((prev) => (prev ? { ...prev, newName: next, error: null } : null))
+        }
+        onSubmitRename={(next) => void submitRename(next)}
+        onCloseRename={() => setRenameState(null)}
         lspHoverCard={lspHoverCard}
         onCloseLspHover={() => setLspHoverCard(null)}
         popover={popover}

@@ -575,6 +575,15 @@ export const COMMAND_CATALOG: CommandCatalogItem[] = [
     examples: [':LspInfo', ':lspinfo'],
   },
   {
+    cmd: 'rn',
+    aliases: ['renamesymbol'],
+    usage: ':rn',
+    category: 'Neovim & Lua',
+    description: 'Rename symbol under cursor (LSP)',
+    details: 'Opens the inline Rename Symbol popover at the cursor and applies native Rust LSP workspace edits (or smart word-boundary rename in web preview). Customize the key in Settings → Shortcuts or bind in init.lua.',
+    examples: [':rn', ':renamesymbol'],
+  },
+  {
     cmd: 'Mason',
     aliases: ['mason'],
     usage: ':Mason',

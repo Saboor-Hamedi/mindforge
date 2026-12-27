@@ -19,6 +19,35 @@ export default defineConfig({
   define: {
     __APP_VERSION__: JSON.stringify(pkg.version ?? '1.2.5'),
   },
+  build: {
+    chunkSizeWarningLimit: 900,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (!id.includes('node_modules')) return undefined;
+          if (id.includes('/react/') || id.includes('/react-dom/') || id.includes('/scheduler/')) {
+            return 'vendor-react';
+          }
+          if (id.includes('@codemirror/lang-') || id.includes('@codemirror/legacy-modes')) {
+            return 'vendor-cm-langs';
+          }
+          if (id.includes('@codemirror/') || id.includes('@lezer/')) {
+            return 'vendor-cm-core';
+          }
+          if (id.includes('@xterm/')) {
+            return 'vendor-xterm';
+          }
+          if (id.includes('lucide-react')) {
+            return 'vendor-icons';
+          }
+          if (id.includes('@google/genai') || id.includes('@ai-sdk/') || id.includes('/ai/')) {
+            return 'vendor-ai';
+          }
+          return undefined;
+        },
+      },
+    },
+  },
   clearScreen: false,
   envPrefix: ['VITE_', 'TAURI_ENV_*'],
   server: {

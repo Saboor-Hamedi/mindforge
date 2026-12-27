@@ -15,9 +15,9 @@ MindForge provides an extensive suite of intuitive, ergonomic keyboard shortcuts
 - **Ctrl + B**: Toggle notes sidebar open or closed
 - **Ctrl + I**: Toggle Backlinks reference tab in Right Pane (`:backlinks`, `:bl`, `:links`)
 - **Ctrl + Shift + O**: Toggle Document Outline (H1-H6) tab in Right Pane (`:outline`, `:ol`, `:headings`)
-- **Ctrl + .**: Toggle Zen Mode (distraction-free editor)
+- **Ctrl + .**: Open Quick Fix / Code Actions menu (customizable in Settings → Shortcuts)
 - **Ctrl + P**: Open fast fuzzy search across all notes
-- **Ctrl + R**: Quick rename active note
+- **Ctrl + R**: Quick rename active note (outside editor)
 - **Ctrl + E**: Toggle Inline Live Markdown Mode vs Raw Monospace Editor
 - **Ctrl + J**: Toggle integrated interactive Terminal dock (when autocomplete/hover inactive)
 - **Ctrl + \\**: Toggle side-by-side Live Markdown Preview split
@@ -30,8 +30,9 @@ MindForge provides an extensive suite of intuitive, ergonomic keyboard shortcuts
 - **Ctrl + ?**: Open Keyboard Shortcuts settings directly (`Settings → Shortcuts`)
 - **Alt + T**: Toggle Twilight focus dimming (dims inactive lines; `:twilight`)
 - **Alt + W** / **Ctrl + Alt + H/J/K/L**: Switch focus between split editor panes
-- **F12** / **`gd`** / **Ctrl + Click**: Go to Definition (via native Rust LSP + workspace symbol fallback)
+- **F12** / **`gd`** / **Ctrl + Click**: Go to Definition (via native Rust LSP + cross-file disk fallback + workspace symbol search)
 - **Shift + F12**: Find All References
+- **F2** (inside editor) / **`:rn`** / **`:renamesymbol`**: Rename Symbol via native Rust LSP (or smart in-file word-boundary rename in web preview); **F2** outside the editor renames the active file
 - **Alt + Left**: Navigate back after Go to Definition
 - **`K`** (Normal mode): Show LSP Hover documentation card
 - **Ctrl + .**: Open Quick Fix code actions menu
@@ -89,6 +90,7 @@ vim.keymap.set("n", "<leader>x", ":plugins", { desc = "Open Extensions" })
 vim.keymap.set("n", "<leader>g", ":graph", { desc = "Open Project Graph" })
 vim.keymap.set("n", "<leader>f", ":format", { desc = "Format active file" })
 vim.keymap.set("n", "<leader>r", ":run", { desc = "Run active file" })
+vim.keymap.set("n", "<leader>rn", ":rn", { desc = "Rename Symbol (LSP)" })
 vim.keymap.set("n", "<leader>w", ":newwin", { desc = "Open New Window" })
 
 -- Toggle core editor options in init.lua:
@@ -100,7 +102,7 @@ vim.opt.zoom = 100              -- Default zoom percentage (synced with Ctrl+0)
 vim.opt.tabstop = 4             -- Indentation width
 ```
 
-You can also visually rebind any global shortcut in **Settings (`Ctrl + ,`) → Keybindings** (`Ctrl + ?`).
+You can visually rebind **every** global and in-editor shortcut (including `Ctrl+F`, `Ctrl+H`, `Ctrl+=/- /0`, `F12`, `F2` Rename Symbol, and `Ctrl+.` Quick Fix) in **Settings (`Ctrl + ,`) → Shortcuts** (`Ctrl + ?`) — changes take effect immediately inside the CodeMirror 6 editor with zero restart.
 
 ---
 
@@ -157,7 +159,7 @@ You can also visually rebind any global shortcut in **Settings (`Ctrl + ,`) → 
 
 ## Code Folding (Functions, Classes, Blocks & Comments)
 
-MindForge supports fast code folding for functions, classes, control-flow blocks, brackets, and multi-line comments:
+MindForge supports fast CodeMirror 6 code folding with inline `{...}` pills and folded line counts (e.g. `12 lines`) for functions, classes, control-flow blocks, brackets, and multi-line comments:
 - **Gutter chevrons**: Hover the line-number gutter to reveal fold chevrons and click to collapse or expand any block.
 - **Double-click**: Double-click a foldable line in the gutter to toggle folding.
 - **Toolbar button**: Click **Fold All / Unfold** in the editor toolbar.

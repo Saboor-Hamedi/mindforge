@@ -43,6 +43,7 @@ import { getCmLanguageExtension } from '../cm6/cmLanguages';
 import {
   createBreakpointGutter,
   createDimInactiveLines,
+  createIndentGuides,
   createInlineMarkupPlugin,
   createMfFolding,
   createMfLineNumbers,
@@ -56,6 +57,7 @@ import {
   setVisualLinesEffect,
   visualLinesDecorations,
 } from '../cm6/cmExtensions';
+import { computeMinimalChange } from '../cm6/editorDiff';
 import { LspHoverCardState } from './useEditorIntelligence';
 
 interface UseCodeMirrorViewArgs {
@@ -160,6 +162,7 @@ export function useCodeMirrorView({
   const activeLineComp = useRef(new Compartment()).current;
   const dimComp = useRef(new Compartment()).current;
   const markupComp = useRef(new Compartment()).current;
+  const indentComp = useRef(new Compartment()).current;
 
   // Mount CodeMirror 6 EditorView ONCE per mounted editor pane
   useEffect(() => {
@@ -203,6 +206,7 @@ export function useCodeMirrorView({
         ]),
         dimComp.of(createDimInactiveLines(Boolean(settingsRef.current.dimInactiveLines))),
         markupComp.of(createInlineMarkupPlugin(settingsRef.current.wikilinksInComments, true)),
+        indentComp.of(createIndentGuides(settingsRef.current.tabSize, true)),
         langComp.of(getCmLanguageExtension(file.language, file.name, settingsRef.current.sqlDialect)),
         themeComp.of(
           buildMfEditorTheme({
@@ -364,12 +368,13 @@ export function useCodeMirrorView({
         ]),
         dimComp.reconfigure(createDimInactiveLines(Boolean(settings.dimInactiveLines))),
         markupComp.reconfigure(createInlineMarkupPlugin(settings.wikilinksInComments, highlightTodos)),
+        indentComp.reconfigure(createIndentGuides(settings.tabSize, true)),
         langComp.reconfigure(getCmLanguageExtension(file.language, file.name, settings.sqlDialect)),
       ],
     });
   }, [
     palette, settings, effectiveFontSize, vim.subMode, file.language, file.name, highlightTodos,
-    themeComp, lineNumbersComp, activeLineComp, wrapComp, tabSizeComp, dimComp, markupComp, langComp, viewRef,
+    themeComp, lineNumbersComp, activeLineComp, wrapComp, tabSizeComp, dimComp, markupComp, indentComp, langComp, viewRef,
   ]);
 
   // Sync external document updates
@@ -381,9 +386,12 @@ export function useCodeMirrorView({
     lastFileIdRef.current = file.id;
     if (currentDoc !== file.content || fileSwitched) {
       const clampedCur = Math.max(0, Math.min(cursor, file.content.length));
+      const change = fileSwitched
+        ? { from: 0, to: currentDoc.length, insert: file.content }
+        : computeMinimalChange(currentDoc, file.content);
       isApplyingExternalRef.current = true;
       view.dispatch({
-        changes: { from: 0, to: currentDoc.length, insert: file.content },
+        ...(change ? { changes: change } : {}),
         selection: EditorSelection.cursor(clampedCur),
         effects: setVisualLinesEffect.of(null),
       });

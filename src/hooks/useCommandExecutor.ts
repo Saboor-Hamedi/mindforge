@@ -187,6 +187,11 @@ export function useCommandExecutor({
           if (arg) handleRenameNode(activeFile.id, arg);
           else setRenameTarget(activeFile);
           break;
+        case 'rn':
+        case 'renamesymbol':
+          if (!activeFile) break;
+          window.dispatchEvent(new CustomEvent('mindforge:rename-symbol'));
+          break;
         case 'd':
         case 'delete':
           if (activeFile) setDeleteTargets([activeFile]);

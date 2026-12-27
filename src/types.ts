@@ -117,6 +117,7 @@ export type KeybindingActionId =
   | 'openAi'
   | 'goToDefinition'
   | 'findReferences'
+  | 'renameSymbol'
   | 'navigateBack'
   | 'nextTab'
   | 'prevTab'

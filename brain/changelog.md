@@ -1,5 +1,14 @@
 # MF IDE Release Notes
 
+## v1.3.4 (2026-12-27)
+
+### Highlights
+- **CodeMirror 6 Polish**: Added zero-layout-shift viewport indent guides, inline `{...}` fold line counts, and O(n) minimal diff-hunk edits for Vim, auto-imports, Quick Fixes, and external document syncs.
+- **Inline Rename Symbol (`F2` / `:rn`)**: Wired native Rust LSP cross-file `lsp_rename` edits (with smart word-boundary fallback in web preview) into a sleek cursor-anchored popover.
+- **Cross-File Go-to-Definition Disk Fallback**: `F12` / `gd` / `Ctrl+Click` now reads and opens unloaded workspace files from disk via Tauri IPC or safe `/api/fs/read-file`.
+- **Dynamic Customizable Keymaps**: Added `renameSymbol` to Settings → Shortcuts and made in-editor shortcuts (`Ctrl+F`, `Ctrl+H`, `Ctrl+=/- /0`, `F12`, `F2`, `Ctrl+.`) read live from `settings.keybindings` (plus `:rn` / `:renamesymbol` for `init.lua`).
+- **Faster Bundle Loading**: Split Vite output into cached vendor chunks (`vendor-react`, `vendor-cm-core`, `vendor-cm-langs`, `vendor-xterm`, `vendor-icons`, `vendor-ai`).
+
 ## v1.3.2 (2026-12-26)
 
 ### Highlights

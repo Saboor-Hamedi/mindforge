@@ -40,6 +40,7 @@ export const DEFAULT_KEYBINDINGS: IdeKeybinding[] = [
   { id: 'openAi', label: 'Toggle AI Mentor', category: 'Tools', keys: 'ctrl+shift+b', vscodeCommand: 'workbench.panel.chat.view.copilot.focus' },
   { id: 'goToDefinition', label: 'Go to Definition', category: 'Navigation', keys: 'f12', vscodeCommand: 'editor.action.revealDefinition' },
   { id: 'findReferences', label: 'Find All References', category: 'Navigation', keys: 'shift+f12', vscodeCommand: 'editor.action.goToReferences' },
+  { id: 'renameSymbol', label: 'Rename Symbol (LSP)', category: 'Editor', keys: 'f2', vscodeCommand: 'editor.action.rename' },
   { id: 'navigateBack', label: 'Navigate Back', category: 'Navigation', keys: 'alt+arrowleft', vscodeCommand: 'workbench.action.navigateBack' },
   { id: 'newWindow', label: 'Open New Window', category: 'View', keys: 'ctrl+alt+n', vscodeCommand: 'workbench.action.newWindow' },
 ];
