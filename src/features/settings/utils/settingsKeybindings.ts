@@ -77,6 +77,11 @@ export function eventToKeyCombo(e: KeyboardEvent): string | null {
   if (e.shiftKey) mods.push('shift');
 
   let normalizedKey = k.toLowerCase();
+  if (e.altKey && /^Key[A-Z]$/.test(e.code)) {
+    normalizedKey = e.code.slice(3).toLowerCase();
+  } else if (e.altKey && /^Digit[0-9]$/.test(e.code)) {
+    normalizedKey = e.code.slice(5);
+  }
   if (normalizedKey === ' ') normalizedKey = 'space';
   else if (normalizedKey === '+') normalizedKey = '=';
   else if (normalizedKey === '_') normalizedKey = '-';

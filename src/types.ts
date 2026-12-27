@@ -439,6 +439,7 @@ export interface AppSettings {
   showTabs: boolean;
   sidebarOpen: boolean;
   sidebarWidth: number;
+  sidebarFontSize?: number;
   zenMode: boolean;
   caretKind: CaretKind;
   caretAnimations: boolean;

@@ -32,6 +32,7 @@ import {
   createWikilinkIndex,
   extractFileWikilinks,
   getLanguageBadge,
+  inferLanguageFromName,
   isCursorInComment,
   resolveFileWikilinkFromIndex,
 } from '../utils/workspace';
@@ -580,7 +581,7 @@ const MemoizedCodeLine = React.memo<CodeLineRowProps>(
           height: wordWrap ? undefined : `${lineHeight}px`,
           minHeight: `${lineHeight}px`,
           lineHeight: `${lineHeight}px`,
-          opacity: dimInactive ? 0.44 : 1,
+          opacity: dimInactive ? 0.34 : 1,
           transition: 'opacity 140ms ease',
         }}
       >
@@ -1095,14 +1096,18 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   const lines = useMemo(() => file.content.split('\n'), [file.content]);
   const deferredLines = useMemo(() => deferredContent.split('\n'), [deferredContent]);
   const lineDigits = String(Math.max(99, lines.length)).length;
+  const effectiveLanguage = useMemo(
+    () => (file.language && file.language !== 'text' ? file.language : inferLanguageFromName(file.name)),
+    [file.language, file.name]
+  );
   const isLuaConfig = file.path.toLowerCase().endsWith('init.lua');
-  const isPythonFile = file.language === 'python';
-  const isSqlFile = file.language === 'sql';
-  const isRunnableJs = file.language === 'javascript' || file.language === 'typescript';
+  const isPythonFile = effectiveLanguage === 'python';
+  const isSqlFile = effectiveLanguage === 'sql';
+  const isRunnableJs = effectiveLanguage === 'javascript' || effectiveLanguage === 'typescript';
 
   const foldRanges = useMemo(
-    () => computeFoldRanges(deferredLines, file.language),
-    [deferredLines, file.language]
+    () => computeFoldRanges(deferredLines, effectiveLanguage),
+    [deferredLines, effectiveLanguage]
   );
   const foldProjection = useMemo(
     () => buildFoldProjection(file.content, lines, foldRanges, foldedStarts),
@@ -1259,8 +1264,18 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   }, []);
 
   const tokenizedLines = useMemo(
-    () => tokenizeDocument(file.content, file.language, commentWikilinksEnabled),
-    [file.content, file.language, commentWikilinksEnabled]
+    () => tokenizeDocument(file.content, effectiveLanguage, commentWikilinksEnabled),
+    [file.content, effectiveLanguage, commentWikilinksEnabled]
+  );
+
+  const selectionBg = useMemo(
+    () =>
+      settings.selectionBackground
+        ? /^#[0-9a-fA-F]{6}$/.test(settings.selectionBackground.trim())
+          ? hexWithAlpha(settings.selectionBackground.trim(), 0.34)
+          : settings.selectionBackground.trim()
+        : hexWithAlpha(palette.accent, palette.isLight ? 0.22 : 0.28),
+    [settings.selectionBackground, palette.accent, palette.isLight]
   );
 
   const [lspDiagnostics, setLspDiagnostics] = useState<CodeDiagnostic[]>([]);
@@ -2441,16 +2456,18 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     }
 
     // Alt + H / Alt + J / Alt + K -> Open Code History & Inline Diff Switcher
+    const altHistoryLetter =
+      e.code === 'KeyH' ? 'h' : e.code === 'KeyJ' ? 'j' : e.code === 'KeyK' ? 'k' : e.key.toLowerCase();
     if (
       e.altKey &&
       !mod &&
       !e.shiftKey &&
-      (e.key.toLowerCase() === 'h' || e.key.toLowerCase() === 'j' || e.key.toLowerCase() === 'k') &&
+      (altHistoryLetter === 'h' || altHistoryLetter === 'j' || altHistoryLetter === 'k') &&
       onRestoreSnapshot
     ) {
       e.preventDefault();
       e.stopPropagation();
-      setHistoryOpen((v) => (e.key.toLowerCase() === 'h' ? !v : true));
+      setHistoryOpen((v) => (altHistoryLetter === 'h' ? !v : true));
       return;
     }
 
@@ -3709,13 +3726,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
                     selStartCol={selStartCol}
                     selEndCol={selEndCol}
                     selFullLine={selFullLine}
-                    selectionBg={
-                      settings.selectionBackground
-                        ? /^#[0-9a-fA-F]{6}$/.test(settings.selectionBackground.trim())
-                          ? hexWithAlpha(settings.selectionBackground.trim(), 0.34)
-                          : settings.selectionBackground.trim()
-                        : hexWithAlpha(palette.accent, palette.isLight ? 0.22 : 0.28)
-                    }
+                    selectionBg={selectionBg}
                     palette={palette}
                     resolvedWikiSet={resolvedWikiSet}
                   />
@@ -4231,6 +4242,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       {historyOpen && onRestoreSnapshot && (
         <DiffHistoryPanel
           fileName={file.name}
+          language={effectiveLanguage}
           currentContent={file.content}
           snapshots={snapshots ?? []}
           palette={palette}

@@ -1662,6 +1662,7 @@ export function AppContainer() {
         activeFileId,
         palette,
         fontFamily: settings.fontFamily,
+        fontSize: settings.sidebarFontSize ?? 12,
         onResizeWidth: handleResizeSidebar,
         onChangeView: setSidebarView,
         onSelectFile: openFileById,

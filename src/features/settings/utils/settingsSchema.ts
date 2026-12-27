@@ -283,6 +283,16 @@ export const SETTINGS_SCHEMA_DOCS: SettingSchemaDoc[] = [
     vscodeCompatible: false,
   },
   {
+    key: 'mindforge.sidebarFontSize',
+    luaKey: 'mindforge.ui({ sidebar_font_size = 12 })',
+    category: 'Layout & Status Bar',
+    label: 'Sidebar Font Size (px)',
+    type: 'number',
+    defaultValue: '12',
+    description: 'Uniform font size for files and folders in the Explorer sidebar (10–20).',
+    vscodeCompatible: false,
+  },
+  {
     key: 'workbench.statusBar.visible',
     luaKey: 'mindforge.ui({ statusbar = true })',
     category: 'Layout & Status Bar',

@@ -229,7 +229,7 @@ export const SettingEditor: React.FC<SettingEditorProps> = ({
         />
       </SettingRow>
 
-      <SettingRow label="Sidebar width" palette={palette} last>
+      <SettingRow label="Sidebar width" palette={palette}>
         <SettingStepper
           display={`${settings.sidebarWidth}px`}
           palette={palette}
@@ -239,6 +239,29 @@ export const SettingEditor: React.FC<SettingEditorProps> = ({
           onInc={() =>
             onUpdateSettings({ sidebarWidth: Math.min(420, settings.sidebarWidth + 20) })
           }
+        />
+      </SettingRow>
+
+      <SettingRow
+        label="Sidebar font size"
+        hint="Uniform size for files and folders (max 20px)"
+        palette={palette}
+        last
+      >
+        <SettingStepper
+          display={`${settings.sidebarFontSize ?? 12}px`}
+          palette={palette}
+          onDec={() =>
+            onUpdateSettings({
+              sidebarFontSize: Math.max(10, (settings.sidebarFontSize ?? 12) - 1),
+            })
+          }
+          onInc={() =>
+            onUpdateSettings({
+              sidebarFontSize: Math.min(20, (settings.sidebarFontSize ?? 12) + 1),
+            })
+          }
+          onReset={() => onUpdateSettings({ sidebarFontSize: 12 })}
         />
       </SettingRow>
     </SettingGroup>

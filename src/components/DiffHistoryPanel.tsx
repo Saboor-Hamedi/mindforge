@@ -11,7 +11,7 @@ import {
   ArrowUp,
   ArrowDown,
 } from 'lucide-react';
-import { ThemePalette } from '../types';
+import { CodeLanguage, ThemePalette } from '../types';
 import { hexWithAlpha } from '../data/themes';
 import {
   FileSnapshot,
@@ -19,9 +19,12 @@ import {
   computeLineDiff,
   formatRelativeTime,
 } from '../utils/fileHistory';
+import { getTokenColor, SyntaxToken, tokenizeDocument } from '../utils/syntaxHighlighter';
+import { inferLanguageFromName } from '../utils/workspace';
 
 interface DiffHistoryPanelProps {
   fileName: string;
+  language?: CodeLanguage;
   currentContent: string;
   snapshots: FileSnapshot[];
   palette: ThemePalette;
@@ -72,6 +75,7 @@ function buildSideBySideRows(lines: DiffLine[]): SideBySideRow[] {
 
 export const DiffHistoryPanel: React.FC<DiffHistoryPanelProps> = ({
   fileName,
+  language,
   currentContent,
   snapshots,
   palette,
@@ -80,6 +84,10 @@ export const DiffHistoryPanel: React.FC<DiffHistoryPanelProps> = ({
   onRestoreSnapshot,
   onClose,
 }) => {
+  const effectiveLang = useMemo<CodeLanguage>(
+    () => (language && language !== 'text' ? language : inferLanguageFromName(fileName)),
+    [language, fileName]
+  );
   const timeline = useMemo<TimelineEntry[]>(() => {
     const list: TimelineEntry[] = [
       {
@@ -228,6 +236,41 @@ export const DiffHistoryPanel: React.FC<DiffHistoryPanelProps> = ({
     const text = selectedSnapshot ? selectedSnapshot.content : currentContent;
     return text.split('\n');
   }, [selectedSnapshot, currentContent]);
+
+  const currentTokens = useMemo(
+    () => tokenizeDocument(currentContent, effectiveLang, false),
+    [currentContent, effectiveLang]
+  );
+
+  const oldContentForDiff = useMemo(
+    () => (selectedSnapshot ? selectedSnapshot.content : snapshots[0]?.content ?? currentContent),
+    [selectedSnapshot, snapshots, currentContent]
+  );
+
+  const oldTokens = useMemo(
+    () => tokenizeDocument(oldContentForDiff, effectiveLang, false),
+    [oldContentForDiff, effectiveLang]
+  );
+
+  const previewTokens = useMemo(
+    () => (selectedSnapshot ? oldTokens : currentTokens),
+    [selectedSnapshot, oldTokens, currentTokens]
+  );
+
+  const renderHighlighted = (tokens: SyntaxToken[] | undefined, fallback: string) => {
+    if (!tokens || tokens.length === 0) return fallback || ' ';
+    return tokens.map((tok, ti) => (
+      <span
+        key={ti}
+        style={{
+          color: getTokenColor(tok.kind, palette),
+          opacity: tok.kind === 'comment' ? 0.78 : 1,
+        }}
+      >
+        {tok.value}
+      </span>
+    ));
+  };
 
   const handleCreateSnapshot = () => {
     const trimmed = labelInput.trim();
@@ -563,7 +606,9 @@ export const DiffHistoryPanel: React.FC<DiffHistoryPanelProps> = ({
                   >
                     {idx + 1}
                   </span>
-                  <span className="min-w-0 flex-1 pr-4">{line || ' '}</span>
+                  <span className="min-w-0 flex-1 pr-4">
+                    {renderHighlighted(previewTokens[idx], line)}
+                  </span>
                 </div>
               ))}
             </div>
@@ -619,7 +664,14 @@ export const DiffHistoryPanel: React.FC<DiffHistoryPanelProps> = ({
                     >
                       {sign}
                     </span>
-                    <span className="min-w-0 flex-1 pr-4">{line.text || ' '}</span>
+                    <span className="min-w-0 flex-1 pr-4">
+                      {renderHighlighted(
+                        line.kind === 'removed'
+                          ? oldTokens[(line.oldLine ?? 1) - 1]
+                          : currentTokens[(line.newLine ?? 1) - 1],
+                        line.text
+                      )}
+                    </span>
                   </div>
                 );
               })}
@@ -670,7 +722,11 @@ export const DiffHistoryPanel: React.FC<DiffHistoryPanelProps> = ({
                     >
                       {row.left?.oldLine ?? ''}
                     </span>
-                    <span className="min-w-0 flex-1 truncate">{row.left?.text ?? ''}</span>
+                    <span className="min-w-0 flex-1 truncate">
+                      {row.left
+                        ? renderHighlighted(oldTokens[(row.left.oldLine ?? 1) - 1], row.left.text)
+                        : ''}
+                    </span>
                   </div>
                   <div
                     className="flex items-stretch overflow-x-hidden px-2 whitespace-pre"
@@ -689,7 +745,11 @@ export const DiffHistoryPanel: React.FC<DiffHistoryPanelProps> = ({
                     >
                       {row.right?.newLine ?? ''}
                     </span>
-                    <span className="min-w-0 flex-1 truncate">{row.right?.text ?? ''}</span>
+                    <span className="min-w-0 flex-1 truncate">
+                      {row.right
+                        ? renderHighlighted(currentTokens[(row.right.newLine ?? 1) - 1], row.right.text)
+                        : ''}
+                    </span>
                   </div>
                 </React.Fragment>
               ))}

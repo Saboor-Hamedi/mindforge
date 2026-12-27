@@ -268,6 +268,9 @@ interface CachedLineTokens {
 const MAX_LINE_TOKEN_CACHE = 16000;
 const LINE_TOKEN_CACHE = new Map<string, CachedLineTokens>();
 
+const MAX_DOC_TOKEN_CACHE = 16;
+const DOC_TOKEN_CACHE = new Map<string, SyntaxToken[][]>();
+
 function setCachedLineTokens(key: string, value: CachedLineTokens): void {
   if (LINE_TOKEN_CACHE.size >= MAX_LINE_TOKEN_CACHE) {
     // Evict oldest 25% batch in O(k) to keep memory bounded without thrashing
@@ -445,12 +448,18 @@ export function tokenizeDocument(
   language: CodeLanguage,
   enableWikilinksInComments = true
 ): SyntaxToken[][] {
+  const wikiFlag = enableWikilinksInComments ? '1' : '0';
+  const docKey = source.length <= 200_000 ? `${language}|${wikiFlag}|${source}` : null;
+  if (docKey !== null) {
+    const cachedDoc = DOC_TOKEN_CACHE.get(docKey);
+    if (cachedDoc) return cachedDoc;
+  }
+
   const lines = source.split('\n');
   const result: SyntaxToken[][] = new Array(lines.length);
 
   let inBlockComment = false;
   let inPythonTriple: '"""' | "'''" | null = null;
-  const wikiFlag = enableWikilinksInComments ? '1' : '0';
 
   for (let lineIdx = 0; lineIdx < lines.length; lineIdx++) {
     const line = lines[lineIdx];
@@ -524,9 +533,9 @@ export function tokenizeDocument(
         continue;
       }
 
-      // Multi-line C-style / HTML block comment
+      // Multi-line C-style / HTML / Lua block comment
       if (inBlockComment) {
-        const closeSeq = language === 'html' ? '-->' : '*/';
+        const closeSeq = language === 'html' ? '-->' : language === 'lua' ? ']]' : '*/';
         const end = line.indexOf(closeSeq, i);
         if (end === -1) {
           tokens.push(...splitCommentWithWikilinks(line.slice(i), i, enableWikilinksInComments));
@@ -551,6 +560,17 @@ export function tokenizeDocument(
       if ((language === 'python' || language === 'bash') && line[i] === '#') {
         tokens.push(...splitCommentWithWikilinks(line.slice(i), i, enableWikilinksInComments));
         break;
+      }
+      if (language === 'lua' && line.slice(i, i + 4) === '--[[') {
+        const end = line.indexOf(']]', i + 4);
+        if (end === -1) {
+          tokens.push(...splitCommentWithWikilinks(line.slice(i), i, enableWikilinksInComments));
+          inBlockComment = true;
+          break;
+        }
+        tokens.push(...splitCommentWithWikilinks(line.slice(i, end + 2), i, enableWikilinksInComments));
+        i = end + 2;
+        continue;
       }
       if ((language === 'lua' || language === 'sql') && line[i] === '-' && line[i + 1] === '-') {
         tokens.push(...splitCommentWithWikilinks(line.slice(i), i, enableWikilinksInComments));
@@ -757,6 +777,13 @@ export function tokenizeDocument(
     result[lineIdx] = tokens;
   }
 
+  if (docKey !== null) {
+    if (DOC_TOKEN_CACHE.size >= MAX_DOC_TOKEN_CACHE) {
+      const oldest = DOC_TOKEN_CACHE.keys().next().value;
+      if (oldest !== undefined) DOC_TOKEN_CACHE.delete(oldest);
+    }
+    DOC_TOKEN_CACHE.set(docKey, result);
+  }
   return result;
 }
 

@@ -147,6 +147,22 @@ export function useIdeKeybindings({
         return;
       }
 
+      // Priority capture for Alt+T Twilight / Telescope (Dim Inactive Lines) default shortcut
+      // when not explicitly rebound to another action (handles macOS Option+T '†' and editor focus).
+      if (
+        e.altKey &&
+        !mod &&
+        !e.shiftKey &&
+        (key === 't' || e.code === 'KeyT') &&
+        (!comboToAction.has('alt+t') || comboToAction.get('alt+t') === 'toggleTwilight')
+      ) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.repeat) return;
+        executeCommand(':twilight');
+        return;
+      }
+
       if (e.defaultPrevented) return;
 
       const pressedCombo = eventToKeyCombo(e);
@@ -274,6 +290,7 @@ export function useIdeKeybindings({
             updateSettings({ zenMode: !settings.zenMode });
             return;
           case 'toggleTwilight':
+            if (e.repeat) return;
             executeCommand(':twilight');
             return;
           case 'openMarketplace':

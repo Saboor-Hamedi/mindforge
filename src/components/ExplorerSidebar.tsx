@@ -82,6 +82,7 @@ interface ExplorerSidebarProps {
   activeFileId: string | null;
   palette: ThemePalette;
   fontFamily: string;
+  fontSize?: number;
   onResizeWidth?: (nextWidth: number) => void;
   onChangeView?: (view: SidebarView) => void;
   onSelectFile: (fileId: string, jumpOffset?: number) => void;
@@ -127,6 +128,7 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
   activeFileId,
   palette,
   fontFamily,
+  fontSize = 12,
   onResizeWidth,
   onChangeView,
   onSelectFile,
@@ -359,11 +361,12 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
     userNodes: WorkspaceNode[];
     visibleNodes: WorkspaceNode[];
     excludedSummary: { hiddenFolders: number; hiddenFiles: number; hiddenPaths: string[] };
+    excludedIdSet: Set<string>;
     nodesById: Map<string, WorkspaceNode>;
   } | null>(null);
 
   const excludeKey = excludePatterns.join('\0');
-  const { nodePathMap, userNodes, visibleNodes, excludedSummary, nodesById } = useMemo(() => {
+  const { nodePathMap, userNodes, visibleNodes, excludedSummary, excludedIdSet, nodesById } = useMemo(() => {
     const prev = treeCacheRef.current;
     if (prev && prev.excludeKey === excludeKey && prev.nodes.length === nodes.length) {
       let sameStructure = true;
@@ -381,6 +384,7 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
           userNodes: prev.userNodes,
           visibleNodes: prev.visibleNodes,
           excludedSummary: prev.excludedSummary,
+          excludedIdSet: prev.excludedIdSet,
           nodesById: prev.nodesById,
         };
       }
@@ -397,6 +401,14 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
       }
       return true;
     });
+    const nextExcludedIdSet = new Set<string>();
+    if (excludePatterns.length > 0) {
+      for (const n of nextVisibleNodes) {
+        if (isPathExcluded(nextPathMap.get(n.id) ?? n.name, excludePatterns)) {
+          nextExcludedIdSet.add(n.id);
+        }
+      }
+    }
     const nextExcludedSummary = countExcludedNodes(nodes, excludePatterns, nextPathMap);
     const nextNodesById = new Map(nextVisibleNodes.map((n) => [n.id, n]));
     treeCacheRef.current = {
@@ -406,6 +418,7 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
       userNodes: nextUserNodes,
       visibleNodes: nextVisibleNodes,
       excludedSummary: nextExcludedSummary,
+      excludedIdSet: nextExcludedIdSet,
       nodesById: nextNodesById,
     };
     return {
@@ -413,9 +426,15 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
       userNodes: nextUserNodes,
       visibleNodes: nextVisibleNodes,
       excludedSummary: nextExcludedSummary,
+      excludedIdSet: nextExcludedIdSet,
       nodesById: nextNodesById,
     };
   }, [nodes, excludePatterns, excludeKey]);
+
+  const effectiveSidebarFontSize = Math.max(10, Math.min(20, Math.round(fontSize)));
+  const sidebarLineHeight = Math.round(effectiveSidebarFontSize * 1.55);
+  const sidebarIconSize = Math.max(13, Math.min(20, Math.round(effectiveSidebarFontSize * 1.2)));
+  const sidebarChevronSize = Math.max(10, Math.min(15, Math.round(effectiveSidebarFontSize * 0.85)));
 
   const userFiles = useMemo(() => filterWorkspaceUserFiles(files), [files]);
   const visibleFiles = useMemo(
@@ -939,6 +958,7 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
           const nodePath = nodePathMap.get(node.id) ?? node.name;
           const fileLineCount = !isFolder ? countLinesFast(node.content) : 0;
 
+          const isExcludedNode = excludedIdSet.has(node.id);
           const isKeyboardFocus = lastClickedId === node.id && !isActive && !isSelected;
 
           return (
@@ -980,15 +1000,13 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
                     y: Math.min(e.clientY, window.innerHeight - 230),
                   });
                 }}
-                className="group relative flex cursor-pointer items-center justify-between rounded-[3px] py-[2.5px] pr-1.5 text-[11.5px] leading-[18px] transition-colors duration-100 hover:bg-white/[0.04]"
-                title={
-                  isPathExcluded(nodePathMap.get(node.id) ?? node.name, excludePatterns)
-                    ? `${nodePathMap.get(node.id) ?? node.name} (Hidden from search & AI)`
-                    : undefined
-                }
+                className="group relative flex cursor-pointer items-center justify-between rounded-[3px] py-[2.5px] pr-1.5 transition-colors duration-100 hover:bg-white/[0.04]"
+                title={isExcludedNode ? `${nodePath} (Hidden from search & AI)` : undefined}
                 style={{
-                  paddingLeft: `${depth * 12 + (isFolder ? 6 : 20)}px`,
-                  opacity: isPathExcluded(nodePathMap.get(node.id) ?? node.name, excludePatterns) ? 0.44 : 1,
+                  fontSize: `${effectiveSidebarFontSize}px`,
+                  lineHeight: `${sidebarLineHeight}px`,
+                  paddingLeft: `${depth * 12 + (isFolder ? 6 : 6 + sidebarChevronSize + 5)}px`,
+                  opacity: isExcludedNode ? 0.44 : 1,
                   backgroundColor: isDropHere
                     ? hexWithAlpha(palette.accent, 0.16)
                     : isSelected
@@ -1050,9 +1068,15 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
                   {isFolder ? (
                     <>
                       {isOpen ? (
-                        <ChevronDown className="h-[11px] w-[11px] shrink-0 opacity-40" />
+                        <ChevronDown
+                          className="shrink-0 opacity-40"
+                          style={{ width: sidebarChevronSize, height: sidebarChevronSize }}
+                        />
                       ) : (
-                        <ChevronRight className="h-[11px] w-[11px] shrink-0 opacity-40" />
+                        <ChevronRight
+                          className="shrink-0 opacity-40"
+                          style={{ width: sidebarChevronSize, height: sidebarChevronSize }}
+                        />
                       )}
                       <FolderTypeIcon
                         name={node.name}
@@ -1060,10 +1084,16 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
                         theme={iconTheme}
                         fallbackColor={palette.highlight}
                         mutedColor={palette.muted}
+                        size={sidebarIconSize}
                       />
                     </>
                   ) : (
-                    <FileTypeIcon name={node.name} theme={iconTheme} mutedColor={palette.muted} />
+                    <FileTypeIcon
+                      name={node.name}
+                      theme={iconTheme}
+                      mutedColor={palette.muted}
+                      size={sidebarIconSize}
+                    />
                   )}
 
                   {isRenaming ? (
@@ -1097,7 +1127,7 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
 
                 {!isRenaming && (
                   <div className="ml-1 flex shrink-0 items-center gap-0.5">
-                    {isPathExcluded(nodePathMap.get(node.id) ?? node.name, excludePatterns) && (
+                    {isExcludedNode && (
                       <EyeOff
                         className="mr-0.5 h-3 w-3 shrink-0 opacity-75 group-hover:hidden"
                         style={{ color: palette.muted }}

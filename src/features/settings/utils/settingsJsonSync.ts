@@ -354,6 +354,11 @@ export function importVsCodeSettingsJson(
     mark('mindforge.sidebarWidth');
   }
 
+  if (typeof parsed['mindforge.sidebarFontSize'] === 'number') {
+    patch.sidebarFontSize = Math.max(10, Math.min(20, Math.round(parsed['mindforge.sidebarFontSize'])));
+    mark('mindforge.sidebarFontSize');
+  }
+
   if (typeof parsed['mindforge.zenMode'] === 'boolean') {
     patch.zenMode = parsed['mindforge.zenMode'];
     mark('mindforge.zenMode');
@@ -657,6 +662,7 @@ export function serializeSettingsToVsCodeJson(settings: AppSettings): string {
     'mindforge.inlineMarkdown': settings.inlineMode,
     'workbench.sideBar.visible': settings.sidebarOpen,
     'mindforge.sidebarWidth': settings.sidebarWidth,
+    'mindforge.sidebarFontSize': settings.sidebarFontSize ?? 12,
     'workbench.statusBar.visible': settings.lunaline.enabled,
     'mindforge.lunaline.style': settings.lunaline.style,
     'mindforge.lunaline.colorMode': settings.lunaline.colorMode,

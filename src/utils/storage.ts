@@ -72,6 +72,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   showTabs: true,
   sidebarOpen: true,
   sidebarWidth: 228,
+  sidebarFontSize: 12,
   zenMode: false,
   caretKind: 'beam',
   caretAnimations: false,
@@ -241,6 +242,10 @@ export function loadSettings(): AppSettings {
       typeof stored.zoomLevel === 'number' && stored.zoomLevel >= 0.7 && stored.zoomLevel <= 2.0
         ? stored.zoomLevel
         : 1,
+    sidebarFontSize:
+      typeof stored.sidebarFontSize === 'number' && Number.isFinite(stored.sidebarFontSize)
+        ? Math.max(10, Math.min(20, Math.round(stored.sidebarFontSize)))
+        : 12,
     sqlDialect:
       stored.sqlDialect === 'postgresql' ||
       stored.sqlDialect === 'mariadb' ||
