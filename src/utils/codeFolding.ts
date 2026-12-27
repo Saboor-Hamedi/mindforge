@@ -46,9 +46,76 @@ export function getTopLevelFoldStarts(foldRanges: Map<number, number>): number[]
   return out;
 }
 
+export interface FoldPlaceholder {
+  /** Exact opening delimiter matched at the trimmed end of the header line (if any) */
+  opener: string;
+  /** Closing delimiter to show after ellipsis (e.g. '}', ']', ')', block comment end) */
+  close: string;
+  /** Full compact summary token (e.g. '{...}', '[...]', '(...)', '...') */
+  label: string;
+  /** Whether the opener sits directly at the end of the header line (so we can merge cleanly with zero duplicate opener) */
+  replacesTrailingOpener: boolean;
+}
+
+/**
+ * Returns a crisp, language-accurate fold placeholder such as `{...}`, `[...]`, `(...)`,
+ * `/* ... *\/`, `<!-- ... -->`, or `... end` so folded lines always clearly communicate
+ * the collapsed block shape instead of displaying a bare `{`.
+ */
+export function getFoldPlaceholder(headerLine: string, language: CodeLanguage): FoldPlaceholder {
+  const trimmed = headerLine.trimEnd();
+  const trimStart = trimmed.trimStart();
+
+  if (trimmed.endsWith('{')) {
+    return { opener: '{', close: '}', label: '{...}', replacesTrailingOpener: true };
+  }
+  if (trimmed.endsWith('[')) {
+    if (language === 'lua' && trimmed.endsWith('--[[')) {
+      return { opener: '--[[', close: ']]', label: '--[[ ... ]]', replacesTrailingOpener: true };
+    }
+    return { opener: '[', close: ']', label: '[...]', replacesTrailingOpener: true };
+  }
+  if (trimmed.endsWith('(')) {
+    return { opener: '(', close: ')', label: '(...)', replacesTrailingOpener: true };
+  }
+  if (trimStart.startsWith('/**') && !trimmed.includes('*/')) {
+    return { opener: '/**', close: '*/', label: '/** ... */', replacesTrailingOpener: trimmed === '/**' };
+  }
+  if (trimStart.startsWith('/*') && !trimmed.includes('*/')) {
+    return { opener: '/*', close: '*/', label: '/* ... */', replacesTrailingOpener: trimmed === '/*' };
+  }
+  if (trimStart.startsWith('<!--') && !trimmed.includes('-->')) {
+    return { opener: '<!--', close: '-->', label: '<!-- ... -->', replacesTrailingOpener: trimmed === '<!--' };
+  }
+  if (language === 'lua') {
+    if (trimStart.startsWith('--[[') && !trimmed.includes(']]')) {
+      return { opener: '--[[', close: ']]', label: '--[[ ... ]]', replacesTrailingOpener: trimmed === '--[[' };
+    }
+    if (/\brepeat\b/.test(trimStart) && !/\buntil\b/.test(trimStart)) {
+      return { opener: '', close: 'until', label: '... until', replacesTrailingOpener: false };
+    }
+    if (/\b(function|if|for|while|do)\b/.test(trimStart)) {
+      return { opener: '', close: 'end', label: '... end', replacesTrailingOpener: false };
+    }
+  }
+  if (language === 'python' || trimmed.endsWith(':')) {
+    return { opener: '', close: '', label: '...', replacesTrailingOpener: false };
+  }
+  if (trimmed.includes('{') && !trimmed.includes('}')) {
+    return { opener: '{', close: '}', label: '{...}', replacesTrailingOpener: false };
+  }
+  if (trimmed.includes('[') && !trimmed.includes(']')) {
+    return { opener: '[', close: ']', label: '[...]', replacesTrailingOpener: false };
+  }
+  if (trimmed.includes('(') && !trimmed.includes(')')) {
+    return { opener: '(', close: ')', label: '(...)', replacesTrailingOpener: false };
+  }
+  return { opener: '', close: '', label: '...', replacesTrailingOpener: false };
+}
+
 /**
  * Computes foldable block ranges (0-based startLine -> 0-based endLine) for Python,
- * TypeScript/JavaScript/CSS/JSON/Rust, Lua, SQL, and Markdown.
+ * TypeScript/JavaScript/CSS/JSON/Rust, Lua, SQL, HTML, and Markdown.
  */
 export function computeFoldRanges(lines: string[], language: CodeLanguage): Map<number, number> {
   const ranges = new Map<number, number>();
@@ -109,19 +176,52 @@ export function computeFoldRanges(lines: string[], language: CodeLanguage): Map<
   }
 
   if (language === 'lua') {
-    const stack: number[] = [];
+    const stack: Array<{ kind: 'end' | 'until'; line: number }> = [];
+    let commentStart = -1;
     for (let i = 0; i < n; i++) {
-      const code = lines[i].replace(/--.*$/, '');
-      const opens = (code.match(/\b(function|if|for|while|do)\b/g) ?? []).length;
-      const closes = (code.match(/\bend\b/g) ?? []).length;
-      const net = opens - closes;
-      if (net > 0) {
-        for (let k = 0; k < net; k++) stack.push(i);
-      } else if (net < 0) {
-        for (let k = 0; k < -net; k++) {
-          const start = stack.pop();
-          if (start !== undefined && i > start) {
-            ranges.set(start, i);
+      const raw = lines[i];
+      if (commentStart !== -1) {
+        if (raw.includes(']]')) {
+          if (i > commentStart) ranges.set(commentStart, i);
+          commentStart = -1;
+        }
+        continue;
+      }
+      const blockOpenIdx = raw.indexOf('--[[');
+      if (blockOpenIdx !== -1 && raw.indexOf(']]', blockOpenIdx + 4) === -1) {
+        commentStart = i;
+        continue;
+      }
+      // Strip single-line comments and string literals before counting keywords
+      const code = raw
+        .replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, ' ')
+        .replace(/--.*$/, '');
+      // Avoid double-counting `for ... do` / `while ... do`
+      const sanitized = code
+        .replace(/\bfor\b.*?\bdo\b/g, ' for_do ')
+        .replace(/\bwhile\b.*?\bdo\b/g, ' while_do ');
+      const endOpens = (sanitized.match(/\b(function|if|for_do|while_do|do)\b/g) ?? []).length;
+      const repeatOpens = (sanitized.match(/\brepeat\b/g) ?? []).length;
+      const endCloses = (sanitized.match(/\bend\b/g) ?? []).length;
+      const untilCloses = (sanitized.match(/\buntil\b/g) ?? []).length;
+
+      for (let k = 0; k < endOpens; k++) stack.push({ kind: 'end', line: i });
+      for (let k = 0; k < repeatOpens; k++) stack.push({ kind: 'until', line: i });
+      for (let k = 0; k < endCloses; k++) {
+        for (let s = stack.length - 1; s >= 0; s--) {
+          if (stack[s].kind === 'end') {
+            const popped = stack.splice(s, 1)[0];
+            if (i > popped.line && !ranges.has(popped.line)) ranges.set(popped.line, i);
+            break;
+          }
+        }
+      }
+      for (let k = 0; k < untilCloses; k++) {
+        for (let s = stack.length - 1; s >= 0; s--) {
+          if (stack[s].kind === 'until') {
+            const popped = stack.splice(s, 1)[0];
+            if (i > popped.line && !ranges.has(popped.line)) ranges.set(popped.line, i);
+            break;
           }
         }
       }
@@ -129,7 +229,9 @@ export function computeFoldRanges(lines: string[], language: CodeLanguage): Map<
     // Also detect multi-line Lua tables `{ ... }`
     const braceStack: number[] = [];
     for (let i = 0; i < n; i++) {
-      const code = lines[i].replace(/--.*$/, '');
+      const code = lines[i]
+        .replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, ' ')
+        .replace(/--.*$/, '');
       for (let c = 0; c < code.length; c++) {
         if (code[c] === '{') braceStack.push(i);
         else if (code[c] === '}') {
@@ -143,18 +245,32 @@ export function computeFoldRanges(lines: string[], language: CodeLanguage): Map<
     return ranges;
   }
 
-  // Brace & bracket languages: TS, JS, JSON, CSS, Rust, HTML, SQL, Bash, Text
+  // Brace, bracket, paren & multi-line comment languages: TS, JS, JSON, CSS, Rust, HTML, SQL, Bash, Text
   const stack: Array<{ ch: string; line: number }> = [];
-  let inBlockComment = false;
+  let blockCommentStart = -1;
+  let htmlCommentStart = -1;
   for (let i = 0; i < n; i++) {
     const line = lines[i];
     let inStr: string | null = null;
     for (let c = 0; c < line.length; c++) {
       const ch = line[c];
-      if (inBlockComment) {
+      if (blockCommentStart !== -1) {
         if (ch === '*' && line[c + 1] === '/') {
-          inBlockComment = false;
+          if (i > blockCommentStart && !ranges.has(blockCommentStart)) {
+            ranges.set(blockCommentStart, i);
+          }
+          blockCommentStart = -1;
           c++;
+        }
+        continue;
+      }
+      if (htmlCommentStart !== -1) {
+        if (ch === '-' && line[c + 1] === '-' && line[c + 2] === '>') {
+          if (i > htmlCommentStart && !ranges.has(htmlCommentStart)) {
+            ranges.set(htmlCommentStart, i);
+          }
+          htmlCommentStart = -1;
+          c += 2;
         }
         continue;
       }
@@ -167,8 +283,13 @@ export function computeFoldRanges(lines: string[], language: CodeLanguage): Map<
         continue;
       }
       if (ch === '/' && line[c + 1] === '*') {
-        inBlockComment = true;
+        blockCommentStart = i;
         c++;
+        continue;
+      }
+      if (ch === '<' && line[c + 1] === '!' && line[c + 2] === '-' && line[c + 3] === '-') {
+        htmlCommentStart = i;
+        c += 3;
         continue;
       }
       if (ch === '"' || ch === "'" || ch === '`') {
@@ -176,10 +297,10 @@ export function computeFoldRanges(lines: string[], language: CodeLanguage): Map<
         continue;
       }
       if (ch === '/' && line[c + 1] === '/') break;
-      if (ch === '{' || ch === '[') {
+      if (ch === '{' || ch === '[' || ch === '(') {
         stack.push({ ch, line: i });
-      } else if (ch === '}' || ch === ']') {
-        const expected = ch === '}' ? '{' : '[';
+      } else if (ch === '}' || ch === ']' || ch === ')') {
+        const expected = ch === '}' ? '{' : ch === ']' ? '[' : '(';
         for (let s = stack.length - 1; s >= 0; s--) {
           if (stack[s].ch === expected) {
             const popped = stack.splice(s, 1)[0];

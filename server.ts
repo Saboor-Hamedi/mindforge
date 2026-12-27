@@ -3,6 +3,7 @@ import { createServer as createViteServer } from 'vite';
 import { generateText, jsonSchema, stepCountIs, streamText, tool } from 'ai';
 import { createGoogleGenerativeAI } from '@ai-sdk/google';
 import fs from 'node:fs/promises';
+import fsSync from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFile, spawn, ChildProcess } from 'node:child_process';
@@ -1213,19 +1214,43 @@ async function startServer() {
     return found;
   };
 
+  // Sub-millisecond .git/HEAD reader — avoids spawning a `git` subprocess on every terminal command!
+  const readGitBranchFast = (startDir: string): string => {
+    try {
+      let dir = startDir;
+      for (let i = 0; i < 8; i++) {
+        const headPath = path.join(dir, '.git', 'HEAD');
+        if (fsSync.existsSync(headPath)) {
+          const raw = fsSync.readFileSync(headPath, 'utf8').trim();
+          if (raw.startsWith('ref: refs/heads/')) {
+            return raw.slice('ref: refs/heads/'.length).trim();
+          }
+          if (/^[0-9a-f]{7,40}$/i.test(raw)) {
+            return raw.slice(0, 7);
+          }
+          return '';
+        }
+        const parent = path.dirname(dir);
+        if (parent === dir) break;
+        dir = parent;
+      }
+    } catch {
+      // ignore missing/unreadable git metadata
+    }
+    return '';
+  };
+
   const flushShellQueue = (session: PersistentShellSession) => {
     if (!session.alive || session.active || session.queue.length === 0) return;
     const task = session.queue.shift()!;
     session.active = task;
     session.lastUsed = Date.now();
-    // Wrap command cleanly: preserve exit code of user command, emit sentinel with exitCode, cwd, and git branch.
-    // Using __MF_SENTINEL__<token>__:<exit>:<pwd>:<branch>\n guarantees exact synchronization with zero output leak.
+    // Ultra-fast sentinel wrapper: zero subshell forks (git branch is read directly from .git/HEAD in Node!)
     const sentinel = `__MF_END_${task.token}__`;
     const wrapped =
       `{\n${task.command}\n}\n` +
       `__mf_ec=$?\n` +
-      `__mf_br=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || true)\n` +
-      `printf '\\n${sentinel}:%d:%s:%s\\n' "$__mf_ec" "$PWD" "$__mf_br"\n`;
+      `printf '\\n${sentinel}:%d:%s\\n' "$__mf_ec" "$PWD"\n`;
     try {
       session.proc.stdin?.write(wrapped);
     } catch {
@@ -1263,6 +1288,7 @@ async function startServer() {
       TERM: 'xterm-256color',
       CLICOLOR: '1',
       FORCE_COLOR: '1',
+      PYTHONUNBUFFERED: '1',
       GIT_PAGER: 'cat',
       PAGER: 'cat',
       HISTSIZE: '2000',
@@ -1316,7 +1342,7 @@ async function startServer() {
       persistentShells.delete(sessionId);
     });
 
-    // Load user's real bash profile / bashrc once (silently guarding interactive prompts/errors so startup never blocks)
+    // Instant non-blocking shell init: skip slow interactive .bashrc hooks (nvm/conda/prompt) that stall first command
     if (isBashShell) {
       const initCmds = [
         'shopt -s expand_aliases 2>/dev/null || true',
@@ -1325,18 +1351,6 @@ async function startServer() {
         "alias grep='grep --color=auto' 2>/dev/null || true",
         "alias ll='ls -la --color=auto' 2>/dev/null || true",
         "alias la='ls -A --color=auto' 2>/dev/null || true",
-        '[ -f "$HOME/.bash_profile" ] && source "$HOME/.bash_profile" </dev/null >/dev/null 2>&1 || true',
-        '[ -f "$HOME/.bashrc" ] && source "$HOME/.bashrc" </dev/null >/dev/null 2>&1 || true',
-      ].join('\n') + '\n';
-      try {
-        proc.stdin?.write(initCmds);
-      } catch {
-        // ignore init failure
-      }
-    } else if (isZshShell) {
-      const initCmds = [
-        '[ -f "$HOME/.zprofile" ] && source "$HOME/.zprofile" </dev/null >/dev/null 2>&1 || true',
-        '[ -f "$HOME/.zshrc" ] && source "$HOME/.zshrc" </dev/null >/dev/null 2>&1 || true',
       ].join('\n') + '\n';
       try {
         proc.stdin?.write(initCmds);
@@ -1350,42 +1364,53 @@ async function startServer() {
       if (!task) return;
       const text = chunk.toString('utf8');
       session.stdoutBuf += text;
-      const sentinel = `__MF_END_${task.token}__:`;
-      const idx = session.stdoutBuf.indexOf(sentinel);
+      const sentinel = `__MF_END_${task.token}__`;
+      const marker = `${sentinel}:`;
+      const idx = session.stdoutBuf.indexOf(marker);
       if (idx === -1) {
-        // Hold back only a tiny tail in case the sentinel splits across chunk boundaries
-        const safeLen = Math.max(0, session.stdoutBuf.length - (sentinel.length + 4));
-        if (safeLen > 0) {
-          const emit = session.stdoutBuf.slice(0, safeLen);
-          session.stdoutBuf = session.stdoutBuf.slice(safeLen);
+        // Immediately flush all output except a possible split sentinel marker at the tail
+        const prefixIdx = session.stdoutBuf.lastIndexOf('__MF_');
+        if (prefixIdx === -1) {
+          // Handle tiny trailing partial prefix like "__M"
+          let hold = 0;
+          for (const tail of ['__MF', '__M', '__', '_']) {
+            if (session.stdoutBuf.endsWith(tail)) {
+              hold = tail.length;
+              break;
+            }
+          }
+          const safeLen = session.stdoutBuf.length - hold;
+          if (safeLen > 0) {
+            const emit = session.stdoutBuf.slice(0, safeLen);
+            session.stdoutBuf = session.stdoutBuf.slice(safeLen);
+            task.onData('stdout', emit);
+          }
+        } else if (prefixIdx > 0) {
+          const emit = session.stdoutBuf.slice(0, prefixIdx);
+          session.stdoutBuf = session.stdoutBuf.slice(prefixIdx);
           task.onData('stdout', emit);
         }
         return;
       }
 
-      // Sentinel line starts after newline before sentinel
+      // Wait for trailing newline completing sentinel payload
       const endLineIdx = session.stdoutBuf.indexOf('\n', idx);
-      if (endLineIdx === -1) {
-        // Wait for newline completing sentinel payload
-        return;
-      }
+      if (endLineIdx === -1) return;
+
       const beforeRaw = session.stdoutBuf.slice(0, idx);
       const beforeClean = beforeRaw.endsWith('\n') ? beforeRaw.slice(0, -1) : beforeRaw;
       if (beforeClean) {
         task.onData('stdout', beforeClean);
       }
-      const metaLine = session.stdoutBuf.slice(idx + sentinel.length, endLineIdx).trim();
+      const metaLine = session.stdoutBuf.slice(idx + marker.length, endLineIdx).trim();
       session.stdoutBuf = session.stdoutBuf.slice(endLineIdx + 1);
 
       const firstColon = metaLine.indexOf(':');
-      const secondColon = firstColon >= 0 ? metaLine.indexOf(':', firstColon + 1) : -1;
       const exitCode = firstColon >= 0 ? Number(metaLine.slice(0, firstColon)) || 0 : 0;
       const nextCwd =
-        firstColon >= 0 && secondColon > firstColon
-          ? metaLine.slice(firstColon + 1, secondColon) || session.cwd
-          : session.cwd;
-      const gitBranch = secondColon >= 0 ? metaLine.slice(secondColon + 1) : '';
+        firstColon >= 0 ? metaLine.slice(firstColon + 1).trim() || session.cwd : session.cwd;
       session.cwd = nextCwd;
+      const gitBranch = readGitBranchFast(nextCwd);
 
       clearTimeout(task.timer);
       session.active = null;
@@ -1446,16 +1471,7 @@ async function startServer() {
     const [shellInfo, profileFiles] = await Promise.all([detectBashShell(), detectProfileFiles()]);
     const bashrcExists = profileFiles.length > 0;
 
-    let gitBranch = '';
-    try {
-      const { stdout } = await execFileAsync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], {
-        cwd: requestedCwd,
-        timeout: 1200,
-      });
-      gitBranch = (stdout || '').trim();
-    } catch {
-      gitBranch = '';
-    }
+    const gitBranch = readGitBranchFast(requestedCwd);
 
     if (cachedOhMyPosh === null) {
       try {
@@ -1502,6 +1518,7 @@ async function startServer() {
     res.setHeader('Cache-Control', 'no-cache, no-transform');
     res.setHeader('Connection', 'keep-alive');
     res.setHeader('X-Accel-Buffering', 'no');
+    res.socket?.setNoDelay?.(true);
     res.flushHeaders?.();
 
     const sendEvent = (event: string, data: unknown) => {

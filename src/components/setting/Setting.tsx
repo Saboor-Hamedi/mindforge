@@ -346,7 +346,7 @@ export const Setting: React.FC<SettingProps> = ({
       {
         id: 'sync',
         label: 'Config & Sync',
-        subtitle: 'AppData docs index, settings.json, Neovim init.lua, VS Code import, and backups',
+        subtitle: 'AppData docs index, Neovim init.lua, optional VS Code import, and backups',
         icon: <FileCode2 className="h-4 w-4" />,
         group: 'Integrations & System',
       },
@@ -505,6 +505,84 @@ export const Setting: React.FC<SettingProps> = ({
           setQuickSearch('');
         },
         actionText: 'Manage',
+      },
+      {
+        id: 'minimap',
+        label: 'Code Minimap',
+        sectionLabel: 'Editor',
+        keywords: 'minimap map overview canvas right edge preview wfxr',
+        toggleValue:
+          settings.installedPlugins.includes('wfxr.minimap') &&
+          !settings.disabledPlugins.includes('wfxr.minimap'),
+        onAction: () => {
+          const enabled =
+            settings.installedPlugins.includes('wfxr.minimap') &&
+            !settings.disabledPlugins.includes('wfxr.minimap');
+          const installed = new Set(settings.installedPlugins);
+          const disabled = new Set(settings.disabledPlugins);
+          if (enabled) {
+            disabled.add('wfxr.minimap');
+          } else {
+            installed.add('wfxr.minimap');
+            disabled.delete('wfxr.minimap');
+          }
+          onUpdateSettings({
+            installedPlugins: Array.from(installed),
+            disabledPlugins: Array.from(disabled),
+          });
+        },
+      },
+      {
+        id: 'twilight',
+        label: 'Dim Inactive Lines (Focus Mode)',
+        sectionLabel: 'Editor',
+        keywords: 'twilight dim focus inactive lines alt+t telescope zen',
+        toggleValue: Boolean(settings.dimInactiveLines),
+        onAction: () => onUpdateSettings({ dimInactiveLines: !settings.dimInactiveLines }),
+      },
+      {
+        id: 'sidebar-font-size',
+        label: `Sidebar Font Size (${settings.sidebarFontSize ?? 12}px)`,
+        sectionLabel: 'Editor',
+        keywords: 'sidebar explorer tree font size folder file max 20',
+        onAction: () => {
+          setTab('editor');
+          setQuickSearch('');
+        },
+        actionText: 'Adjust',
+      },
+      {
+        id: 'tab-size',
+        label: `Tab Indentation (${settings.tabSize} spaces)`,
+        sectionLabel: 'Editor',
+        keywords: 'tab size indent spaces width',
+        onAction: () => {
+          setTab('editor');
+          setQuickSearch('');
+        },
+        actionText: 'Adjust',
+      },
+      {
+        id: 'sql-dialect',
+        label: `SQL Dialect (${settings.sqlDialect})`,
+        sectionLabel: 'Editor',
+        keywords: 'sql dialect postgres postgresql mysql mariadb sqlite database',
+        onAction: () => {
+          setTab('editor');
+          setQuickSearch('');
+        },
+        actionText: 'Change',
+      },
+      {
+        id: 'code-folding',
+        label: 'Code Folding Controls & Shortcuts',
+        sectionLabel: 'Editor',
+        keywords: 'fold folding collapse expand {...} za zc zo zm zr',
+        onAction: () => {
+          setTab('editor');
+          setQuickSearch('');
+        },
+        actionText: 'View',
       },
       {
         id: 'init-lua',

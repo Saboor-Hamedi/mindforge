@@ -1183,6 +1183,16 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
     };
 
     let rafId = 0;
+    let idleTimerId: number | null = null;
+    let disposed = false;
+    let lastSig = '';
+    let lastMinimapSig = '';
+    let lastPulseDrawMs = 0;
+    let lastActiveMs = 0;
+    let prevCamX = simRef.current.camX;
+    let prevCamY = simRef.current.camY;
+    let prevScale = simRef.current.scale;
+    let prevGraphRef = graphRef.current;
 
     const renderFrame = (nowMs: number) => {
       const rect = container.getBoundingClientRect();
@@ -1190,12 +1200,14 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
       const h = Math.max(1, Math.floor(rect.height));
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
 
+      let resized = false;
       for (const c of [edgeCanvas, glCanvas, labelCanvas]) {
         if (c.width !== Math.floor(w * dpr) || c.height !== Math.floor(h * dpr)) {
           c.width = Math.floor(w * dpr);
           c.height = Math.floor(h * dpr);
           c.style.width = `${w}px`;
           c.style.height = `${h}px`;
+          resized = true;
         }
       }
 
@@ -1210,10 +1222,27 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
       const spatialHash = spatialHashRef.current!;
       const labelGrid = labelGridRef.current!;
 
-      // Smooth spring camera interpolation
-      sim.camX += (sim.targetCamX - sim.camX) * 0.16;
-      sim.camY += (sim.targetCamY - sim.camY) * 0.16;
-      sim.scale += (sim.targetScale - sim.scale) * 0.16;
+      // Smooth spring camera interpolation with crisp snap-to-target when nearly settled
+      const dCamX = sim.targetCamX - sim.camX;
+      const dCamY = sim.targetCamY - sim.camY;
+      const dScale = sim.targetScale - sim.scale;
+      if (Math.abs(dCamX) > 0.05) sim.camX += dCamX * 0.18;
+      else sim.camX = sim.targetCamX;
+      if (Math.abs(dCamY) > 0.05) sim.camY += dCamY * 0.18;
+      else sim.camY = sim.targetCamY;
+      if (Math.abs(dScale) > 0.0005) sim.scale += dScale * 0.18;
+      else sim.scale = sim.targetScale;
+
+      const camMoved =
+        Math.abs(sim.camX - prevCamX) > 0.01 ||
+        Math.abs(sim.camY - prevCamY) > 0.01 ||
+        Math.abs(sim.scale - prevScale) > 0.0002;
+      prevCamX = sim.camX;
+      prevCamY = sim.camY;
+      prevScale = sim.scale;
+
+      const graphReplaced = g !== prevGraphRef;
+      prevGraphRef = g;
 
       // ── SCALABLE O(N log N) BARNES-HUT PHYSICS / LAYOUT MORPHING ──
       let positionsChanged = false;
@@ -1225,7 +1254,7 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
         const radii = sim.radii;
 
         if (mode === 'force') {
-          if (sim.energy > 0.006 || sim.dragIdx !== -1) {
+          if (sim.energy > 0.008 || sim.dragIdx !== -1) {
             positionsChanged = true;
             const theta = count > 2000 ? 0.92 : count > 400 ? 0.8 : 0.72;
             bh.applyRepulsion(px, py, vx, vy, radii, count, 1900, 68, theta, 0.25);
@@ -1310,6 +1339,47 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
       };
 
       const focusIdx = sim.hoveredIdx !== -1 ? sim.hoveredIdx : sim.selectedIdx;
+      const useGpuEdgeBatchEarly = Boolean(gl && edgeProg && (g.edges.length > 260 || sim.scale < 0.48));
+      const pulsesVisible = flowEnabledRef.current && !useGpuEdgeBatchEarly;
+      const frameSig = [
+        w,
+        h,
+        dpr,
+        Math.round(sim.camX * 2),
+        Math.round(sim.camY * 2),
+        Math.round(sim.scale * 1000),
+        focusIdx,
+        q,
+        mode,
+        activeFileIdRef.current ?? '',
+        showHullsRef.current ? 1 : 0,
+        hopDepthRef.current,
+        pinned.size,
+        pal.bg,
+        pal.accent,
+        fontFamilyRef.current,
+      ].join('|');
+
+      const visualDirty = resized || graphReplaced || positionsChanged || camMoved || frameSig !== lastSig;
+      if (!visualDirty) {
+        // When completely static and pulses aren't visible, skip ALL canvas/WebGL work
+        if (!pulsesVisible || nowMs - lastPulseDrawMs < 33) {
+          if (nowMs - lastActiveMs > 450 && !pulsesVisible) {
+            idleTimerId = window.setTimeout(() => {
+              idleTimerId = null;
+              if (!disposed) rafId = window.requestAnimationFrame(renderFrame);
+            }, 48);
+            return;
+          }
+          rafId = window.requestAnimationFrame(renderFrame);
+          return;
+        }
+        lastPulseDrawMs = nowMs;
+      } else {
+        lastSig = frameSig;
+        lastActiveMs = nowMs;
+      }
+
       const focusNeighbors =
         focusIdx !== -1
           ? hopDepthRef.current === 2
@@ -1709,9 +1779,11 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
       }
       labelCtx.globalAlpha = 1;
 
-      // ── PASS 4: INTERACTIVE MINIMAP (Stride-sampled for constant-time rendering at any scale) ──
+      // ── PASS 4: INTERACTIVE MINIMAP (Cached unless positions, camera, or focus changed) ──
       const mm = minimapCanvasRef.current;
-      if (mm && count > 0) {
+      const minimapSig = `${Math.round(sim.camX)}|${Math.round(sim.camY)}|${Math.round(sim.scale * 100)}|${focusIdx}|${pal.bg}|${pal.accent}`;
+      if (mm && count > 0 && (resized || graphReplaced || positionsChanged || minimapSig !== lastMinimapSig)) {
+        lastMinimapSig = minimapSig;
         const mw = 136;
         const mh = 88;
         if (mm.width !== Math.floor(mw * dpr) || mm.height !== Math.floor(mh * dpr)) {
@@ -1770,11 +1842,15 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
         }
       }
 
-      rafId = window.requestAnimationFrame(renderFrame);
+      if (!disposed) rafId = window.requestAnimationFrame(renderFrame);
     };
 
     rafId = window.requestAnimationFrame(renderFrame);
-    return () => window.cancelAnimationFrame(rafId);
+    return () => {
+      disposed = true;
+      window.cancelAnimationFrame(rafId);
+      if (idleTimerId !== null) window.clearTimeout(idleTimerId);
+    };
   }, []);
 
   // O(1) Spatial Hash Hit-Testing in World Space

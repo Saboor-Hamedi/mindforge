@@ -45,6 +45,7 @@ export interface PaletteRow {
 const SHORTCUT_LOOKUP: Record<string, string> = {
   w: 'saveFile',
   settings: 'openSettings',
+  keys: 'openShortcuts',
   plugins: 'openMarketplace',
   term: 'toggleTerminal',
   zen: 'toggleZen',
@@ -56,18 +57,88 @@ const SHORTCUT_LOOKUP: Record<string, string> = {
   ai: 'openAi',
   'zoom+': 'zoomIn',
   'zoom-': 'zoomOut',
+  'color-theme': 'openThemePicker',
+  find: 'globalSearch',
+  graph: 'toggleGraph',
 };
 
-const EXTRA_COMMANDS = [
-  { cmd: 'color-theme', usage: 'Preferences: Color Theme', description: 'Search and preview installed color themes live', category: 'Theme' },
-  { cmd: 'icontheme', usage: 'Preferences: File Icon Theme', description: 'Cycle folder & file icon themes (Material / VS Code / Symbols / Minimal)', category: 'Theme' },
-  { cmd: 'lua', usage: 'Preferences: Open Neovim Config (init.lua)', description: 'Edit .mindforge/init.lua', category: 'Settings' },
-  { cmd: 'settings', usage: 'Preferences: Open Settings', description: 'Open visual Settings Studio', category: 'Settings' },
-  { cmd: 'newwin', usage: 'Window: New Window', description: 'Open a fresh isolated window', category: 'Window' },
-  { cmd: 'reload', usage: 'Window: Reload Window', description: 'Safely refresh the IDE', category: 'Window' },
-  { cmd: 'db', usage: 'Databases: Manage Connections', description: 'Configure PostgreSQL, MariaDB & SQLite profiles', category: 'SQL' },
-  { cmd: 'keys', usage: 'Preferences: Open Keyboard Shortcuts', description: 'Customize IDE shortcuts', category: 'Settings' },
+const EXTRA_COMMANDS: Array<{
+  cmd: string;
+  usage: string;
+  description: string;
+  category: string;
+  keywords: string;
+  fallbackShortcut?: string;
+}> = [
+  {
+    cmd: 'lua',
+    usage: 'Settings: init.lua (Neovim Config)',
+    description: 'Edit .mindforge/init.lua',
+    category: 'Settings',
+    keywords: 'init.lua lua neovim nvim config preferences settings dotmindforge',
+  },
+  {
+    cmd: 'settings',
+    usage: 'Preferences: Open Settings',
+    description: 'Open visual Settings Studio',
+    category: 'Settings',
+    keywords: 'settings preferences options editor font theme config',
+    fallbackShortcut: 'Ctrl+,',
+  },
+  {
+    cmd: 'keys',
+    usage: 'Preferences: Keyboard Shortcuts',
+    description: 'Customize IDE keybindings',
+    category: 'Settings',
+    keywords: 'keys shortcuts keybindings keymap hotkeys',
+    fallbackShortcut: 'Ctrl+?',
+  },
+  {
+    cmd: 'color-theme',
+    usage: 'Preferences: Color Theme',
+    description: 'Search and preview installed color themes',
+    category: 'Theme',
+    keywords: 'color theme appearance dark light palette',
+  },
+  {
+    cmd: 'icontheme',
+    usage: 'Preferences: File Icon Theme',
+    description: 'Switch folder & file icon theme',
+    category: 'Theme',
+    keywords: 'icon theme icons folders files material',
+  },
+  {
+    cmd: 'db',
+    usage: 'Databases: Manage Connections',
+    description: 'Configure PostgreSQL, MariaDB & SQLite profiles',
+    category: 'SQL',
+    keywords: 'database sql postgres mysql mariadb sqlite connections',
+  },
+  {
+    cmd: 'newwin',
+    usage: 'Window: New Window',
+    description: 'Open a fresh isolated window',
+    category: 'Window',
+    keywords: 'new window duplicate workspace',
+  },
+  {
+    cmd: 'reload',
+    usage: 'Window: Reload Window',
+    description: 'Refresh the IDE safely',
+    category: 'Window',
+    keywords: 'reload refresh restart window',
+  },
 ];
+
+function isInternalConfigFile(file: FileWithPath): boolean {
+  const norm = file.path.replace(/\\/g, '/').toLowerCase();
+  return (
+    file.id === 'file_init_lua' ||
+    norm === '.mindforge/init.lua' ||
+    norm.endsWith('/.mindforge/init.lua') ||
+    norm.startsWith('.mindforge/')
+  );
+}
 
 export function buildShortcutMap(keybindings: IdeKeybinding[]): Map<string, string> {
   const map = new Map<string, string>();
@@ -75,6 +146,10 @@ export function buildShortcutMap(keybindings: IdeKeybinding[]): Map<string, stri
     const found = keybindings.find((k) => k.id === actionId);
     if (found?.keys) map.set(cmd, formatKeyComboDisplay(found.keys));
   }
+  // Ensure common built-in bindings always display crisp shortcut caps
+  if (!map.has('settings')) map.set('settings', 'Ctrl+,');
+  if (!map.has('keys')) map.set('keys', 'Ctrl+?');
+  if (!map.has('twilight')) map.set('twilight', 'Alt+T');
   return map;
 }
 
@@ -186,13 +261,14 @@ export function buildPaletteItems({
   }
 
   if (mode === 'commands') {
-    const base = COMMAND_CATALOG.map((c) => ({
+    const extraCmdIds = new Set(EXTRA_COMMANDS.map((e) => e.cmd));
+    const base = COMMAND_CATALOG.filter((c) => !extraCmdIds.has(c.cmd)).map((c) => ({
       row: {
         id: `cmd_${c.cmd}`,
-        badge: 'CMD',
+        badge: c.category.toUpperCase(),
         badgeColor: palette.accent,
         title: c.description,
-        subtitle: `:${c.usage}`,
+        subtitle: c.category,
         shortcut: kbByCmd.get(c.cmd),
         fillValue: c.cmd,
         doc: {
@@ -205,7 +281,7 @@ export function buildPaletteItems({
         },
         action: () => onRunCommand(`:${c.cmd}`),
       } as PaletteRow,
-      score: cleanQuery ? fuzzyScore(cleanQuery, `${c.cmd} ${c.usage} ${c.description}`) : 1,
+      score: cleanQuery ? fuzzyScore(cleanQuery, `${c.cmd} ${c.usage} ${c.description} ${c.category}`) : 1,
     }));
 
     const extras = EXTRA_COMMANDS.map((e) => ({
@@ -214,7 +290,8 @@ export function buildPaletteItems({
         badge: e.category.toUpperCase(),
         badgeColor: e.category === 'SQL' ? '#2DD4BF' : e.category === 'Theme' ? palette.accent : palette.highlight,
         title: e.usage,
-        subtitle: e.description,
+        subtitle: e.cmd === 'lua' ? '.mindforge/init.lua' : e.category,
+        shortcut: kbByCmd.get(e.cmd) ?? e.fallbackShortcut,
         fillValue: e.cmd,
         keepOpen: e.cmd === 'color-theme' || e.cmd === 'icontheme',
         action: () => {
@@ -227,18 +304,19 @@ export function buildPaletteItems({
           }
         },
       } as PaletteRow,
-      score: cleanQuery ? fuzzyScore(cleanQuery, `${e.cmd} ${e.usage} ${e.description}`) : 1,
+      score: cleanQuery ? fuzzyScore(cleanQuery, `${e.cmd} ${e.usage} ${e.description} ${e.keywords}`) : 1.1,
     }));
 
-    return [...base, ...extras]
+    return [...extras, ...base]
       .filter((x) => x.score !== null)
       .sort((a, b) => (b.score ?? 0) - (a.score ?? 0))
-      .slice(0, 20)
+      .slice(0, 24)
       .map((x) => x.row);
   }
 
-  // Default: Fuzzy Files Mode
-  const fileMatches = files
+  // Default: Fuzzy Files Mode (internal config files like .mindforge/init.lua live in Settings / Commands)
+  const searchableFiles = files.filter((f) => !isInternalConfigFile(f));
+  const fileMatches = searchableFiles
     .map((f) => {
       const b = getLanguageBadge(f.language);
       const dir = f.path.includes('/') ? f.path.slice(0, f.path.lastIndexOf('/')) : 'root';
@@ -249,7 +327,7 @@ export function buildPaletteItems({
           badge: b.short,
           badgeColor: b.color,
           title: f.name,
-          subtitle: `${dir} · ${f.content.split('\n').length} lines`,
+          subtitle: dir,
           shortcut: activeFile?.id === f.id ? 'Active' : undefined,
           action: () => onSelectFile(f.id),
         } as PaletteRow,

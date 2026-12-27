@@ -64,7 +64,8 @@ Open Settings (`Ctrl + ,`) and select the **Fonts & Type** tab (or access it dir
 
 ## DeepSeek Pro AI Assistant
 
-Toggle with **`Ctrl + Shift + I`**, click the **`AI Agent`** badge in the statusbar, or type **`:ai`**:
+Toggle with **`Ctrl + Shift + B`**, click the **`AI Agent`** badge in the statusbar, or type **`:ai`**:
+- **Smart Focus Handoff**: Opening with **`Ctrl + Shift + B`** immediately focuses the composer input; closing restores focus to your exact previous element or editor caret position.
 - **Context-Aware Pair Programming & Writing**: Chat with local and cloud models with active note context.
 - **Starter Prompt Suggestions**: Quick-start buttons to immediately analyze your notes without intrusive borders or heavy highlights.
 - **Unified Text Color**: Markdown headings, lists, code blocks, and tables in the AI pane use the same theme text color as your editor and preview.
@@ -82,13 +83,22 @@ Press **`Ctrl + J`** (or ``Ctrl + ` ``) to toggle the built-in persistent Bash t
 
 ---
 
-## Modular Settings, Exclusions & Image Viewer
+## Modular Settings, Minimap, Exclusions & Image Viewer
 
-Open Settings with **`Ctrl + ,`** (renders instantaneously with zero blank flash):
+Open Settings with **`Ctrl + ,`** (renders instantaneously with zero blank flash; leaving Settings or Extensions returns focus straight to the active editor):
 - **Structured Settings Architecture**: Left `SettingTabs` rail paired with the high-contrast right `SettingPanel` and dedicated `Setting*` tabs (Appearance, Editor, Shortcuts, Exclusions, Databases, Agent, Sync).
+- **Code Minimap Toggle (No `settings.json` needed)**: Toggle the canvas-rendered minimap directly in **Settings (`Ctrl + ,`) → Editor → Code minimap** (synced with the built-in `wfxr.minimap` plugin in Extensions). `settings.json` is not used for general UI toggles.
 - **Uniform Sidebar Font Size**: Scale both file and folder names uniformly from `10px` to `20px` in Settings → Editor.
 - **Hide / Show Exclusions Parity**: Right-click any file or folder in **Explorer** or **Settings → Exclusions** (or use the searchable project list in Settings) to dim and exclude it from Search, Graph, and AI context.
 - **Built-in Image Viewer**: Click PNG, JPG, GIF, SVG, WebP, BMP, or ICO files in Explorer to preview them directly in an editor tab.
+
+---
+
+## Code Folding & Large-File Performance
+
+- **Code Folding**: Collapse/expand functions, classes, blocks, and multi-line comments via gutter hover chevrons, gutter double-click, the **Fold All / Unfold** toolbar button, **`Ctrl+Shift+[`** / **`Ctrl+Shift+]`** (block), **`Ctrl+Alt+[`** / **`Ctrl+Alt+]`** (all top-level), or Vim Normal-mode **`za`** / **`zc`** / **`zo`** / **`zM`** / **`zR`**.
+- **Lightweight Session Tab Restore**: Open tabs, active tab, split tab, and cursor offsets are saved per workspace root (paths & offsets only—never duplicating file contents) and restored cleanly after startup with a smooth workspace loading indicator.
+- **Snappy Large-File Scrolling**: Incremental syntax tokenization, canvas minimap, virtualized viewport rendering, O(1) GPU-aligned scroll caret updates, and debounced status-bar updates keep `Ctrl+P` opens and scrolling effortless even on multi-thousand-line files.
 
 ---
 

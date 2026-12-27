@@ -127,15 +127,19 @@ export const DropdownContainer: React.FC<DropdownContainerProps> = ({
       const measuredW = el ? Math.min(el.offsetWidth || width, vw - pad * 2) : Math.min(width, vw - pad * 2);
       const measuredH = el ? el.offsetHeight : 0;
 
-      // Mode 1: Right-click viewport point
+      // Mode 1: Right-click viewport point — anchor top-left directly at cursor tip
       if (point) {
-        const left = Math.max(pad, Math.min(point.x, vw - measuredW - pad));
-        const flipUp = measuredH > 0
-          ? point.y + measuredH > vh - pad && point.y - measuredH >= pad
-          : point.y > vh * 0.65;
+        const left =
+          point.x + measuredW > vw - pad
+            ? Math.max(pad, point.x - measuredW)
+            : Math.max(pad, point.x);
+        const overflowsBottom = measuredH > 0 && point.y + measuredH > vh - pad;
+        const flipUp = overflowsBottom && point.y - measuredH >= pad;
         const top = flipUp
           ? Math.max(pad, point.y - measuredH)
-          : Math.max(pad, Math.min(point.y, vh - Math.max(measuredH, 80) - pad));
+          : overflowsBottom
+            ? Math.max(pad, vh - measuredH - pad)
+            : Math.max(pad, point.y);
 
         setLayout({
           left: Math.round(left),

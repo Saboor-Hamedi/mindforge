@@ -54,8 +54,11 @@ MF IDE is a pure **Neovim-first** modal IDE (`Normal`, `Insert`, `Visual`, `Visu
 - **OS Clipboard Sync**: All Vim yanks/deletes (`y`, `yy`, `d`, `dd`, `x`) and `Ctrl+C` automatically sync to your OS system clipboard so you can paste freely outside MF IDE.
 - **Code History (`Alt+J` / `Alt+K` / `Alt+H`)**: Opens the seamless History & Diff switcher with `Current` pinned at the top, `ArrowUp`/`ArrowDown` navigation, and `Enter` to checkout (auto-saving a `"Before checkout"` checkpoint).
 
-## 6. AI Engineering Mentor & SQLite FTS5 Sessions
-- **Toggle Shortcut**: Press **`Ctrl+Shift+B`** to toggle the AI Mentor panel open/closed (just like **`Ctrl+B`** toggles the left sidebar) while preserving your exact scroll position!
+## 6. AI Engineering Mentor, Minimap, Folding & Sessions
+- **Toggle Shortcut**: Press **`Ctrl+Shift+B`** to toggle the AI Mentor panel open/closed (just like **`Ctrl+B`** toggles the left sidebar). Opening immediately focuses the composer input; closing restores focus to your exact previous element or editor caret position.
+- **Code Minimap**: Enable or disable in **Settings (`Ctrl+,`) → Editor → Code minimap** (synced with the built-in `wfxr.minimap` plugin in Extensions). Do **not** use `settings.json` for UI settings.
+- **Code Folding**: Use gutter chevrons, double-click a foldable gutter line, toolbar **Fold All / Unfold**, **`Ctrl+Shift+[` / `Ctrl+Shift+]`** (block), **`Ctrl+Alt+[` / `Ctrl+Alt+]`** (top-level), or Vim Normal-mode **`za` / `zc` / `zo` / `zM` / `zR`**.
+- **Lightweight Open-Tab Restore**: Open tab paths, active tab, split tab, and cursor positions are remembered per workspace root without storing full file contents in AppData.
 - **Providers (`Settings → AI Agent`)**: Supports Gemini, AI Studio, OpenAI, DeepSeek, and OpenCode, stored securely in `~/.mindforge/appData/app.json` (never inside your project repo).
 - **Persistent SQLite FTS5 Sessions**: Every chat session and message is saved in `~/.mindforge/appData/mindforge_agent.db` with SQLite FTS5 full-text search (BM25 ranking) so you can create, switch, pin, rename, delete, and search across all past conversations instantly.
 - **`/brain` Knowledge Grounding**: The agent always loads `brain/scale.md` + top SQLite FTS5 matches from `/brain/*.md` and can call `search_brain` to answer any question about MF IDE features, commands, or workflows.

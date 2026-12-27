@@ -72,21 +72,22 @@ export const SettingTabs: React.FC<SettingTabsProps> = ({
                   <button
                     key={item.id}
                     type="button"
+                    aria-current={active ? 'page' : undefined}
                     onClick={() => onSelectTab(item.id)}
                     className="flex w-full cursor-pointer items-center gap-2.5 rounded-[5px] px-2.5 py-2 text-left transition-colors hover:bg-white/[0.06]"
                     style={{
                       backgroundColor: active
-                        ? hexWithAlpha(palette.accent, 0.16)
+                        ? hexWithAlpha(palette.accent, palette.isLight ? 0.14 : 0.16)
                         : 'transparent',
                     }}
                   >
                     <div
-                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[5px]"
+                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[5px] transition-colors"
                       style={{
                         backgroundColor: active
-                          ? hexWithAlpha(palette.accent, 0.2)
-                          : hexWithAlpha(palette.surface, 0.7),
-                        color: active ? palette.accent : hexWithAlpha(palette.text, 0.65),
+                          ? hexWithAlpha(palette.accent, palette.isLight ? 0.22 : 0.22)
+                          : hexWithAlpha(palette.surface, palette.isLight ? 0.85 : 0.65),
+                        color: active ? palette.accent : hexWithAlpha(palette.text, 0.68),
                       }}
                     >
                       {item.icon}
@@ -100,11 +101,18 @@ export const SettingTabs: React.FC<SettingTabsProps> = ({
                       </div>
                       <div
                         className="truncate text-[10.5px]"
-                        style={{ color: hexWithAlpha(palette.muted, 0.9) }}
+                        style={{ color: hexWithAlpha(palette.muted, 0.88) }}
                       >
                         {getSummary(item.id)}
                       </div>
                     </div>
+                    {active && (
+                      <span
+                        aria-hidden="true"
+                        className="h-1.5 w-1.5 shrink-0 rounded-full"
+                        style={{ backgroundColor: palette.accent }}
+                      />
+                    )}
                   </button>
                 );
               })}

@@ -290,36 +290,43 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
     [activeFile]
   );
 
-  // Preserve exact scroll position & auto-focus composer when toggling Agent (Ctrl+Shift+B)
+  // Preserve exact scroll position in Agent chat transcript
   useEffect(() => {
     const isVisible = open && activeTab === 'ai';
     const el = chatScrollRef.current;
-    if (isVisible) {
+    if (isVisible && el) {
       if (!wasAgentVisibleRef.current) {
-        if (el) {
-          // Just opened/switched back -> restore instantaneously (zero visible top-to-bottom sweep)
-          if (pinnedToBottomRef.current) {
-            el.scrollTop = el.scrollHeight;
-          } else {
-            el.scrollTop = savedAgentScrollTopRef.current;
-          }
+        if (pinnedToBottomRef.current) {
+          el.scrollTop = el.scrollHeight;
+        } else {
+          el.scrollTop = savedAgentScrollTopRef.current;
         }
-        // Focus composer right away without shifting scroll position
-        const raf = window.requestAnimationFrame(() => {
-          const comp = composerRef.current;
-          if (!comp) return;
-          comp.focus({ preventScroll: true });
-          const len = comp.value.length;
-          comp.setSelectionRange(len, len);
-        });
-        wasAgentVisibleRef.current = isVisible;
-        return () => window.cancelAnimationFrame(raf);
-      } else if (el && pinnedToBottomRef.current) {
+      } else if (pinnedToBottomRef.current) {
         el.scrollTop = el.scrollHeight;
       }
     }
     wasAgentVisibleRef.current = isVisible;
   }, [open, activeTab, aiMessages, loading, streamingContent]);
+
+  // Reliably focus the Agent composer immediately when opening or switching to AI Agent (Ctrl+Shift+B)
+  useEffect(() => {
+    if (!open || activeTab !== 'ai') return;
+    const focusComposer = () => {
+      const comp = composerRef.current;
+      if (!comp) return false;
+      comp.focus({ preventScroll: true });
+      const len = comp.value.length;
+      comp.setSelectionRange(len, len);
+      return document.activeElement === comp;
+    };
+    if (focusComposer()) return;
+    const raf = window.requestAnimationFrame(() => {
+      if (!focusComposer()) {
+        window.setTimeout(focusComposer, 16);
+      }
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [open, activeTab]);
 
   // Auto-resize composer textarea cleanly up to 148px
   useEffect(() => {
@@ -699,6 +706,7 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
 
   return (
     <aside
+      data-right-inspector="true"
       className="flex h-full w-full min-w-0 flex-col"
       style={{
         backgroundColor: palette.sidebarBg,

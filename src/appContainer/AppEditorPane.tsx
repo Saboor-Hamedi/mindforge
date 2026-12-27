@@ -81,6 +81,7 @@ export interface AppEditorPaneProps {
   files: FileWithPath[];
   visibleFiles: FileWithPath[];
   workspaceRootPath?: string | null;
+  isWorkspaceLoading?: boolean;
   settings: AppSettings;
   activePlugins: Set<string>;
   palette: ThemePalette;
@@ -158,6 +159,7 @@ export const AppEditorPane: React.FC<AppEditorPaneProps> = ({
   files,
   visibleFiles,
   workspaceRootPath,
+  isWorkspaceLoading = false,
   settings,
   activePlugins,
   palette,
@@ -500,6 +502,20 @@ export const AppEditorPane: React.FC<AppEditorPaneProps> = ({
           onDragLeave={handlePaneDragLeave}
           onDrop={handlePaneDrop}
         >
+        {isWorkspaceLoading ? (
+          <div
+            className="flex h-full w-full flex-col items-center justify-center gap-3 select-none"
+            style={{ backgroundColor: palette.bg, color: palette.muted }}
+          >
+            <div
+              className="h-5 w-5 animate-spin rounded-full border-2 border-t-transparent"
+              style={{ borderColor: hexWithAlpha(palette.border, 0.4), borderTopColor: palette.accent }}
+            />
+            <span className="text-[12px] font-medium tracking-tight" style={{ color: hexWithAlpha(palette.text, 0.72) }}>
+              Opening workspace…
+            </span>
+          </div>
+        ) : (
         <LearnerWelcomeCard
           palette={palette}
           onNewPythonFile={() =>
@@ -528,6 +544,7 @@ export const AppEditorPane: React.FC<AppEditorPaneProps> = ({
             showToast(`Opened practice snippet: ${snippet.title}`);
           }}
         />
+        )}
         {dropZone && renderDropOverlay(dropZone, true)}
         </div>
       </div>

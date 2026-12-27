@@ -9,7 +9,7 @@
  *  - src/utils/commands.ts (findCommandDoc)
  */
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { AtSign, Clock, Hash, Search, Terminal, X } from 'lucide-react';
+import { AtSign, ChevronRight, Clock, Code2, Hash, Search, SlidersHorizontal, Terminal, X } from 'lucide-react';
 import { FileWithPath, IdeKeybinding, ThemeKind, ThemePalette } from '../../types';
 import { hexWithAlpha } from '../../data/themes';
 import { findCommandDoc } from '../../utils/commands';
@@ -395,15 +395,19 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       {/* Top Input Row (VS Code Quick Open style — no mode-tab clutter) */}
       {!isBottomCmdline && inputRow}
 
-      {/* Compact Single-Line VS Code List (zero badge soup, zero verbose descriptions) */}
-      <div ref={listRef} className="mf-no-scrollbar max-h-[320px] overflow-y-auto py-1">
+      {/* Refined Compact Palette List with crisp icons & split shortcut keycaps */}
+      <div ref={listRef} className="mf-no-scrollbar max-h-[340px] overflow-y-auto py-1">
         {items.length === 0 ? (
-          <div className="px-3 py-4 text-[12px]" style={{ color: palette.muted }}>
+          <div className="px-4 py-6 text-center text-[12px]" style={{ color: palette.muted }}>
             No matching results
           </div>
         ) : (
           items.map((item, idx) => {
             const active = idx === selectedIdx;
+            const isSettingRow = item.badge === 'SETTINGS' || item.fillValue === 'lua' || item.fillValue === 'settings' || item.fillValue === 'keys';
+            const shortcutParts = item.shortcut && item.shortcut !== 'Active' && item.shortcut !== 'Enter' && !/^L\d+$/.test(item.shortcut)
+              ? item.shortcut.split('+').map((s) => s.trim()).filter(Boolean)
+              : null;
             return (
               <button
                 key={item.id}
@@ -420,17 +424,17 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                     if (!item.keepOpen) onClose();
                   }
                 }}
-                className="flex h-7 w-full cursor-pointer items-center justify-between gap-3 px-3 text-left transition-colors"
+                className="flex h-8 w-full cursor-pointer items-center justify-between gap-3 px-3.5 text-left transition-colors"
                 style={{
-                  backgroundColor: active ? hexWithAlpha(palette.accent, 0.22) : 'transparent',
+                  backgroundColor: active ? hexWithAlpha(palette.accent, palette.isLight ? 0.14 : 0.18) : 'transparent',
                 }}
               >
-                <div className="flex min-w-0 items-center gap-2">
+                <div className="flex min-w-0 items-center gap-2.5">
                   {effectiveMode === 'colon' ? (
                     item.fromHistory ? (
-                      <Clock className="h-3 w-3 shrink-0 opacity-60" style={{ color: palette.muted }} />
+                      <Clock className="h-3.5 w-3.5 shrink-0 opacity-60" style={{ color: palette.muted }} />
                     ) : (
-                      <Terminal className="h-3 w-3 shrink-0" style={{ color: active ? palette.accent : palette.muted }} />
+                      <Terminal className="h-3.5 w-3.5 shrink-0" style={{ color: active ? palette.accent : palette.muted }} />
                     )
                   ) : effectiveMode === 'files' ? (
                     <FileTypeIcon
@@ -438,7 +442,24 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                       theme={getActiveIconTheme()}
                       mutedColor={palette.muted}
                     />
-                  ) : null}
+                  ) : effectiveMode === 'symbols' ? (
+                    <Code2
+                      className="h-3.5 w-3.5 shrink-0"
+                      style={{ color: active ? palette.accent : hexWithAlpha(item.badgeColor, 0.85) }}
+                    />
+                  ) : effectiveMode === 'line' ? (
+                    <Hash className="h-3.5 w-3.5 shrink-0" style={{ color: palette.accent }} />
+                  ) : isSettingRow ? (
+                    <SlidersHorizontal
+                      className="h-3.5 w-3.5 shrink-0"
+                      style={{ color: active ? palette.accent : palette.muted }}
+                    />
+                  ) : (
+                    <ChevronRight
+                      className="h-3.5 w-3.5 shrink-0 opacity-75"
+                      style={{ color: active ? palette.accent : palette.muted }}
+                    />
+                  )}
                   <span
                     className="truncate text-[12.5px]"
                     style={{
@@ -449,28 +470,42 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                   >
                     {item.title}
                   </span>
-                  {effectiveMode === 'files' && item.subtitle && (
+                  {item.subtitle && (
                     <span
-                      className="truncate text-[11px]"
+                      className="truncate text-[11px] opacity-75"
                       style={{ color: palette.muted }}
                     >
                       {item.subtitle}
                     </span>
                   )}
                 </div>
-                {item.shortcut && (
-                  <kbd
-                    className="shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px]"
-                    style={{
-                      backgroundColor: active
-                        ? hexWithAlpha(palette.bg, 0.5)
-                        : hexWithAlpha(palette.surface, 0.7),
-                      color: active ? palette.text : palette.muted,
-                    }}
+
+                {shortcutParts ? (
+                  <span className="flex shrink-0 items-center gap-[3px]">
+                    {shortcutParts.map((part, pIdx) => (
+                      <kbd
+                        key={`${item.id}_k_${pIdx}`}
+                        className="inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-[4px] px-1.5 font-mono text-[10px] leading-none font-medium"
+                        style={{
+                          backgroundColor: active
+                            ? hexWithAlpha(palette.bg, palette.isLight ? 0.72 : 0.45)
+                            : hexWithAlpha(palette.text, palette.isLight ? 0.06 : 0.07),
+                          border: `1px solid ${hexWithAlpha(palette.border, active ? 0.55 : 0.38)}`,
+                          color: active ? palette.text : hexWithAlpha(palette.text, 0.72),
+                        }}
+                      >
+                        {part}
+                      </kbd>
+                    ))}
+                  </span>
+                ) : item.shortcut ? (
+                  <span
+                    className="shrink-0 font-mono text-[10.5px] tabular-nums"
+                    style={{ color: active ? palette.accent : palette.muted }}
                   >
                     {item.shortcut}
-                  </kbd>
-                )}
+                  </span>
+                ) : null}
               </button>
             );
           })

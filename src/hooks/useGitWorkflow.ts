@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { FileWithPath, WorkspaceNode } from '../types';
 import { CreateRepoPayload } from '../components/GitPanel';
 import {
+  buildSnapshotFromFiles,
   computeGitStatus,
   createLocalCommit,
   createLocalStash,
@@ -11,7 +12,9 @@ import {
   loadLocalGitState,
   LocalGitState,
   markCommitsPushed,
+  mergeLocalBranch,
   popLocalStash,
+  resolveConflictMarkers,
   saveLocalGitState,
   setGitRemote,
 } from '../utils/localGit';
@@ -44,6 +47,7 @@ export function useGitWorkflow({
 }: UseGitWorkflowOptions) {
   const [gitState, setGitState] = useState<LocalGitState>(() => loadLocalGitState(initialFiles));
   const [gitBusy, setGitBusy] = useState(false);
+  const [gitFeedback, setGitFeedback] = useState<{ kind: 'info' | 'success' | 'error'; message: string } | null>(null);
 
   // Persist local Git state whenever commits/staging/branch change
   useEffect(() => {
@@ -172,16 +176,19 @@ export function useGitWorkflow({
 
   const handlePushGit = useCallback(async () => {
     setGitBusy(true);
+    setGitFeedback(null);
     try {
       if (isTauriRuntime()) {
         const res = await runNativeGit(`git push -u ${gitState.remoteName || 'origin'} ${gitState.branch}`);
         if (!res.ok) {
+          setGitFeedback({ kind: 'error', message: res.output || 'git push failed — inspect Terminal.' });
           showToast(`git push failed — check Console output`);
           setTerminalOpen(true);
           return;
         }
       }
       setGitState((prev) => markCommitsPushed(prev));
+      setGitFeedback({ kind: 'success', message: `Pushed ${gitState.branch} to ${gitState.remoteName || 'origin'}` });
       showToast(`Pushed ${gitState.branch} to ${gitState.remoteName || 'origin'}`);
     } finally {
       setGitBusy(false);
@@ -190,16 +197,19 @@ export function useGitWorkflow({
 
   const handlePullGit = useCallback(async () => {
     setGitBusy(true);
+    setGitFeedback(null);
     try {
       if (isTauriRuntime()) {
         const res = await runNativeGit(`git pull ${gitState.remoteName || 'origin'} ${gitState.branch}`);
         if (!res.ok) {
+          setGitFeedback({ kind: 'error', message: res.output || 'git pull failed — inspect Terminal.' });
           showToast(`git pull failed — check Console output`);
           setTerminalOpen(true);
           return;
         }
       }
       setGitState((prev) => ({ ...prev, lastSyncedAt: new Date().toISOString() }));
+      setGitFeedback({ kind: 'success', message: `Synced ${gitState.branch} with ${gitState.remoteName || 'origin'}` });
       showToast(`Pulled latest on ${gitState.branch}`);
     } finally {
       setGitBusy(false);
@@ -208,11 +218,17 @@ export function useGitWorkflow({
 
   const handleFetchGit = useCallback(async () => {
     setGitBusy(true);
+    setGitFeedback(null);
     try {
       if (isTauriRuntime()) {
-        await runNativeGit('git fetch --all --prune');
+        const res = await runNativeGit('git fetch --all --prune');
+        if (!res.ok) {
+          setGitFeedback({ kind: 'error', message: res.output || 'git fetch failed.' });
+          return;
+        }
       }
       setGitState((prev) => ({ ...prev, lastSyncedAt: new Date().toISOString() }));
+      setGitFeedback({ kind: 'info', message: 'Fetched latest remote refs.' });
       showToast('Fetched remote refs');
     } finally {
       setGitBusy(false);
@@ -335,31 +351,135 @@ export function useGitWorkflow({
 
   const handleCreateBranch = useCallback(
     (branchName: string) => {
-      const clean = branchName.replace(/\s+/g, '-');
+      const clean = branchName.trim().replace(/\s+/g, '-').replace(/[^A-Za-z0-9._/-]/g, '');
       if (!clean) return;
+      const snap = buildSnapshotFromFiles(visibleFiles);
       setGitState((prev) => ({
         ...prev,
         branch: clean,
         branches: prev.branches.includes(clean) ? prev.branches : [...prev.branches, clean],
+        branchHeads: {
+          ...(prev.branchHeads ?? {}),
+          [prev.branch]: snap,
+          [clean]: prev.branchHeads?.[clean] ?? snap,
+        },
       }));
       if (isTauriRuntime()) {
         void runNativeGit(`git checkout -b ${clean}`);
       }
+      setGitFeedback({ kind: 'info', message: `Created & switched to branch '${clean}'` });
       showToast(`Switched to new branch '${clean}'`);
     },
-    [runNativeGit, showToast]
+    [visibleFiles, runNativeGit, showToast]
   );
 
   const handleSwitchBranch = useCallback(
     (branchName: string) => {
-      setGitState((prev) => ({ ...prev, branch: branchName }));
+      if ((gitState.conflictPaths?.length ?? 0) > 0) {
+        setGitFeedback({ kind: 'error', message: 'Resolve or abort the active merge before switching branches.' });
+        showToast('Resolve merge conflicts first');
+        return;
+      }
+      const snap = buildSnapshotFromFiles(visibleFiles);
+      setGitState((prev) => ({
+        ...prev,
+        branch: branchName,
+        branchHeads: {
+          ...(prev.branchHeads ?? {}),
+          [prev.branch]: snap,
+        },
+      }));
       if (isTauriRuntime()) {
         void runNativeGit(`git checkout ${branchName}`);
       }
+      setGitFeedback({ kind: 'info', message: `Switched to '${branchName}'` });
       showToast(`Branch: ${branchName}`);
     },
-    [runNativeGit, showToast]
+    [gitState.conflictPaths, visibleFiles, runNativeGit, showToast]
   );
+
+  const handleMergeBranch = useCallback(
+    async (sourceBranch: string) => {
+      setGitBusy(true);
+      setGitFeedback(null);
+      try {
+        if (isTauriRuntime()) {
+          const nativeRes = await runNativeGit(`git merge --no-edit ${sourceBranch}`);
+          if (!nativeRes.ok) {
+            setGitFeedback({
+              kind: 'error',
+              message: nativeRes.output || `Merge of '${sourceBranch}' reported conflicts.`,
+            });
+            showToast(`git merge conflict — resolve below or in Terminal`);
+            return;
+          }
+        }
+        const res = mergeLocalBranch(gitState, sourceBranch, visibleFiles);
+        for (const [p, content] of Object.entries(res.fileUpdates)) {
+          if (content === null) {
+            const target = nodes.find((n) => n.kind === 'file' && n.name === p.split('/').pop());
+            if (target) setDeleteTargets([target]);
+          } else {
+            const existing = visibleFiles.find((f) => f.path === p);
+            if (existing) {
+              handleChangeFileContent(existing.id, content, 0, 'primary');
+            } else {
+              createNodeByPath('file', null, p, content);
+            }
+          }
+        }
+        setGitState(res.nextState);
+        setGitFeedback({
+          kind: res.status === 'conflict' || res.status === 'error' ? 'error' : res.status === 'already-up-to-date' ? 'info' : 'success',
+          message: res.message,
+        });
+        showToast(res.message);
+      } finally {
+        setGitBusy(false);
+      }
+    },
+    [gitState, visibleFiles, nodes, createNodeByPath, handleChangeFileContent, setDeleteTargets, runNativeGit, showToast]
+  );
+
+  const handleResolveConflict = useCallback(
+    (path: string, side: 'ours' | 'theirs' | 'both') => {
+      const file = visibleFiles.find((f) => f.path === path);
+      if (file) {
+        const resolved = resolveConflictMarkers(file.content, side);
+        handleChangeFileContent(file.id, resolved, 0, 'primary');
+      }
+      setGitState((prev) => {
+        const remaining = (prev.conflictPaths ?? []).filter((p) => p !== path);
+        return {
+          ...prev,
+          conflictPaths: remaining,
+          pendingMergeSource: remaining.length > 0 ? prev.pendingMergeSource : null,
+        };
+      });
+      setGitFeedback({
+        kind: 'success',
+        message: `Resolved '${path.split('/').pop()}' using ${side === 'ours' ? 'current branch' : side === 'theirs' ? 'incoming branch' : 'both changes'}.`,
+      });
+      showToast(`Resolved conflict in ${path.split('/').pop()}`);
+    },
+    [visibleFiles, handleChangeFileContent, showToast]
+  );
+
+  const handleAbortMerge = useCallback(async () => {
+    if (isTauriRuntime()) {
+      await runNativeGit('git merge --abort');
+    }
+    for (const p of gitState.conflictPaths ?? []) {
+      const baseContent = gitState.headSnapshot[p];
+      const file = visibleFiles.find((f) => f.path === p);
+      if (file && baseContent !== undefined) {
+        handleChangeFileContent(file.id, baseContent, 0, 'primary');
+      }
+    }
+    setGitState((prev) => ({ ...prev, conflictPaths: [], pendingMergeSource: null }));
+    setGitFeedback({ kind: 'info', message: 'Merge aborted — restored pre-merge state.' });
+    showToast('Aborted merge');
+  }, [gitState.conflictPaths, gitState.headSnapshot, visibleFiles, handleChangeFileContent, runNativeGit, showToast]);
 
   const handleDeleteBranch = useCallback(
     (branchName: string) => {
@@ -367,6 +487,7 @@ export function useGitWorkflow({
       if (isTauriRuntime()) {
         void runNativeGit(`git branch -d ${branchName}`);
       }
+      setGitFeedback({ kind: 'info', message: `Deleted branch '${branchName}'` });
       showToast(`Deleted branch '${branchName}'`);
     },
     [runNativeGit, showToast]
@@ -376,6 +497,8 @@ export function useGitWorkflow({
     gitState,
     setGitState,
     gitBusy,
+    gitFeedback,
+    clearGitFeedback: useCallback(() => setGitFeedback(null), []),
     gitStatuses,
     handleStagePath,
     handleUnstagePath,
@@ -394,6 +517,9 @@ export function useGitWorkflow({
     handleApplyHunkRevert,
     handleCreateBranch,
     handleSwitchBranch,
+    handleMergeBranch,
+    handleResolveConflict,
+    handleAbortMerge,
     handleDeleteBranch,
   };
 }

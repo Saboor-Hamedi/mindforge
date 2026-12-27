@@ -21,10 +21,11 @@ MindForge provides an extensive suite of intuitive, ergonomic keyboard shortcuts
 - **Ctrl + E**: Toggle Inline Live Markdown Mode vs Raw Monospace Editor
 - **Ctrl + J**: Toggle integrated interactive Terminal dock (when autocomplete/hover inactive)
 - **Ctrl + \\**: Toggle side-by-side Live Markdown Preview split
-- **Ctrl + Shift + I**: Toggle DeepSeek AI Assistant right pane
+- **Ctrl + Shift + B**: Toggle AI Engineering Mentor / Agent right pane (immediately focuses the composer on open, and restores exact prior focus and editor position on close)
 - **Ctrl + Shift + P**: Open centered Command Palette (with immediate typing focus)
 - **Ctrl + Shift + X**: Open Extensions & Open VSX Marketplace (`ArrowUp`/`ArrowDown` to navigate)
 - **Ctrl + ,**: Open Settings & Preferences instantly (`SettingTabs` + `SettingPanel`)
+- **Ctrl + ?**: Open Keyboard Shortcuts settings directly (`Settings → Shortcuts`)
 - **Alt + T**: Toggle Twilight focus dimming (dims inactive lines; `:twilight`)
 - **Alt + H / Alt + J / Alt + K**: Open syntax-highlighted Code History & Diff switcher
 - **Ctrl + J / Ctrl + `**: Toggle persistent streaming Bash Terminal dock (supports `mind .`)
@@ -122,6 +123,32 @@ Every shortcut in MindForge can be dynamically customized in the Settings panel:
 - **Home**: Jump cursor to start of current visual line
 - **End**: Jump cursor to end of current visual line
 - **Page Up / Page Down**: Scroll viewport by full page
+
+---
+
+## Code Folding (Functions, Classes, Blocks & Comments)
+
+MindForge supports fast code folding for functions, classes, control-flow blocks, brackets, and multi-line comments:
+- **Gutter chevrons**: Hover the line-number gutter to reveal fold chevrons and click to collapse or expand any block.
+- **Double-click**: Double-click a foldable line in the gutter to toggle folding.
+- **Toolbar button**: Click **Fold All / Unfold** in the editor toolbar.
+- **Keyboard shortcuts**:
+  - **Ctrl + Shift + [**: Fold the enclosing block at cursor
+  - **Ctrl + Shift + ]**: Unfold the enclosing block at cursor
+  - **Ctrl + Alt + [**: Fold all top-level blocks
+  - **Ctrl + Alt + ]**: Unfold all blocks
+- **Vim Normal-mode motions**:
+  - **`za`**: Toggle fold under cursor
+  - **`zc`**: Close (fold) block under cursor
+  - **`zo`**: Open (unfold) block under cursor
+  - **`zM`**: Fold all top-level blocks
+  - **`zR`**: Unfold all blocks
+
+---
+
+## Code Minimap (NO `settings.json` needed)
+
+To enable or disable the **Code Minimap**, use the visual toggle inside **Settings (`Ctrl + ,`) → Editor → Code minimap** (under **Interface**), or toggle the built-in `wfxr.minimap` plugin in **Extensions (`Ctrl + Shift + X`)**. You do **not** need to edit `settings.json`.
 
 ---
 

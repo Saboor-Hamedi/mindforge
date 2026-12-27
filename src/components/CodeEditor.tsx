@@ -62,12 +62,14 @@ import { DiffHistoryPanel } from './DiffHistoryPanel';
 import {
   MultiCursorRange,
   MultiEditOp,
+  FoldPlaceholder,
   applyMultiCursorOp,
   buildFoldProjection,
   computeFoldRanges,
   findAllOccurrences,
   findEnclosingFoldStart,
   findNextOccurrence,
+  getFoldPlaceholder,
   getTopLevelFoldStarts,
   getWordBoundsAt,
   normalizeMultiRanges,
@@ -442,7 +444,7 @@ function fallbackExecCopy(text: string): void {
 }
 
 const VIRTUALIZE_THRESHOLD = 80;
-const VIRTUALIZE_OVERSCAN = 10;
+const VIRTUALIZE_OVERSCAN = 18;
 
 function extractBreadcrumbSymbols(lines: string[], language: FileWithPath['language']): BreadcrumbSymbol[] {
   const out: BreadcrumbSymbol[] = [];
@@ -521,6 +523,7 @@ interface CodeLineRowProps {
   isActive: boolean;
   isDebugLine: boolean;
   foldedHiddenCount: number;
+  foldPlaceholder?: FoldPlaceholder | null;
   multiSlices: MultiLineSlice[];
   searchSlices: SearchMatchSlice[];
   highlightActiveLine: boolean;
@@ -552,6 +555,7 @@ const MemoizedCodeLine = React.memo<CodeLineRowProps>(
     isActive,
     isDebugLine,
     foldedHiddenCount,
+    foldPlaceholder = null,
     multiSlices,
     searchSlices,
     highlightActiveLine,
@@ -756,13 +760,49 @@ const MemoizedCodeLine = React.memo<CodeLineRowProps>(
                 : diagSeverity === 'info'
                   ? '#38BDF8'
                   : null;
-          const firstNonWsIdx = tokens.findIndex((t) => t.value.trim().length > 0 && t.kind !== 'comment');
-          const symbolIdx = diagSymbol
-            ? tokens.findIndex((t) => t.kind !== 'comment' && (t.value === diagSymbol || t.value.includes(diagSymbol)))
-            : -1;
-          const underlineIdx = diagColor ? (symbolIdx !== -1 ? symbolIdx : firstNonWsIdx) : -1;
+          // Fast-path: skip token findIndex scans when line has no diagnostics
+          let underlineIdx = -1;
+          if (diagColor) {
+            const firstNonWsIdx = tokens.findIndex((t) => t.value.trim().length > 0 && t.kind !== 'comment');
+            const symbolIdx = diagSymbol
+              ? tokens.findIndex((t) => t.kind !== 'comment' && (t.value === diagSymbol || t.value.includes(diagSymbol)))
+              : -1;
+            underlineIdx = symbolIdx !== -1 ? symbolIdx : firstNonWsIdx;
+          }
 
-          return tokens.map((tok, ti) => {
+          // When folded and the header ends with the opener (e.g. `{`), trim that trailing opener
+          // so `{...}` renders as one cohesive pill with zero duplicate `{` and zero caret drift.
+          let renderTokens = tokens;
+          const mergeTrailingOpener =
+            foldedHiddenCount > 0 &&
+            foldPlaceholder !== null &&
+            foldPlaceholder.replacesTrailingOpener &&
+            foldPlaceholder.opener.length > 0;
+          if (mergeTrailingOpener && foldPlaceholder) {
+            const nextTokens = tokens.slice();
+            let trimmedRight = false;
+            for (let k = nextTokens.length - 1; k >= 0; k--) {
+              const val = nextTokens[k].value;
+              const noTrail = val.trimEnd();
+              if (!noTrail) {
+                nextTokens.pop();
+                continue;
+              }
+              if (noTrail.endsWith(foldPlaceholder.opener)) {
+                const sliced = noTrail.slice(0, noTrail.length - foldPlaceholder.opener.length);
+                if (sliced) {
+                  nextTokens[k] = { ...nextTokens[k], value: sliced };
+                } else {
+                  nextTokens.pop();
+                }
+                trimmedRight = true;
+              }
+              break;
+            }
+            if (trimmedRight) renderTokens = nextTokens;
+          }
+
+          return renderTokens.map((tok, ti) => {
             const underlineStyle: React.CSSProperties | undefined =
               ti === underlineIdx && diagColor
                 ? {
@@ -861,24 +901,46 @@ const MemoizedCodeLine = React.memo<CodeLineRowProps>(
           </span>
         )}
 
-        {/* Inline Folded Block Hint (out-of-flow in wordWrap so line height matches <textarea> 1:1) */}
-        {foldedHiddenCount > 0 && (
-          <span
-            aria-hidden="true"
-            className={
-              wordWrap
-                ? 'pointer-events-none absolute top-0.5 right-2 rounded px-1.5 text-[10px] whitespace-nowrap'
-                : 'pointer-events-none ml-2 inline-block rounded px-1.5 text-[10px] align-baseline'
-            }
-            style={{
-              backgroundColor: hexWithAlpha(palette.accent, 0.14),
-              color: palette.accent,
-              fontFamily: "'Plus Jakarta Sans', system-ui, sans-serif",
-            }}
-          >
-            ··· {foldedHiddenCount} {foldedHiddenCount === 1 ? 'line' : 'lines'}
-          </span>
-        )}
+        {/* Robust Inline Folded Block Summary (e.g. `{...}`, `[...]`, `(...)`, `/* ... *\/` + line count) */}
+        {foldedHiddenCount > 0 && (() => {
+          const phLabel = foldPlaceholder?.label ?? '...';
+          const merged = Boolean(foldPlaceholder?.replacesTrailingOpener && foldPlaceholder.opener.length > 0);
+          return (
+            <span
+              aria-hidden="true"
+              className={
+                wordWrap
+                  ? 'pointer-events-none absolute top-0 right-2 inline-flex items-center gap-1.5 whitespace-nowrap select-none'
+                  : `${merged ? 'ml-0' : 'ml-1.5'} pointer-events-none inline-flex items-center gap-1.5 align-baseline whitespace-nowrap select-none`
+              }
+              style={{
+                backgroundColor: wordWrap ? hexWithAlpha(palette.bg, 0.9) : undefined,
+              }}
+            >
+              <span
+                className="rounded-[3px]"
+                style={{
+                  padding: merged ? '0px 3px 0px 0px' : '0px 5px',
+                  backgroundColor: hexWithAlpha(palette.accent, palette.isLight ? 0.14 : 0.18),
+                  boxShadow: `inset 0 0 0 1px ${hexWithAlpha(palette.accent, palette.isLight ? 0.34 : 0.38)}`,
+                  color: palette.accent,
+                  fontWeight: 500,
+                }}
+              >
+                {phLabel}
+              </span>
+              <span
+                className="text-[10px] font-medium tabular-nums"
+                style={{
+                  color: hexWithAlpha(palette.muted, 0.85),
+                  fontFamily: "'Plus Jakarta Sans', system-ui, sans-serif",
+                }}
+              >
+                {foldedHiddenCount} {foldedHiddenCount === 1 ? 'line' : 'lines'}
+              </span>
+            </span>
+          );
+        })()}
       </div>
     );
   }
@@ -1049,11 +1111,13 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   const charMeasureRef = useRef<HTMLSpanElement | null>(null);
   const caretRef = useRef<CaretHandle | null>(null);
   const caretCoordsRef = useRef({ x: CODE_PAD_LEFT, y: CODE_PAD_TOP });
+  const caretContentCoordsRef = useRef({ contentX: CODE_PAD_LEFT, contentY: CODE_PAD_TOP });
   const autocompleteListRef = useRef<HTMLDivElement | null>(null);
   const savedAutocompleteScrollTop = useRef<number>(0);
   const acDebounceRef = useRef<number | null>(null);
   const popoverHideTimer = useRef<number | null>(null);
   const scrollRafRef = useRef<number | null>(null);
+  const scrollPctTimerRef = useRef<number | null>(null);
   const hoverRafRef = useRef<number | null>(null);
   const isMouseDraggingRef = useRef<boolean>(false);
   const prevCursorForScrollRef = useRef<number>(cursor);
@@ -1122,6 +1186,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   const [popover, setPopover] = useState<ActivePopoverState | null>(null);
   const [containerSize, setContainerSize] = useState({ width: 900, height: 600 });
   const [hoveredCommentLink, setHoveredCommentLink] = useState<WikiLinkMatch | null>(null);
+  const [hoveredFoldLine, setHoveredFoldLine] = useState<number | null>(null);
   const [mouseSelection, setMouseSelection] = useState<{ start: number; end: number } | null>(null);
   const [foldedStarts, setFoldedStarts] = useState<Set<number>>(() => new Set());
   const [multiRanges, setMultiRanges] = useState<MultiCursorRange[]>([]);
@@ -1247,13 +1312,13 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     return map;
   }, [gutterTests]);
 
-  // Always reserve the 12px folding lane (like Neovim signcolumn=yes) so writing functions never expands/shifts the gutter
+  // Always reserve a centered 18px folding lane (like Neovim signcolumn=yes) so chevrons stay crisp & never shift the gutter
   const gutterExtra =
     (isPythonFile && onToggleBreakpoint ? 14 : 0) +
     (testByLine.size > 0 ? 14 : 0) +
-    12;
+    18;
   const gutterWidth = settings.showLineNumbers
-    ? Math.max(54, Math.ceil(lineDigits * charWidth + 24 + gutterExtra))
+    ? Math.max(60, Math.ceil(lineDigits * charWidth + 24 + gutterExtra))
     : 0;
   const showMinimap = activePlugins.has('wfxr.minimap');
   const showGitGutter = activePlugins.has('lewis6991.gitsigns');
@@ -1344,11 +1409,27 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     setMouseSelection(null);
     setMultiRanges([]);
     setFoldedStarts(new Set());
+    setHoveredFoldLine(null);
     setHistoryOpen(false);
     setSymbolMenuOpen(false);
-    setVirtualWindow({ start: 0, end: 120 });
+    // Start virtual window around the restored cursor line so Ctrl+P opens instantly without blank flash
+    let initLine = 0;
+    const clampedCursor = Math.max(0, Math.min(cursor, file.content.length));
+    for (let i = 0; i < clampedCursor; i++) {
+      if (file.content.charCodeAt(i) === 10) initLine++;
+    }
+    const winStart = Math.max(0, initLine - 24);
+    setVirtualWindow({ start: winStart, end: winStart + 120 });
     savedAutocompleteScrollTop.current = 0;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [file.id]);
+
+  useEffect(() => {
+    return () => {
+      if (scrollPctTimerRef.current) window.clearTimeout(scrollPctTimerRef.current);
+      if (scrollRafRef.current) window.cancelAnimationFrame(scrollRafRef.current);
+    };
+  }, []);
 
   // Close symbol breadcrumb dropdown on outside click
   useEffect(() => {
@@ -1953,6 +2034,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     // Always lock <pre> & gutter transforms 1:1 to textarea's actual scrollTop/scrollLeft (zero bottom clamp drift!)
     applyScrollTransform(ta.scrollTop, ta.scrollLeft);
 
+    caretContentCoordsRef.current = { contentX, contentY };
     const viewX = contentX - ta.scrollLeft;
     const viewY = contentY - ta.scrollTop;
     const prevCoords = caretCoordsRef.current;
@@ -2207,6 +2289,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       ta.scrollLeft = nextLeft;
       applyScrollTransform(nextTop, nextLeft);
     }
+    caretContentCoordsRef.current = { contentX: fast.contentX, contentY: fast.contentY };
     const viewX = fast.contentX - ta.scrollLeft;
     const viewY = fast.contentY - ta.scrollTop;
     caretCoordsRef.current = { x: viewX, y: viewY };
@@ -3167,16 +3250,37 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       const hit = lineLinks?.find((w) => hoveredCol >= w.colStart && hoveredCol <= w.colEnd);
       if (hit) {
         setHoveredCommentLink(hit);
+        setHoveredFoldLine((prev) => (prev !== null ? null : prev));
         showPopoverAt(hit.target, clientX, clientY + 6, hit.inComment, false);
       } else {
         setHoveredCommentLink((prev) => (prev ? null : prev));
         if (popover && !popover.pinned) scheduleHidePopover();
+        if (!settings.wordWrap && foldProjection.isFolded) {
+          const realLine = foldProjection.viewToRealLine[hoveredLine] ?? hoveredLine;
+          const hidden = foldProjection.hiddenCountByRealStart.get(realLine) ?? 0;
+          if (hidden > 0) {
+            const rawLen = (foldProjection.visibleLines[hoveredLine] ?? '').trimEnd().length;
+            const hitStartCol = Math.max(0, rawLen - 1);
+            const hitEndCol = rawLen + 14;
+            if (hoveredCol >= hitStartCol && hoveredCol <= hitEndCol) {
+              setHoveredFoldLine((prev) => (prev === realLine ? prev : realLine));
+              return;
+            }
+          }
+        }
+        setHoveredFoldLine((prev) => (prev !== null ? null : prev));
       }
     });
   };
 
   const handleCodeClick = (e: React.MouseEvent<HTMLTextAreaElement>) => {
     onFocusPane?.();
+    if (hoveredFoldLine !== null && !e.altKey && !e.ctrlKey && !e.metaKey) {
+      e.preventDefault();
+      toggleFoldAtRealLine(hoveredFoldLine);
+      setHoveredFoldLine(null);
+      return;
+    }
     if ((e.ctrlKey || e.metaKey) && hoveredCommentLink) {
       e.preventDefault();
       onOpenWikilink(hoveredCommentLink.target);
@@ -3217,50 +3321,49 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     const top = el.scrollTop;
     const left = el.scrollLeft;
     applyScrollTransform(top, left);
-    const liveOffset =
-      pendingProgrammaticCursorRef.current !== null
-        ? realOffsetToViewOffset(pendingProgrammaticCursorRef.current, lines, foldProjection)
-        : isBlockCursor
-          ? realOffsetToViewOffset(
-              inFlightVimCursorRef.current ?? liveVimCursorRef.current ?? cursor,
-              lines,
-              foldProjection
-            )
-          : document.activeElement === el && el.selectionStart === el.selectionEnd
-            ? el.selectionStart
-            : viewCursor;
-      if (!settings.wordWrap) {
-        const fast = computeFastMonospaceCaret(
-          el.value,
-          liveOffset,
-          lineHeight,
-          charWidth,
-          settings.tabSize,
-          left,
-          top
-        );
-        caretCoordsRef.current = { x: fast.x, y: fast.y };
-        caretRef.current?.setPosition(fast.x, fast.y, false, false);
-      } else {
-        const measured = measureWrappedTextareaCaret(el, liveOffset);
-        caretCoordsRef.current = measured;
-        caretRef.current?.setPosition(measured.x, measured.y, false, false);
-      }
+
+    if (!settings.wordWrap) {
+      // O(1) GPU-aligned caret reposition on scroll: scrolling never changes caret content coordinates
+      const viewX = caretContentCoordsRef.current.contentX - left;
+      const viewY = caretContentCoordsRef.current.contentY - top;
+      caretCoordsRef.current = { x: viewX, y: viewY };
+      caretRef.current?.setPosition(viewX, viewY, false, false);
+    } else {
+      const liveOffset =
+        pendingProgrammaticCursorRef.current !== null
+          ? realOffsetToViewOffset(pendingProgrammaticCursorRef.current, lines, foldProjection)
+          : isBlockCursor
+            ? realOffsetToViewOffset(
+                inFlightVimCursorRef.current ?? liveVimCursorRef.current ?? cursor,
+                lines,
+                foldProjection
+              )
+            : document.activeElement === el && el.selectionStart === el.selectionEnd
+              ? el.selectionStart
+              : viewCursor;
+      const measured = measureWrappedTextareaCaret(el, liveOffset);
+      caretContentCoordsRef.current = { contentX: measured.x + left, contentY: measured.y + top };
+      caretCoordsRef.current = measured;
+      caretRef.current?.setPosition(measured.x, measured.y, false, false);
+    }
 
     if (autocomplete) {
       setAutocompleteScrollRev((r) => r + 1);
     }
 
-    if (scrollRafRef.current) window.cancelAnimationFrame(scrollRafRef.current);
-    scrollRafRef.current = window.requestAnimationFrame(() => {
-      scrollRafRef.current = null;
-      const max = Math.max(1, el.scrollHeight - el.clientHeight);
+    // Debounce parent scrollPct updates so wheel scrolling NEVER re-renders AppContainer per frame
+    if (scrollPctTimerRef.current) window.clearTimeout(scrollPctTimerRef.current);
+    scrollPctTimerRef.current = window.setTimeout(() => {
+      scrollPctTimerRef.current = null;
+      const ta = textareaRef.current;
+      if (!ta) return;
+      const max = Math.max(1, ta.scrollHeight - ta.clientHeight);
       const currentPos =
-        !isBlockCursor && document.activeElement === el && el.selectionStart === el.selectionEnd
-          ? viewOffsetToRealOffset(el.selectionStart, lines, foldProjection)
+        !isBlockCursor && document.activeElement === ta && ta.selectionStart === ta.selectionEnd
+          ? viewOffsetToRealOffset(ta.selectionStart, lines, foldProjection)
           : cursor;
-      onCursorChange(currentPos, Math.round((el.scrollTop / max) * 100));
-    });
+      onCursorChange(currentPos, Math.round((ta.scrollTop / max) * 100));
+    }, 140);
   };
 
   const jumpToLine = (lineIdx: number) => {
@@ -3816,10 +3919,13 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
                       </button>
                     )}
 
-                    <span>{displayNum}</span>
+                    <span className="min-w-[1.5ch] text-right leading-none">{displayNum}</span>
 
-                    {/* Collapsible Code Folding Chevron (fixed 12px lane prevents gutter jump) */}
-                    <span className="flex w-3 shrink-0 items-center justify-center">
+                    {/* Centered 18px Code Folding Chevron Lane */}
+                    <span
+                      className="ml-0.5 flex w-[18px] shrink-0 items-center justify-center self-start"
+                      style={{ height: `${lineHeight}px` }}
+                    >
                       {canFold ? (() => {
                         const foldEnd = foldRanges.get(realLine) ?? realLine;
                         const foldSpan = Math.max(0, foldEnd - realLine);
@@ -3836,19 +3942,24 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
                                 ? `Unfold ${foldSpan} lines (Ctrl+Shift+] / zo)`
                                 : `Fold ${foldSpan} lines (Ctrl+Shift+[ / zc)`
                             }
-                            className={`flex h-3.5 w-3.5 cursor-pointer items-center justify-center rounded transition-opacity hover:bg-white/10 ${
+                            className={`flex h-[18px] w-[18px] cursor-pointer items-center justify-center rounded-[4px] transition-all hover:bg-white/10 ${
                               isFoldedHere
                                 ? 'opacity-100'
                                 : isActive
-                                  ? 'opacity-75 group-hover/gutter:opacity-90 hover:!opacity-100'
-                                  : 'opacity-20 group-hover/gutter:opacity-65 group-hover:opacity-85 hover:!opacity-100'
+                                  ? 'opacity-80 group-hover/gutter:opacity-95 hover:!opacity-100'
+                                  : 'opacity-30 group-hover/gutter:opacity-70 group-hover:opacity-95 hover:!opacity-100'
                             }`}
-                            style={{ color: isFoldedHere ? palette.accent : palette.muted }}
+                            style={{
+                              color: isFoldedHere ? palette.accent : palette.muted,
+                              backgroundColor: isFoldedHere
+                                ? hexWithAlpha(palette.accent, 0.16)
+                                : undefined,
+                            }}
                           >
                             {isFoldedHere ? (
-                              <ChevronRight className="h-3 w-3" />
+                              <ChevronRight className="block h-3.5 w-3.5 shrink-0" strokeWidth={2.25} />
                             ) : (
-                              <ChevronDown className="h-3 w-3" />
+                              <ChevronDown className="block h-3.5 w-3.5 shrink-0" strokeWidth={2.25} />
                             )}
                           </button>
                         );
@@ -3914,6 +4025,10 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
                         : Math.max(1, rawLine.length + 1);
                   }
                 }
+                const hiddenHere = foldProjection.isFolded
+                  ? foldProjection.hiddenCountByRealStart.get(realLineIdx) ?? 0
+                  : 0;
+                const diagHere = diagnosticsByLine.size > 0 ? diagnosticsByLine.get(realLineIdx) : undefined;
                 return (
                   <MemoizedCodeLine
                     key={realLineIdx}
@@ -3926,9 +4041,18 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
                     wordWrap={settings.wordWrap}
                     isActive={realLineIdx === activeLineIdx}
                     isDebugLine={debugActiveLine === realLineIdx + 1}
-                    foldedHiddenCount={foldProjection.hiddenCountByRealStart.get(realLineIdx) ?? 0}
-                    multiSlices={multiSlicesByViewLine.get(viewIdx) ?? EMPTY_MULTI_SLICES}
-                    searchSlices={searchResult.byLine.get(realLineIdx) ?? EMPTY_SEARCH_SLICES}
+                    foldedHiddenCount={hiddenHere}
+                    foldPlaceholder={hiddenHere > 0 ? getFoldPlaceholder(rawLine, effectiveLanguage) : null}
+                    multiSlices={
+                      multiSlicesByViewLine.size > 0
+                        ? multiSlicesByViewLine.get(viewIdx) ?? EMPTY_MULTI_SLICES
+                        : EMPTY_MULTI_SLICES
+                    }
+                    searchSlices={
+                      searchResult.byLine.size > 0
+                        ? searchResult.byLine.get(realLineIdx) ?? EMPTY_SEARCH_SLICES
+                        : EMPTY_SEARCH_SLICES
+                    }
                     highlightActiveLine={settings.highlightActiveLine}
                     dimInactive={
                       zenDimActive &&
@@ -3939,11 +4063,15 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
                     }
                     showIndentGuides={showIndentGuides}
                     highlightTodos={highlightTodos}
-                    bracketCols={bracketByLine.get(realLineIdx) ?? EMPTY_NUM_ARR}
-                    diagSeverity={diagnosticsByLine.get(realLineIdx)?.severity ?? null}
-                    diagMessage={diagnosticsByLine.get(realLineIdx)?.message ?? null}
-                    diagSymbol={diagnosticsByLine.get(realLineIdx)?.symbol ?? null}
-                    diagUnused={diagnosticsByLine.get(realLineIdx)?.unused ?? false}
+                    bracketCols={
+                      bracketByLine.size > 0
+                        ? bracketByLine.get(realLineIdx) ?? EMPTY_NUM_ARR
+                        : EMPTY_NUM_ARR
+                    }
+                    diagSeverity={diagHere?.severity ?? null}
+                    diagMessage={diagHere?.message ?? null}
+                    diagSymbol={diagHere?.symbol ?? null}
+                    diagUnused={diagHere?.unused ?? false}
                     selStartCol={selStartCol}
                     selEndCol={selEndCol}
                     selFullLine={selFullLine}
@@ -4026,6 +4154,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
                   el.scrollLeft,
                   el.scrollTop
                 );
+                caretContentCoordsRef.current = { contentX: fast.contentX, contentY: fast.contentY };
                 caretCoordsRef.current = { x: fast.x, y: fast.y };
                 caretRef.current?.setPosition(fast.x, fast.y, false);
               }
@@ -4061,6 +4190,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
                   e.target.scrollLeft,
                   e.target.scrollTop
                 );
+                caretContentCoordsRef.current = { contentX: fast.contentX, contentY: fast.contentY };
                 caretCoordsRef.current = { x: fast.x, y: fast.y };
                 caretRef.current?.setPosition(fast.x, fast.y, true);
               }
@@ -4173,6 +4303,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
                   el.scrollLeft,
                   el.scrollTop
                 );
+                caretContentCoordsRef.current = { contentX: fast.contentX, contentY: fast.contentY };
                 caretCoordsRef.current = { x: fast.x, y: fast.y };
                 caretRef.current?.setPosition(fast.x, fast.y, false);
               }
@@ -4198,7 +4329,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
               fontFamily: `"${settings.fontFamily}", monospace`,
               color: 'transparent',
               caretColor: showCustomCaret ? 'transparent' : palette.accent,
-              cursor: hoveredCommentLink ? 'pointer' : 'text',
+              cursor: hoveredCommentLink || hoveredFoldLine !== null ? 'pointer' : 'text',
             }}
           />
         </div>

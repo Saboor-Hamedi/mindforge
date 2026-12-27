@@ -6,6 +6,7 @@ export interface GitCommit {
   shortHash: string;
   message: string;
   branch: string;
+  mergeFrom?: string;
   timestamp: string;
   changedFiles: Array<{ path: string; status: 'M' | 'A' | 'D'; additions: number; deletions: number }>;
   snapshot: Record<string, string>; // path -> content at commit time
@@ -28,6 +29,9 @@ export interface LocalGitState {
   visibility: 'private' | 'public';
   branch: string;
   branches: string[];
+  branchHeads?: Record<string, Record<string, string>>;
+  conflictPaths?: string[];
+  pendingMergeSource?: string | null;
   stagedPaths: string[];
   commits: GitCommit[];
   pushedCommitIds: string[];
@@ -120,6 +124,9 @@ export function initLocalRepo(
     visibility: opts.visibility ?? 'private',
     branch,
     branches: [branch],
+    branchHeads: { [branch]: { ...snap } },
+    conflictPaths: [],
+    pendingMergeSource: null,
     stagedPaths: [],
     commits: [initialCommit],
     pushedCommitIds: [],
@@ -132,14 +139,21 @@ export function initLocalRepo(
 export function loadLocalGitState(initialFiles: FileWithPath[]): LocalGitState {
   const parsed = getAppConfig<Partial<LocalGitState> | null>(STORAGE_KEY, null);
   if (parsed && parsed.headSnapshot && Array.isArray(parsed.commits)) {
+    const branch = parsed.branch || 'main';
     return {
       initialized: parsed.initialized ?? true,
       repoName: parsed.repoName || 'mindforge-workspace',
       remoteName: parsed.remoteName || 'origin',
       remoteUrl: parsed.remoteUrl || '',
       visibility: parsed.visibility === 'public' ? 'public' : 'private',
-      branch: parsed.branch || 'main',
-      branches: Array.isArray(parsed.branches) && parsed.branches.length > 0 ? parsed.branches : ['main'],
+      branch,
+      branches: Array.isArray(parsed.branches) && parsed.branches.length > 0 ? parsed.branches : [branch],
+      branchHeads:
+        parsed.branchHeads && typeof parsed.branchHeads === 'object'
+          ? parsed.branchHeads
+          : { [branch]: { ...parsed.headSnapshot } },
+      conflictPaths: Array.isArray(parsed.conflictPaths) ? parsed.conflictPaths : [],
+      pendingMergeSource: parsed.pendingMergeSource ?? null,
       stagedPaths: Array.isArray(parsed.stagedPaths) ? parsed.stagedPaths : [],
       commits: parsed.commits,
       pushedCommitIds: Array.isArray(parsed.pushedCommitIds) ? parsed.pushedCommitIds : [],
@@ -159,8 +173,8 @@ export function loadLocalGitState(initialFiles: FileWithPath[]): LocalGitState {
 export function saveLocalGitState(state: LocalGitState): void {
   const trimmed: LocalGitState = {
     ...state,
-    commits: state.commits.slice(0, 30),
-    stashes: state.stashes.slice(0, 10),
+    commits: state.commits.slice(0, 40),
+    stashes: state.stashes.slice(0, 15),
   };
   setAppConfig(STORAGE_KEY, trimmed);
 }
@@ -184,15 +198,190 @@ export function setGitRemote(
 
 export function deleteLocalBranch(state: LocalGitState, branchName: string): LocalGitState {
   if (branchName === state.branch) return state;
+  const nextHeads = { ...(state.branchHeads ?? {}) };
+  delete nextHeads[branchName];
   return {
     ...state,
     branches: state.branches.filter((b) => b !== branchName),
+    branchHeads: nextHeads,
   };
+}
+
+export function getBranchCommitCount(state: LocalGitState, branchName: string): number {
+  return state.commits.filter((c) => c.branch === branchName).length;
 }
 
 export function getUnpushedCommitCount(state: LocalGitState): number {
   const pushedSet = new Set(state.pushedCommitIds);
   return state.commits.filter((c) => c.branch === state.branch && !pushedSet.has(c.id)).length;
+}
+
+export interface MergeBranchResult {
+  status: 'already-up-to-date' | 'fast-forward' | 'clean' | 'conflict' | 'error';
+  message: string;
+  nextState: LocalGitState;
+  fileUpdates: Record<string, string | null>;
+  conflicts: string[];
+}
+
+export function mergeLocalBranch(
+  state: LocalGitState,
+  sourceBranch: string,
+  currentFiles: FileWithPath[]
+): MergeBranchResult {
+  const targetBranch = state.branch;
+  if (!sourceBranch || sourceBranch === targetBranch) {
+    return {
+      status: 'error',
+      message: `Cannot merge '${sourceBranch}' into itself.`,
+      nextState: state,
+      fileUpdates: {},
+      conflicts: [],
+    };
+  }
+  if (!state.branches.includes(sourceBranch)) {
+    return {
+      status: 'error',
+      message: `Branch '${sourceBranch}' does not exist.`,
+      nextState: state,
+      fileUpdates: {},
+      conflicts: [],
+    };
+  }
+
+  const sourceCommit = state.commits.find((c) => c.branch === sourceBranch);
+  const theirs = state.branchHeads?.[sourceBranch] ?? sourceCommit?.snapshot;
+  if (!theirs) {
+    return {
+      status: 'already-up-to-date',
+      message: `Branch '${sourceBranch}' has no diverged commits yet.`,
+      nextState: state,
+      fileUpdates: {},
+      conflicts: [],
+    };
+  }
+
+  const ours = buildSnapshotFromFiles(currentFiles);
+  const base = state.branchHeads?.[targetBranch] ?? state.headSnapshot;
+
+  const allPaths = Array.from(new Set([...Object.keys(base), ...Object.keys(ours), ...Object.keys(theirs)])).sort();
+  const fileUpdates: Record<string, string | null> = {};
+  const conflicts: string[] = [];
+  const nextHead: Record<string, string> = { ...ours };
+  const changedFiles: GitCommit['changedFiles'] = [];
+
+  for (const p of allPaths) {
+    const bVal = base[p];
+    const oVal = ours[p];
+    const tVal = theirs[p];
+
+    if (oVal === tVal) continue;
+    if (tVal === bVal) continue; // only ours changed
+
+    if (oVal === bVal) {
+      // Only theirs changed — clean fast-forward update
+      if (tVal === undefined) {
+        fileUpdates[p] = null;
+        delete nextHead[p];
+        changedFiles.push({ path: p, status: 'D', additions: 0, deletions: (oVal ?? '').split('\n').length });
+      } else {
+        fileUpdates[p] = tVal;
+        nextHead[p] = tVal;
+        changedFiles.push({
+          path: p,
+          status: oVal === undefined ? 'A' : 'M',
+          additions: tVal.split('\n').length,
+          deletions: 0,
+        });
+      }
+      continue;
+    }
+
+    // Both branches modified the file differently — emit standard Git conflict markers
+    const oursText = oVal ?? '';
+    const theirsText = tVal ?? '';
+    const mergedText = [
+      `<<<<<<< HEAD (${targetBranch})`,
+      oursText,
+      '=======',
+      theirsText,
+      `>>>>>>> ${sourceBranch}`,
+    ].join('\n');
+    fileUpdates[p] = mergedText;
+    nextHead[p] = mergedText;
+    conflicts.push(p);
+    changedFiles.push({
+      path: p,
+      status: 'M',
+      additions: theirsText.split('\n').length,
+      deletions: 0,
+    });
+  }
+
+  if (conflicts.length === 0 && changedFiles.length === 0) {
+    return {
+      status: 'already-up-to-date',
+      message: `Already up to date with '${sourceBranch}'.`,
+      nextState: state,
+      fileUpdates: {},
+      conflicts: [],
+    };
+  }
+
+  if (conflicts.length > 0) {
+    return {
+      status: 'conflict',
+      message: `Merge conflict in ${conflicts.length} file${conflicts.length === 1 ? '' : 's'} merging '${sourceBranch}'.`,
+      nextState: {
+        ...state,
+        conflictPaths: conflicts,
+        pendingMergeSource: sourceBranch,
+      },
+      fileUpdates,
+      conflicts,
+    };
+  }
+
+  const now = new Date().toISOString();
+  const commitMsg = `Merge branch '${sourceBranch}' into ${targetBranch}`;
+  const mergeCommit: GitCommit = {
+    id: `commit_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    shortHash: makeHash(`merge:${sourceBranch}:${targetBranch}:${now}`),
+    message: commitMsg,
+    branch: targetBranch,
+    mergeFrom: sourceBranch,
+    timestamp: now,
+    changedFiles,
+    snapshot: { ...nextHead },
+  };
+
+  return {
+    status: 'clean',
+    message: `Merged '${sourceBranch}' into '${targetBranch}' (${changedFiles.length} file${changedFiles.length === 1 ? '' : 's'}).`,
+    nextState: {
+      ...state,
+      headSnapshot: nextHead,
+      branchHeads: {
+        ...(state.branchHeads ?? {}),
+        [targetBranch]: { ...nextHead },
+      },
+      conflictPaths: [],
+      pendingMergeSource: null,
+      stagedPaths: [],
+      commits: [mergeCommit, ...state.commits],
+    },
+    fileUpdates,
+    conflicts: [],
+  };
+}
+
+export function resolveConflictMarkers(content: string, side: 'ours' | 'theirs' | 'both'): string {
+  const re = /<<<<<<<[^\n]*\n([\s\S]*?)\n=======\n([\s\S]*?)\n>>>>>>>[^\n]*/g;
+  return content.replace(re, (_full, ours: string, theirs: string) => {
+    if (side === 'ours') return ours;
+    if (side === 'theirs') return theirs;
+    return `${ours}\n${theirs}`;
+  });
 }
 
 export function markCommitsPushed(state: LocalGitState): LocalGitState {
@@ -513,7 +702,13 @@ export function createLocalCommit(
     return {
       ...gitState,
       stagedPaths: [],
+      conflictPaths: [],
+      pendingMergeSource: null,
       headSnapshot: nextHead,
+      branchHeads: {
+        ...(gitState.branchHeads ?? {}),
+        [gitState.branch]: { ...nextHead },
+      },
       pushedCommitIds: gitState.pushedCommitIds.filter((id) => id !== latest.id),
       commits: [amended, ...restCommits],
     };
@@ -524,6 +719,7 @@ export function createLocalCommit(
     shortHash: makeHash(`${trimmed}:${now}:${toCommit.length}`),
     message: trimmed,
     branch: gitState.branch,
+    mergeFrom: gitState.pendingMergeSource ?? undefined,
     timestamp: now,
     changedFiles: toCommit.map((c) => ({
       path: c.path,
@@ -537,7 +733,13 @@ export function createLocalCommit(
   return {
     ...gitState,
     stagedPaths: [],
+    conflictPaths: [],
+    pendingMergeSource: null,
     headSnapshot: nextHead,
+    branchHeads: {
+      ...(gitState.branchHeads ?? {}),
+      [gitState.branch]: { ...nextHead },
+    },
     commits: [commit, ...gitState.commits],
   };
 }

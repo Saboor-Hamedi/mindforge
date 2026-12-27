@@ -223,6 +223,51 @@ export function saveWorkspaceRootPath(rootPath: string | null): void {
   else removeAppConfig(key);
 }
 
+export interface WorkspaceSessionTabs {
+  openTabPaths: string[];
+  activeTabPath: string | null;
+  splitTabPath: string | null;
+  cursors: Record<string, number>;
+}
+
+function sessionKeyForRoot(rootPath: string): string {
+  const norm = rootPath.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+  return scopedKey(`mindforge_session_tabs_v1:${norm}`);
+}
+
+export function loadWorkspaceSessionTabs(rootPath: string): WorkspaceSessionTabs | null {
+  try {
+    const raw = getAppConfigString(sessionKeyForRoot(rootPath));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<WorkspaceSessionTabs>;
+    if (!Array.isArray(parsed.openTabPaths)) return null;
+    return {
+      openTabPaths: parsed.openTabPaths.filter((p): p is string => typeof p === 'string').slice(0, 60),
+      activeTabPath: typeof parsed.activeTabPath === 'string' ? parsed.activeTabPath : null,
+      splitTabPath: typeof parsed.splitTabPath === 'string' ? parsed.splitTabPath : null,
+      cursors:
+        parsed.cursors && typeof parsed.cursors === 'object'
+          ? Object.fromEntries(
+              Object.entries(parsed.cursors)
+                .filter((entry): entry is [string, number] => typeof entry[1] === 'number' && Number.isFinite(entry[1]))
+                .slice(0, 60)
+            )
+          : {},
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveWorkspaceSessionTabs(rootPath: string, session: WorkspaceSessionTabs): void {
+  if (!rootPath) return;
+  try {
+    setAppConfig(sessionKeyForRoot(rootPath), JSON.stringify(session));
+  } catch {
+    // ignore quota errors
+  }
+}
+
 export function saveWorkspace(nodes: WorkspaceNode[]): void {
   // Never store project files inside app_config.json — project files live directly on disk.
   // Only persist the user's compact `.mindforge/init.lua` config string.

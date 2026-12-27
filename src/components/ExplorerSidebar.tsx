@@ -104,6 +104,7 @@ interface ExplorerSidebarProps {
   onChooseProjectFolder?: () => void;
   onRefreshFromDisk?: () => void;
   onOpenTerminal?: () => void;
+  isWorkspaceLoading?: boolean;
   onStatusToast: (msg: string) => void;
 }
 
@@ -150,6 +151,7 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
   onChooseProjectFolder,
   onRefreshFromDisk,
   onOpenTerminal,
+  isWorkspaceLoading = false,
   onStatusToast,
 }) => {
   const EXPANDED_STORAGE_KEY = 'mf_explorer_expanded_v1';
@@ -994,10 +996,11 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
                 onContextMenu={(e) => {
                   e.preventDefault();
                   e.stopPropagation();
+                  setBodyContextMenu(null);
                   setContextMenu({
                     node,
-                    x: Math.min(e.clientX, window.innerWidth - 196),
-                    y: Math.min(e.clientY, window.innerHeight - 230),
+                    x: e.clientX,
+                    y: e.clientY,
                   });
                 }}
                 className="group relative flex cursor-pointer items-center justify-between rounded-[3px] py-[2.5px] pr-1.5 transition-colors duration-100 hover:bg-white/[0.04]"
@@ -1629,8 +1632,8 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
               e.stopPropagation();
               setContextMenu(null);
               setBodyContextMenu({
-                x: Math.min(e.clientX, window.innerWidth - 228),
-                y: Math.min(e.clientY, window.innerHeight - 280),
+                x: e.clientX,
+                y: e.clientY,
               });
             }}
             onDragOver={(e) => handleDragOverTarget(e, '__root__')}
@@ -1641,88 +1644,110 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
           >
             {visibleNodes.length === 0 && !inlineCreate ? (
               <div
-                className="mx-1 mt-2 flex flex-col gap-2.5 rounded-xl p-3 text-xs"
+                className="flex flex-col px-3.5 py-6"
                 style={{
-                  backgroundColor: hexWithAlpha(palette.bg, 0.45),
-                  border: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
                   fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
                 }}
               >
-                <div className="space-y-1">
-                  <div className="flex items-center gap-1.5 text-[11.5px] font-semibold" style={{ color: palette.text }}>
-                    <HardDrive className="h-3.5 w-3.5 shrink-0" style={{ color: palette.accent }} />
-                    <span className="truncate">
+                <div className="mb-3 flex items-center gap-2">
+                  <div
+                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md"
+                    style={{
+                      backgroundColor: hexWithAlpha(palette.text, 0.055),
+                      border: `1px solid ${hexWithAlpha(palette.border, 0.4)}`,
+                    }}
+                  >
+                    {workspaceRootPath ? (
+                      <HardDrive className="h-3.5 w-3.5" style={{ color: palette.accent }} />
+                    ) : (
+                      <FolderOpen className="h-3.5 w-3.5" style={{ color: palette.muted }} />
+                    )}
+                  </div>
+                  <div className="min-w-0">
+                    <div
+                      className="truncate text-[12px] font-medium tracking-[-0.01em]"
+                      style={{ color: palette.text }}
+                    >
                       {workspaceRootPath
                         ? workspaceRootPath.split(/[\\/]/).filter(Boolean).pop() || workspaceRootPath
-                        : 'No project folder'}
-                    </span>
+                        : 'No folder open'}
+                    </div>
+                    <div
+                      className="truncate text-[10.5px]"
+                      style={{ color: palette.muted }}
+                      title={workspaceRootPath || undefined}
+                    >
+                      {workspaceRootPath || 'Open a local folder to start'}
+                    </div>
                   </div>
-                  <p className="text-[10.5px] leading-relaxed" style={{ color: palette.muted }}>
-                    {workspaceRootPath
-                      ? `Synced to ${workspaceRootPath}. Create a file or right-click anywhere here.`
-                      : 'Choose where to save your project on disk, or create your first file.'}
-                  </p>
                 </div>
 
-                <div className="flex flex-col gap-1.5">
-                  {onChooseProjectFolder && (
-                    <button
-                      type="button"
-                      onClick={onChooseProjectFolder}
-                      className="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition-opacity hover:opacity-95"
-                      style={{
-                        backgroundColor: palette.accent,
-                        color: palette.bg,
-                      }}
-                    >
-                      <FolderOpen className="h-3.5 w-3.5" />
-                      <span>{workspaceRootPath ? 'Change Project Folder' : 'Choose Project Folder'}</span>
-                    </button>
-                  )}
+                {onChooseProjectFolder && (
+                  <button
+                    type="button"
+                    onClick={onChooseProjectFolder}
+                    className="mb-3 flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-[5px] px-3 py-[6px] text-[11.5px] font-medium transition-colors"
+                    style={{
+                      backgroundColor: hexWithAlpha(palette.accent, palette.isLight ? 0.14 : 0.16),
+                      color: palette.accent,
+                      border: `1px solid ${hexWithAlpha(palette.accent, 0.3)}`,
+                    }}
+                  >
+                    <FolderOpen className="h-3.5 w-3.5" />
+                    <span>{workspaceRootPath ? 'Switch Folder' : 'Open Folder'}</span>
+                  </button>
+                )}
 
-                  <div className="grid grid-cols-2 gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => startInlineCreate('file', null)}
-                      className="flex cursor-pointer items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-medium transition-colors"
-                      style={{
-                        backgroundColor: hexWithAlpha(palette.surface, 0.8),
-                        border: `1px solid ${hexWithAlpha(palette.border, 0.45)}`,
-                        color: palette.text,
-                      }}
-                    >
-                      <FilePlus2 className="h-3 w-3" style={{ color: palette.accent }} />
-                      <span>New File</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => startInlineCreate('folder', null)}
-                      className="flex cursor-pointer items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-medium transition-colors"
-                      style={{
-                        backgroundColor: hexWithAlpha(palette.surface, 0.8),
-                        border: `1px solid ${hexWithAlpha(palette.border, 0.45)}`,
-                        color: palette.text,
-                      }}
-                    >
-                      <FolderPlus className="h-3 w-3" style={{ color: palette.highlight }} />
-                      <span>New Folder</span>
-                    </button>
-                  </div>
-
+                <div
+                  className="flex flex-col pt-2.5"
+                  style={{ borderTop: `1px solid ${hexWithAlpha(palette.border, 0.28)}` }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => startInlineCreate('file', null)}
+                    className="flex cursor-pointer items-center gap-2 rounded-[4px] px-1.5 py-1.5 text-left text-[11.5px] transition-colors hover:bg-white/[0.045]"
+                    style={{ color: hexWithAlpha(palette.text, 0.84) }}
+                  >
+                    <FilePlus2 className="h-3.5 w-3.5 shrink-0 opacity-75" style={{ color: palette.muted }} />
+                    <span>New File</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => startInlineCreate('folder', null)}
+                    className="flex cursor-pointer items-center gap-2 rounded-[4px] px-1.5 py-1.5 text-left text-[11.5px] transition-colors hover:bg-white/[0.045]"
+                    style={{ color: hexWithAlpha(palette.text, 0.84) }}
+                  >
+                    <FolderPlus className="h-3.5 w-3.5 shrink-0 opacity-75" style={{ color: palette.muted }} />
+                    <span>New Folder</span>
+                  </button>
                   <button
                     type="button"
                     onClick={onOpenInitLua}
-                    className="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-[11px] font-medium transition-colors"
-                    style={{
-                      backgroundColor: 'transparent',
-                      border: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
-                      color: palette.muted,
-                    }}
+                    className="flex cursor-pointer items-center gap-2 rounded-[4px] px-1.5 py-1.5 text-left text-[11.5px] transition-colors hover:bg-white/[0.045]"
+                    style={{ color: palette.muted }}
                   >
-                    <FileCode2 className="h-3 w-3" style={{ color: palette.highlight }} />
-                    <span>Open .mindforge/init.lua</span>
+                    <FileCode2 className="h-3.5 w-3.5 shrink-0 opacity-70" />
+                    <span className="truncate font-mono text-[11px]">init.lua</span>
                   </button>
                 </div>
+              </div>
+            ) : isWorkspaceLoading && nodes.length <= 3 ? (
+              <div className="space-y-1.5 px-2 py-2" aria-busy="true" aria-label="Loading workspace">
+                {[72, 58, 84, 64, 78, 52, 68].map((w, idx) => (
+                  <div key={idx} className="flex items-center gap-2 py-0.5">
+                    <div
+                      className="h-3.5 w-3.5 shrink-0 animate-pulse rounded-[3px]"
+                      style={{ backgroundColor: hexWithAlpha(palette.border, 0.35) }}
+                    />
+                    <div
+                      className="h-2.5 animate-pulse rounded-[3px]"
+                      style={{
+                        width: `${w}%`,
+                        backgroundColor: hexWithAlpha(palette.border, 0.28),
+                      }}
+                    />
+                  </div>
+                ))}
               </div>
             ) : (
               renderTree(null, 0)

@@ -80,20 +80,22 @@ export const SettingRow: React.FC<{
 export const SettingSwitch: React.FC<{
   checked: boolean;
   palette: ThemePalette;
+  ariaLabel?: string;
   onChange: (next: boolean) => void;
-}> = ({ checked, palette, onChange }) => (
+}> = ({ checked, palette, ariaLabel, onChange }) => (
   <button
     type="button"
     role="switch"
     aria-checked={checked}
+    aria-label={ariaLabel}
     onClick={() => onChange(!checked)}
-    className="relative inline-flex h-[22px] w-[40px] shrink-0 cursor-pointer items-center rounded-full transition-all duration-150 focus-visible:outline-2 focus-visible:outline-offset-2"
+    className="relative inline-flex h-[22px] w-[40px] shrink-0 cursor-pointer items-center rounded-full transition-all duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 active:scale-[0.96]"
     style={{
       backgroundColor: checked
         ? palette.accent
         : hexWithAlpha(palette.surface, palette.isLight ? 0.95 : 1),
       boxShadow: checked
-        ? `0 0 10px ${hexWithAlpha(palette.accent, 0.38)}, inset 0 1px 0 rgba(255,255,255,0.22)`
+        ? `0 0 10px ${hexWithAlpha(palette.accent, 0.34)}, inset 0 1px 0 rgba(255,255,255,0.22)`
         : `inset 0 0 0 1.5px ${hexWithAlpha(palette.border, palette.isLight ? 0.9 : 0.72)}`,
       outlineColor: palette.accent,
     }}
@@ -132,16 +134,17 @@ export function SettingSegmented<T extends string | number>({
           <button
             key={String(opt.value)}
             type="button"
+            aria-pressed={active}
             onClick={() => onChange(opt.value)}
             className={`cursor-pointer rounded-[4px] px-2.5 py-1.5 text-[11.5px] font-semibold transition-all ${
               mono ? 'font-mono tabular-nums' : ''
             }`}
             style={{
               fontFamily: opt.fontFamily,
-              backgroundColor: active ? hexWithAlpha(palette.accent, 0.22) : 'transparent',
+              backgroundColor: active ? hexWithAlpha(palette.accent, 0.2) : 'transparent',
               color: active ? palette.text : hexWithAlpha(palette.text, 0.65),
               boxShadow: active
-                ? `inset 0 0 0 1px ${hexWithAlpha(palette.accent, 0.62)}`
+                ? `inset 0 0 0 1px ${hexWithAlpha(palette.accent, 0.58)}`
                 : 'none',
             }}
           >
@@ -158,8 +161,10 @@ export const SettingStepper: React.FC<{
   onDec: () => void;
   onInc: () => void;
   onReset?: () => void;
+  decDisabled?: boolean;
+  incDisabled?: boolean;
   palette: ThemePalette;
-}> = ({ display, onDec, onInc, onReset, palette }) => (
+}> = ({ display, onDec, onInc, onReset, decDisabled, incDisabled, palette }) => (
   <div
     className="inline-flex items-center rounded-[6px]"
     style={{
@@ -169,8 +174,10 @@ export const SettingStepper: React.FC<{
   >
     <button
       type="button"
+      aria-label="Decrease"
+      disabled={decDisabled}
       onClick={onDec}
-      className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-l-[6px] opacity-80 transition-colors hover:bg-white/10 hover:opacity-100"
+      className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-l-[6px] opacity-80 transition-colors hover:bg-white/10 hover:opacity-100 disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent"
       style={{ color: palette.text }}
     >
       <Minus className="h-3 w-3" />
@@ -179,7 +186,8 @@ export const SettingStepper: React.FC<{
       type="button"
       onClick={onReset}
       disabled={!onReset}
-      className={`min-w-[50px] px-1.5 text-center font-mono text-[11.5px] font-semibold tabular-nums ${
+      title={onReset ? 'Click to reset to default' : undefined}
+      className={`min-w-[52px] px-1.5 text-center font-mono text-[11.5px] font-semibold tabular-nums ${
         onReset ? 'cursor-pointer hover:underline' : 'cursor-default'
       }`}
       style={{ color: palette.text }}
@@ -188,8 +196,10 @@ export const SettingStepper: React.FC<{
     </button>
     <button
       type="button"
+      aria-label="Increase"
+      disabled={incDisabled}
       onClick={onInc}
-      className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-r-[6px] opacity-80 transition-colors hover:bg-white/10 hover:opacity-100"
+      className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-r-[6px] opacity-80 transition-colors hover:bg-white/10 hover:opacity-100 disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent"
       style={{ color: palette.text }}
     >
       <Plus className="h-3 w-3" />

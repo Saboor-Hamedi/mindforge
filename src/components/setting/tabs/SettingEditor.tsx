@@ -42,8 +42,11 @@ export const SettingEditor: React.FC<SettingEditorProps> = ({
         <SettingStepper
           display={`${settings.fontSize}px`}
           palette={palette}
+          decDisabled={settings.fontSize <= 11}
+          incDisabled={settings.fontSize >= 22}
           onDec={() => onUpdateSettings({ fontSize: Math.max(11, settings.fontSize - 1) })}
           onInc={() => onUpdateSettings({ fontSize: Math.min(22, settings.fontSize + 1) })}
+          onReset={() => onUpdateSettings({ fontSize: 13 })}
         />
       </SettingRow>
 
@@ -55,6 +58,8 @@ export const SettingEditor: React.FC<SettingEditorProps> = ({
         <SettingStepper
           display={`${Math.round(settings.zoomLevel * 100)}%`}
           palette={palette}
+          decDisabled={settings.zoomLevel <= 0.7}
+          incDisabled={settings.zoomLevel >= 2.0}
           onDec={() =>
             onUpdateSettings({
               zoomLevel: Math.max(0.7, Math.round((settings.zoomLevel - 0.1) * 10) / 10),
@@ -190,8 +195,36 @@ export const SettingEditor: React.FC<SettingEditorProps> = ({
       </SettingRow>
 
       <SettingRow
+        label="Code minimap"
+        hint="Lightweight canvas overview of the full file on the right edge"
+        palette={palette}
+      >
+        <SettingSwitch
+          checked={
+            settings.installedPlugins.includes('wfxr.minimap') &&
+            !settings.disabledPlugins.includes('wfxr.minimap')
+          }
+          palette={palette}
+          onChange={(next) => {
+            const installed = new Set(settings.installedPlugins);
+            const disabled = new Set(settings.disabledPlugins);
+            if (next) {
+              installed.add('wfxr.minimap');
+              disabled.delete('wfxr.minimap');
+            } else {
+              disabled.add('wfxr.minimap');
+            }
+            onUpdateSettings({
+              installedPlugins: Array.from(installed),
+              disabledPlugins: Array.from(disabled),
+            });
+          }}
+        />
+      </SettingRow>
+
+      <SettingRow
         label="Dim inactive lines"
-        hint="Focus mode (settings.json: editor.dimInactiveLines · init.lua: vim.opt.twilight)"
+        hint="Focus mode (Alt+T or :twilight)"
         palette={palette}
       >
         <SettingSwitch
@@ -233,12 +266,15 @@ export const SettingEditor: React.FC<SettingEditorProps> = ({
         <SettingStepper
           display={`${settings.sidebarWidth}px`}
           palette={palette}
+          decDisabled={settings.sidebarWidth <= 180}
+          incDisabled={settings.sidebarWidth >= 420}
           onDec={() =>
             onUpdateSettings({ sidebarWidth: Math.max(180, settings.sidebarWidth - 20) })
           }
           onInc={() =>
             onUpdateSettings({ sidebarWidth: Math.min(420, settings.sidebarWidth + 20) })
           }
+          onReset={() => onUpdateSettings({ sidebarWidth: 240 })}
         />
       </SettingRow>
 
@@ -251,6 +287,8 @@ export const SettingEditor: React.FC<SettingEditorProps> = ({
         <SettingStepper
           display={`${settings.sidebarFontSize ?? 12}px`}
           palette={palette}
+          decDisabled={(settings.sidebarFontSize ?? 12) <= 10}
+          incDisabled={(settings.sidebarFontSize ?? 12) >= 20}
           onDec={() =>
             onUpdateSettings({
               sidebarFontSize: Math.max(10, (settings.sidebarFontSize ?? 12) - 1),
@@ -263,6 +301,28 @@ export const SettingEditor: React.FC<SettingEditorProps> = ({
           }
           onReset={() => onUpdateSettings({ sidebarFontSize: 12 })}
         />
+      </SettingRow>
+    </SettingGroup>
+
+    <SettingGroup label="Code Folding" description="Click {...} or gutter chevrons" palette={palette}>
+      <SettingRow
+        label="Fold / unfold current block"
+        hint="Also works by clicking the {...} pill or double-clicking the gutter line"
+        palette={palette}
+      >
+        <span className="font-mono text-[11px] opacity-80" style={{ color: palette.text }}>
+          Ctrl+Shift+[ / ] · za / zc / zo
+        </span>
+      </SettingRow>
+      <SettingRow
+        label="Fold / unfold all top-level blocks"
+        hint="Collapse functions, classes, arrays, and multi-line comments"
+        palette={palette}
+        last
+      >
+        <span className="font-mono text-[11px] opacity-80" style={{ color: palette.text }}>
+          Ctrl+Alt+[ / ] · zM / zR
+        </span>
       </SettingRow>
     </SettingGroup>
   </div>

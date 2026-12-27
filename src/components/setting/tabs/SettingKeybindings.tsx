@@ -34,7 +34,36 @@ export const SettingKeybindings: React.FC<SettingKeybindingsProps> = ({
   onStartRecording,
   onResetSingle,
   onResetDefaults,
-}) => (
+}) => {
+  const [scopeFilter, setScopeFilter] = React.useState<string>('all');
+
+  const modifiedCount = React.useMemo(
+    () =>
+      filteredKeybindings.filter((kb) => {
+        const def = DEFAULT_KEYS_MAP.get(kb.id);
+        return typeof def === 'string' && def !== kb.keys;
+      }).length,
+    [filteredKeybindings]
+  );
+
+  const categories = React.useMemo(() => {
+    const set = new Set<string>();
+    for (const kb of filteredKeybindings) set.add(kb.category);
+    return Array.from(set);
+  }, [filteredKeybindings]);
+
+  const visibleBindings = React.useMemo(() => {
+    if (scopeFilter === 'all') return filteredKeybindings;
+    if (scopeFilter === 'modified') {
+      return filteredKeybindings.filter((kb) => {
+        const def = DEFAULT_KEYS_MAP.get(kb.id);
+        return typeof def === 'string' && def !== kb.keys;
+      });
+    }
+    return filteredKeybindings.filter((kb) => kb.category === scopeFilter);
+  }, [filteredKeybindings, scopeFilter]);
+
+  return (
   <div>
     <div
       className="mb-3 flex items-center justify-between gap-3 rounded-[8px] px-4 py-2.5 text-[11.5px]"
@@ -44,7 +73,7 @@ export const SettingKeybindings: React.FC<SettingKeybindingsProps> = ({
         color: hexWithAlpha(palette.text, 0.85),
       }}
     >
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <Keyboard className="h-3.5 w-3.5 shrink-0" style={{ color: palette.accent }} />
         <span>Click any shortcut to edit it in the recorder modal. Press</span>
         <kbd
@@ -61,7 +90,7 @@ export const SettingKeybindings: React.FC<SettingKeybindingsProps> = ({
       </div>
     </div>
 
-    <div className="mb-3 flex items-center gap-2">
+    <div className="mb-2.5 flex items-center gap-2">
       <div
         className="flex flex-1 items-center gap-2 rounded-[6px] px-3 py-2"
         style={{
@@ -92,7 +121,10 @@ export const SettingKeybindings: React.FC<SettingKeybindingsProps> = ({
       </div>
       <button
         type="button"
-        onClick={() => onResetDefaults(DEFAULT_KEYBINDINGS)}
+        onClick={() => {
+          setScopeFilter('all');
+          onResetDefaults(DEFAULT_KEYBINDINGS);
+        }}
         className="flex cursor-pointer items-center gap-1.5 rounded-[6px] px-3 py-2 text-[11.5px] font-semibold transition-opacity hover:opacity-95"
         style={settingButtonStyle(palette)}
       >
@@ -101,22 +133,49 @@ export const SettingKeybindings: React.FC<SettingKeybindingsProps> = ({
       </button>
     </div>
 
+    <div className="mb-3 flex flex-wrap items-center gap-1.5">
+      {[
+        { id: 'all', label: `All (${filteredKeybindings.length})` },
+        ...(modifiedCount > 0 ? [{ id: 'modified', label: `Modified (${modifiedCount})` }] : []),
+        ...categories.map((c) => ({ id: c, label: c })),
+      ].map((chip) => {
+        const active = scopeFilter === chip.id;
+        return (
+          <button
+            key={chip.id}
+            type="button"
+            onClick={() => setScopeFilter(chip.id)}
+            className="cursor-pointer rounded-[5px] px-2.5 py-1 text-[11px] font-semibold transition-colors hover:bg-white/[0.06]"
+            style={{
+              backgroundColor: active ? hexWithAlpha(palette.accent, 0.16) : hexWithAlpha(palette.bg, 0.65),
+              border: `1px solid ${
+                active ? hexWithAlpha(palette.accent, 0.52) : hexWithAlpha(palette.border, 0.34)
+              }`,
+              color: active ? palette.text : hexWithAlpha(palette.text, 0.68),
+            }}
+          >
+            {chip.label}
+          </button>
+        );
+      })}
+    </div>
+
     <SettingGroup
       label="Keybindings"
-      description={`${filteredKeybindings.length} shown`}
+      description={`${visibleBindings.length} shown`}
       palette={palette}
     >
-      {filteredKeybindings.length === 0 ? (
+      {visibleBindings.length === 0 ? (
         <div
           className="px-4 py-8 text-center text-[12.5px]"
           style={{ color: hexWithAlpha(palette.text, 0.6) }}
         >
-          No shortcuts match &ldquo;{kbFilter}&rdquo;.
+          No shortcuts match this filter.
         </div>
       ) : (
-        filteredKeybindings.map((kb, idx) => {
+        visibleBindings.map((kb, idx) => {
           const isEditing = recordingId === kb.id;
-          const isLast = idx === filteredKeybindings.length - 1;
+          const isLast = idx === visibleBindings.length - 1;
           const defaultKey = DEFAULT_KEYS_MAP.get(kb.id);
           const isModified = typeof defaultKey === 'string' && defaultKey !== kb.keys;
           const parts = kb.keys ? formatKeyComboDisplay(kb.keys).split('+') : [];
@@ -218,4 +277,5 @@ export const SettingKeybindings: React.FC<SettingKeybindingsProps> = ({
       )}
     </SettingGroup>
   </div>
-);
+  );
+};

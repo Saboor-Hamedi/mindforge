@@ -99,6 +99,7 @@ import {
   loadTabs,
   loadWorkspace,
   loadWorkspaceRootPath,
+  loadWorkspaceSessionTabs,
   saveActiveFileId,
   saveActivity,
   saveAiMessages,
@@ -108,6 +109,7 @@ import {
   saveTabs,
   saveWorkspace,
   saveWorkspaceRootPath,
+  saveWorkspaceSessionTabs,
   todayKey,
 } from '../utils/storage';
 import { ExplorerSidebar, MINDFORGE_DRAG_MIME } from '../components/ExplorerSidebar';
@@ -267,6 +269,14 @@ export function AppContainer() {
   const [workspaceRootPath, setWorkspaceRootPath] = useState<string | null>(() =>
     loadWorkspaceRootPath()
   );
+  const [isWorkspaceLoading, setIsWorkspaceLoading] = useState<boolean>(() => {
+    const savedRoot = loadWorkspaceRootPath();
+    if (!savedRoot) return false;
+    return !initData.nodes.some(
+      (n) => n.id !== 'dir_mindforge' && n.id !== 'file_init_lua' && n.parentId !== 'dir_mindforge'
+    );
+  });
+  const hydratedRootRef = useRef<string | null>(null);
   const [updateWizardOpen, setUpdateWizardOpen] = useState(false);
   const [pythonEnvPickerOpen, setPythonEnvPickerOpen] = useState(false);
   const [createRequest, setCreateRequest] = useState<{
@@ -304,21 +314,61 @@ export function AppContainer() {
   const wasModalOpenRef = useRef(false);
   const prevAppModeRef = useRef<AppMode>(appMode);
   const prevRightPaneOpenRef = useRef<boolean>(rightPaneOpen);
+  const lastNonInspectorElRef = useRef<HTMLElement | null>(null);
+  const preInspectorFocusRef = useRef<{
+    el: HTMLElement | null;
+    isEditorTextarea: boolean;
+    pane: 'primary' | 'split';
+  } | null>(null);
 
-  // When toggling the AI Agent / Right Inspector OFF, immediately return focus & caret to the active editor pane
+  // Track the most recently focused element outside the Right Inspector so Ctrl+Shift+B can restore exact focus on close
   useEffect(() => {
-    if (prevRightPaneOpenRef.current && !rightPaneOpen && appMode === 'normal') {
+    const onFocusIn = (e: FocusEvent) => {
+      const target = e.target;
+      if (!(target instanceof HTMLElement)) return;
+      if (target.closest('[data-right-inspector="true"]')) return;
+      if (target === document.body || target === document.documentElement) return;
+      lastNonInspectorElRef.current = target;
+    };
+    document.addEventListener('focusin', onFocusIn, true);
+    return () => document.removeEventListener('focusin', onFocusIn, true);
+  }, []);
+
+  // Save prior focus on AI Agent / Right Inspector open, and restore exact prior focus/position on close
+  useEffect(() => {
+    const wasOpen = prevRightPaneOpenRef.current;
+    prevRightPaneOpenRef.current = rightPaneOpen;
+
+    if (!wasOpen && rightPaneOpen) {
+      const priorEl = lastNonInspectorElRef.current;
+      const isEditorTextarea = Boolean(priorEl?.classList.contains('mf-editor-textarea'));
+      preInspectorFocusRef.current = {
+        el: priorEl,
+        isEditorTextarea,
+        pane: activePane,
+      };
+      return;
+    }
+
+    if (wasOpen && !rightPaneOpen) {
+      const saved = preInspectorFocusRef.current;
+      preInspectorFocusRef.current = null;
       const rafId = window.requestAnimationFrame(() => {
-        if (activePane === 'split' && splitFileId) {
-          setSplitFocusSignal((s) => s + 1);
-        } else if (activeFileId) {
-          setEditorFocusSignal((s) => s + 1);
+        if (saved && !saved.isEditorTextarea && saved.el && saved.el.isConnected) {
+          saved.el.focus({ preventScroll: true });
+          return;
+        }
+        if (appMode === 'normal') {
+          const targetPane = saved?.pane ?? activePane;
+          if (targetPane === 'split' && splitFileId) {
+            setSplitFocusSignal((s) => s + 1);
+          } else if (activeFileId) {
+            setEditorFocusSignal((s) => s + 1);
+          }
         }
       });
-      prevRightPaneOpenRef.current = rightPaneOpen;
       return () => window.cancelAnimationFrame(rafId);
     }
-    prevRightPaneOpenRef.current = rightPaneOpen;
   }, [rightPaneOpen, appMode, activePane, activeFileId, splitFileId]);
 
   const activeDatabase = useMemo(() => {
@@ -529,19 +579,25 @@ export function AppContainer() {
 
   // Restore focus & remembered caret whenever returning from Settings / Docs / Graph / Marketplace
   useEffect(() => {
-    if (prevAppModeRef.current !== 'normal' && appMode === 'normal' && activeFileId) {
-      const remembered = cursorByFileRef.current[activeFileId];
-      if (typeof remembered === 'number') {
-        setCursor(remembered);
+    if (prevAppModeRef.current !== 'normal' && appMode === 'normal' && !rightPaneOpen) {
+      if (activeFileId) {
+        const remembered = cursorByFileRef.current[activeFileId];
+        if (typeof remembered === 'number') {
+          setCursor(remembered);
+        }
       }
       const rafId = window.requestAnimationFrame(() => {
-        setEditorFocusSignal((s) => s + 1);
+        if (activePane === 'split' && splitFileId) {
+          setSplitFocusSignal((s) => s + 1);
+        } else if (activeFileId) {
+          setEditorFocusSignal((s) => s + 1);
+        }
       });
       prevAppModeRef.current = appMode;
       return () => window.cancelAnimationFrame(rafId);
     }
     prevAppModeRef.current = appMode;
-  }, [appMode, activeFileId]);
+  }, [appMode, rightPaneOpen, activePane, activeFileId, splitFileId]);
 
   const visibleFiles = useMemo(
     () => filterVisibleFiles(files, settings.excludePatterns),
@@ -689,90 +745,170 @@ export function AppContainer() {
 
   // Real disk folder loader & sync helper
   const loadDiskWorkspaceFromRoot = useCallback(
-    async (rootPath: string): Promise<WorkspaceNode[]> => {
-      const entries = await fsReadWorkspaceDir(rootPath);
-      const now = new Date().toISOString();
-      // Preserve internal hidden .mindforge config nodes
-      const internalConfigNodes = nodes.filter(
-        (n) =>
-          n.id === 'dir_mindforge' ||
-          n.id === 'file_init_lua' ||
-          n.id === 'file_settings_json' ||
-          n.parentId === 'dir_mindforge'
-      );
-      const baseConfigs =
-        internalConfigNodes.length > 0
-          ? internalConfigNodes
-          : SEED_WORKSPACE.filter(
-              (n) => n.id === 'dir_mindforge' || n.id === 'file_init_lua' || n.id === 'file_settings_json'
-            );
+    async (rootPath: string, opts?: { restoreSession?: boolean }): Promise<WorkspaceNode[]> => {
+      setIsWorkspaceLoading(true);
+      try {
+        const entries = await fsReadWorkspaceDir(rootPath);
+        const now = new Date().toISOString();
+        // Preserve internal hidden .mindforge config nodes
+        const internalConfigNodes = nodes.filter(
+          (n) =>
+            n.id === 'dir_mindforge' ||
+            n.id === 'file_init_lua' ||
+            n.id === 'file_settings_json' ||
+            n.parentId === 'dir_mindforge'
+        );
+        const baseConfigs =
+          internalConfigNodes.length > 0
+            ? internalConfigNodes
+            : SEED_WORKSPACE.filter(
+                (n) => n.id === 'dir_mindforge' || n.id === 'file_init_lua' || n.id === 'file_settings_json'
+              );
 
-      const folderIdByRel = new Map<string, string>();
-      const diskNodes: WorkspaceNode[] = [];
+        const folderIdByRel = new Map<string, string>();
+        const diskNodes: WorkspaceNode[] = [];
 
-      const ensureFolderChain = (relDir: string): string | null => {
-        if (!relDir) return null;
-        const cached = folderIdByRel.get(relDir);
-        if (cached) return cached;
-        const parts = relDir.split('/').filter(Boolean);
-        let curParent: string | null = null;
-        let acc = '';
-        for (const seg of parts) {
-          acc = acc ? `${acc}/${seg}` : seg;
-          const existingId = folderIdByRel.get(acc);
-          if (existingId) {
-            curParent = existingId;
+        const ensureFolderChain = (relDir: string): string | null => {
+          if (!relDir) return null;
+          const cached = folderIdByRel.get(relDir);
+          if (cached) return cached;
+          const parts = relDir.split('/').filter(Boolean);
+          let curParent: string | null = null;
+          let acc = '';
+          for (const seg of parts) {
+            acc = acc ? `${acc}/${seg}` : seg;
+            const existingId = folderIdByRel.get(acc);
+            if (existingId) {
+              curParent = existingId;
+            } else {
+              const id = `dir_disk_${acc.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+              folderIdByRel.set(acc, id);
+              diskNodes.push({
+                id,
+                name: seg,
+                kind: 'folder',
+                parentId: curParent,
+                createdAt: now,
+                updatedAt: now,
+              });
+              curParent = id;
+            }
+          }
+          return curParent;
+        };
+
+        for (const entry of entries) {
+          if (entry.path === '.mindforge' || entry.path.startsWith('.mindforge/')) continue;
+          if (entry.isDir) {
+            ensureFolderChain(entry.path);
           } else {
-            const id = `dir_disk_${acc.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
-            folderIdByRel.set(acc, id);
+            const lastSlash = entry.path.lastIndexOf('/');
+            const parentRel = lastSlash === -1 ? '' : entry.path.slice(0, lastSlash);
+            const parentId = ensureFolderChain(parentRel);
             diskNodes.push({
-              id,
-              name: seg,
-              kind: 'folder',
-              parentId: curParent,
+              id: `file_disk_${entry.path.replace(/[^a-zA-Z0-9_-]/g, '_')}`,
+              name: entry.name,
+              kind: 'file',
+              parentId,
+              language: inferLanguageFromName(entry.name),
+              content: entry.content ?? '',
               createdAt: now,
               updatedAt: now,
             });
-            curParent = id;
           }
         }
-        return curParent;
-      };
 
-      for (const entry of entries) {
-        if (entry.path === '.mindforge' || entry.path.startsWith('.mindforge/')) continue;
-        if (entry.isDir) {
-          ensureFolderChain(entry.path);
-        } else {
-          const lastSlash = entry.path.lastIndexOf('/');
-          const parentRel = lastSlash === -1 ? '' : entry.path.slice(0, lastSlash);
-          const parentId = ensureFolderChain(parentRel);
-          diskNodes.push({
-            id: `file_disk_${entry.path.replace(/[^a-zA-Z0-9_-]/g, '_')}`,
-            name: entry.name,
-            kind: 'file',
-            parentId,
-            language: inferLanguageFromName(entry.name),
-            content: entry.content ?? '',
-            createdAt: now,
-            updatedAt: now,
-          });
+        const merged = [...baseConfigs, ...diskNodes];
+        const nextBaselines: Record<string, string> = {};
+        const byId = new Map<string, WorkspaceNode>();
+        for (const n of merged) {
+          byId.set(n.id, n);
+          if (n.kind === 'file') nextBaselines[n.id] = n.content ?? '';
         }
-      }
 
-      const merged = [...baseConfigs, ...diskNodes];
-      const nextBaselines: Record<string, string> = {};
-      for (const n of merged) {
-        if (n.kind === 'file') nextBaselines[n.id] = n.content ?? '';
+        const pathToFile = new Map<string, WorkspaceNode>();
+        for (const n of merged) {
+          if (n.kind !== 'file') continue;
+          const segs: string[] = [n.name];
+          let p = n.parentId;
+          let guard = 0;
+          while (p && guard++ < 64) {
+            const parent = byId.get(p);
+            if (!parent) break;
+            segs.push(parent.name);
+            p = parent.parentId;
+          }
+          segs.reverse();
+          pathToFile.set(segs.join('/'), n);
+        }
+
+        let restoredTabs: OpenTab[] = [];
+        let restoredActiveId: string | null = null;
+        let restoredSplitId: string | null = null;
+        let restoredActiveCursor = 0;
+        let restoredSplitCursor = 0;
+
+        if (opts?.restoreSession !== false) {
+          const session = loadWorkspaceSessionTabs(rootPath);
+          if (session) {
+            const seen = new Set<string>();
+            for (const relPath of session.openTabPaths) {
+              const target = pathToFile.get(relPath);
+              if (target && !seen.has(target.id)) {
+                seen.add(target.id);
+                restoredTabs.push({ fileId: target.id, title: target.name, path: relPath, isDirty: false });
+              }
+            }
+            for (const [relPath, offset] of Object.entries(session.cursors)) {
+              const target = pathToFile.get(relPath);
+              if (target) {
+                const maxLen = (target.content ?? '').length;
+                cursorByFileRef.current[target.id] = Math.max(0, Math.min(Math.round(offset), maxLen));
+              }
+            }
+            if (session.activeTabPath) {
+              const activeTarget = pathToFile.get(session.activeTabPath);
+              if (activeTarget) {
+                restoredActiveId = activeTarget.id;
+                if (!seen.has(activeTarget.id)) {
+                  restoredTabs.push({
+                    fileId: activeTarget.id,
+                    title: activeTarget.name,
+                    path: session.activeTabPath,
+                    isDirty: false,
+                  });
+                }
+                restoredActiveCursor = cursorByFileRef.current[activeTarget.id] ?? 0;
+              }
+            }
+            if (!restoredActiveId && restoredTabs.length > 0) {
+              restoredActiveId = restoredTabs[0].fileId;
+              restoredActiveCursor = cursorByFileRef.current[restoredActiveId] ?? 0;
+            }
+            if (session.splitTabPath) {
+              const splitTarget = pathToFile.get(session.splitTabPath);
+              if (splitTarget) {
+                restoredSplitId = splitTarget.id;
+                restoredSplitCursor = cursorByFileRef.current[splitTarget.id] ?? 0;
+              }
+            }
+          }
+        }
+
+        hydratedRootRef.current = rootPath;
+        setNodes(merged);
+        setSavedBaselines(nextBaselines);
+        setTabs(restoredTabs);
+        setActiveFileId(restoredActiveId);
+        setSplitFileId(restoredSplitId);
+        setCursor(restoredActiveCursor);
+        setSplitCursor(restoredSplitCursor);
+        setWorkspaceRootPath(rootPath);
+        saveWorkspaceRootPath(rootPath);
+        return merged;
+      } finally {
+        setIsWorkspaceLoading(false);
       }
-      setNodes(merged);
-      setSavedBaselines(nextBaselines);
-      setTabs([]);
-      setActiveFileId(null);
-      setSplitFileId(null);
-      setWorkspaceRootPath(rootPath);
-      saveWorkspaceRootPath(rootPath);
-      return merged;
     },
     [nodes]
   );
@@ -786,11 +922,51 @@ export function AppContainer() {
       (n) => n.id !== 'dir_mindforge' && n.id !== 'file_init_lua' && n.parentId !== 'dir_mindforge'
     );
     if (!hasNonInternal) {
-      void loadDiskWorkspaceFromRoot(workspaceRootPath).catch(() => {
+      void loadDiskWorkspaceFromRoot(workspaceRootPath, { restoreSession: true }).catch(() => {
         // Folder may have been moved/deleted; keep clean workspace
       });
+    } else {
+      hydratedRootRef.current = workspaceRootPath;
+      setIsWorkspaceLoading(false);
     }
   }, [workspaceRootPath, nodes, loadDiskWorkspaceFromRoot]);
+
+  // Lightweight per-workspace session persistence (tab paths + cursor offsets only, ZERO file contents)
+  const saveSessionNow = useCallback(() => {
+    if (!workspaceRootPath || isWorkspaceLoading || hydratedRootRef.current !== workspaceRootPath) return;
+    const openTabPaths: string[] = [];
+    const cursors: Record<string, number> = {};
+    for (const t of tabs) {
+      const rel = nodePathMap.get(t.fileId);
+      if (!rel) continue;
+      openTabPaths.push(rel);
+      const savedOffset =
+        t.fileId === activeFileId ? cursorRef.current : cursorByFileRef.current[t.fileId];
+      if (typeof savedOffset === 'number' && Number.isFinite(savedOffset) && savedOffset > 0) {
+        cursors[rel] = Math.round(savedOffset);
+      }
+    }
+    const activeTabPath = activeFileId ? nodePathMap.get(activeFileId) ?? null : null;
+    const splitTabPath = splitFileId ? nodePathMap.get(splitFileId) ?? null : null;
+    saveWorkspaceSessionTabs(workspaceRootPath, {
+      openTabPaths,
+      activeTabPath,
+      splitTabPath,
+      cursors,
+    });
+  }, [workspaceRootPath, isWorkspaceLoading, tabs, activeFileId, splitFileId, nodePathMap]);
+
+  useEffect(() => {
+    if (!workspaceRootPath || isWorkspaceLoading || hydratedRootRef.current !== workspaceRootPath) return;
+    const timer = window.setTimeout(saveSessionNow, 250);
+    return () => window.clearTimeout(timer);
+  }, [workspaceRootPath, isWorkspaceLoading, tabs, activeFileId, splitFileId, cursor, saveSessionNow]);
+
+  useEffect(() => {
+    const onUnload = () => saveSessionNow();
+    window.addEventListener('beforeunload', onUnload);
+    return () => window.removeEventListener('beforeunload', onUnload);
+  }, [saveSessionNow]);
 
   // Native OS Drag-and-Drop (Tauri v2 Webview): drop a whole project folder onto MF IDE like VS Code!
   const loadDiskWorkspaceRef = useRef(loadDiskWorkspaceFromRoot);
@@ -1407,6 +1583,8 @@ export function AppContainer() {
     gitState,
     setGitState,
     gitBusy,
+    gitFeedback,
+    clearGitFeedback,
     gitStatuses,
     handleStagePath,
     handleUnstagePath,
@@ -1425,6 +1603,9 @@ export function AppContainer() {
     handleApplyHunkRevert,
     handleCreateBranch,
     handleSwitchBranch,
+    handleMergeBranch,
+    handleResolveConflict,
+    handleAbortMerge,
     handleDeleteBranch,
   } = useGitWorkflow({
     initialFiles: files,
@@ -1707,6 +1888,7 @@ export function AppContainer() {
             .catch((err) => showToast(err instanceof Error ? err.message : 'Refresh failed'));
         },
         onOpenTerminal: () => setTerminalOpen(true),
+        isWorkspaceLoading,
         onStatusToast: showToast,
       }}
       dbPanelProps={{
@@ -1741,6 +1923,8 @@ export function AppContainer() {
         fontFamily: settings.fontFamily,
         isNativeDesktop: isTauriRuntime(),
         gitBusy,
+        gitFeedback,
+        onClearFeedback: clearGitFeedback,
         onCreateRepo: handleCreateRepo,
         onSetRemote: handleSetGitRemote,
         onPush: handlePushGit,
@@ -1758,6 +1942,9 @@ export function AppContainer() {
         onApplyHunkRevert: handleApplyHunkRevert,
         onCreateBranch: handleCreateBranch,
         onSwitchBranch: handleSwitchBranch,
+        onMergeBranch: handleMergeBranch,
+        onResolveConflict: handleResolveConflict,
+        onAbortMerge: handleAbortMerge,
         onDeleteBranch: handleDeleteBranch,
         onOpenFileById: openFileById,
         onToast: showToast,
@@ -1860,6 +2047,7 @@ export function AppContainer() {
         files,
         visibleFiles,
         workspaceRootPath,
+        isWorkspaceLoading,
         settings,
         activePlugins,
         palette,
