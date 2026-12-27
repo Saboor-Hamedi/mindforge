@@ -129,6 +129,9 @@ export function useIdeKeybindings({
     }
 
     const onKeyDown = (e: KeyboardEvent) => {
+      // Never fire IDE shortcuts while the centered Keybinding Recorder Modal is capturing keys
+      if (document.querySelector('[data-keybinding-recorder="true"]')) return;
+
       const mod = e.ctrlKey || e.metaKey;
       const key = e.key.toLowerCase();
 
@@ -143,6 +146,24 @@ export function useIdeKeybindings({
           prev.open && prev.mode === targetMode
             ? { ...prev, open: false }
             : { open: true, mode: targetMode }
+        );
+        return;
+      }
+
+      // Priority capture for Ctrl+? (Ctrl+Shift+/) -> Open Settings directly to Shortcuts tab
+      if (
+        mod &&
+        !e.altKey &&
+        (e.key === '?' || (e.shiftKey && (e.key === '/' || e.code === 'Slash'))) &&
+        (!comboToAction.has('ctrl+?') || comboToAction.get('ctrl+?') === 'openShortcuts')
+      ) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.repeat) return;
+        setSettingsInitialSection('keybindings');
+        setAppMode('settings');
+        window.dispatchEvent(
+          new CustomEvent('mindforge:open-settings-tab', { detail: { section: 'keybindings' } })
         );
         return;
       }
@@ -176,8 +197,12 @@ export function useIdeKeybindings({
             window.dispatchEvent(new CustomEvent('mindforge:close-find-bar'));
             return;
           }
+        } else if (matchedAction === 'quickFix') {
+          // Let CodeEditor handle Quick Fix cleanly when bound to its own key
+          return;
         } else {
           e.preventDefault();
+          e.stopPropagation();
           switch (matchedAction) {
           case 'quickOpen':
             if (e.repeat) return;
@@ -267,8 +292,17 @@ export function useIdeKeybindings({
             }
             return;
           case 'openSettings':
+            if (e.repeat) return;
             setSettingsInitialSection('appearance');
             setAppMode((m) => (m === 'settings' ? 'normal' : 'settings'));
+            return;
+          case 'openShortcuts':
+            if (e.repeat) return;
+            setSettingsInitialSection('keybindings');
+            setAppMode('settings');
+            window.dispatchEvent(
+              new CustomEvent('mindforge:open-settings-tab', { detail: { section: 'keybindings' } })
+            );
             return;
           case 'toggleSidebar':
             if (settings.zenMode) {
@@ -287,13 +321,19 @@ export function useIdeKeybindings({
             setTerminalOpen((v) => !v);
             return;
           case 'toggleZen':
-            updateSettings({ zenMode: !settings.zenMode });
+            if (e.repeat) return;
+            {
+              const nextZen = !settings.zenMode;
+              updateSettings({ zenMode: nextZen });
+              showToast(nextZen ? 'Zen Mode enabled' : 'Zen Mode disabled');
+            }
             return;
           case 'toggleTwilight':
             if (e.repeat) return;
             executeCommand(':twilight');
             return;
           case 'openMarketplace':
+            if (e.repeat) return;
             setAppMode((m) => (m === 'marketplace' ? 'normal' : 'marketplace'));
             return;
           case 'toggleInlineMd':

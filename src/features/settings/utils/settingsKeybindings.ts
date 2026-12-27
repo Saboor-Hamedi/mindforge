@@ -17,11 +17,13 @@ export const DEFAULT_KEYBINDINGS: IdeKeybinding[] = [
   { id: 'nextTab', label: 'Switch to Next Tab', category: 'Navigation', keys: 'ctrl+tab', vscodeCommand: 'workbench.action.nextEditor' },
   { id: 'prevTab', label: 'Switch to Previous Tab', category: 'Navigation', keys: 'ctrl+shift+tab', vscodeCommand: 'workbench.action.previousEditor' },
   { id: 'openSettings', label: 'Open Settings', category: 'View', keys: 'ctrl+,', vscodeCommand: 'workbench.action.openSettings' },
+  { id: 'openShortcuts', label: 'Open Keyboard Shortcuts', category: 'View', keys: 'ctrl+?', vscodeCommand: 'workbench.action.openGlobalKeybindings' },
   { id: 'toggleSidebar', label: 'Toggle Sidebar', category: 'View', keys: 'ctrl+b', vscodeCommand: 'workbench.action.toggleSidebarVisibility' },
   { id: 'toggleInspector', label: 'Toggle Right Inspector', category: 'View', keys: 'ctrl+\\', vscodeCommand: 'workbench.action.toggleAuxiliaryBar' },
   { id: 'toggleTerminal', label: 'Toggle Embedded Terminal', category: 'Tools', keys: 'ctrl+j', vscodeCommand: 'workbench.action.terminal.toggleTerminal' },
   { id: 'toggleZen', label: 'Toggle Zen Focus Mode', category: 'View', keys: 'ctrl+shift+z', vscodeCommand: 'workbench.action.toggleZenMode' },
   { id: 'toggleTwilight', label: 'Toggle Twilight (Dim Inactive Lines)', category: 'View', keys: 'alt+t', vscodeCommand: 'mindforge.toggleTwilight' },
+  { id: 'quickFix', label: 'Quick Fix / Code Actions', category: 'Editor', keys: 'ctrl+.', vscodeCommand: 'editor.action.quickFix' },
   { id: 'openMarketplace', label: 'Open Plugin Marketplace', category: 'Tools', keys: 'ctrl+shift+x', vscodeCommand: 'workbench.view.extensions' },
   { id: 'toggleInlineMd', label: 'Toggle Live Markdown', category: 'Editor', keys: 'ctrl+e', vscodeCommand: 'markdown.showPreview' },
   { id: 'findInFile', label: 'Find in File', category: 'Editor', keys: 'ctrl+f', vscodeCommand: 'actions.find' },
@@ -64,8 +66,16 @@ export function normalizeKeyCombo(raw: string): string {
       key = p === 'plus' ? '=' : p === 'minus' ? '-' : p === 'space' ? 'space' : p;
     }
   }
-  const orderedMods = ['ctrl', 'alt', 'shift'].filter((m) => mods.includes(m));
-  return key ? [...orderedMods, key].join('+') : '';
+  // Canonicalize shifted slash (`ctrl+shift+/`, `ctrl+shift+?`) to `ctrl+?`
+  let finalKey = key;
+  let finalMods = ['ctrl', 'alt', 'shift'].filter((m) => mods.includes(m));
+  if (finalKey === '?' && finalMods.includes('shift')) {
+    finalMods = finalMods.filter((m) => m !== 'shift');
+  } else if (finalKey === '/' && finalMods.includes('shift')) {
+    finalKey = '?';
+    finalMods = finalMods.filter((m) => m !== 'shift');
+  }
+  return finalKey ? [...finalMods, finalKey].join('+') : '';
 }
 
 export function eventToKeyCombo(e: KeyboardEvent): string | null {
@@ -81,6 +91,12 @@ export function eventToKeyCombo(e: KeyboardEvent): string | null {
     normalizedKey = e.code.slice(3).toLowerCase();
   } else if (e.altKey && /^Digit[0-9]$/.test(e.code)) {
     normalizedKey = e.code.slice(5);
+  } else if (k === '?' || (e.shiftKey && e.code === 'Slash')) {
+    normalizedKey = '?';
+  } else if (e.code === 'Period' && !e.shiftKey && (e.ctrlKey || e.metaKey || e.altKey)) {
+    normalizedKey = '.';
+  } else if (e.code === 'Comma' && !e.shiftKey && (e.ctrlKey || e.metaKey || e.altKey)) {
+    normalizedKey = ',';
   }
   if (normalizedKey === ' ') normalizedKey = 'space';
   else if (normalizedKey === '+') normalizedKey = '=';

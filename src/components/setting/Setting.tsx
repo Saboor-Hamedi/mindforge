@@ -20,6 +20,7 @@ import { IdeKeybinding, KeybindingActionId } from '../../types';
 import { hexWithAlpha } from '../../data/themes';
 import { countExcludedNodes } from '../../utils/excludeFilter';
 import {
+  DEFAULT_KEYBINDINGS,
   eventToKeyCombo,
   findDuplicateKeybinding,
   formatKeyComboDisplay,
@@ -39,6 +40,7 @@ import { SettingPanel, SettingQuickMatch } from './SettingPanel';
 import { SettingAppearance } from './tabs/SettingAppearance';
 import { SettingEditor } from './tabs/SettingEditor';
 import { SettingKeybindings } from './tabs/SettingKeybindings';
+import { KeybindingRecorderModal } from './KeybindingRecorderModal';
 import { SettingExclusions } from './tabs/SettingExclusions';
 import { SettingDatabases } from './tabs/SettingDatabases';
 import { SettingAgent } from './tabs/SettingAgent';
@@ -93,6 +95,16 @@ export const Setting: React.FC<SettingProps> = ({
     if (initialSection) setTab(mapSectionToTab(initialSection));
   }, [initialSection]);
 
+  // Allow Ctrl+? (or other commands) to jump directly to a Settings tab even if Settings is already open
+  useEffect(() => {
+    const onSwitchTab = (ev: Event) => {
+      const section = (ev as CustomEvent<{ section?: Parameters<typeof mapSectionToTab>[0] }>).detail?.section;
+      if (section) setTab(mapSectionToTab(section));
+    };
+    window.addEventListener('mindforge:open-settings-tab', onSwitchTab);
+    return () => window.removeEventListener('mindforge:open-settings-tab', onSwitchTab);
+  }, []);
+
   useEffect(() => {
     const onGlobalEsc = (e: KeyboardEvent) => {
       if (recordingId) return;
@@ -105,6 +117,40 @@ export const Setting: React.FC<SettingProps> = ({
     return () => window.removeEventListener('keydown', onGlobalEsc);
   }, [recordingId, quickSearch, onClose]);
 
+  const commitRecordedKeybinding = (mode: 'save' | 'unbind-other' | 'swap' = 'save') => {
+    if (!recordingId || !pendingCombo) return;
+    const targetBinding = settings.keybindings.find((kb) => kb.id === recordingId);
+    if (!targetBinding) return;
+    const dup = findDuplicateKeybinding(settings.keybindings, recordingId, pendingCombo);
+    if (dup && mode === 'save') {
+      setConflictBinding(dup);
+      return;
+    }
+    const prevKeys = targetBinding.keys;
+    const next = settings.keybindings.map((kb) => {
+      if (kb.id === recordingId) return { ...kb, keys: pendingCombo };
+      if (dup && kb.id === dup.id) {
+        return { ...kb, keys: mode === 'swap' ? prevKeys : '' };
+      }
+      return kb;
+    });
+    onUpdateSettings({ keybindings: next });
+    if (dup && mode === 'swap') {
+      onStatusToast?.(
+        `Swapped shortcuts: ${targetBinding.label} ↔ ${dup.label} (${formatKeyComboDisplay(pendingCombo)})`
+      );
+    } else if (dup && mode === 'unbind-other') {
+      onStatusToast?.(
+        `Assigned ${formatKeyComboDisplay(pendingCombo)} to ${targetBinding.label} (unbound ${dup.label})`
+      );
+    } else {
+      onStatusToast?.(`Updated ${targetBinding.label} → ${formatKeyComboDisplay(pendingCombo)}`);
+    }
+    setRecordingId(null);
+    setPendingCombo('');
+    setConflictBinding(null);
+  };
+
   useEffect(() => {
     if (!recordingId) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -116,6 +162,11 @@ export const Setting: React.FC<SettingProps> = ({
         setConflictBinding(null);
         return;
       }
+      if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && pendingCombo) {
+        const dup = findDuplicateKeybinding(settings.keybindings, recordingId, pendingCombo);
+        commitRecordedKeybinding(dup ? 'unbind-other' : 'save');
+        return;
+      }
       const combo = eventToKeyCombo(e);
       if (!combo) return;
       const norm = normalizeKeyCombo(combo);
@@ -124,25 +175,38 @@ export const Setting: React.FC<SettingProps> = ({
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [recordingId, settings.keybindings]);
+  }, [recordingId, pendingCombo, settings.keybindings]);
 
-  const commitRecordedKeybinding = (forceReplace = false) => {
-    if (!recordingId || !pendingCombo) return;
-    const dup = findDuplicateKeybinding(settings.keybindings, recordingId, pendingCombo);
-    if (dup && !forceReplace) {
-      setConflictBinding(dup);
-      return;
-    }
-    const next = settings.keybindings.map((kb) => {
-      if (kb.id === recordingId) return { ...kb, keys: pendingCombo };
-      if (dup && kb.id === dup.id && forceReplace) return { ...kb, keys: '' };
-      return kb;
+  const unbindRecording = () => {
+    if (!recordingId) return;
+    const targetBinding = settings.keybindings.find((kb) => kb.id === recordingId);
+    onUpdateSettings({
+      keybindings: settings.keybindings.map((kb) =>
+        kb.id === recordingId ? { ...kb, keys: '' } : kb
+      ),
     });
-    onUpdateSettings({ keybindings: next });
-    onStatusToast?.(`Updated shortcut → ${formatKeyComboDisplay(pendingCombo)}`);
+    if (targetBinding) onStatusToast?.(`Unbound shortcut for ${targetBinding.label}`);
     setRecordingId(null);
     setPendingCombo('');
     setConflictBinding(null);
+  };
+
+  const resetSingleKeybinding = (id: KeybindingActionId) => {
+    const def = DEFAULT_KEYBINDINGS.find((d) => d.id === id);
+    if (!def) return;
+    const dup = findDuplicateKeybinding(settings.keybindings, id, def.keys);
+    const next = settings.keybindings.map((kb) => {
+      if (kb.id === id) return { ...kb, keys: def.keys };
+      if (dup && kb.id === dup.id) return { ...kb, keys: '' };
+      return kb;
+    });
+    onUpdateSettings({ keybindings: next });
+    onStatusToast?.(`Reset ${def.label} → ${formatKeyComboDisplay(def.keys)}`);
+    if (recordingId === id) {
+      setRecordingId(null);
+      setPendingCombo('');
+      setConflictBinding(null);
+    }
   };
 
   const applyVsCodeSettingsText = (raw: string) => {
@@ -609,8 +673,6 @@ export const Setting: React.FC<SettingProps> = ({
               filteredKeybindings={filteredKeybindings}
               kbFilter={kbFilter}
               recordingId={recordingId}
-              pendingCombo={pendingCombo}
-              conflictBinding={conflictBinding}
               palette={palette}
               onFilterChange={setKbFilter}
               onStartRecording={(id) => {
@@ -618,12 +680,7 @@ export const Setting: React.FC<SettingProps> = ({
                 setPendingCombo('');
                 setConflictBinding(null);
               }}
-              onCancelRecording={() => {
-                setRecordingId(null);
-                setPendingCombo('');
-                setConflictBinding(null);
-              }}
-              onCommitRecording={commitRecordedKeybinding}
+              onResetSingle={resetSingleKeybinding}
               onResetDefaults={(defaults) => {
                 onUpdateSettings({ keybindings: defaults });
                 onStatusToast?.('Shortcuts reset to defaults');
@@ -690,6 +747,34 @@ export const Setting: React.FC<SettingProps> = ({
           )}
         </SettingPanel>
       </WorkbenchSplitView>
+
+      <KeybindingRecorderModal
+        binding={recordingId ? settings.keybindings.find((k) => k.id === recordingId) ?? null : null}
+        defaultKeys={
+          recordingId ? DEFAULT_KEYBINDINGS.find((d) => d.id === recordingId)?.keys : undefined
+        }
+        pendingCombo={pendingCombo}
+        conflictBinding={conflictBinding}
+        palette={palette}
+        onSelectCombo={(combo) => {
+          setPendingCombo(combo);
+          setConflictBinding(
+            combo && recordingId
+              ? findDuplicateKeybinding(settings.keybindings, recordingId, combo)
+              : null
+          );
+        }}
+        onCommit={commitRecordedKeybinding}
+        onUnbind={unbindRecording}
+        onResetDefault={() => {
+          if (recordingId) resetSingleKeybinding(recordingId);
+        }}
+        onClose={() => {
+          setRecordingId(null);
+          setPendingCombo('');
+          setConflictBinding(null);
+        }}
+      />
     </>
   );
 };

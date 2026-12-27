@@ -1,9 +1,10 @@
 /**
  * @file src/components/setting/tabs/SettingKeybindings.tsx
- * @description Shortcuts tab inside SettingPanel with live key recording and conflict swapping.
+ * @description Shortcuts tab inside SettingPanel. Clicking any shortcut row opens the
+ * centered KeybindingRecorderModal for clean rebinding, swapping, and conflict resolution.
  */
 import React from 'react';
-import { AlertTriangle, RotateCcw, Search, X } from 'lucide-react';
+import { Keyboard, RotateCcw, Search, X } from 'lucide-react';
 import { IdeKeybinding, KeybindingActionId, ThemePalette } from '../../../types';
 import { hexWithAlpha } from '../../../data/themes';
 import { DEFAULT_KEYBINDINGS, formatKeyComboDisplay } from '../../../utils/vscodeImport';
@@ -13,30 +14,53 @@ interface SettingKeybindingsProps {
   filteredKeybindings: IdeKeybinding[];
   kbFilter: string;
   recordingId: KeybindingActionId | null;
-  pendingCombo: string;
-  conflictBinding: IdeKeybinding | null;
   palette: ThemePalette;
   onFilterChange: (next: string) => void;
   onStartRecording: (id: KeybindingActionId) => void;
-  onCancelRecording: () => void;
-  onCommitRecording: (forceReplace: boolean) => void;
+  onResetSingle: (id: KeybindingActionId) => void;
   onResetDefaults: (defaults: IdeKeybinding[]) => void;
 }
+
+const DEFAULT_KEYS_MAP = new Map<KeybindingActionId, string>(
+  DEFAULT_KEYBINDINGS.map((d) => [d.id, d.keys])
+);
 
 export const SettingKeybindings: React.FC<SettingKeybindingsProps> = ({
   filteredKeybindings,
   kbFilter,
   recordingId,
-  pendingCombo,
-  conflictBinding,
   palette,
   onFilterChange,
   onStartRecording,
-  onCancelRecording,
-  onCommitRecording,
+  onResetSingle,
   onResetDefaults,
 }) => (
   <div>
+    <div
+      className="mb-3 flex items-center justify-between gap-3 rounded-[8px] px-4 py-2.5 text-[11.5px]"
+      style={{
+        backgroundColor: hexWithAlpha(palette.accent, 0.08),
+        border: `1px solid ${hexWithAlpha(palette.accent, 0.24)}`,
+        color: hexWithAlpha(palette.text, 0.85),
+      }}
+    >
+      <div className="flex items-center gap-2">
+        <Keyboard className="h-3.5 w-3.5 shrink-0" style={{ color: palette.accent }} />
+        <span>Click any shortcut to edit it in the recorder modal. Press</span>
+        <kbd
+          className="rounded px-1.5 py-0.5 font-mono text-[10.5px] font-semibold"
+          style={{
+            backgroundColor: palette.bg,
+            border: `1px solid ${hexWithAlpha(palette.border, 0.45)}`,
+            color: palette.accent,
+          }}
+        >
+          Ctrl+?
+        </kbd>
+        <span>anywhere to jump here.</span>
+      </div>
+    </div>
+
     <div className="mb-3 flex items-center gap-2">
       <div
         className="flex flex-1 items-center gap-2 rounded-[6px] px-3 py-2"
@@ -73,7 +97,7 @@ export const SettingKeybindings: React.FC<SettingKeybindingsProps> = ({
         style={settingButtonStyle(palette)}
       >
         <RotateCcw className="h-3 w-3" />
-        <span>Reset</span>
+        <span>Reset All</span>
       </button>
     </div>
 
@@ -91,14 +115,19 @@ export const SettingKeybindings: React.FC<SettingKeybindingsProps> = ({
         </div>
       ) : (
         filteredKeybindings.map((kb, idx) => {
-          const isRecording = recordingId === kb.id;
+          const isEditing = recordingId === kb.id;
           const isLast = idx === filteredKeybindings.length - 1;
+          const defaultKey = DEFAULT_KEYS_MAP.get(kb.id);
+          const isModified = typeof defaultKey === 'string' && defaultKey !== kb.keys;
+          const parts = kb.keys ? formatKeyComboDisplay(kb.keys).split('+') : [];
+
           return (
             <div
               key={kb.id}
-              className="flex items-center justify-between gap-3 px-4 py-2.5 transition-colors hover:bg-white/[0.03]"
+              onClick={() => onStartRecording(kb.id)}
+              className="group flex cursor-pointer items-center justify-between gap-3 px-4 py-2.5 transition-colors hover:bg-white/[0.04]"
               style={{
-                backgroundColor: isRecording
+                backgroundColor: isEditing
                   ? hexWithAlpha(palette.accent, 0.12)
                   : 'transparent',
                 borderBottom: isLast
@@ -119,55 +148,70 @@ export const SettingKeybindings: React.FC<SettingKeybindingsProps> = ({
                 >
                   {kb.category}
                 </span>
+                {isModified && (
+                  <span
+                    className="h-1.5 w-1.5 rounded-full"
+                    title={`Modified (default: ${defaultKey ? formatKeyComboDisplay(defaultKey) : 'Unbound'})`}
+                    style={{ backgroundColor: palette.accent }}
+                  />
+                )}
               </div>
 
-              {isRecording ? (
-                <div className="flex shrink-0 items-center gap-2">
-                  <span
-                    className="font-mono text-[11px] font-semibold"
-                    style={{ color: conflictBinding ? '#F59E0B' : palette.accent }}
-                  >
-                    {pendingCombo ? formatKeyComboDisplay(pendingCombo) : 'Press keys…'}
-                  </span>
-                  {conflictBinding && (
-                    <span className="flex items-center gap-1 text-[10.5px] text-amber-400">
-                      <AlertTriangle className="h-3 w-3" />
-                      {conflictBinding.label}
-                    </span>
-                  )}
-                  {pendingCombo && (
-                    <button
-                      type="button"
-                      onClick={() => onCommitRecording(Boolean(conflictBinding))}
-                      className="cursor-pointer rounded-[4px] px-2 py-0.5 text-[11px] font-semibold"
-                      style={{ backgroundColor: palette.accent, color: palette.bg }}
-                    >
-                      {conflictBinding ? 'Swap' : 'Save'}
-                    </button>
-                  )}
+              <div className="flex shrink-0 items-center gap-2">
+                {isModified && (
                   <button
                     type="button"
-                    onClick={onCancelRecording}
-                    className="cursor-pointer p-0.5 opacity-70 hover:opacity-100"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onResetSingle(kb.id);
+                    }}
+                    title={`Reset to default (${defaultKey ? formatKeyComboDisplay(defaultKey) : 'Unbound'})`}
+                    className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[5px] opacity-0 transition-opacity hover:bg-white/[0.08] group-hover:opacity-80"
                     style={{ color: palette.muted }}
                   >
-                    <X className="h-3.5 w-3.5" />
+                    <RotateCcw className="h-3 w-3" />
                   </button>
-                </div>
-              ) : (
+                )}
+
                 <button
                   type="button"
-                  onClick={() => onStartRecording(kb.id)}
-                  className="cursor-pointer rounded-[5px] px-2.5 py-1 font-mono text-[11px] font-semibold transition-colors hover:bg-white/10"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onStartRecording(kb.id);
+                  }}
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-[5px] px-2 py-1 transition-colors hover:bg-white/[0.06]"
                   style={{
-                    backgroundColor: palette.bg,
-                    border: `1px solid ${hexWithAlpha(palette.border, 0.45)}`,
-                    color: kb.keys ? palette.text : hexWithAlpha(palette.muted, 0.9),
+                    border: `1px solid ${
+                      isEditing
+                        ? hexWithAlpha(palette.accent, 0.65)
+                        : hexWithAlpha(palette.border, 0.35)
+                    }`,
+                    backgroundColor: hexWithAlpha(palette.bg, 0.72),
                   }}
                 >
-                  {kb.keys ? formatKeyComboDisplay(kb.keys) : 'Unbound'}
+                  {parts.length > 0 ? (
+                    parts.map((p, pIdx) => (
+                      <React.Fragment key={`${p}-${pIdx}`}>
+                        {pIdx > 0 && (
+                          <span className="text-[9.5px]" style={{ color: hexWithAlpha(palette.muted, 0.65) }}>
+                            +
+                          </span>
+                        )}
+                        <kbd
+                          className="font-mono text-[10.5px] font-semibold leading-none"
+                          style={{ color: isModified ? palette.accent : palette.text }}
+                        >
+                          {p}
+                        </kbd>
+                      </React.Fragment>
+                    ))
+                  ) : (
+                    <span className="font-mono text-[10.5px] italic" style={{ color: hexWithAlpha(palette.muted, 0.8) }}>
+                      Unbound
+                    </span>
+                  )}
                 </button>
-              )}
+              </div>
             </div>
           );
         })

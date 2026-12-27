@@ -46,7 +46,7 @@ import {
 } from '../utils/completionEngine';
 import { analyzePythonCode, formatPythonCode } from '../utils/pythonEngine';
 import { analyzeSqlCode, formatSqlCode } from '../utils/sqlEngine';
-import { analyzeSettingsJson } from '../utils/vscodeImport';
+import { analyzeSettingsJson, eventToKeyCombo, normalizeKeyCombo } from '../utils/vscodeImport';
 import { handleVimKey, VimState } from '../utils/vimEngine';
 import { KeySoundKind, soundEngine } from '../utils/soundEngine';
 import { CaretCanvas, CaretHandle } from './CaretCanvas';
@@ -2333,8 +2333,20 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       return;
     }
 
-    // Ctrl/Cmd + . -> VS Code Quick Fix (Auto-import missing symbol, remove unused imports, PEP 8 fixes)
-    if (mod && !e.shiftKey && !e.altKey && e.key === '.') {
+    // Configurable Quick Fix shortcut (default Ctrl+.) — respects rebinding & yields to global shortcuts (e.g. Zen Mode)
+    const pressedComboForQuickFix = eventToKeyCombo(e.nativeEvent);
+    const quickFixKb = settings.keybindings.find((k) => k.id === 'quickFix');
+    const quickFixCombo = normalizeKeyCombo(quickFixKb ? quickFixKb.keys : 'ctrl+.');
+    const quickFixClaimedByOther =
+      Boolean(pressedComboForQuickFix) &&
+      settings.keybindings.some(
+        (k) => k.id !== 'quickFix' && normalizeKeyCombo(k.keys) === pressedComboForQuickFix
+      );
+    if (
+      quickFixCombo &&
+      pressedComboForQuickFix === quickFixCombo &&
+      !quickFixClaimedByOther
+    ) {
       e.preventDefault();
       e.stopPropagation();
       const fixes = getQuickFixesAtLine(
