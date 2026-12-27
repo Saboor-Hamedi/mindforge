@@ -2,11 +2,13 @@
 
 This document provides a comprehensive technical reference and user guide for Mindforge's embedded Linux/Bash terminal system.
 
+> **Current Web/Express + Desktop Terminal**: MindForge uses persistent streaming Bash sessions (`POST /api/terminal/exec-stream`) that load your real shell profile (`~/.bash_profile`, `~/.bashrc`), stream stdout/stderr in real time, persist custom **session names & colors** in local app settings, and support **`mind .`** / **`mind <path>`** directly inside the terminal (via `POST /api/terminal/resolve-path`) as well as from OS shells via `scripts/mind.sh` (macOS/Linux, symlinked by `scripts/install-macos.sh`) and `scripts/mind.cmd` (Windows).
+
 ---
 
 ## 1. System Overview & Architecture
 
-Mindforge integrates a full-featured, hardware-accelerated terminal emulator directly inside the desktop application. Unlike basic command runners or simulated text boxes, this is an **interactive PTY (Pseudo-Terminal)** backed by the engine behind the Alacritty terminal emulator.
+Mindforge integrates a full-featured terminal emulator directly inside the application. In the desktop Tauri build it also pairs with an **interactive PTY (Pseudo-Terminal)** backed by the engine behind the Alacritty terminal emulator.
 
 ```
 ┌────────────────────────────────────────────────────────────────────────┐

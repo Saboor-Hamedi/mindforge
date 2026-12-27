@@ -68,6 +68,7 @@ interface InteractiveTerminalProps {
   onExecuteCommand: (rawCmd: string) => void;
   onRunQuickSql: (sql: string) => void;
   onJumpToFileLine: (filePathOrName: string, line1Based: number) => void;
+  onOpenWorkspacePath?: (absPath: string) => Promise<void> | void;
   onAskMentorAboutError?: (errorText: string) => void;
   onClear: () => void;
   onClose: () => void;
@@ -241,6 +242,7 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
   onExecuteCommand,
   onRunQuickSql,
   onJumpToFileLine,
+  onOpenWorkspacePath,
   onAskMentorAboutError,
   onClear,
   onClose,
@@ -638,6 +640,59 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
     if (verb === 'exit') {
       if (sessions.length > 1) handleCloseSession(activeSession.id);
       else onClose();
+      return;
+    }
+
+    // `mind .` / `mind <path>` / `mindforge <path>` CLI launcher inside the IDE terminal
+    if ((verb === 'mind' || verb === 'mindforge') && onOpenWorkspacePath) {
+      const argMatch = trimmed.match(/^(?:mindforge|mind)(?:\s+(.*))?$/i);
+      const rawArg = (argMatch?.[1] ?? '.').trim().replace(/^(['"])(.*)\1$/, '$2') || '.';
+      const sid = activeSession.id;
+      const fallbackCwd = runtimeMap[sid]?.cwd || terminalCwd;
+      updateRuntime(sid, (prev) => ({
+        ...prev,
+        entries: [
+          ...prev.entries.slice(-318),
+          { id: `cmd_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`, kind: 'command', text: `$ ${trimmed}` },
+        ],
+      }));
+      autoScrollRef.current = true;
+      void (async () => {
+        try {
+          const resp = await fetch('/api/terminal/resolve-path', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ sessionId: sid, target: rawArg, cwd: fallbackCwd }),
+          });
+          const data = (await resp.json().catch(() => null)) as { ok?: boolean; path?: string; error?: string } | null;
+          if (!resp.ok || !data?.ok || !data.path) {
+            updateRuntime(sid, (prev) => ({
+              ...prev,
+              entries: [
+                ...prev.entries.slice(-319),
+                { id: `err_${Date.now()}`, kind: 'error', text: `mind: ${data?.error || 'Could not resolve directory'}` },
+              ],
+            }));
+            return;
+          }
+          await onOpenWorkspacePath(data.path);
+          updateRuntime(sid, (prev) => ({
+            ...prev,
+            entries: [
+              ...prev.entries.slice(-319),
+              { id: `ok_${Date.now()}`, kind: 'info', text: `Opened workspace: ${data.path}` },
+            ],
+          }));
+        } catch (err) {
+          updateRuntime(sid, (prev) => ({
+            ...prev,
+            entries: [
+              ...prev.entries.slice(-319),
+              { id: `err_${Date.now()}`, kind: 'error', text: `mind: ${err instanceof Error ? err.message : 'Failed to open workspace'}` },
+            ],
+          }));
+        }
+      })();
       return;
     }
 

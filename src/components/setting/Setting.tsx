@@ -187,21 +187,50 @@ export const Setting: React.FC<SettingProps> = ({
     onStatusToast?.(msg);
   };
 
+  const normalizeExcludePath = (raw: string) =>
+    raw.trim().replace(/\\/g, '/').replace(/^\/+/, '').replace(/\/+$/, '');
+
   const toggleExcludePattern = (pattern: string) => {
+    const norm = normalizeExcludePath(pattern);
+    if (!norm) return;
     const current = settings.excludePatterns ?? [];
-    const exists = current.some((p) => p.toLowerCase() === pattern.toLowerCase());
+    const exists = current.some((p) => normalizeExcludePath(p).toLowerCase() === norm.toLowerCase());
     const next = exists
-      ? current.filter((p) => p.toLowerCase() !== pattern.toLowerCase())
-      : [...current, pattern];
+      ? current.filter((p) => normalizeExcludePath(p).toLowerCase() !== norm.toLowerCase())
+      : [...current, norm];
     onUpdateSettings({ excludePatterns: next });
   };
 
+  const toggleExcludeWorkspacePath = (relPath: string, isCurrentlyExcluded: boolean) => {
+    const norm = normalizeExcludePath(relPath);
+    if (!norm) return;
+    const current = settings.excludePatterns ?? [];
+    if (isCurrentlyExcluded) {
+      const next = current.filter(
+        (p) => normalizeExcludePath(p).toLowerCase() !== norm.toLowerCase()
+      );
+      if (next.length === current.length) {
+        onStatusToast?.(`"${norm}" is hidden by a broader exclusion pattern — remove the matching rule above`);
+        return;
+      }
+      onUpdateSettings({ excludePatterns: next });
+      onStatusToast?.(`Visible again in Search & AI: ${norm}`);
+    } else {
+      const next = current.some((p) => normalizeExcludePath(p).toLowerCase() === norm.toLowerCase())
+        ? current
+        : [...current, norm];
+      onUpdateSettings({ excludePatterns: next });
+      onStatusToast?.(`Hidden from Search & AI: ${norm}`);
+    }
+  };
+
   const addCustomExcludePattern = () => {
-    const cleaned = customExcludeDraft.trim();
+    const cleaned = normalizeExcludePath(customExcludeDraft);
     if (!cleaned) return;
     const current = settings.excludePatterns ?? [];
-    if (!current.some((p) => p.toLowerCase() === cleaned.toLowerCase())) {
+    if (!current.some((p) => normalizeExcludePath(p).toLowerCase() === cleaned.toLowerCase())) {
       onUpdateSettings({ excludePatterns: [...current, cleaned] });
+      onStatusToast?.(`Hidden from Search & AI: ${cleaned}`);
     }
     setCustomExcludeDraft('');
   };
@@ -604,11 +633,13 @@ export const Setting: React.FC<SettingProps> = ({
           {tab === 'exclusions' && (
             <SettingExclusions
               settings={settings}
+              allNodes={allNodes}
               hiddenCount={excludedStats.hiddenFiles + excludedStats.hiddenFolders}
               customExcludeDraft={customExcludeDraft}
               palette={palette}
               onCustomDraftChange={setCustomExcludeDraft}
               onTogglePattern={toggleExcludePattern}
+              onToggleWorkspacePath={toggleExcludeWorkspacePath}
               onAddCustomPattern={addCustomExcludePattern}
               onResetDefaults={(defaults) => onUpdateSettings({ excludePatterns: defaults })}
             />

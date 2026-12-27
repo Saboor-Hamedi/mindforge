@@ -13,19 +13,13 @@ import {
   ThemePalette,
   WorkspaceNode,
 } from '../types';
-import type { SettingsSection } from './SettingsStudio';
+import { SettingsStudio, type SettingsSection } from './SettingsStudio';
+import { MarketplaceView } from './MarketplaceView';
 import { serializeSettingsToLua } from '../utils/luaEngine';
 import { syncAppDataIndex } from '../utils/appDataIndex';
 import { SEED_WORKSPACE } from '../data/seedWorkspace';
 import { loadTabs } from '../utils/storage';
 import { hexWithAlpha } from '../data/themes';
-
-const SettingsStudio = React.lazy(() =>
-  import('./SettingsStudio').then((m) => ({ default: m.SettingsStudio }))
-);
-const MarketplaceView = React.lazy(() =>
-  import('./MarketplaceView').then((m) => ({ default: m.MarketplaceView }))
-);
 const KnowledgeGraphView = React.lazy(() =>
   import('./KnowledgeGraphView').then((m) => ({ default: m.KnowledgeGraphView }))
 );
@@ -164,13 +158,6 @@ export const StudioMainSurface: React.FC<StudioMainSurfaceProps> = ({
         <>
           {/* Keep EditorTabBar visible on tab-based studio views (Project Graph, Schema Graph, Docs, Changelog, Stats, Help, Scan) */}
           {!isTwoPaneStudio && !settings.zenMode && tabBarNode}
-          <Suspense
-            fallback={
-              <div className="flex flex-1 items-center justify-center text-xs" style={{ color: palette.muted }}>
-                Loading view…
-              </div>
-            }
-          >
           {appMode === 'settings' ? (
         <SettingsStudio
           settings={settings}
@@ -224,7 +211,15 @@ export const StudioMainSurface: React.FC<StudioMainSurfaceProps> = ({
           onOpenInitLua={() => (initLuaFile ? openFileById(initLuaFile.id) : executeCommand(':lua'))}
           onClose={() => setAppMode('normal')}
         />
-      ) : appMode === 'graph' ? (
+      ) : (
+        <Suspense
+          fallback={
+            <div className="flex flex-1 items-center justify-center text-xs" style={{ color: palette.muted }}>
+              Loading view…
+            </div>
+          }
+        >
+        {appMode === 'graph' ? (
         <KnowledgeGraphView
           nodes={nodes}
           files={files}
@@ -324,7 +319,8 @@ export const StudioMainSurface: React.FC<StudioMainSurfaceProps> = ({
       ) : (
         children
       )}
-          </Suspense>
+        </Suspense>
+      )}
         </>
       )}
     </main>

@@ -1593,6 +1593,41 @@ async function startServer() {
     res.json({ ok: true });
   });
 
+  // Resolve a target path (e.g. `mind .` or `mind ./project`) against the session's live cwd
+  app.post('/api/terminal/resolve-path', async (req, res) => {
+    const sessionId =
+      typeof req.body?.sessionId === 'string' && req.body.sessionId.trim()
+        ? req.body.sessionId.trim().slice(0, 80)
+        : 'sess_main';
+    const rawTarget = typeof req.body?.target === 'string' ? req.body.target.trim() : '.';
+    if (!rawTarget || rawTarget.includes('\0')) {
+      res.status(400).json({ ok: false, error: 'Invalid path' });
+      return;
+    }
+    const session = persistentShells.get(sessionId);
+    const baseCwd =
+      session?.cwd ||
+      (typeof req.body?.cwd === 'string' && req.body.cwd.trim() ? req.body.cwd.trim() : process.cwd());
+
+    const expanded = rawTarget.startsWith('~/')
+      ? path.join(os.homedir(), rawTarget.slice(2))
+      : rawTarget === '~'
+        ? os.homedir()
+        : rawTarget;
+    const resolved = path.resolve(baseCwd, expanded);
+
+    try {
+      const stat = await fs.stat(resolved);
+      if (!stat.isDirectory()) {
+        res.status(400).json({ ok: false, error: `Not a directory: ${resolved}` });
+        return;
+      }
+      res.json({ ok: true, path: resolved });
+    } catch {
+      res.status(404).json({ ok: false, error: `Directory not found: ${resolved}` });
+    }
+  });
+
   // Real-time filesystem Tab completion inside the session's live cwd
   app.post('/api/terminal/complete', async (req, res) => {
     const sessionId =

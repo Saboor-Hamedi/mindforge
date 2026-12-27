@@ -1,38 +1,88 @@
 /**
  * @file src/components/setting/tabs/SettingExclusions.tsx
- * @description Exclusions tab inside SettingPanel: dimmed hidden files/folders excluded from Search & AI.
+ * @description Exclusions tab inside SettingPanel: dimmed hidden files/folders excluded from Search & AI,
+ * with direct workspace file/folder Hide/Show parity (click or right-click) matching Explorer.
  */
-import React from 'react';
-import { Check, EyeOff, X } from 'lucide-react';
-import { AppSettings, ThemePalette } from '../../../types';
+import React, { useMemo, useState } from 'react';
+import { Check, Eye, EyeOff, FileText, Folder, Search, X } from 'lucide-react';
+import { AppSettings, ThemePalette, WorkspaceNode } from '../../../types';
 import { hexWithAlpha } from '../../../data/themes';
-import { DEFAULT_EXCLUDE_PATTERNS, PRESET_EXCLUDE_PATTERNS } from '../../../utils/excludeFilter';
+import {
+  DEFAULT_EXCLUDE_PATTERNS,
+  filterWorkspaceUserNodes,
+  isPathExcluded,
+  PRESET_EXCLUDE_PATTERNS,
+} from '../../../utils/excludeFilter';
+import { buildNodePathMap } from '../../../utils/workspace';
 import { SettingGroup, settingButtonStyle } from '../SettingPrimitives';
 
 interface SettingExclusionsProps {
   settings: AppSettings;
+  allNodes?: WorkspaceNode[];
   hiddenCount: number;
   customExcludeDraft: string;
   palette: ThemePalette;
   onCustomDraftChange: (next: string) => void;
   onTogglePattern: (pattern: string) => void;
+  onToggleWorkspacePath: (relPath: string, isCurrentlyExcluded: boolean) => void;
   onAddCustomPattern: () => void;
   onResetDefaults: (defaults: string[]) => void;
 }
 
+const normalizeRule = (raw: string) =>
+  raw.trim().replace(/\\/g, '/').replace(/^\/+/, '').replace(/\/+$/, '').toLowerCase();
+
 export const SettingExclusions: React.FC<SettingExclusionsProps> = ({
   settings,
+  allNodes = [],
   hiddenCount,
   customExcludeDraft,
   palette,
   onCustomDraftChange,
   onTogglePattern,
+  onToggleWorkspacePath,
   onAddCustomPattern,
   onResetDefaults,
 }) => {
-  const customPatterns = (settings.excludePatterns ?? []).filter(
-    (p) => !PRESET_EXCLUDE_PATTERNS.some((pr) => pr.pattern.toLowerCase() === p.toLowerCase())
+  const [nodeFilter, setNodeFilter] = useState('');
+  const [onlyHidden, setOnlyHidden] = useState(false);
+
+  const excludePatterns = settings.excludePatterns ?? [];
+
+  const customPatterns = excludePatterns.filter(
+    (p) => !PRESET_EXCLUDE_PATTERNS.some((pr) => normalizeRule(pr.pattern) === normalizeRule(p))
   );
+
+  const workspaceEntries = useMemo(() => {
+    if (allNodes.length === 0) return [];
+    const pathMap = buildNodePathMap(allNodes);
+    const userNodes = filterWorkspaceUserNodes(allNodes, pathMap);
+    const q = nodeFilter.trim().toLowerCase();
+    const mapped = userNodes
+      .map((node) => {
+        const relPath = (pathMap.get(node.id) ?? node.name).replace(/\\/g, '/');
+        const excluded = isPathExcluded(relPath, excludePatterns);
+        return {
+          id: node.id,
+          name: node.name,
+          kind: node.kind,
+          relPath,
+          excluded,
+        };
+      })
+      .filter((item) => {
+        if (onlyHidden && !item.excluded) return false;
+        if (!q) return true;
+        return item.relPath.toLowerCase().includes(q) || item.name.toLowerCase().includes(q);
+      });
+
+    mapped.sort((a, b) => {
+      if (a.excluded !== b.excluded) return a.excluded ? -1 : 1;
+      if (a.kind !== b.kind) return a.kind === 'folder' ? -1 : 1;
+      return a.relPath.localeCompare(b.relPath);
+    });
+    return mapped.slice(0, 120);
+  }, [allNodes, excludePatterns, nodeFilter, onlyHidden]);
 
   return (
     <div>
@@ -47,7 +97,7 @@ export const SettingExclusions: React.FC<SettingExclusionsProps> = ({
         <div className="flex items-center gap-2">
           <EyeOff className="h-3.5 w-3.5 shrink-0" style={{ color: palette.accent }} />
           <span>
-            Right-click any file or folder in Explorer to dim &amp; hide it from Search, Graph, and AI.
+            Click or right-click any file or folder below (or in Explorer) to dim &amp; hide it from Search, Graph, and AI.
           </span>
         </div>
         <span className="shrink-0 font-mono text-[11.5px] font-bold tabular-nums" style={{ color: palette.accent }}>
@@ -58,8 +108,8 @@ export const SettingExclusions: React.FC<SettingExclusionsProps> = ({
       <SettingGroup label="Common Presets" palette={palette}>
         <div className="flex flex-wrap gap-2 p-4">
           {PRESET_EXCLUDE_PATTERNS.map((preset) => {
-            const active = (settings.excludePatterns ?? []).some(
-              (p) => p.toLowerCase() === preset.pattern.toLowerCase()
+            const active = excludePatterns.some(
+              (p) => normalizeRule(p) === normalizeRule(preset.pattern)
             );
             return (
               <button
@@ -149,6 +199,121 @@ export const SettingExclusions: React.FC<SettingExclusionsProps> = ({
           </div>
         )}
       </SettingGroup>
+
+      {allNodes.length > 0 && (
+        <SettingGroup label="Project Files & Folders" palette={palette}>
+          <div
+            className="flex items-center gap-2 px-4 py-3"
+            style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.26)}` }}
+          >
+            <div
+              className="flex flex-1 items-center gap-2 rounded-[6px] px-2.5 py-1.5"
+              style={{
+                backgroundColor: palette.bg,
+                border: `1px solid ${hexWithAlpha(palette.border, 0.42)}`,
+              }}
+            >
+              <Search className="h-3.5 w-3.5 shrink-0 opacity-60" style={{ color: palette.muted }} />
+              <input
+                value={nodeFilter}
+                onChange={(e) => setNodeFilter(e.target.value)}
+                placeholder="Filter project files or folders to hide/show…"
+                className="w-full bg-transparent text-[12px] outline-none"
+                style={{ color: palette.text }}
+              />
+              {nodeFilter && (
+                <button
+                  type="button"
+                  onClick={() => setNodeFilter('')}
+                  className="cursor-pointer opacity-60 hover:opacity-100"
+                  style={{ color: palette.muted }}
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => setOnlyHidden((v) => !v)}
+              className="flex cursor-pointer items-center gap-1.5 rounded-[6px] px-2.5 py-1.5 text-[11.5px] font-medium transition-colors"
+              style={{
+                backgroundColor: onlyHidden ? hexWithAlpha(palette.accent, 0.18) : palette.bg,
+                border: `1px solid ${onlyHidden ? hexWithAlpha(palette.accent, 0.55) : hexWithAlpha(palette.border, 0.42)}`,
+                color: onlyHidden ? palette.accent : hexWithAlpha(palette.text, 0.78),
+              }}
+            >
+              <EyeOff className="h-3 w-3" />
+              <span>Hidden only</span>
+            </button>
+          </div>
+
+          <div className="mf-no-scrollbar max-h-[280px] overflow-y-auto divide-y" style={{ borderColor: hexWithAlpha(palette.border, 0.16) }}>
+            {workspaceEntries.length === 0 ? (
+              <div className="px-4 py-6 text-center text-[12px]" style={{ color: palette.muted }}>
+                {onlyHidden ? 'No hidden files or folders match this filter.' : 'No workspace files match this filter.'}
+              </div>
+            ) : (
+              workspaceEntries.map((item) => (
+                <div
+                  key={item.id}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    onToggleWorkspacePath(item.relPath, item.excluded);
+                  }}
+                  title="Click button or right-click row to hide/show"
+                  className="flex items-center justify-between gap-3 px-4 py-2 transition-colors hover:bg-white/[0.035]"
+                  style={{ opacity: item.excluded ? 0.56 : 1 }}
+                >
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    {item.kind === 'folder' ? (
+                      <Folder className="h-3.5 w-3.5 shrink-0" style={{ color: item.excluded ? palette.muted : palette.accent }} />
+                    ) : (
+                      <FileText className="h-3.5 w-3.5 shrink-0" style={{ color: palette.muted }} />
+                    )}
+                    <span
+                      className="truncate font-mono text-[11.5px]"
+                      style={{ color: item.excluded ? palette.muted : palette.text }}
+                    >
+                      {item.relPath}
+                    </span>
+                    {item.excluded && (
+                      <EyeOff className="h-3 w-3 shrink-0" style={{ color: palette.muted }} />
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onToggleWorkspacePath(item.relPath, item.excluded)}
+                    className="flex shrink-0 cursor-pointer items-center gap-1 rounded-[5px] px-2 py-1 text-[11px] font-medium transition-colors hover:bg-white/[0.08]"
+                    style={{
+                      backgroundColor: item.excluded
+                        ? hexWithAlpha(palette.accent, 0.14)
+                        : 'transparent',
+                      border: `1px solid ${
+                        item.excluded
+                          ? hexWithAlpha(palette.accent, 0.44)
+                          : hexWithAlpha(palette.border, 0.36)
+                      }`,
+                      color: item.excluded ? palette.accent : hexWithAlpha(palette.text, 0.78),
+                    }}
+                  >
+                    {item.excluded ? (
+                      <>
+                        <Eye className="h-3 w-3" />
+                        <span>Show</span>
+                      </>
+                    ) : (
+                      <>
+                        <EyeOff className="h-3 w-3" />
+                        <span>Hide</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              ))
+            )}
+          </div>
+        </SettingGroup>
+      )}
     </div>
   );
 };

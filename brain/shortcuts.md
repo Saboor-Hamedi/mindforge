@@ -22,7 +22,12 @@ MindForge provides an extensive suite of intuitive, ergonomic keyboard shortcuts
 - **Ctrl + J**: Toggle integrated interactive Terminal dock (when autocomplete/hover inactive)
 - **Ctrl + \\**: Toggle side-by-side Live Markdown Preview split
 - **Ctrl + Shift + I**: Toggle DeepSeek AI Assistant right pane
-- **Ctrl + ,**: Open Settings & Preferences modal
+- **Ctrl + Shift + P**: Open centered Command Palette (with immediate typing focus)
+- **Ctrl + Shift + X**: Open Extensions & Open VSX Marketplace (`ArrowUp`/`ArrowDown` to navigate)
+- **Ctrl + ,**: Open Settings & Preferences instantly (`SettingTabs` + `SettingPanel`)
+- **Alt + T**: Toggle Twilight focus dimming (dims inactive lines; `:twilight`)
+- **Alt + H / Alt + J / Alt + K**: Open syntax-highlighted Code History & Diff switcher
+- **Ctrl + J / Ctrl + `**: Toggle persistent streaming Bash Terminal dock (supports `mind .`)
 - **Ctrl + Shift + D**: Safely delete active note (with confirmation modal)
 - **[[**: Open Wikilink Autocomplete popup in Insert mode
 - **Ctrl + J / Ctrl + K** (in Autocomplete / Lists): Navigate suggestions down / up (does not conflict with Terminal)

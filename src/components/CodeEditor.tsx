@@ -1186,6 +1186,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     const pending = pendingVimFlushRef.current;
     if (!pending) return;
     pendingVimFlushRef.current = null;
+    inFlightVimCursorRef.current = pending.cursor;
     onVimChange(pending.vim);
     onCursorChange(pending.cursor, pending.pct);
   };
@@ -1193,6 +1194,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   useEffect(() => {
     const onWindowKeyUp = () => {
       if (pendingVimFlushRef.current) flushPendingVimMotion();
+      else inFlightVimCursorRef.current = null;
     };
     window.addEventListener('keyup', onWindowKeyUp);
     return () => window.removeEventListener('keyup', onWindowKeyUp);
@@ -2897,10 +2899,9 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
                 const pending = pendingVimFlushRef.current;
                 if (!pending) return;
                 pendingVimFlushRef.current = null;
-                React.startTransition(() => {
-                  onVimChange(pending.vim);
-                  onCursorChange(pending.cursor, pending.pct);
-                });
+                inFlightVimCursorRef.current = pending.cursor;
+                onVimChange(pending.vim);
+                onCursorChange(pending.cursor, pending.pct);
               });
             }
           } else {
@@ -3494,7 +3495,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
                     onClick={() => jumpToLine(realLine)}
                     data-tooltip={diag ? `${diag.source.toUpperCase()}: ${diag.message}` : undefined}
                     data-tooltip-pos="right"
-                    className={`group relative flex cursor-pointer justify-end tabular-nums outline-none transition-colors ${
+                    className={`group relative flex cursor-pointer justify-end tabular-nums outline-none ${
                       settings.wordWrap ? 'items-start' : 'items-center'
                     } ${foldRanges.size > 0 ? 'gap-0.5 pr-1' : 'gap-1 pr-2'}`}
                     style={{
@@ -3762,6 +3763,8 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
               onFocusPane?.();
             }}
             onBlur={() => {
+              flushPendingVimMotion();
+              inFlightVimCursorRef.current = null;
               setFocused(false);
               setAutocomplete(null);
               setQuickFixMenu(null);

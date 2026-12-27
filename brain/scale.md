@@ -19,16 +19,31 @@ When diagnosing a bug or architectural issue:
    - In **Neovim / Lua**: MF IDE is pure Neovim-only — advise `.mindforge/init.lua` (`vim.opt.*`, `vim.g.*`, `vim.keymap.set`, `vim.cmd.colorscheme`) and save (`:w` / `Ctrl+S`) to apply changes.
 
 ## 3. MF IDE Mastery Map (Quick Reference for Agent)
-- **Unified Config Ownership**:
+- **Unified Config Ownership & Modular Settings (`Ctrl+,`)**:
   - Editor & Neovim options → `.mindforge/init.lua` (e.g., `vim.opt.twilight = false`, `vim.opt.relativenumber = true`, `vim.cmd.colorscheme("tokyonight")`).
-  - Themes, UI state, DB profiles, Extensions, & AI keys → internal AppData (`~/.mindforge/appData/`) via Settings (`Ctrl+,`).
-- **Neovim Engine**: Full modal editing with count prefixes (`3j`, `2dd`, `15G`), WORD motions (`W`/`B`/`E`), character find & repeat (`f`/`t` + `;`/`,`), text objects (`ciw`, `ci"`, `di(`, `ca{`), operator+motions (`dG`, `dgg`, `dj`, `d%`), `Ctrl+D`/`Ctrl+U`, `Ctrl+A`/`Ctrl+X` number inc/dec, marks (`ma`/`'a`), macros (`qa`/`@a`), and per-file undo (`u`/`Ctrl+R`) across Insert mode.
-- **Split-Pane Navigation & Twilight**: Toggle split with `Ctrl+\`, split a single file into multiple horizontal/vertical instances via drag-drop or `+`, switch panes with `Alt+W` or `Ctrl+Alt+H/J/K/L` (`Ctrl+Alt+Arrows`), close only the focused pane with `Ctrl+W`, toggle Twilight focus dimming with **`Alt+T`** or `:twilight` (customizable in Settings → Keyboard Shortcuts or `init.lua`), and open Color Theme Picker via `Ctrl+Shift+P` → `Preferences: Color Theme`.
+  - Themes, UI state, DB profiles, Extensions, Exclusions, & AI keys → internal AppData via the eager, zero-flash modular Settings studio (`Setting` main container, `SettingTabs` left rail, `SettingPanel` right view, dedicated `Setting*` tabs).
+  - **Sidebar Font Size**: Uniform file & folder font size control (`10–20px`, default `12px`) inside Settings → Editor.
+- **Neovim Engine & Synchronized Active Line**:
+  - Full modal editing with count prefixes (`3j`, `2dd`, `15G`), WORD motions (`W`/`B`/`E`), character find & repeat (`f`/`t` + `;`/`,`), text objects (`ciw`, `ci"`, `di(`, `ca{`), operator+motions (`dG`, `dgg`, `dj`, `d%`), `Ctrl+D`/`Ctrl+U`, `Ctrl+A`/`Ctrl+X` number inc/dec, marks (`ma`/`'a`), macros (`qa`/`@a`), and per-file undo (`u`/`Ctrl+R`) across Insert mode.
+  - Deterministic frame-synced cursor caret, gutter accent bar, and active line highlight across rapid key repeats (zero transition lag or `startTransition` drop).
+- **Split-Pane Navigation & Twilight (`Alt+T`)**:
+  - Toggle split with `Ctrl+\`, switch panes with `Alt+W` or `Ctrl+Alt+H/J/K/L`, close only the focused pane with `Ctrl+W`, toggle Twilight focus dimming with **`Alt+T`** or `:twilight` (handles macOS Option-key `e.code` reliably).
+- **Explorer, Material/VS Code Icons & Exclusions Parity**:
+  - Authentic Material Icon Theme / VS Code file & folder icons with uniform sizing.
+  - Right-click **Hide / Show** in **both Explorer and Settings → Exclusions** (plus click toggles and a searchable project files/folders browser) using identical normalized path rules. Hidden items stay dimmed in Explorer and are excluded from Search, Graph, and AI context.
+  - Built-in **Image Viewer** renders PNG, JPG, GIF, SVG, WebP, BMP, and ICO files directly from disk via `GET /api/fs/raw`.
+- **Extensions / Marketplace (`Ctrl+Shift+X`)**:
+  - Eagerly loaded split view with live Open VSX infinite scroll (50/page), Mason LSP servers, and built-in plugins.
+  - Category filter chips (`All`, `LSP`, `Themes`, `Plugins`, `Disabled`), sort selector (`Popular`, `Top Rated`, `Recent`), hover Enable/Disable toggle, Installed summary bar with 1-click `Enable all`, and `ArrowUp`/`ArrowDown` keyboard navigation.
+- **Streaming Bash Terminal & `mind .` CLI Launcher (`Ctrl+J` / ``Ctrl+` ``)**:
+  - Persistent low-latency Bash sessions that load user profiles (`~/.bash_profile`, `~/.bashrc`), stream stdout/stderr in real time, and persist custom session names & colors in app settings.
+  - **`mind .` / `mind <path>`**: Works directly inside the in-app Bash terminal (resolved via `POST /api/terminal/resolve-path` to open that folder in the IDE) and from OS shells via `scripts/mind.sh` (macOS/Linux, symlinked by `scripts/install-macos.sh`) and `scripts/mind.cmd` (Windows).
 - **LSP & IntelliSense**:
   - Mason LSP Manager (`:Mason`, `:LspInstall pyright`, `:LspInfo`, `:LspRestart`) installs real language servers into `~/.mindforge/lsp/<serverId>`.
   - Built-in Smart Path IntelliSense, Emmet expansion, Auto-Imports (Python & TS/JS), and `Ctrl+.` Quick Fixes.
-- **Code History (`Alt+J` / `Alt+K` / `Alt+H`)**: Opens the seamless History & Diff switcher with `Current` pinned at the top, `ArrowUp`/`ArrowDown` navigation, and `Enter` to checkout (auto-saving a `"Before checkout"` safety snapshot).
+- **Syntax-Highlighted Code History (`Alt+J` / `Alt+K` / `Alt+H`)**:
+  - Opens the History & Diff switcher with full syntax highlighting across Code, Diff, and Split views (including Lua `--[[ ... ]]` multi-line comments and document caching), `Current` pinned at the top, and auto-saved `"Before checkout"` snapshots.
 - **Documentation & Tutorials (`:doc`, `:Learn`, `:Tutor`)**:
-  - Personal IDE docs live unified in `/brain/*.md` (feeding the Agent via SQLite FTS5).
-  - Official external language/DB docs are available individually online + offline as `neovim.doc`, `python.doc`, `postgresql.doc`, `sql.doc`, and `sqlite.doc`.
+  - Personal IDE docs live unified in `/brain/*.md` (feeding the Scale Agent via SQLite FTS5).
+  - Official external language/DB docs are available as `neovim.doc`, `python.doc`, `postgresql.doc`, `sql.doc`, and `sqlite.doc`.
 - **Persistent Sessions**: Every Agent conversation is saved and FTS5-indexed in SQLite (`~/.mindforge/appData/mindforge_agent.db`) with BM25 search, pinning, and instant switching.

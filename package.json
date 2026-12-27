@@ -3,6 +3,10 @@
   "version": "1.3.2",
   "private": true,
   "type": "module",
+  "bin": {
+    "mind": "./scripts/mind.sh",
+    "mindforge": "./scripts/mind.sh"
+  },
   "scripts": {
     "dev": "tsx scripts/dev.ts",
     "dev:web": "tsx server.ts",

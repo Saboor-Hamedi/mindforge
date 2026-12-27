@@ -1934,6 +1934,10 @@ export function AppContainer() {
         onExecuteCommand: (cmd) => void handleTerminalCommand(cmd),
         onRunQuickSql: (sql) => runQuickSql(sql, 'schema-preview.sql'),
         onJumpToFileLine: handleJumpToFileLine,
+        onOpenWorkspacePath: async (absPath) => {
+          const loaded = await loadDiskWorkspaceFromRoot(absPath);
+          showToast(`Opened ${Math.max(0, loaded.length - 3)} items from ${absPath}`);
+        },
         onAskMentorAboutError: (errorText) =>
           triggerMentorPrompt(
             `I hit this error in the console${activeFile ? ` while working on \`${activeFile.path}\`` : ''}:\n\n\`\`\`\n${errorText}\n\`\`\`\n\nExplain the root cause and guide me step-by-step on how to debug and fix it myself without writing the full code for me.`

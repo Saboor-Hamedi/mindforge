@@ -73,12 +73,38 @@ Toggle with **`Ctrl + Shift + I`**, click the **`AI Agent`** badge in the status
 
 ---
 
-## Integrated Interactive Terminal
+## Integrated Streaming Bash Terminal & `mind .` CLI
 
-Press **`Ctrl + J`** to toggle the built-in terminal dock at the bottom of the screen:
-- Run commands, git operations, and build tools directly within MindForge.
-- Full shell execution with color-coded stdout and stderr streams.
-- Preserves terminal session output across view toggles.
+Press **`Ctrl + J`** (or ``Ctrl + ` ``) to toggle the built-in persistent Bash terminal dock at the bottom of the screen:
+- Loads your real shell profile (`~/.bash_profile`, `~/.bashrc`) and streams output in real time with low latency.
+- Customize **session name** and **session color** per session (persisted across restarts).
+- Run **`mind .`** or **`mind <path>`** directly inside the terminal (or from OS Bash via `scripts/mind.sh` / `scripts/mind.cmd`) to open that folder as your active workspace.
+
+---
+
+## Modular Settings, Exclusions & Image Viewer
+
+Open Settings with **`Ctrl + ,`** (renders instantaneously with zero blank flash):
+- **Structured Settings Architecture**: Left `SettingTabs` rail paired with the high-contrast right `SettingPanel` and dedicated `Setting*` tabs (Appearance, Editor, Shortcuts, Exclusions, Databases, Agent, Sync).
+- **Uniform Sidebar Font Size**: Scale both file and folder names uniformly from `10px` to `20px` in Settings → Editor.
+- **Hide / Show Exclusions Parity**: Right-click any file or folder in **Explorer** or **Settings → Exclusions** (or use the searchable project list in Settings) to dim and exclude it from Search, Graph, and AI context.
+- **Built-in Image Viewer**: Click PNG, JPG, GIF, SVG, WebP, BMP, or ICO files in Explorer to preview them directly in an editor tab.
+
+---
+
+## Extensions & Open VSX Marketplace
+
+Press **`Ctrl + Shift + X`** for a fast, lightweight split-pane Marketplace:
+- Browse live Open VSX extensions & themes (50/page infinite scroll), Mason LSP servers, and built-in plugins.
+- Filter instantly with **`All`**, **`LSP`**, **`Themes`**, **`Plugins`**, and **`Disabled`** chips, and sort Open VSX results by **Popular**, **Top Rated**, or **Recent**.
+- Hover any installed plugin to **Enable/Disable** or **Uninstall** quickly, view Installed summary counts with 1-click **Enable all**, and navigate rows with `ArrowUp` / `ArrowDown`.
+
+---
+
+## Twilight Focus & Syntax-Highlighted Code History
+
+- **`Alt + T`** toggles Twilight focus dimming so surrounding inactive lines softly fade while you code (works across macOS Option-key layouts).
+- **`Alt + H` / `Alt + J` / `Alt + K`** opens Code History & Diff with full syntax highlighting preserved across Code, Diff, and Split views (including multi-line Lua comments).
 
 ---
 

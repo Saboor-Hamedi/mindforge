@@ -54,7 +54,8 @@ else
 fi
 mkdir -p "$BIN_DIR"
 ln -sf "${INSTALL_DIR}/MINDFORGE.app/Contents/MacOS/mindforge" "${BIN_DIR}/mindforge"
+ln -sf "${INSTALL_DIR}/MINDFORGE.app/Contents/MacOS/mindforge" "${BIN_DIR}/mind"
 
 echo ""
 echo "✓ MINDFORGE IDE v${VERSION} installed successfully!"
-echo "  Run 'mindforge .' from any project directory to launch."
+echo "  Run 'mind .' (or 'mindforge .') from any project directory to launch."

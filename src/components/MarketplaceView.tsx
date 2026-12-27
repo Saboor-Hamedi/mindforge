@@ -37,6 +37,7 @@ import {
   InstalledOpenVsxExtension,
   InstalledOpenVsxTheme,
   OpenVsxExtensionDetails,
+  OpenVsxSortBy,
   OpenVsxThemeExtension,
   clearOpenVsxSearchCache,
   fetchOpenVsxExtensionDetails,
@@ -170,6 +171,8 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
 }) => {
   const [query, setQuery] = useState('');
   const [activeRailTab, setActiveRailTab] = useState<'browse' | 'installed'>('browse');
+  const [categoryFilter, setCategoryFilter] = useState<'all' | 'lsp' | 'themes' | 'plugins' | 'disabled'>('all');
+  const [sortBy, setSortBy] = useState<OpenVsxSortBy>('downloadCount');
   const [lspOpen, setLspOpen] = useState(true);
   const [installedOpen, setInstalledOpen] = useState(true);
   const [marketplaceOpen, setMarketplaceOpen] = useState(true);
@@ -303,7 +306,15 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
 
   // Fetch Open VSX themes (first 50)
   useEffect(() => {
-    if (onlyInstalled || onlyBuiltin) return;
+    if (
+      onlyInstalled ||
+      onlyBuiltin ||
+      categoryFilter === 'lsp' ||
+      categoryFilter === 'plugins' ||
+      categoryFilter === 'disabled'
+    ) {
+      return;
+    }
     const controller = new AbortController();
     const timer = window.setTimeout(async () => {
       setVsxLoading(true);
@@ -314,8 +325,8 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
           PAGE_SIZE,
           0,
           controller.signal,
-          'downloadCount',
-          onlyThemes ? 'Themes' : undefined
+          sortBy,
+          onlyThemes || categoryFilter === 'themes' ? 'Themes' : undefined
         );
         if (controller.signal.aborted) return;
         setVsxResults(page.extensions);
@@ -335,10 +346,21 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [cleanQuery, onlyInstalled, onlyBuiltin, onlyThemes, refreshTick]);
+  }, [cleanQuery, onlyInstalled, onlyBuiltin, onlyThemes, categoryFilter, sortBy, refreshTick]);
 
   const loadNextVsxPage = useCallback(async () => {
-    if (onlyInstalled || onlyBuiltin || vsxLoading || vsxLoadingMore || !vsxHasMore) return;
+    if (
+      onlyInstalled ||
+      onlyBuiltin ||
+      categoryFilter === 'lsp' ||
+      categoryFilter === 'plugins' ||
+      categoryFilter === 'disabled' ||
+      vsxLoading ||
+      vsxLoadingMore ||
+      !vsxHasMore
+    ) {
+      return;
+    }
     const snap = activeQueryRef.current;
     setVsxLoadingMore(true);
     try {
@@ -347,8 +369,8 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
         PAGE_SIZE,
         vsxOffset,
         undefined,
-        'downloadCount',
-        onlyThemes ? 'Themes' : undefined
+        sortBy,
+        onlyThemes || categoryFilter === 'themes' ? 'Themes' : undefined
       );
       if (snap !== activeQueryRef.current) return;
       setVsxResults((prev) => {
@@ -370,7 +392,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
     } finally {
       setVsxLoadingMore(false);
     }
-  }, [onlyInstalled, onlyBuiltin, onlyThemes, vsxLoading, vsxLoadingMore, vsxHasMore, vsxOffset]);
+  }, [onlyInstalled, onlyBuiltin, onlyThemes, categoryFilter, sortBy, vsxLoading, vsxLoadingMore, vsxHasMore, vsxOffset]);
 
   useEffect(() => {
     const sentinel = sentinelRef.current;
@@ -491,6 +513,107 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
   }, [lspStatusMap, cleanQuery]);
 
   const installedCount = installedBuiltin.length + installedThemeExts.length + installedLspServers.length;
+  const disabledInstalledPlugins = useMemo(
+    () => installedBuiltin.filter((p) => disabledSet.has(p.id)),
+    [installedBuiltin, disabledSet]
+  );
+
+  const showLspSection =
+    (categoryFilter === 'all' || categoryFilter === 'lsp') && filteredLspServers.length > 0;
+  const showThemesSection =
+    (categoryFilter === 'all' || categoryFilter === 'themes') && !onlyBuiltin;
+  const showPluginsSection =
+    categoryFilter === 'all' || categoryFilter === 'plugins' || categoryFilter === 'disabled';
+
+  const visibleInstalledPlugins = useMemo(() => {
+    if (categoryFilter === 'lsp' || categoryFilter === 'themes') return [];
+    if (categoryFilter === 'disabled') return disabledInstalledPlugins;
+    return installedBuiltin;
+  }, [categoryFilter, disabledInstalledPlugins, installedBuiltin]);
+
+  const visibleAvailablePlugins = useMemo(() => {
+    if (categoryFilter === 'lsp' || categoryFilter === 'themes' || categoryFilter === 'disabled') {
+      return [];
+    }
+    return availableBuiltin;
+  }, [categoryFilter, availableBuiltin]);
+
+  const visibleInstalledThemes = useMemo(
+    () => (categoryFilter === 'all' || categoryFilter === 'themes' ? installedThemeExts : []),
+    [categoryFilter, installedThemeExts]
+  );
+
+  const visibleInstalledLsps = useMemo(
+    () => (categoryFilter === 'all' || categoryFilter === 'lsp' ? installedLspServers : []),
+    [categoryFilter, installedLspServers]
+  );
+
+  const visibleKeyboardItems = useMemo<SelectedItem[]>(() => {
+    const items: SelectedItem[] = [];
+    if (activeRailTab === 'installed') {
+      for (const s of visibleInstalledLsps) items.push({ kind: 'lsp', id: s.id });
+      for (const t of visibleInstalledThemes) items.push({ kind: 'theme', ext: t });
+      for (const p of visibleInstalledPlugins) items.push({ kind: 'plugin', id: p.id });
+    } else {
+      if (showLspSection) for (const s of filteredLspServers) items.push({ kind: 'lsp', id: s.id });
+      if (showThemesSection) for (const t of visibleInstalledThemes) items.push({ kind: 'theme', ext: t });
+      if (showPluginsSection) for (const p of visibleInstalledPlugins) items.push({ kind: 'plugin', id: p.id });
+      if (!onlyInstalled && showPluginsSection) {
+        for (const p of visibleAvailablePlugins) items.push({ kind: 'plugin', id: p.id });
+      }
+      if (!onlyInstalled && showThemesSection) {
+        for (const ext of vsxResults) items.push({ kind: 'theme', ext });
+      }
+    }
+    return items;
+  }, [
+    activeRailTab,
+    visibleInstalledLsps,
+    visibleInstalledThemes,
+    visibleInstalledPlugins,
+    showLspSection,
+    filteredLspServers,
+    showThemesSection,
+    showPluginsSection,
+    onlyInstalled,
+    visibleAvailablePlugins,
+    vsxResults,
+  ]);
+
+  useEffect(() => {
+    const onArrowNav = (e: KeyboardEvent) => {
+      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (visibleKeyboardItems.length === 0) return;
+      e.preventDefault();
+      const idx = visibleKeyboardItems.findIndex((it) => {
+        if (!selected || it.kind !== selected.kind) return false;
+        if (it.kind === 'theme' && selected.kind === 'theme') return it.ext.id === selected.ext.id;
+        if (it.kind !== 'theme' && selected.kind !== 'theme') return it.id === selected.id;
+        return false;
+      });
+      const nextIdx =
+        e.key === 'ArrowDown'
+          ? (idx + 1) % visibleKeyboardItems.length
+          : (idx - 1 + visibleKeyboardItems.length) % visibleKeyboardItems.length;
+      setSelected(visibleKeyboardItems[nextIdx]);
+    };
+    window.addEventListener('keydown', onArrowNav);
+    return () => window.removeEventListener('keydown', onArrowNav);
+  }, [visibleKeyboardItems, selected]);
+
+  const handleEnableAllPlugins = () => {
+    let count = 0;
+    for (const plugin of disabledInstalledPlugins) {
+      onTogglePluginEnabled(plugin);
+      count++;
+    }
+    if (count > 0) {
+      onStatusToast?.(`Enabled ${count} plugin${count === 1 ? '' : 's'}`);
+    }
+  };
+
   const selectedPlugin =
     selected?.kind === 'plugin'
       ? MARKETPLACE_PLUGINS.find((p) => p.id === selected.id) ?? MARKETPLACE_PLUGINS[0]
@@ -649,9 +772,89 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
             </button>
           </div>
 
+          {/* Compact category filters + Open VSX sort selector */}
+          <div
+            className="flex shrink-0 flex-wrap items-center justify-between gap-1 px-2.5 py-1.5"
+            style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.2)}` }}
+          >
+            <div className="flex flex-wrap items-center gap-1">
+              {([
+                { id: 'all', label: 'All' },
+                { id: 'lsp', label: 'LSP' },
+                { id: 'themes', label: 'Themes' },
+                { id: 'plugins', label: 'Plugins' },
+                { id: 'disabled', label: 'Disabled' },
+              ] as const).map((chip) => {
+                const active = categoryFilter === chip.id;
+                const badgeCount = chip.id === 'disabled' ? disabledInstalledPlugins.length : 0;
+                return (
+                  <button
+                    key={chip.id}
+                    type="button"
+                    onClick={() => setCategoryFilter(chip.id)}
+                    className="cursor-pointer rounded-[4px] px-1.5 py-[2px] text-[10px] font-medium transition-colors"
+                    style={{
+                      backgroundColor: active ? hexWithAlpha(palette.accent, 0.18) : 'transparent',
+                      color: active ? palette.accent : hexWithAlpha(palette.muted, 0.85),
+                      border: `1px solid ${active ? hexWithAlpha(palette.accent, 0.4) : 'transparent'}`,
+                    }}
+                  >
+                    {chip.label}
+                    {badgeCount > 0 ? ` (${badgeCount})` : ''}
+                  </button>
+                );
+              })}
+            </div>
+            {activeRailTab === 'browse' && showThemesSection && (
+              <select
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value as OpenVsxSortBy)}
+                aria-label="Sort marketplace extensions"
+                className="cursor-pointer rounded-[4px] bg-transparent px-1 py-0.5 text-[10px] outline-none"
+                style={{
+                  color: hexWithAlpha(palette.muted, 0.9),
+                  border: `1px solid ${hexWithAlpha(palette.border, 0.28)}`,
+                }}
+              >
+                <option value="downloadCount" style={{ backgroundColor: palette.bg, color: palette.text }}>
+                  Popular
+                </option>
+                <option value="averageRating" style={{ backgroundColor: palette.bg, color: palette.text }}>
+                  Top Rated
+                </option>
+                <option value="timestamp" style={{ backgroundColor: palette.bg, color: palette.text }}>
+                  Recent
+                </option>
+              </select>
+            )}
+          </div>
+
           {activeRailTab === 'installed' ? (
-            /* DEDICATED INSTALLED TAB — 1-click full uninstall for LSPs, Themes & Plugins */
+            /* DEDICATED INSTALLED TAB — summary bar + quick Enable/Disable + 1-click uninstall */
             <div className="mf-no-scrollbar min-h-0 flex-1 overflow-y-auto py-1">
+              {installedCount > 0 && (
+                <div
+                  className="mx-2 mb-1 flex items-center justify-between gap-2 rounded-[4px] px-2 py-1 text-[10px]"
+                  style={{
+                    backgroundColor: hexWithAlpha(palette.surface, 0.42),
+                    color: hexWithAlpha(palette.muted, 0.9),
+                  }}
+                >
+                  <span className="truncate tabular-nums">
+                    {installedBuiltin.length - disabledInstalledPlugins.length} active · {disabledInstalledPlugins.length} disabled · {installedLspServers.length} LSP
+                  </span>
+                  {disabledInstalledPlugins.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleEnableAllPlugins}
+                      className="shrink-0 cursor-pointer font-medium hover:underline"
+                      style={{ color: palette.accent }}
+                    >
+                      Enable all
+                    </button>
+                  )}
+                </div>
+              )}
               {installedCount === 0 ? (
                 <div className="flex flex-col items-center justify-center gap-2 px-4 py-10 text-center">
                   <p className="text-[11.5px]" style={{ color: palette.muted }}>
@@ -788,12 +991,12 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                   )}
 
                   {/* Installed Plugins */}
-                  {installedBuiltin.length > 0 && (
+                  {visibleInstalledPlugins.length > 0 && (
                     <div
                       className="pb-1"
                       style={{
                         borderTop:
-                          installedLspServers.length > 0 || installedThemeExts.length > 0
+                          visibleInstalledLsps.length > 0 || visibleInstalledThemes.length > 0
                             ? `1px solid ${hexWithAlpha(palette.border, 0.2)}`
                             : undefined,
                       }}
@@ -803,9 +1006,9 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                         style={{ color: hexWithAlpha(palette.muted, 0.8) }}
                       >
                         <span>Extensions</span>
-                        <span className="font-mono tabular-nums opacity-65">{installedBuiltin.length}</span>
+                        <span className="font-mono tabular-nums opacity-65">{visibleInstalledPlugins.length}</span>
                       </div>
-                      {installedBuiltin.map((plugin) => {
+                      {visibleInstalledPlugins.map((plugin) => {
                         const isSel = selected?.kind === 'plugin' && selected.id === plugin.id;
                         const mono = getPluginMonogram(plugin);
                         const disabled = disabledSet.has(plugin.id);
@@ -816,7 +1019,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                             className="group mx-1 flex cursor-pointer items-center gap-2 rounded-[3px] px-2 py-1.5 transition-colors hover:bg-white/[0.04]"
                             style={{
                               backgroundColor: isSel ? hexWithAlpha(palette.text, 0.07) : 'transparent',
-                              opacity: disabled ? 0.55 : 1,
+                              opacity: disabled ? 0.58 : 1,
                             }}
                           >
                             <ExtensionIcon label={mono.text} color={mono.color} size="sm" />
@@ -828,6 +1031,18 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                                 {plugin.publisher}{disabled ? ' · Disabled' : ''}
                               </div>
                             </div>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onTogglePluginEnabled(plugin);
+                              }}
+                              data-tooltip={disabled ? `Enable ${plugin.name}` : `Disable ${plugin.name}`}
+                              className="flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-[3px] opacity-0 transition-opacity hover:bg-white/10 group-hover:opacity-85"
+                              style={{ color: disabled ? palette.accent : palette.muted }}
+                            >
+                              <Power className="h-3 w-3" />
+                            </button>
                             <button
                               type="button"
                               onClick={(e) => {
@@ -853,7 +1068,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
           {/* Scrollable Sections: LSP SERVERS (MASON) + INSTALLED + MARKETPLACE */}
           <div ref={railScrollRef} className="mf-no-scrollbar min-h-0 flex-1 overflow-y-auto">
           {/* LSP SERVERS (MASON) SECTION */}
-          {filteredLspServers.length > 0 && (
+          {showLspSection && (
             <>
               <button
                 type="button"
@@ -943,7 +1158,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
 
           {installedOpen && (
             <div className="pb-1">
-              {installedThemeExts.map((ext) => {
+              {visibleInstalledThemes.map((ext) => {
                 const isSel = selected?.kind === 'theme' && selected.ext.id === ext.id;
                 const list = installedThemesByExt.get(ext.id) ?? [];
                 const isAct = list.some((t) => t.id === activeCustomThemeId);
@@ -980,7 +1195,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                 );
               })}
 
-              {installedBuiltin.map((plugin) => {
+              {visibleInstalledPlugins.map((plugin) => {
                 const isSel = selected?.kind === 'plugin' && selected.id === plugin.id;
                 const mono = getPluginMonogram(plugin);
                 const disabled = disabledSet.has(plugin.id);
@@ -988,10 +1203,10 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                   <div
                     key={plugin.id}
                     onClick={() => setSelected({ kind: 'plugin', id: plugin.id })}
-                    className="mx-1 flex cursor-pointer items-center gap-2 rounded-[3px] px-2 py-1.5 transition-colors hover:bg-white/[0.04]"
+                    className="group mx-1 flex cursor-pointer items-center gap-2 rounded-[3px] px-2 py-1.5 transition-colors hover:bg-white/[0.04]"
                     style={{
                       backgroundColor: isSel ? hexWithAlpha(palette.text, 0.07) : 'transparent',
-                      opacity: disabled ? 0.52 : 1,
+                      opacity: disabled ? 0.56 : 1,
                     }}
                   >
                     <ExtensionIcon label={mono.text} color={mono.color} size="sm" />
@@ -1003,6 +1218,18 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                         {plugin.publisher}{disabled ? ' · Disabled' : ''}
                       </div>
                     </div>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onTogglePluginEnabled(plugin);
+                      }}
+                      data-tooltip={disabled ? `Enable ${plugin.name}` : `Disable ${plugin.name}`}
+                      className="flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-[3px] opacity-0 transition-opacity hover:bg-white/10 group-hover:opacity-85"
+                      style={{ color: disabled ? palette.accent : palette.muted }}
+                    >
+                      <Power className="h-3 w-3" />
+                    </button>
                   </div>
                 );
               })}
@@ -1035,7 +1262,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
               {marketplaceOpen && (
                 <div className="pb-1">
                   {/* Uninstalled Built-in Extensions */}
-                  {availableBuiltin.map((plugin) => {
+                  {visibleAvailablePlugins.map((plugin) => {
                     const isSel = selected?.kind === 'plugin' && selected.id === plugin.id;
                     const mono = getPluginMonogram(plugin);
                     return (
@@ -1077,7 +1304,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                   })}
 
                   {/* Live Open VSX Themes (50 per page, infinite scroll) */}
-                  {!onlyBuiltin && (
+                  {showThemesSection && (
                     <>
                       {vsxError && (
                         <div className="m-2 rounded-[4px] bg-rose-500/10 px-2.5 py-2 text-[10.5px] text-rose-300">
