@@ -29,6 +29,7 @@ import {
 import { FileWithPath, ThemePalette } from '../types';
 import { hexWithAlpha } from '../data/themes';
 import { DropdownContainer } from './ui';
+import { GitCommitComposer } from './GitCommitComposer';
 import {
   computeDiffHunks,
   computeGitStatus,
@@ -90,8 +91,6 @@ interface GitPanelProps {
 
 type GitTab = 'changes' | 'history' | 'branches';
 
-const COMMIT_PREFIXES = ['feat:', 'fix:', 'refactor:', 'chore:'];
-
 export const GitPanel: React.FC<GitPanelProps> = ({
   files,
   gitState,
@@ -126,8 +125,6 @@ export const GitPanel: React.FC<GitPanelProps> = ({
   onToast,
 }) => {
   const [activeTab, setActiveTab] = useState<GitTab>('changes');
-  const [commitMsg, setCommitMsg] = useState('');
-  const [amendMode, setAmendMode] = useState(false);
   const [diffPath, setDiffPath] = useState<string | null>(null);
   const [stashesOpen, setStashesOpen] = useState(false);
   const [expandedCommitId, setExpandedCommitId] = useState<string | null>(null);
@@ -196,15 +193,6 @@ export const GitPanel: React.FC<GitPanelProps> = ({
       .replace(/^git@[^:]+:/i, '');
     return cleaned || gitState.remoteUrl;
   }, [gitState.remoteUrl]);
-
-  const handleCommitSubmit = (pushAfter = false) => {
-    const trimmed = commitMsg.trim();
-    if (!trimmed) return;
-    if (!amendMode && statuses.length === 0) return;
-    void onCommit(trimmed, { amend: amendMode, pushAfter });
-    setCommitMsg('');
-    setAmendMode(false);
-  };
 
   const handleCreateRepoSubmit = () => {
     const cleanName = repoNameDraft.trim().replace(/\s+/g, '-') || 'mindforge-project';
@@ -845,118 +833,17 @@ export const GitPanel: React.FC<GitPanelProps> = ({
       {/* TAB 1: Changes & Commit Composer */}
       {activeTab === 'changes' && (
         <div className="mf-no-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto px-2.5 py-2.5 text-xs">
-          {/* Commit Composer */}
-          <div className="mb-3 space-y-1.5">
-            <div className="flex items-center justify-between gap-1">
-              <div className="flex items-center gap-0.5">
-                {COMMIT_PREFIXES.map((prefix) => (
-                  <button
-                    key={prefix}
-                    type="button"
-                    onClick={() =>
-                      setCommitMsg((prev) =>
-                        prev.startsWith(prefix)
-                          ? prev
-                          : `${prefix} ${prev.replace(/^(feat|fix|refactor|chore):\s*/i, '')}`
-                      )
-                    }
-                    className="cursor-pointer rounded px-1.5 py-0.5 font-mono text-[10px] transition-colors hover:bg-white/[0.06]"
-                    style={{ color: palette.muted }}
-                  >
-                    {prefix}
-                  </button>
-                ))}
-              </div>
-              {statuses.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => onStash()}
-                  data-tooltip="Stash working changes"
-                  className="flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium transition-colors hover:bg-white/[0.06]"
-                  style={{ color: palette.muted }}
-                >
-                  <Archive className="h-3 w-3" />
-                  <span>Stash</span>
-                </button>
-              )}
-            </div>
-
-            <textarea
-              rows={2}
-              value={commitMsg}
-              onChange={(e) => setCommitMsg(e.target.value)}
-              onKeyDown={(e) => {
-                if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
-                  e.preventDefault();
-                  handleCommitSubmit(false);
-                }
-              }}
-              placeholder={amendMode ? 'Amend last commit message...' : 'Commit message (Ctrl+Enter)...'}
-              className="w-full resize-none rounded-[5px] px-2.5 py-1.5 text-[11.5px] outline-none placeholder:opacity-50"
-              style={{
-                backgroundColor: hexWithAlpha(palette.bg, 0.55),
-                border: `1px solid ${hexWithAlpha(palette.border, 0.5)}`,
-                color: palette.text,
-              }}
-            />
-
-            <div className="flex items-center justify-between gap-1.5">
-              <label
-                className="flex cursor-pointer items-center gap-1.5 text-[10.5px] select-none"
-                style={{ color: palette.muted }}
-              >
-                <input
-                  type="checkbox"
-                  checked={amendMode}
-                  onChange={(e) => {
-                    setAmendMode(e.target.checked);
-                    if (e.target.checked && !commitMsg.trim() && gitState.commits[0]) {
-                      setCommitMsg(gitState.commits[0].message);
-                    }
-                  }}
-                  className="accent-current"
-                />
-                <span>Amend</span>
-              </label>
-              <span className="font-mono text-[10px] tabular-nums" style={{ color: palette.muted }}>
-                {staged.length > 0 ? `${staged.length} staged` : `${statuses.length} changed`}
-              </span>
-            </div>
-
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                disabled={!commitMsg.trim() || (!amendMode && statuses.length === 0) || gitBusy}
-                onClick={() => handleCommitSubmit(false)}
-                className="flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-[5px] py-1.5 text-[11.5px] font-medium transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
-                style={{ backgroundColor: palette.accent, color: palette.bg }}
-              >
-                <Check className="h-3.5 w-3.5" />
-                <span>
-                  {amendMode
-                    ? 'Amend Commit'
-                    : `Commit${staged.length > 0 ? ` (${staged.length})` : statuses.length > 0 ? ` (${statuses.length})` : ''}`}
-                </span>
-              </button>
-
-              {gitState.remoteUrl && (
-                <button
-                  type="button"
-                  disabled={!commitMsg.trim() || (!amendMode && statuses.length === 0) || gitBusy}
-                  onClick={() => handleCommitSubmit(true)}
-                  data-tooltip="Commit & Push to remote"
-                  className="flex cursor-pointer items-center justify-center gap-1 rounded-[5px] px-2.5 py-1.5 text-[11px] font-medium transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
-                  style={{
-                    backgroundColor: hexWithAlpha(palette.accent, 0.14),
-                    color: palette.accent,
-                    border: `1px solid ${hexWithAlpha(palette.accent, 0.25)}`,
-                  }}
-                >
-                  <ArrowUpFromLine className="h-3.5 w-3.5" />
-                </button>
-              )}
-            </div>
-          </div>
+          {/* Memo-isolated Commit Composer (typing never re-renders file lists) */}
+          <GitCommitComposer
+            palette={palette}
+            stagedCount={staged.length}
+            changedCount={statuses.length}
+            hasRemote={Boolean(gitState.remoteUrl)}
+            lastCommitMessage={gitState.commits[0]?.message}
+            gitBusy={gitBusy}
+            onCommit={onCommit}
+            onStash={onStash}
+          />
 
           {/* Staged Changes */}
           {staged.length > 0 && (

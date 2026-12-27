@@ -1612,6 +1612,7 @@ export function AppContainer() {
     nodes,
     files,
     visibleFiles,
+    workspaceRootPath,
     createNodeByPath,
     handleChangeFileContent,
     setDeleteTargets,

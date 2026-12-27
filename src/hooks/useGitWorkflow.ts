@@ -18,13 +18,14 @@ import {
   saveLocalGitState,
   setGitRemote,
 } from '../utils/localGit';
-import { isTauriRuntime, tauriRunShellCommand } from '../utils/tauriBridge';
+import { isTauriRuntime, tauriRunGitCommand } from '../utils/tauriBridge';
 
 interface UseGitWorkflowOptions {
   initialFiles: FileWithPath[];
   nodes: WorkspaceNode[];
   files: FileWithPath[];
   visibleFiles: FileWithPath[];
+  workspaceRootPath?: string | null;
   createNodeByPath: (kind: 'file' | 'folder', parentId: string | null, rawName: string, initialContent?: string) => void;
   handleChangeFileContent: (fileId: string, nextContent: string, nextCursor?: number, source?: 'primary' | 'split') => void;
   setDeleteTargets: (targets: WorkspaceNode[]) => void;
@@ -38,6 +39,7 @@ export function useGitWorkflow({
   nodes,
   files,
   visibleFiles,
+  workspaceRootPath,
   createNodeByPath,
   handleChangeFileContent,
   setDeleteTargets,
@@ -85,22 +87,70 @@ export function useGitWorkflow({
   }, []);
 
   const runNativeGit = useCallback(
-    async (cmd: string): Promise<{ ok: boolean; output: string }> => {
-      if (!isTauriRuntime()) return { ok: true, output: '' };
+    async (args: string[], quiet = false): Promise<{ ok: boolean; output: string; stdout: string }> => {
+      if (!isTauriRuntime()) return { ok: true, output: '', stdout: '' };
       try {
-        const res = await tauriRunShellCommand(cmd);
-        const output = [res.stdout.trim(), res.stderr.trim()].filter(Boolean).join('\n');
-        appendTerminalEntry(`$ ${cmd}`, 'command');
-        if (output) appendTerminalEntry(output, res.ok ? 'output' : 'error');
-        return { ok: res.ok, output };
+        const res = await tauriRunGitCommand(args, workspaceRootPath ?? undefined);
+        const stdout = res.stdout.trim();
+        const stderr = res.stderr.trim();
+        const output = [stdout, stderr].filter(Boolean).join('\n');
+        if (!quiet) {
+          appendTerminalEntry(`$ git ${args.join(' ')}`, 'command');
+          if (output) appendTerminalEntry(output, res.ok ? 'output' : 'error');
+        }
+        return { ok: res.ok, output, stdout };
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
-        appendTerminalEntry(msg, 'error');
-        return { ok: false, output: msg };
+        if (!quiet) appendTerminalEntry(msg, 'error');
+        return { ok: false, output: msg, stdout: '' };
       }
     },
-    [appendTerminalEntry]
+    [appendTerminalEntry, workspaceRootPath]
   );
+
+  // Sync real disk branch & origin remote when opening or switching a workspace
+  useEffect(() => {
+    if (!isTauriRuntime() || !workspaceRootPath) return;
+    let alive = true;
+    void (async () => {
+      const [branchRes, remoteRes] = await Promise.all([
+        runNativeGit(['rev-parse', '--abbrev-ref', 'HEAD'], true),
+        runNativeGit(['remote', 'get-url', 'origin'], true),
+      ]);
+      if (!alive) return;
+      const diskBranch = branchRes.ok && branchRes.stdout && branchRes.stdout !== 'HEAD' ? branchRes.stdout : null;
+      const diskRemote = remoteRes.ok && remoteRes.stdout ? remoteRes.stdout : null;
+      if (diskBranch || diskRemote) {
+        setGitState((prev) => ({
+          ...prev,
+          branch: diskBranch ?? prev.branch,
+          branches: diskBranch && !prev.branches.includes(diskBranch) ? [diskBranch, ...prev.branches] : prev.branches,
+          remoteUrl: diskRemote ?? prev.remoteUrl,
+        }));
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [workspaceRootPath, runNativeGit]);
+
+  const resolveActiveDiskBranch = useCallback(async (fallback: string): Promise<string> => {
+    const res = await runNativeGit(['rev-parse', '--abbrev-ref', 'HEAD'], true);
+    if (res.ok && res.stdout && res.stdout !== 'HEAD') {
+      const real = res.stdout;
+      setGitState((prev) =>
+        prev.branch === real
+          ? prev
+          : {
+              ...prev,
+              branch: real,
+              branches: prev.branches.includes(real) ? prev.branches : [real, ...prev.branches],
+            }
+      );
+      return real;
+    }
+    return fallback;
+  }, [runNativeGit]);
 
   const handleCreateRepo = useCallback(
     async (payload: CreateRepoPayload) => {
@@ -134,12 +184,12 @@ export function useGitWorkflow({
         setGitState(nextRepo);
 
         if (isTauriRuntime()) {
-          await runNativeGit(`git init -b ${safeBranch}`);
+          await runNativeGit(['init', '-b', safeBranch]);
           if (payload.remoteUrl) {
-            const safeUrl = payload.remoteUrl.replace(/["`$]/g, '');
-            const setRes = await runNativeGit(`git remote set-url origin "${safeUrl}"`);
+            const safeUrl = payload.remoteUrl.trim();
+            const setRes = await runNativeGit(['remote', 'set-url', 'origin', safeUrl]);
             if (!setRes.ok) {
-              await runNativeGit(`git remote add origin "${safeUrl}"`);
+              await runNativeGit(['remote', 'add', 'origin', safeUrl]);
             }
           }
           showToast(`Initialized Git repo '${payload.repoName}' (${safeBranch})`);
@@ -160,10 +210,9 @@ export function useGitWorkflow({
       if (isTauriRuntime() && cleanUrl) {
         setGitBusy(true);
         try {
-          const safeUrl = cleanUrl.replace(/["`$]/g, '');
-          const updated = await runNativeGit(`git remote set-url origin "${safeUrl}"`);
+          const updated = await runNativeGit(['remote', 'set-url', 'origin', cleanUrl]);
           if (!updated.ok) {
-            await runNativeGit(`git remote add origin "${safeUrl}"`);
+            await runNativeGit(['remote', 'add', 'origin', cleanUrl]);
           }
         } finally {
           setGitBusy(false);
@@ -178,54 +227,61 @@ export function useGitWorkflow({
     setGitBusy(true);
     setGitFeedback(null);
     try {
+      const remote = gitState.remoteName || 'origin';
+      let pushedBranch = gitState.branch;
       if (isTauriRuntime()) {
-        const res = await runNativeGit(`git push -u ${gitState.remoteName || 'origin'} ${gitState.branch}`);
+        pushedBranch = await resolveActiveDiskBranch(gitState.branch);
+        const res = await runNativeGit(['push', '-u', remote, 'HEAD']);
         if (!res.ok) {
           setGitFeedback({ kind: 'error', message: res.output || 'git push failed — inspect Terminal.' });
-          showToast(`git push failed — check Console output`);
+          showToast('git push failed — check Console output');
           setTerminalOpen(true);
           return;
         }
       }
       setGitState((prev) => markCommitsPushed(prev));
-      setGitFeedback({ kind: 'success', message: `Pushed ${gitState.branch} to ${gitState.remoteName || 'origin'}` });
-      showToast(`Pushed ${gitState.branch} to ${gitState.remoteName || 'origin'}`);
+      setGitFeedback({ kind: 'success', message: `Pushed ${pushedBranch} to ${remote}` });
+      showToast(`Pushed ${pushedBranch} to ${remote}`);
     } finally {
       setGitBusy(false);
     }
-  }, [gitState.remoteName, gitState.branch, runNativeGit, setTerminalOpen, showToast]);
+  }, [gitState.remoteName, gitState.branch, resolveActiveDiskBranch, runNativeGit, setTerminalOpen, showToast]);
 
   const handlePullGit = useCallback(async () => {
     setGitBusy(true);
     setGitFeedback(null);
     try {
+      const remote = gitState.remoteName || 'origin';
+      let pulledBranch = gitState.branch;
       if (isTauriRuntime()) {
-        const res = await runNativeGit(`git pull ${gitState.remoteName || 'origin'} ${gitState.branch}`);
+        pulledBranch = await resolveActiveDiskBranch(gitState.branch);
+        const res = await runNativeGit(['pull', remote, pulledBranch]);
         if (!res.ok) {
           setGitFeedback({ kind: 'error', message: res.output || 'git pull failed — inspect Terminal.' });
-          showToast(`git pull failed — check Console output`);
+          showToast('git pull failed — check Console output');
           setTerminalOpen(true);
           return;
         }
       }
       setGitState((prev) => ({ ...prev, lastSyncedAt: new Date().toISOString() }));
-      setGitFeedback({ kind: 'success', message: `Synced ${gitState.branch} with ${gitState.remoteName || 'origin'}` });
-      showToast(`Pulled latest on ${gitState.branch}`);
+      setGitFeedback({ kind: 'success', message: `Synced ${pulledBranch} with ${remote}` });
+      showToast(`Pulled latest on ${pulledBranch}`);
     } finally {
       setGitBusy(false);
     }
-  }, [gitState.remoteName, gitState.branch, runNativeGit, setTerminalOpen, showToast]);
+  }, [gitState.remoteName, gitState.branch, resolveActiveDiskBranch, runNativeGit, setTerminalOpen, showToast]);
 
   const handleFetchGit = useCallback(async () => {
     setGitBusy(true);
     setGitFeedback(null);
     try {
       if (isTauriRuntime()) {
-        const res = await runNativeGit('git fetch --all --prune');
+        const res = await runNativeGit(['fetch', '--all', '--prune']);
         if (!res.ok) {
           setGitFeedback({ kind: 'error', message: res.output || 'git fetch failed.' });
           return;
         }
+        await resolveActiveDiskBranch(gitState.branch);
       }
       setGitState((prev) => ({ ...prev, lastSyncedAt: new Date().toISOString() }));
       setGitFeedback({ kind: 'info', message: 'Fetched latest remote refs.' });
@@ -233,7 +289,7 @@ export function useGitWorkflow({
     } finally {
       setGitBusy(false);
     }
-  }, [runNativeGit, showToast]);
+  }, [gitState.branch, resolveActiveDiskBranch, runNativeGit, showToast]);
 
   const handleCommitGit = useCallback(
     async (message: string, opts?: { amend?: boolean; pushAfter?: boolean }) => {
@@ -246,18 +302,37 @@ export function useGitWorkflow({
 
       if (isTauriRuntime()) {
         setGitBusy(true);
+        setGitFeedback(null);
         try {
-          await runNativeGit('git add -A');
-          const safeMsg = message.replace(/"/g, '\\"');
-          const amendFlag = opts?.amend ? ' --amend' : '';
-          await runNativeGit(`git commit${amendFlag} -m "${safeMsg}"`);
+          const addArgs =
+            gitState.stagedPaths.length > 0 ? ['add', '--', ...gitState.stagedPaths] : ['add', '-A'];
+          const addRes = await runNativeGit(addArgs);
+          if (!addRes.ok) {
+            setGitFeedback({ kind: 'error', message: addRes.output || 'git add failed.' });
+            showToast('git add failed');
+            return;
+          }
+          const commitArgs = opts?.amend ? ['commit', '--amend', '-m', message] : ['commit', '-m', message];
+          const commitRes = await runNativeGit(commitArgs);
+          if (!commitRes.ok) {
+            setGitFeedback({ kind: 'error', message: commitRes.output || 'git commit failed.' });
+            showToast('git commit failed');
+            return;
+          }
           if (opts?.pushAfter) {
-            const pushRes = await runNativeGit(`git push -u ${next.remoteName || 'origin'} ${next.branch}`);
+            const remote = next.remoteName || 'origin';
+            const liveBranch = await resolveActiveDiskBranch(next.branch);
+            const pushRes = await runNativeGit(['push', '-u', remote, 'HEAD']);
             if (pushRes.ok) {
               setGitState((prev) => markCommitsPushed(prev));
+              setGitFeedback({ kind: 'success', message: `Committed & pushed ${liveBranch} to ${remote}` });
               showToast(`Committed & pushed ${next.commits[0].shortHash}`);
               return;
             }
+            setGitFeedback({ kind: 'error', message: pushRes.output || 'git push failed.' });
+            showToast('Committed locally, but git push failed');
+            setTerminalOpen(true);
+            return;
           }
         } finally {
           setGitBusy(false);
@@ -272,7 +347,7 @@ export function useGitWorkflow({
         `${opts?.amend ? 'Amended' : 'Committed'} ${next.commits[0].shortHash}: ${message}`
       );
     },
-    [gitState, visibleFiles, runNativeGit, showToast]
+    [gitState, visibleFiles, resolveActiveDiskBranch, runNativeGit, setTerminalOpen, showToast]
   );
 
   const handleStashGit = useCallback(
@@ -365,7 +440,7 @@ export function useGitWorkflow({
         },
       }));
       if (isTauriRuntime()) {
-        void runNativeGit(`git checkout -b ${clean}`);
+        void runNativeGit(['checkout', '-b', clean]);
       }
       setGitFeedback({ kind: 'info', message: `Created & switched to branch '${clean}'` });
       showToast(`Switched to new branch '${clean}'`);
@@ -390,7 +465,7 @@ export function useGitWorkflow({
         },
       }));
       if (isTauriRuntime()) {
-        void runNativeGit(`git checkout ${branchName}`);
+        void runNativeGit(['checkout', branchName]);
       }
       setGitFeedback({ kind: 'info', message: `Switched to '${branchName}'` });
       showToast(`Branch: ${branchName}`);
@@ -404,7 +479,7 @@ export function useGitWorkflow({
       setGitFeedback(null);
       try {
         if (isTauriRuntime()) {
-          const nativeRes = await runNativeGit(`git merge --no-edit ${sourceBranch}`);
+          const nativeRes = await runNativeGit(['merge', '--no-edit', sourceBranch]);
           if (!nativeRes.ok) {
             setGitFeedback({
               kind: 'error',
@@ -467,7 +542,7 @@ export function useGitWorkflow({
 
   const handleAbortMerge = useCallback(async () => {
     if (isTauriRuntime()) {
-      await runNativeGit('git merge --abort');
+      await runNativeGit(['merge', '--abort']);
     }
     for (const p of gitState.conflictPaths ?? []) {
       const baseContent = gitState.headSnapshot[p];
@@ -485,7 +560,7 @@ export function useGitWorkflow({
     (branchName: string) => {
       setGitState((prev) => deleteLocalBranch(prev, branchName));
       if (isTauriRuntime()) {
-        void runNativeGit(`git branch -d ${branchName}`);
+        void runNativeGit(['branch', '-d', branchName]);
       }
       setGitFeedback({ kind: 'info', message: `Deleted branch '${branchName}'` });
       showToast(`Deleted branch '${branchName}'`);

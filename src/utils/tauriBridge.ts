@@ -428,6 +428,27 @@ export async function tauriRunShellCommand(
   return invoke<ShellExecResult>('run_shell_command', { command, cwd: cwd ?? null });
 }
 
+/**
+ * Invoke `git` directly via Rust (skips slow `bash -lc` / Oh My Posh login-shell startup).
+ * Falls back transparently to `run_shell_command` if an older desktop binary is running.
+ */
+export async function tauriRunGitCommand(
+  args: string[],
+  cwd?: string
+): Promise<ShellExecResult> {
+  if (!isTauriRuntime()) {
+    throw new Error('Native git requires the Tauri desktop runtime (`npm run tauri:dev`).');
+  }
+  try {
+    return await invoke<ShellExecResult>('run_git_command', { args, cwd: cwd ?? null });
+  } catch {
+    const escaped = args
+      .map((a) => (/[\s"'`$\\]/.test(a) ? `"${a.replace(/["\\`$]/g, '\\$&')}"` : a))
+      .join(' ');
+    return tauriRunShellCommand(`git ${escaped}`, cwd);
+  }
+}
+
 export async function tauriSetWindowTitle(title: string): Promise<void> {
   if (!isTauriRuntime()) return;
   try {

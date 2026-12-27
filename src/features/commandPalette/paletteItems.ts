@@ -186,18 +186,26 @@ export function buildPaletteItems({
     if (!activeFile) return [];
     const lines = activeFile.content.split('\n');
     const total = lines.length;
-    const parsed = parseInt(cleanQuery, 10);
-    const targetLine = Number.isFinite(parsed) ? Math.max(1, Math.min(total, parsed)) : 1;
+    const parts = cleanQuery.split(':');
+    const parsedLine = parseInt(parts[0] ?? '', 10);
+    const parsedCol = parts.length > 1 ? parseInt(parts[1] ?? '', 10) : NaN;
+    const targetLine = Number.isFinite(parsedLine) ? Math.max(1, Math.min(total, parsedLine)) : 1;
     const lineIdx = targetLine - 1;
+    const lineText = lines[lineIdx] ?? '';
+    const targetCol = Number.isFinite(parsedCol)
+      ? Math.max(1, Math.min(lineText.length + 1, parsedCol))
+      : 1;
     let offset = 0;
     for (let i = 0; i < lineIdx; i++) offset += (lines[i]?.length ?? 0) + 1;
-    const preview = (lines[lineIdx] ?? '').trim() || '(empty line)';
+    offset += targetCol - 1;
+    const preview = lineText.trim() || '(empty line)';
+    const colLabel = Number.isFinite(parsedCol) ? `:${targetCol}` : '';
     return [
       {
-        id: `goto_line_${targetLine}`,
-        badge: `L${targetLine}`,
+        id: `goto_line_${targetLine}_${targetCol}`,
+        badge: `L${targetLine}${colLabel}`,
         badgeColor: palette.accent,
-        title: `Go to Line ${targetLine} of ${total}`,
+        title: `Line ${targetLine}${colLabel} of ${total}`,
         subtitle: preview.slice(0, 92),
         shortcut: 'Enter',
         action: () => onSelectFile(activeFile.id, offset),

@@ -500,6 +500,30 @@ async fn run_shell_command(command: String, cwd: Option<String>) -> Result<Shell
     .map_err(|e| format!("Shell task failed: {}", e))?
 }
 
+/// Direct, zero-shell-overhead `git` runner (avoids slow `bash -lc` / Oh My Posh startup on Windows).
+#[tauri::command]
+async fn run_git_command(args: Vec<String>, cwd: Option<String>) -> Result<ShellExecResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut cmd = hidden_command("git");
+        cmd.args(&args);
+        cmd.env("GIT_TERMINAL_PROMPT", "0");
+        if let Some(dir) = cwd {
+            if !dir.trim().is_empty() && Path::new(&dir).is_dir() {
+                cmd.current_dir(dir);
+            }
+        }
+        let output = cmd.output().map_err(|e| format!("Failed to spawn git: {}", e))?;
+        Ok(ShellExecResult {
+            ok: output.status.success(),
+            exit_code: output.status.code().unwrap_or(-1),
+            stdout: String::from_utf8_lossy(&output.stdout).to_string(),
+            stderr: String::from_utf8_lossy(&output.stderr).to_string(),
+        })
+    })
+    .await
+    .map_err(|e| format!("Git task failed: {}", e))?
+}
+
 fn get_mindforge_app_config_path(app: &tauri::AppHandle) -> PathBuf {
     if let Ok(home) = app.path().home_dir() {
         return home.join(".mindforge").join("appData").join("app_config.json");
@@ -1109,6 +1133,7 @@ pub fn run() {
             detect_python_envs,
             run_python_script,
             run_shell_command,
+            run_git_command,
             pty::pty_spawn,
             pty::pty_write,
             pty::pty_resize,

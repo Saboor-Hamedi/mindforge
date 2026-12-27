@@ -22,6 +22,7 @@ import {
 } from './paletteItems';
 import { ThemePickerPalette } from './ThemePickerPalette';
 import { IconThemePickerPalette } from './IconThemePickerPalette';
+import { GoToLinePalette } from './GoToLinePalette';
 
 export interface CommandPaletteProps {
   open: boolean;
@@ -161,6 +162,18 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   }, [selectedIdx]);
 
   if (!open) return null;
+
+  if (mode === 'line') {
+    return (
+      <GoToLinePalette
+        activeFile={activeFile}
+        palette={palette}
+        fontFamily={fontFamily}
+        onJumpToOffset={onSelectFile}
+        onClose={onClose}
+      />
+    );
+  }
 
   if (mode === 'icon-themes') {
     return (
@@ -340,7 +353,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
               : effectiveMode === 'symbols'
                 ? `Jump to symbol in ${activeFile?.name ?? 'active file'}...`
                 : effectiveMode === 'line'
-                  ? `Go to line (1–${activeFile ? activeFile.content.split('\n').length : 1})...`
+                  ? `Go to line[:column] (1–${activeFile ? activeFile.content.split('\n').length : 1})...`
                   : 'Search files...'
         }
         className="flex-1 bg-transparent text-[13px] outline-none"
@@ -374,7 +387,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       aria-label="Command Palette"
       data-no-drag="true"
       data-dropdown="true"
-      className={`mf-tooltip-pop fixed left-1/2 z-[999] flex w-[94%] max-w-[580px] -translate-x-1/2 flex-col overflow-hidden rounded-[7px] ${
+      className={`mf-tooltip-pop fixed left-1/2 z-[999] flex w-[94%] max-w-[580px] -translate-x-1/2 flex-col overflow-hidden rounded-[8px] ${
         isBottomCmdline ? 'bottom-9' : 'top-2'
       }`}
       style={{
@@ -405,7 +418,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           items.map((item, idx) => {
             const active = idx === selectedIdx;
             const isSettingRow = item.badge === 'SETTINGS' || item.fillValue === 'lua' || item.fillValue === 'settings' || item.fillValue === 'keys';
-            const shortcutParts = item.shortcut && item.shortcut !== 'Active' && item.shortcut !== 'Enter' && !/^L\d+$/.test(item.shortcut)
+            const shortcutParts = item.shortcut && item.shortcut !== 'Active' && !/^L\d+$/.test(item.shortcut)
               ? item.shortcut.split('+').map((s) => s.trim()).filter(Boolean)
               : null;
             return (
@@ -473,7 +486,10 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                   {item.subtitle && (
                     <span
                       className="truncate text-[11px] opacity-75"
-                      style={{ color: palette.muted }}
+                      style={{
+                        color: palette.muted,
+                        fontFamily: effectiveMode === 'line' ? `"${fontFamily}", monospace` : undefined,
+                      }}
                     >
                       {item.subtitle}
                     </span>
