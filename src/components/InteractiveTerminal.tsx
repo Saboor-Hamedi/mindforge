@@ -886,8 +886,10 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
       e.preventDefault();
       setCompletions([]);
       inputRef.current?.blur();
-      const editorTa = document.querySelector<HTMLTextAreaElement>('textarea[data-editor-input="true"], main textarea');
-      editorTa?.focus({ preventScroll: true });
+      const editorEl = document.querySelector<HTMLElement>(
+        '[data-editor-input="true"], .cm-content, main textarea'
+      );
+      editorEl?.focus({ preventScroll: true });
     }
   };
 

@@ -414,7 +414,12 @@ export function useIdeKeybindings({
       // Dispatch a soft DB schema refresh event instead!
       if (mod && !e.shiftKey && !e.altKey && key === 'r') {
         const target = e.target as HTMLElement | null;
-        const inEditorInput = target && target.tagName === 'TEXTAREA';
+        const inEditorInput =
+          target &&
+          (target.tagName === 'TEXTAREA' ||
+            target.isContentEditable ||
+            target.getAttribute('data-editor-input') === 'true' ||
+            Boolean(target.closest('.cm-editor')));
         if (!inEditorInput) {
           e.preventDefault();
           window.dispatchEvent(new CustomEvent('mindforge:db-refresh'));
@@ -481,7 +486,13 @@ export function useIdeKeybindings({
       }
       if (e.key === 'Escape' && appMode !== 'normal') {
         const target = e.target as HTMLElement | null;
-        if (!target || (target.tagName !== 'INPUT' && target.tagName !== 'TEXTAREA')) {
+        if (
+          !target ||
+          (target.tagName !== 'INPUT' &&
+            target.tagName !== 'TEXTAREA' &&
+            !target.isContentEditable &&
+            !target.closest('.cm-editor'))
+        ) {
           setAppMode('normal');
           return;
         }
@@ -592,7 +603,13 @@ export function useIdeKeybindings({
       }
       if (e.key === ':' && !mod && !e.altKey) {
         const target = e.target as HTMLElement | null;
-        if (!target || (target.tagName !== 'INPUT' && target.tagName !== 'TEXTAREA')) {
+        if (
+          !target ||
+          (target.tagName !== 'INPUT' &&
+            target.tagName !== 'TEXTAREA' &&
+            !target.isContentEditable &&
+            !target.closest('.cm-editor'))
+        ) {
           e.preventDefault();
           setCommandDockOpen(true);
         }
