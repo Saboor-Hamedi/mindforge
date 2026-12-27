@@ -79,7 +79,17 @@ import {
 } from '../utils/codeFolding';
 import { FileSnapshot } from '../utils/fileHistory';
 import { getIdentifierAtOffset, SymbolLocation } from '../utils/symbolNav';
-import { syncLspDocument } from '../features/lsp/lspClient';
+import {
+  CompletionKind,
+} from '../types';
+import {
+  LspCompletionResultItem,
+  requestLspCompletion,
+  requestLspDefinition,
+  requestLspHover,
+  subscribeLspDiagnostics,
+  syncLspDocument,
+} from '../features/lsp/lspClient';
 import { BreadcrumbBar } from '../features/breadcrumb';
 import { EditorActionBar } from '../features/editorActions';
 import { EditorFindBar } from '../features/editor/EditorFindBar';
@@ -124,6 +134,7 @@ interface CodeEditorProps {
   referencesPeek?: { symbol: string; title: string; items: SymbolLocation[] } | null;
   onCloseReferencesPeek?: () => void;
   onJumpToSymbolLocation?: (loc: SymbolLocation) => void;
+  workspaceRootPath?: string | null;
   gutterTests?: Array<{ id: string; name: string; line: number; status: 'idle' | 'running' | 'pass' | 'fail' }>;
   onRunSingleTest?: (testId: string) => void;
 }
@@ -908,14 +919,7 @@ const MemoizedCodeLine = React.memo<CodeLineRowProps>(
           return (
             <span
               aria-hidden="true"
-              className={
-                wordWrap
-                  ? 'pointer-events-none absolute top-0 right-2 inline-flex items-center gap-1.5 whitespace-nowrap select-none'
-                  : `${merged ? 'ml-0' : 'ml-1.5'} pointer-events-none inline-flex items-center gap-1.5 align-baseline whitespace-nowrap select-none`
-              }
-              style={{
-                backgroundColor: wordWrap ? hexWithAlpha(palette.bg, 0.9) : undefined,
-              }}
+              className={`${merged ? 'ml-0' : 'ml-1.5'} pointer-events-none inline-flex items-center gap-1.5 align-baseline whitespace-nowrap select-none`}
             >
               <span
                 className="rounded-[3px]"
@@ -1091,6 +1095,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   referencesPeek,
   onCloseReferencesPeek,
   onJumpToSymbolLocation,
+  workspaceRootPath = null,
   gutterTests,
   onRunSingleTest,
 }) => {
@@ -1187,6 +1192,14 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   const [containerSize, setContainerSize] = useState({ width: 900, height: 600 });
   const [hoveredCommentLink, setHoveredCommentLink] = useState<WikiLinkMatch | null>(null);
   const [hoveredFoldLine, setHoveredFoldLine] = useState<number | null>(null);
+  const [lspHoverCard, setLspHoverCard] = useState<{
+    text: string;
+    serverId?: string;
+    left: number;
+    top: number;
+  } | null>(null);
+  const [lspCompletions, setLspCompletions] = useState<LspCompletionResultItem[]>([]);
+  const lspHoverTimerRef = useRef<number | null>(null);
   const [mouseSelection, setMouseSelection] = useState<{ start: number; end: number } | null>(null);
   const [foldedStarts, setFoldedStarts] = useState<Set<number>>(() => new Set());
   const [multiRanges, setMultiRanges] = useState<MultiCursorRange[]>([]);
@@ -1533,31 +1546,170 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     return () => window.cancelAnimationFrame(raf);
   }, []);
 
-  // Clear stale LSP diagnostics only when switching files or leaving LSP-supported languages (avoids flicker/re-renders per keystroke)
+  // Clear stale LSP diagnostics & hover card when switching files or leaving LSP-supported languages
   useEffect(() => {
     setLspDiagnostics([]);
+    setLspHoverCard(null);
+    setLspCompletions([]);
   }, [file.id, file.language]);
 
-  // Live Mason LSP JSON-RPC diagnostics sync (debounced 450ms; silently no-ops if no LSP is installed)
-  useEffect(() => {
-    if (!['python', 'typescript', 'javascript', 'html', 'css', 'json', 'lua', 'rust'].includes(file.language)) {
-      return;
+  // Helper to convert raw offset <-> 0-based LSP { line, character }
+  const offsetToLspPosition = useCallback((content: string, offset: number) => {
+    const clamped = Math.max(0, Math.min(offset, content.length));
+    let line = 0;
+    let lastNl = -1;
+    for (let i = 0; i < clamped; i++) {
+      if (content.charCodeAt(i) === 10) {
+        line++;
+        lastNl = i;
+      }
     }
+    return { line, character: clamped - lastNl - 1 };
+  }, []);
+
+  const isLspSupportedLang =
+    file.language === 'python' ||
+    file.language === 'typescript' ||
+    file.language === 'javascript' ||
+    file.language === 'html' ||
+    file.language === 'css' ||
+    file.language === 'json' ||
+    file.language === 'lua' ||
+    file.language === 'rust';
+
+  // Subscribe to background Tauri `lsp:diagnostics` push events for instant updates
+  useEffect(() => {
+    if (!isLspSupportedLang) return;
+    const normCurrent = file.path.replace(/\\/g, '/').toLowerCase();
+    return subscribeLspDiagnostics((ev) => {
+      const normEv = ev.filePath.replace(/\\/g, '/').toLowerCase();
+      if (normEv === normCurrent || normEv.endsWith(`/${normCurrent}`)) {
+        setLspDiagnostics(ev.diagnostics);
+      }
+    });
+  }, [file.path, isLspSupportedLang]);
+
+  // Live native Rust / Mason LSP JSON-RPC diagnostics sync (debounced 180ms; non-blocking)
+  useEffect(() => {
+    if (!isLspSupportedLang) return;
     let cancelled = false;
     const timer = window.setTimeout(() => {
       void syncLspDocument({
         language: file.language,
         filePath: file.path,
         content: deferredContent,
+        workspaceRoot: workspaceRootPath,
       }).then((res) => {
         if (!cancelled && res.ok) setLspDiagnostics(res.diagnostics);
       });
-    }, 450);
+    }, 180);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [file.id, file.path, file.language, deferredContent]);
+  }, [file.id, file.path, file.language, deferredContent, isLspSupportedLang, workspaceRootPath]);
+
+  const handleLspJumpToDefinition = useCallback(
+    async (realOffset: number, fallbackSymbol?: string) => {
+      if (!isLspSupportedLang) {
+        if (fallbackSymbol && onGoToDefinition) onGoToDefinition(fallbackSymbol);
+        return;
+      }
+      const pos = offsetToLspPosition(file.content, realOffset);
+      const res = await requestLspDefinition({
+        language: file.language,
+        filePath: file.path,
+        content: file.content,
+        line: pos.line,
+        character: pos.character,
+        workspaceRoot: workspaceRootPath,
+      });
+      if (res.ok && res.locations.length > 0 && onJumpToSymbolLocation) {
+        const loc = res.locations[0];
+        const normTarget = loc.filePath.replace(/\\/g, '/').toLowerCase();
+        const normRoot = (workspaceRootPath ?? '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+        const relTarget =
+          normRoot && normTarget.startsWith(`${normRoot}/`)
+            ? normTarget.slice(normRoot.length + 1)
+            : normTarget;
+        const matchedFile = files.find((f) => {
+          const fp = f.path.replace(/\\/g, '/').toLowerCase();
+          return fp === relTarget || fp === normTarget || normTarget.endsWith(`/${fp}`);
+        });
+        if (matchedFile) {
+          const targetLines = matchedFile.content.split('\n');
+          const lineIdx = Math.max(0, Math.min(loc.line - 1, targetLines.length - 1));
+          let off = 0;
+          for (let i = 0; i < lineIdx; i++) off += (targetLines[i]?.length ?? 0) + 1;
+          off += Math.max(0, loc.col - 1);
+          onJumpToSymbolLocation({
+            fileId: matchedFile.id,
+            filePath: matchedFile.path,
+            fileName: matchedFile.name,
+            line: loc.line,
+            col: loc.col,
+            offset: off,
+            preview: (targetLines[lineIdx] ?? '').trim(),
+            kind: 'reference',
+            isDefinition: true,
+          });
+          return;
+        }
+      }
+      if (fallbackSymbol && onGoToDefinition) {
+        onGoToDefinition(fallbackSymbol);
+      }
+    },
+    [
+      isLspSupportedLang,
+      offsetToLspPosition,
+      file.content,
+      file.language,
+      file.path,
+      workspaceRootPath,
+      files,
+      onJumpToSymbolLocation,
+      onGoToDefinition,
+    ]
+  );
+
+  const handleTriggerLspHover = useCallback(
+    async (realOffset: number, screenLeft: number, screenTop: number, quiet = false) => {
+      if (!isLspSupportedLang) return false;
+      const pos = offsetToLspPosition(file.content, realOffset);
+      const res = await requestLspHover({
+        language: file.language,
+        filePath: file.path,
+        content: file.content,
+        line: pos.line,
+        character: pos.character,
+        workspaceRoot: workspaceRootPath,
+      });
+      if (res.ok && res.contents) {
+        setLspHoverCard({
+          text: res.contents.length > 900 ? `${res.contents.slice(0, 900)}…` : res.contents,
+          serverId: res.serverId,
+          left: Math.max(12, Math.min(screenLeft, containerSize.width - 390)),
+          top: Math.max(8, Math.min(screenTop, containerSize.height - 180)),
+        });
+        return true;
+      }
+      if (!quiet) {
+        setLspHoverCard(null);
+      }
+      return false;
+    },
+    [
+      isLspSupportedLang,
+      offsetToLspPosition,
+      file.content,
+      file.language,
+      file.path,
+      workspaceRootPath,
+      containerSize.width,
+      containerSize.height,
+    ]
+  );
 
   const builtinDiagnostics: CodeDiagnostic[] = useMemo(() => {
     if (
@@ -1847,6 +1999,43 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     return map;
   }, [multiRanges, foldProjection]);
 
+  // Async live LSP completions (never blocks instant local completions)
+  useEffect(() => {
+    if (!autocomplete || autocomplete.mode !== 'code' || !isLspSupportedLang) {
+      setLspCompletions([]);
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      const targetOffset = autocomplete.triggerOffset + autocomplete.query.length;
+      const pos = offsetToLspPosition(file.content, targetOffset);
+      void requestLspCompletion({
+        language: file.language,
+        filePath: file.path,
+        content: file.content,
+        line: pos.line,
+        character: pos.character,
+        workspaceRoot: workspaceRootPath,
+      }).then((items) => {
+        if (!cancelled) setLspCompletions(items);
+      });
+    }, 90);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [
+    autocomplete?.mode,
+    autocomplete?.triggerOffset,
+    autocomplete?.query,
+    isLspSupportedLang,
+    offsetToLspPosition,
+    file.content,
+    file.language,
+    file.path,
+    workspaceRootPath,
+  ]);
+
   const autocompleteItems: CompletionItem[] = useMemo(() => {
     if (!autocomplete) return [];
     if (autocomplete.mode === 'wikilink') {
@@ -1879,7 +2068,6 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       }
       return matched;
     }
-
     const res = getCodeCompletions(
       file.content,
       autocomplete.triggerOffset + autocomplete.query.length,
@@ -1890,8 +2078,47 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       settings.sqlDialect,
       file.path
     );
-    return res?.items ?? [];
-  }, [autocomplete, files, file.content, file.language, file.path, activePlugins, settings.sqlDialect]);
+    const localItems = res?.items ?? [];
+    if (lspCompletions.length === 0) return localItems;
+
+    const queryLower = autocomplete.query.trim().toLowerCase();
+    const seen = new Set(localItems.map((i) => i.label));
+    const validKinds = new Set<CompletionKind>([
+      'keyword',
+      'function',
+      'class',
+      'method',
+      'module',
+      'variable',
+      'type',
+      'snippet',
+      'property',
+      'wikilink',
+    ]);
+    const mappedLsp: CompletionItem[] = [];
+    for (const item of lspCompletions) {
+      if (seen.has(item.label)) continue;
+      if (queryLower && !item.label.toLowerCase().includes(queryLower)) continue;
+      seen.add(item.label);
+      const kind: CompletionKind = validKinds.has(item.kind as CompletionKind)
+        ? (item.kind as CompletionKind)
+        : item.kind === 'interface' || item.kind === 'constructor'
+          ? 'type'
+          : item.kind === 'field' || item.kind === 'constant'
+            ? 'property'
+            : 'variable';
+      mappedLsp.push({
+        id: `lsp_${item.label}_${item.kind}`,
+        label: item.label,
+        insertText: item.insertText || item.label,
+        kind,
+        detail: item.detail || 'LSP',
+        documentation: item.documentation,
+      });
+      if (mappedLsp.length >= 24) break;
+    }
+    return [...mappedLsp, ...localItems].slice(0, 40);
+  }, [autocomplete, files, file.content, file.language, file.path, activePlugins, settings.sqlDialect, lspCompletions]);
 
   useLayoutEffect(() => {
     if (autocomplete && autocompleteListRef.current) {
@@ -2567,6 +2794,15 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       return;
     }
 
+    if (e.key === 'F12' && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) {
+      e.preventDefault();
+      const ident = getIdentifierAtOffset(file.content, liveVimCursorRef.current);
+      void handleLspJumpToDefinition(liveVimCursorRef.current, ident?.name);
+      return;
+    }
+    if (e.key === 'Escape' && lspHoverCard) {
+      setLspHoverCard(null);
+    }
     // Configurable Quick Fix shortcut (default Ctrl+.) — respects rebinding & yields to global shortcuts (e.g. Zen Mode)
     const pressedComboForQuickFix = eventToKeyCombo(e.nativeEvent);
     const quickFixKb = settings.keybindings.find((k) => k.id === 'quickFix');
@@ -3174,8 +3410,16 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
           if (res.dispatchCommand) onDispatchCommand(res.dispatchCommand);
           if (res.jumpWikilinkUnderCursor) {
             const match = getWikilinkAtOffset(cursor) ?? wikilinksByLine.get(activeLineIdx)?.[0];
-            if (match) onOpenWikilink(match.target);
-            else onStatusToast('No [[wikilink]] on current line');
+            if (match) {
+              onOpenWikilink(match.target);
+            } else {
+              const ident = getIdentifierAtOffset(file.content, res.cursor);
+              if (ident) {
+                void handleLspJumpToDefinition(res.cursor, ident.name);
+              } else {
+                onStatusToast('No symbol or [[wikilink]] under cursor');
+              }
+            }
           }
           if (res.previewWikilinkUnderCursor) {
             const match = getWikilinkAtOffset(cursor) ?? wikilinksByLine.get(activeLineIdx)?.[0];
@@ -3190,7 +3434,14 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
                 true
               );
             } else {
-              onStatusToast('Place cursor on a [[wikilink]] and press K to preview');
+              const cc = caretCoordsRef.current;
+              void handleTriggerLspHover(res.cursor, gutterWidth + cc.x, cc.y + lineHeight + 26).then(
+                (shown) => {
+                  if (!shown) {
+                    onStatusToast('No LSP hover info at cursor');
+                  }
+                }
+              );
             }
           }
           if (res.foldAction) {
@@ -3233,10 +3484,41 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       return;
     }
 
-    if (!commentWikilinksEnabled || allWikilinks.length === 0) return;
     const clientX = e.clientX;
     const clientY = e.clientY;
     const ta = e.currentTarget;
+
+    if (isLspSupportedLang && !settings.wordWrap) {
+      if (lspHoverTimerRef.current !== null) {
+        window.clearTimeout(lspHoverTimerRef.current);
+        lspHoverTimerRef.current = null;
+      }
+      const rectSnapshot = ta.getBoundingClientRect();
+      const scrollLeftSnapshot = ta.scrollLeft;
+      const scrollTopSnapshot = ta.scrollTop;
+      const relX = clientX - rectSnapshot.left + scrollLeftSnapshot - CODE_PAD_LEFT;
+      const relY = clientY - rectSnapshot.top + scrollTopSnapshot - CODE_PAD_TOP;
+      const hLine = Math.floor(relY / lineHeight);
+      const hCol = Math.floor(relX / charWidth);
+      if (hLine >= 0 && hCol >= 0) {
+        lspHoverTimerRef.current = window.setTimeout(() => {
+          lspHoverTimerRef.current = null;
+          const realLine = foldProjection.viewToRealLine[hLine] ?? hLine;
+          const lineText = lines[realLine] ?? '';
+          if (hCol > lineText.length) return;
+          let off = 0;
+          for (let i = 0; i < realLine; i++) off += (lines[i]?.length ?? 0) + 1;
+          off += hCol;
+          const ident = getIdentifierAtOffset(file.content, off);
+          if (!ident) return;
+          const screenLeft = gutterWidth + (clientX - rectSnapshot.left);
+          const screenTop = clientY - rectSnapshot.top + lineHeight + 6;
+          void handleTriggerLspHover(off, screenLeft, screenTop, true);
+        }, 520);
+      }
+    }
+
+    if (!commentWikilinksEnabled || allWikilinks.length === 0) return;
     if (hoverRafRef.current) return;
     hoverRafRef.current = window.requestAnimationFrame(() => {
       hoverRafRef.current = null;
@@ -3287,17 +3569,18 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       setPopover(null);
       return;
     }
-    if ((e.ctrlKey || e.metaKey) && !e.altKey && onGoToDefinition) {
+    if ((e.ctrlKey || e.metaKey) && !e.altKey) {
       const ta = e.currentTarget;
       const clickedViewOffset = ta.selectionStart ?? viewCursor;
       const clickedRealOffset = viewOffsetToRealOffset(clickedViewOffset, lines, foldProjection);
       const ident = getIdentifierAtOffset(file.content, clickedRealOffset);
       if (ident) {
         e.preventDefault();
-        onGoToDefinition(ident.name);
+        void handleLspJumpToDefinition(clickedRealOffset, ident.name);
         return;
       }
     }
+    if (lspHoverCard) setLspHoverCard(null);
     if (e.altKey && !e.ctrlKey && !e.metaKey) {
       const ta = e.currentTarget;
       const clickedOffset = ta.selectionStart ?? viewCursor;
@@ -4166,6 +4449,10 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
             }}
             onMouseMove={handleCodeMouseMove}
             onMouseLeave={() => {
+              if (lspHoverTimerRef.current !== null) {
+                window.clearTimeout(lspHoverTimerRef.current);
+                lspHoverTimerRef.current = null;
+              }
               setHoveredCommentLink(null);
               if (popover && !popover.pinned) scheduleHidePopover();
             }}
@@ -4660,6 +4947,44 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
               </button>
             ))}
           </div>
+        </div>
+      )}
+
+      {/* Sleek Flat LSP Hover Card (K in Normal mode / debounced mouse hover) */}
+      {lspHoverCard && (
+        <div
+          className="mf-tooltip-pop absolute z-35 max-w-[380px] max-h-[210px] overflow-y-auto rounded-[6px] px-3 py-2 text-[11.5px] leading-relaxed"
+          style={{
+            left: `${lspHoverCard.left}px`,
+            top: `${lspHoverCard.top}px`,
+            backgroundColor: palette.sidebarBg,
+            border: `1px solid ${hexWithAlpha(palette.border, 0.72)}`,
+            boxShadow: palette.isLight
+              ? '0 10px 28px rgba(15, 23, 42, 0.14)'
+              : '0 12px 32px rgba(0, 0, 0, 0.5)',
+            color: palette.text,
+          }}
+        >
+          <div className="mb-1 flex items-center justify-between gap-3">
+            <span className="font-mono text-[9.5px] uppercase tracking-wider" style={{ color: palette.muted }}>
+              {lspHoverCard.serverId || 'LSP'}
+            </span>
+            <button
+              type="button"
+              onClick={() => setLspHoverCard(null)}
+              className="flex h-4 w-4 cursor-pointer items-center justify-center rounded opacity-60 hover:opacity-100"
+              style={{ color: palette.muted }}
+              aria-label="Close hover"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          </div>
+          <pre
+            className="whitespace-pre-wrap break-words font-mono text-[11px] leading-[1.45]"
+            style={{ color: palette.text }}
+          >
+            {lspHoverCard.text}
+          </pre>
         </div>
       )}
 

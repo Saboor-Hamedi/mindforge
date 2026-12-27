@@ -2135,6 +2135,7 @@ export function AppContainer() {
         files,
         palette,
         fontFamily: settings.fontFamily,
+        fontSize: settings.fontSize,
         onToast: showToast,
       }}
       debugPaneProps={

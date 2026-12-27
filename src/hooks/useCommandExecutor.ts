@@ -286,14 +286,18 @@ export function useCommandExecutor({
         }
         case 'lspinfo':
         case 'lsp': {
-          void import('../features/lsp/lspClient').then(async ({ fetchLspStatus }) => {
-            const st = await fetchLspStatus();
+          void import('../features/lsp/lspClient').then(async ({ fetchLspStatus, fetchLspSessions }) => {
+            const [st, sessions] = await Promise.all([fetchLspStatus(), fetchLspSessions()]);
             const installed = st.servers.filter((s) => s.installed);
-            if (installed.length === 0) {
+            const active = sessions.filter((s) => s.running);
+            if (active.length > 0) {
+              const summary = active.map((s) => `${s.serverId} (pid ${s.pid})`).join(', ');
+              showToast(`● LSP running: ${summary}`);
+            } else if (installed.length === 0) {
               showToast('No LSP installed — run :MasonInstall <pkg>');
             } else {
               const names = installed.map((s) => s.id).join(', ');
-              showToast(`✓ ${installed.length} LSP installed: ${names}`);
+              showToast(`✓ ${installed.length} LSP installed (idle): ${names}`);
             }
           });
           break;

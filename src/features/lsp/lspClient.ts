@@ -20,6 +20,69 @@ export interface LspInstallResponse {
   status?: LspServerStatus;
 }
 
+export interface LspCompletionResultItem {
+  label: string;
+  insertText: string;
+  kind: string;
+  detail?: string;
+  documentation?: string;
+  sortText?: string;
+}
+
+export interface LspHoverResult {
+  ok: boolean;
+  contents: string;
+  serverId?: string;
+}
+
+export interface LspDefinitionLocation {
+  filePath: string;
+  uri: string;
+  line: number;
+  col: number;
+}
+
+export interface LspDefinitionResult {
+  ok: boolean;
+  locations: LspDefinitionLocation[];
+  serverId?: string;
+}
+
+export interface LspTextEdit {
+  startLine: number;
+  startCol: number;
+  endLine: number;
+  endCol: number;
+  newText: string;
+}
+
+export interface LspFileEdit {
+  filePath: string;
+  uri: string;
+  edits: LspTextEdit[];
+}
+
+export interface LspRenameResult {
+  ok: boolean;
+  files: LspFileEdit[];
+  error?: string;
+}
+
+export interface LspSessionInfo {
+  serverId: string;
+  language: string;
+  workspaceRoot: string;
+  pid: number;
+  running: boolean;
+}
+
+export interface LspDiagnosticsEvent {
+  serverId: string;
+  uri: string;
+  filePath: string;
+  diagnostics: CodeDiagnostic[];
+}
+
 interface NativeMasonRow {
   id: LspServerId;
   installed: boolean;
@@ -28,11 +91,11 @@ interface NativeMasonRow {
   installDir: string;
 }
 
-function toServerStatus(row: NativeMasonRow): LspServerStatus {
+function toServerStatus(row: NativeMasonRow, runningIds?: Set<string>): LspServerStatus {
   return {
     id: row.id,
     installed: row.installed,
-    running: false,
+    running: runningIds ? runningIds.has(row.id) : false,
     source: row.source,
     binaryPath: row.binaryPath,
     installDir: row.installDir,
@@ -57,11 +120,15 @@ export async function fetchLspStatus(): Promise<LspStatusResponse> {
   if (isTauriRuntime()) {
     try {
       const { invoke } = await import('@tauri-apps/api/core');
-      const rows = await invoke<NativeMasonRow[]>('mason_list_installed');
+      const [rows, activeSessions] = await Promise.all([
+        invoke<NativeMasonRow[]>('mason_list_installed'),
+        invoke<LspSessionInfo[]>('lsp_list_sessions').catch(() => [] as LspSessionInfo[]),
+      ]);
+      const runningIds = new Set(activeSessions.filter((s) => s.running).map((s) => s.serverId));
       return {
         ok: true,
         lspRoot: '~/.mindforge/lsp',
-        servers: rows.map(toServerStatus),
+        servers: rows.map((row) => toServerStatus(row, runningIds)),
       };
     } catch {
       // Fall through to HTTP bridge if needed
@@ -179,9 +246,36 @@ export async function uninstallLspServer(serverId: LspServerId): Promise<LspInst
   }
 }
 
+export async function fetchLspSessions(): Promise<LspSessionInfo[]> {
+  if (!isTauriRuntime()) return [];
+  try {
+    const { invoke } = await import('@tauri-apps/api/core');
+    return await invoke<LspSessionInfo[]>('lsp_list_sessions');
+  } catch {
+    return [];
+  }
+}
+
 export async function restartLspServers(serverId?: LspServerId): Promise<{ ok: boolean; message: string }> {
   if (isTauriRuntime()) {
-    return { ok: true, message: serverId ? `✓ ${serverId} refreshed` : '✓ LSP refreshed' };
+    try {
+      const { invoke } = await import('@tauri-apps/api/core');
+      const count = await invoke<number>('lsp_restart', { serverId: serverId ?? null });
+      return {
+        ok: true,
+        message:
+          count > 0
+            ? `✓ Restarted ${count} LSP session${count === 1 ? '' : 's'}`
+            : serverId
+              ? `✓ ${serverId} refreshed`
+              : '✓ LSP refreshed',
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        message: err instanceof Error ? err.message : 'LSP restart failed',
+      };
+    }
   }
   try {
     const resp = await fetch('/api/lsp/restart', {
@@ -202,6 +296,28 @@ export async function syncLspDocument(opts: {
   content: string;
   workspaceRoot?: string | null;
 }): Promise<{ ok: boolean; diagnostics: CodeDiagnostic[]; serverId?: LspServerId }> {
+  if (isTauriRuntime()) {
+    try {
+      const { invoke } = await import('@tauri-apps/api/core');
+      const res = await invoke<{
+        ok: boolean;
+        diagnostics: CodeDiagnostic[];
+        serverId?: LspServerId | null;
+      }>('lsp_sync_document', {
+        language: opts.language,
+        filePath: opts.filePath,
+        content: opts.content,
+        workspaceRoot: opts.workspaceRoot ?? null,
+      });
+      return {
+        ok: res.ok,
+        diagnostics: Array.isArray(res.diagnostics) ? res.diagnostics : [],
+        serverId: res.serverId ?? undefined,
+      };
+    } catch {
+      // fall through to HTTP bridge if available
+    }
+  }
   try {
     const resp = await fetch('/api/lsp/sync', {
       method: 'POST',
@@ -214,6 +330,129 @@ export async function syncLspDocument(opts: {
   } catch {
     return { ok: false, diagnostics: [] };
   }
+}
+
+export async function requestLspCompletion(opts: {
+  language: CodeLanguage;
+  filePath: string;
+  content: string;
+  line: number;
+  character: number;
+  workspaceRoot?: string | null;
+}): Promise<LspCompletionResultItem[]> {
+  if (!isTauriRuntime()) return [];
+  try {
+    const { invoke } = await import('@tauri-apps/api/core');
+    return await invoke<LspCompletionResultItem[]>('lsp_completion', {
+      language: opts.language,
+      filePath: opts.filePath,
+      content: opts.content,
+      line: opts.line,
+      character: opts.character,
+      workspaceRoot: opts.workspaceRoot ?? null,
+    });
+  } catch {
+    return [];
+  }
+}
+
+export async function requestLspHover(opts: {
+  language: CodeLanguage;
+  filePath: string;
+  content: string;
+  line: number;
+  character: number;
+  workspaceRoot?: string | null;
+}): Promise<LspHoverResult> {
+  if (!isTauriRuntime()) return { ok: false, contents: '' };
+  try {
+    const { invoke } = await import('@tauri-apps/api/core');
+    return await invoke<LspHoverResult>('lsp_hover', {
+      language: opts.language,
+      filePath: opts.filePath,
+      content: opts.content,
+      line: opts.line,
+      character: opts.character,
+      workspaceRoot: opts.workspaceRoot ?? null,
+    });
+  } catch {
+    return { ok: false, contents: '' };
+  }
+}
+
+export async function requestLspDefinition(opts: {
+  language: CodeLanguage;
+  filePath: string;
+  content: string;
+  line: number;
+  character: number;
+  workspaceRoot?: string | null;
+}): Promise<LspDefinitionResult> {
+  if (!isTauriRuntime()) return { ok: false, locations: [] };
+  try {
+    const { invoke } = await import('@tauri-apps/api/core');
+    return await invoke<LspDefinitionResult>('lsp_definition', {
+      language: opts.language,
+      filePath: opts.filePath,
+      content: opts.content,
+      line: opts.line,
+      character: opts.character,
+      workspaceRoot: opts.workspaceRoot ?? null,
+    });
+  } catch {
+    return { ok: false, locations: [] };
+  }
+}
+
+export async function requestLspRename(opts: {
+  language: CodeLanguage;
+  filePath: string;
+  content: string;
+  line: number;
+  character: number;
+  newName: string;
+  workspaceRoot?: string | null;
+}): Promise<LspRenameResult> {
+  if (!isTauriRuntime()) return { ok: false, files: [], error: 'LSP rename requires desktop app' };
+  try {
+    const { invoke } = await import('@tauri-apps/api/core');
+    return await invoke<LspRenameResult>('lsp_rename', {
+      language: opts.language,
+      filePath: opts.filePath,
+      content: opts.content,
+      line: opts.line,
+      character: opts.character,
+      newName: opts.newName,
+      workspaceRoot: opts.workspaceRoot ?? null,
+    });
+  } catch (err) {
+    return {
+      ok: false,
+      files: [],
+      error: err instanceof Error ? err.message : 'LSP rename failed',
+    };
+  }
+}
+
+export function subscribeLspDiagnostics(
+  handler: (event: LspDiagnosticsEvent) => void
+): () => void {
+  if (!isTauriRuntime()) return () => {};
+  let disposed = false;
+  let unlisten: (() => void) | null = null;
+  void import('@tauri-apps/api/event')
+    .then(({ listen }) => listen<LspDiagnosticsEvent>('lsp:diagnostics', (ev) => {
+      if (!disposed && ev.payload) handler(ev.payload);
+    }))
+    .then((fn) => {
+      if (disposed) fn();
+      else unlisten = fn;
+    })
+    .catch(() => {});
+  return () => {
+    disposed = true;
+    unlisten?.();
+  };
 }
 
 /** Reads `~/.mindforge/lsp/mason.log` (for Neovim `:MasonLog`). */

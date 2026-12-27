@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Columns2,
   Copy,
   Database,
   Edit3,
@@ -27,8 +28,10 @@ import {
 import { hexWithAlpha } from '../data/themes';
 import { SQL_DIALECT_META, SqlResultSet } from '../utils/sqlEngine';
 import { getAppConfig, setAppConfig } from '../utils/appConfigStore';
+import { isTauriRuntime } from '../utils/tauriBridge';
 import { SqlResultGrid } from './SqlResultGrid';
 import { TerminalOutputEntry } from '../features/terminal/TerminalOutputEntry';
+import { XtermPtyPane } from '../features/terminal/XtermPtyPane';
 import { DropdownContainer, MenuContainer, MenuEntry } from './ui';
 
 export interface TerminalEntry {
@@ -77,6 +80,7 @@ interface InteractiveTerminalProps {
   files: FileWithPath[];
   palette: ThemePalette;
   fontFamily: string;
+  fontSize?: number;
   onToast: (msg: string) => void;
 }
 
@@ -251,9 +255,11 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
   files,
   palette,
   fontFamily,
+  fontSize = 13,
   onToast,
 }) => {
   const initialPrefs = useRef(loadSavedPrefs()).current;
+  const nativePtyMode = useRef(isTauriRuntime()).current;
 
   const [sessions, setSessions] = useState<TerminalSessionConfig[]>(loadSavedSessions);
   const [activeSessionId, setActiveSessionId] = useState<string>(() => {
@@ -262,6 +268,11 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
       ? initialPrefs.activeSessionId
       : list[0].id;
   });
+  const [splitSessionId, setSplitSessionId] = useState<string | null>(null);
+  const [focusedPane, setFocusedPane] = useState<'primary' | 'split'>('primary');
+  const [clearSignals, setClearSignals] = useState<Record<string, number>>({});
+  const [restartSignals, setRestartSignals] = useState<Record<string, number>>({});
+  const [ptyMetaMap, setPtyMetaMap] = useState<Record<string, { shellLabel: string; cwd: string }>>({});
 
   // Per-session independent runtime state (live entries, cwd, gitBranch, running, history)
   const [runtimeMap, setRuntimeMap] = useState<Record<string, RuntimeSessionState>>({});
@@ -454,15 +465,48 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
     setActiveSessionId(id);
   };
 
+  const handleToggleSplitTerminal = () => {
+    if (splitSessionId) {
+      const closingId = splitSessionId;
+      setSplitSessionId(null);
+      setFocusedPane('primary');
+      if (sessions.length > 1) {
+        handleCloseSession(closingId);
+      }
+      return;
+    }
+    const usedNums = sessions.length + 1;
+    const color = SESSION_COLORS[sessions.length % SESSION_COLORS.length].hex;
+    const id = `sess_${Date.now().toString(36)}_split_${usedNums}`;
+    const baseName = nativePtyMode ? (ptyMetaMap[activeSession.id]?.shellLabel || 'shell') : 'bash';
+    const next: TerminalSessionConfig = {
+      id,
+      name: `${baseName} ${usedNums}`,
+      color,
+      shell: activeSession.shell === 'sql' ? 'bash' : activeSession.shell,
+      cwd: ptyMetaMap[activeSession.id]?.cwd || activeRuntime.cwd || terminalCwd || undefined,
+    };
+    setSessions((prev) => [...prev, next]);
+    setSplitSessionId(id);
+    setFocusedPane('split');
+    onTabChange('console');
+  };
+
   const handleCloseSession = (id: string) => {
     if (sessions.length <= 1) return;
+    if (splitSessionId === id) {
+      setSplitSessionId(null);
+      setFocusedPane('primary');
+    }
     abortMapRef.current[id]?.abort();
     abortMapRef.current[id] = null;
-    void fetch('/api/terminal/close', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sessionId: id }),
-    }).catch(() => {});
+    if (!nativePtyMode) {
+      void fetch('/api/terminal/close', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sessionId: id }),
+      }).catch(() => {});
+    }
     setSessions((prev) => {
       const filtered = prev.filter((s) => s.id !== id);
       if (activeSessionId === id && filtered.length > 0) {
@@ -471,6 +515,11 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
       return filtered;
     });
     setRuntimeMap((prev) => {
+      const copy = { ...prev };
+      delete copy[id];
+      return copy;
+    });
+    setPtyMetaMap((prev) => {
       const copy = { ...prev };
       delete copy[id];
       return copy;
@@ -495,10 +544,15 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
     if (sessionId === sessions[0]?.id) {
       onClear();
     }
+    setClearSignals((prev) => ({ ...prev, [sessionId]: (prev[sessionId] ?? 0) + 1 }));
     updateRuntime(sessionId, (prev) => ({ ...prev, entries: [] }));
   };
 
   const handleInterruptSession = async (sessionId: string) => {
+    if (nativePtyMode) {
+      setRestartSignals((prev) => ({ ...prev, [sessionId]: (prev[sessionId] ?? 0) + 1 }));
+      return;
+    }
     abortMapRef.current[sessionId]?.abort();
     abortMapRef.current[sessionId] = null;
     updateRuntime(sessionId, (prev) => ({
@@ -1060,6 +1114,21 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
             </button>
           )}
 
+          {activeTab === 'console' && nativePtyMode && (
+            <button
+              type="button"
+              onClick={handleToggleSplitTerminal}
+              data-tooltip={splitSessionId ? 'Close split terminal' : 'Split terminal'}
+              className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[4px] transition-colors hover:bg-white/[0.06]"
+              style={{
+                color: splitSessionId ? palette.accent : palette.muted,
+                opacity: splitSessionId ? 1 : 0.7,
+              }}
+            >
+              <Columns2 className="h-3.5 w-3.5" />
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => handleAddSession('bash')}
@@ -1267,7 +1336,7 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
           </>
         )}
 
-        {/* Right pane: SQL Results OR Streaming Bash Console */}
+        {/* Right pane: SQL Results OR Native xterm.js PTY OR Streaming Web Fallback */}
         {activeTab === 'sql' ? (
           <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
             <SqlResultGrid
@@ -1278,6 +1347,57 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
               onRunQuickQuery={onRunQuickSql}
               onToast={onToast}
             />
+          </div>
+        ) : nativePtyMode ? (
+          <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
+            {sessions
+              .filter((s) => s.shell !== 'sql')
+              .map((sess) => {
+                const isPrimaryVisible = sess.id === activeSession.id;
+                const isSplitVisible = Boolean(splitSessionId && sess.id === splitSessionId && splitSessionId !== activeSession.id);
+                const isVisible = isPrimaryVisible || isSplitVisible;
+                const isFocused = isSplitVisible ? focusedPane === 'split' : isPrimaryVisible && focusedPane === 'primary';
+                return (
+                  <div
+                    key={sess.id}
+                    className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+                    style={{
+                      display: isVisible ? 'flex' : 'none',
+                      order: isSplitVisible ? 2 : 1,
+                      borderLeft:
+                        isSplitVisible
+                          ? `1px solid ${hexWithAlpha(palette.border, 0.42)}`
+                          : undefined,
+                    }}
+                  >
+                    <XtermPtyPane
+                      sessionKey={sess.id}
+                      cwd={sess.cwd || terminalCwd || undefined}
+                      shell={sess.shell}
+                      palette={palette}
+                      fontFamily={fontFamily}
+                      fontSize={fontSize}
+                      visible={isVisible}
+                      focused={isFocused}
+                      clearSignal={clearSignals[sess.id] ?? 0}
+                      restartSignal={restartSignals[sess.id] ?? 0}
+                      onFocus={() => {
+                        if (isSplitVisible) setFocusedPane('split');
+                        else {
+                          setFocusedPane('primary');
+                          setActiveSessionId(sess.id);
+                        }
+                      }}
+                      onShellMeta={(meta) => {
+                        setPtyMetaMap((prev) => ({ ...prev, [sess.id]: meta }));
+                        if (meta.cwd) {
+                          updateRuntime(sess.id, (prev) => ({ ...prev, cwd: meta.cwd }));
+                        }
+                      }}
+                    />
+                  </div>
+                );
+              })}
           </div>
         ) : (
           <div

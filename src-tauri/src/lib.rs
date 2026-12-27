@@ -1,3 +1,6 @@
+mod lsp;
+mod pty;
+
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -659,7 +662,7 @@ pub struct NativeMasonStatus {
     pub install_dir: String,
 }
 
-fn find_on_path(bin_name: &str) -> Option<String> {
+pub(crate) fn find_on_path(bin_name: &str) -> Option<String> {
     #[cfg(target_os = "windows")]
     let output = Command::new("where").arg(bin_name).output().ok()?;
     #[cfg(not(target_os = "windows"))]
@@ -687,7 +690,7 @@ fn append_mason_log(lsp_root: &Path, line: &str) {
     let _ = fs::write(&log_path, existing);
 }
 
-fn canonical_mason_id(raw: &str) -> String {
+pub(crate) fn canonical_mason_id(raw: &str) -> String {
     let clean = raw.trim().to_lowercase();
     match clean.as_str() {
         "html-lsp" | "css-lsp" | "json-lsp" | "eslint-lsp" | "html" | "css" | "cssls" | "json" | "jsonls" => {
@@ -708,7 +711,7 @@ fn canonical_mason_id(raw: &str) -> String {
     }
 }
 
-fn dir_safe_name(id: &str) -> String {
+pub(crate) fn dir_safe_name(id: &str) -> String {
     id.replace('/', "__").replace('@', "")
 }
 
@@ -1019,7 +1022,9 @@ fn run_checkhealth(app: tauri::AppHandle) -> Result<String, String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
+        .manage(pty::PtyState::default())
+        .manage(lsp::LspState::default())
         .invoke_handler(tauri::generate_handler![
             get_system_info,
             read_app_config,
@@ -1043,8 +1048,33 @@ pub fn run() {
             pick_folder_dialog,
             detect_python_envs,
             run_python_script,
-            run_shell_command
+            run_shell_command,
+            pty::pty_spawn,
+            pty::pty_write,
+            pty::pty_resize,
+            pty::pty_kill,
+            lsp::lsp_sync_document,
+            lsp::lsp_completion,
+            lsp::lsp_hover,
+            lsp::lsp_definition,
+            lsp::lsp_rename,
+            lsp::lsp_restart,
+            lsp::lsp_list_sessions
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running MF IDE Tauri desktop application");
+        .build(tauri::generate_context!())
+        .expect("error while building MF IDE Tauri desktop application");
+
+    app.run(|app_handle, event| {
+        if matches!(
+            event,
+            tauri::RunEvent::Exit | tauri::RunEvent::ExitRequested { .. }
+        ) {
+            if let Some(pty_state) = app_handle.try_state::<pty::PtyState>() {
+                pty_state.kill_all();
+            }
+            if let Some(lsp_state) = app_handle.try_state::<lsp::LspState>() {
+                lsp_state.kill_all();
+            }
+        }
+    });
 }
