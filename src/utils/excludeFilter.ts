@@ -1,5 +1,5 @@
 import { FileWithPath, WorkspaceNode } from '../types';
-import { buildNodePath } from './workspace';
+import { buildNodePath, buildNodePathMap } from './workspace';
 
 export interface ExcludePreset {
   pattern: string;
@@ -29,6 +29,14 @@ export const DEFAULT_EXCLUDE_PATTERNS: string[] = [
   '.env*',
 ];
 
+interface CompiledPattern {
+  isSegment: boolean;
+  re: RegExp;
+  prefixLower: string;
+}
+
+const compiledPatternCache = new Map<string, CompiledPattern[]>();
+
 function globToRegex(pattern: string): RegExp {
   const cleaned = pattern
     .trim()
@@ -43,48 +51,73 @@ function globToRegex(pattern: string): RegExp {
   return new RegExp(`^${regexStr}$`, 'i');
 }
 
+function getCompiledPatterns(patterns: string[]): CompiledPattern[] {
+  const key = patterns.join('\0');
+  const cached = compiledPatternCache.get(key);
+  if (cached) return cached;
+  const compiled: CompiledPattern[] = [];
+  for (const rawPattern of patterns) {
+    const pat = rawPattern.trim();
+    if (!pat) continue;
+    const stripped = pat.replace(/^\*\*\//, '').replace(/\/\*\*$/, '').replace(/^\/+/, '').replace(/\/+$/, '');
+    if (!stripped) continue;
+    compiled.push({
+      isSegment: !stripped.includes('/'),
+      re: globToRegex(stripped),
+      prefixLower: `${stripped.toLowerCase()}/`,
+    });
+  }
+  if (compiledPatternCache.size > 64) compiledPatternCache.clear();
+  compiledPatternCache.set(key, compiled);
+  return compiled;
+}
+
+function matchesCompiled(rawPath: string, compiled: CompiledPattern[]): boolean {
+  if (compiled.length === 0) return false;
+  const normalized = rawPath.replace(/\\/g, '/').replace(/^\/+/, '').replace(/\/+$/, '');
+  if (!normalized) return false;
+  const segments = normalized.split('/');
+  const normLower = normalized.toLowerCase();
+
+  for (let i = 0; i < compiled.length; i++) {
+    const pat = compiled[i];
+    if (pat.isSegment) {
+      for (let s = 0; s < segments.length; s++) {
+        if (pat.re.test(segments[s])) return true;
+      }
+    } else {
+      if (pat.re.test(normalized) || normLower.startsWith(pat.prefixLower)) return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Matches a workspace path against VS Code-style exclude patterns
  * (e.g. `node_modules`, `.git`, `.gitignore`, `**\/node_modules`, `*.lock`, `.env*`).
  */
 export function isPathExcluded(rawPath: string, patterns: string[]): boolean {
   if (!patterns || patterns.length === 0) return false;
-  const normalized = rawPath.replace(/\\/g, '/').replace(/^\/+/, '').replace(/\/+$/, '');
-  if (!normalized) return false;
-  const segments = normalized.split('/');
-
-  for (const rawPattern of patterns) {
-    const pat = rawPattern.trim();
-    if (!pat) continue;
-    const stripped = pat.replace(/^\*\*\//, '').replace(/\/\*\*$/, '').replace(/^\/+/, '').replace(/\/+$/, '');
-    if (!stripped) continue;
-
-    // Simple segment match (most common: node_modules, .git, .gitignore, *.lock, .env*)
-    if (!stripped.includes('/')) {
-      const re = globToRegex(stripped);
-      if (segments.some((seg) => re.test(seg))) return true;
-    } else {
-      // Path-level glob match (e.g. src/generated/*)
-      const re = globToRegex(stripped);
-      if (re.test(normalized)) return true;
-      // Also check prefix folder match
-      if (normalized.toLowerCase().startsWith(`${stripped.toLowerCase()}/`)) return true;
-    }
-  }
-  return false;
+  return matchesCompiled(rawPath, getCompiledPatterns(patterns));
 }
 
 export function filterVisibleFiles(files: FileWithPath[], excludePatterns: string[]): FileWithPath[] {
   if (!excludePatterns || excludePatterns.length === 0) return files;
-  return files.filter((f) => !isPathExcluded(f.path, excludePatterns));
+  const compiled = getCompiledPatterns(excludePatterns);
+  if (compiled.length === 0) return files;
+  return files.filter((f) => !matchesCompiled(f.path, compiled));
 }
 
-export function filterVisibleNodes(nodes: WorkspaceNode[], excludePatterns: string[]): WorkspaceNode[] {
+export function filterVisibleNodes(
+  nodes: WorkspaceNode[],
+  excludePatterns: string[],
+  precomputedPathMap?: Map<string, string>
+): WorkspaceNode[] {
   if (!excludePatterns || excludePatterns.length === 0) return nodes;
-  return nodes.filter((n) => {
-    const fullPath = buildNodePath(n.id, nodes);
-    return !isPathExcluded(fullPath, excludePatterns);
-  });
+  const compiled = getCompiledPatterns(excludePatterns);
+  if (compiled.length === 0) return nodes;
+  const pathMap = precomputedPathMap ?? buildNodePathMap(nodes);
+  return nodes.filter((n) => !matchesCompiled(pathMap.get(n.id) ?? n.name, compiled));
 }
 
 const LEGACY_INTERNAL_DOC_IDS = new Set([
@@ -118,22 +151,38 @@ export function isInternalIdePath(rawPath: string): boolean {
   return false;
 }
 
+function shouldHideLegacyDocsFolder(nodes: WorkspaceNode[]): boolean {
+  let hasDirDocs = false;
+  for (let i = 0; i < nodes.length; i++) {
+    const n = nodes[i];
+    if (n.id === 'dir_docs' && n.kind === 'folder') hasDirDocs = true;
+    else if (n.parentId === 'dir_docs' && !LEGACY_INTERNAL_DOC_IDS.has(n.id)) return false;
+  }
+  return hasDirDocs;
+}
+
 export function isInternalIdeNode(node: WorkspaceNode, allNodes: WorkspaceNode[]): boolean {
   if (INTERNAL_IDE_CONFIG_IDS.has(node.id) || LEGACY_INTERNAL_DOC_IDS.has(node.id)) return true;
   const fullPath = buildNodePath(node.id, allNodes);
   if (isInternalIdePath(fullPath)) return true;
-  // Hide legacy seeded `dir_docs` folder if it contains no user-created files
   if (node.id === 'dir_docs' && node.kind === 'folder') {
-    const children = allNodes.filter((n) => n.parentId === 'dir_docs');
-    if (children.every((c) => LEGACY_INTERNAL_DOC_IDS.has(c.id))) {
-      return true;
-    }
+    return shouldHideLegacyDocsFolder(allNodes);
   }
   return false;
 }
 
-export function filterWorkspaceUserNodes(nodes: WorkspaceNode[]): WorkspaceNode[] {
-  return nodes.filter((n) => !isInternalIdeNode(n, nodes));
+export function filterWorkspaceUserNodes(
+  nodes: WorkspaceNode[],
+  precomputedPathMap?: Map<string, string>
+): WorkspaceNode[] {
+  const pathMap = precomputedPathMap ?? buildNodePathMap(nodes);
+  const hideDirDocs = shouldHideLegacyDocsFolder(nodes);
+  return nodes.filter((n) => {
+    if (INTERNAL_IDE_CONFIG_IDS.has(n.id) || LEGACY_INTERNAL_DOC_IDS.has(n.id)) return false;
+    if (hideDirDocs && n.id === 'dir_docs') return false;
+    const fullPath = pathMap.get(n.id) ?? n.name;
+    return !isInternalIdePath(fullPath);
+  });
 }
 
 export function filterWorkspaceUserFiles(files: FileWithPath[]): FileWithPath[] {
@@ -145,7 +194,11 @@ export function filterWorkspaceUserFiles(files: FileWithPath[]): FileWithPath[] 
   );
 }
 
-export function countExcludedNodes(nodes: WorkspaceNode[], excludePatterns: string[]): {
+export function countExcludedNodes(
+  nodes: WorkspaceNode[],
+  excludePatterns: string[],
+  precomputedPathMap?: Map<string, string>
+): {
   hiddenFolders: number;
   hiddenFiles: number;
   hiddenPaths: string[];
@@ -153,13 +206,19 @@ export function countExcludedNodes(nodes: WorkspaceNode[], excludePatterns: stri
   if (!excludePatterns || excludePatterns.length === 0) {
     return { hiddenFolders: 0, hiddenFiles: 0, hiddenPaths: [] };
   }
-  const userNodes = filterWorkspaceUserNodes(nodes);
+  const compiled = getCompiledPatterns(excludePatterns);
+  if (compiled.length === 0) {
+    return { hiddenFolders: 0, hiddenFiles: 0, hiddenPaths: [] };
+  }
+  const pathMap = precomputedPathMap ?? buildNodePathMap(nodes);
+  const userNodes = filterWorkspaceUserNodes(nodes, pathMap);
   let hiddenFolders = 0;
   let hiddenFiles = 0;
   const hiddenPaths: string[] = [];
-  for (const n of userNodes) {
-    const p = buildNodePath(n.id, nodes);
-    if (isPathExcluded(p, excludePatterns)) {
+  for (let i = 0; i < userNodes.length; i++) {
+    const n = userNodes[i];
+    const p = pathMap.get(n.id) ?? n.name;
+    if (matchesCompiled(p, compiled)) {
       if (n.kind === 'folder') hiddenFolders++;
       else hiddenFiles++;
       hiddenPaths.push(p);

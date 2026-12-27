@@ -833,21 +833,11 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
                           setQuickSearch('');
                           setTab(item.id);
                         }}
-                        className="relative flex w-full cursor-pointer items-center gap-2.5 px-3 py-2.5 text-left transition-all hover:bg-white/[0.06]"
+                        className="relative mx-1.5 flex w-[calc(100%-12px)] cursor-pointer items-center gap-2.5 rounded-[5px] px-2.5 py-2 text-left transition-colors hover:bg-white/[0.06]"
                         style={{
-                          backgroundColor: active ? hexWithAlpha(palette.accent, 0.17) : 'transparent',
-                          borderLeft: active ? `3px solid ${palette.accent}` : '3px solid transparent',
-                          boxShadow: active
-                            ? `inset 0 0 0 1px ${hexWithAlpha(palette.accent, 0.22)}`
-                            : undefined,
+                          backgroundColor: active ? hexWithAlpha(palette.accent, 0.14) : 'transparent',
                         }}
                       >
-                        {active && (
-                          <span
-                            className="absolute top-1.5 bottom-1.5 left-0 w-[2px] rounded-r-full"
-                            style={{ backgroundColor: palette.accent }}
-                          />
-                        )}
                         <div
                           className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[5px]"
                           style={{

@@ -132,8 +132,37 @@ export function deduplicateWorkspaceNodes(nodes: WorkspaceNode[]): WorkspaceNode
   });
 }
 
+export function buildNodePathMap(nodes: WorkspaceNode[]): Map<string, string> {
+  const byId = new Map<string, WorkspaceNode>();
+  for (let i = 0; i < nodes.length; i++) {
+    byId.set(nodes[i].id, nodes[i]);
+  }
+  const cache = new Map<string, string>();
+  const resolve = (id: string, depth: number): string => {
+    const cached = cache.get(id);
+    if (cached !== undefined) return cached;
+    const node = byId.get(id);
+    if (!node) return '';
+    if (!node.parentId || depth >= 32) {
+      cache.set(id, node.name);
+      return node.name;
+    }
+    const parentPath = resolve(node.parentId, depth + 1);
+    const full = parentPath ? `${parentPath}/${node.name}` : node.name;
+    cache.set(id, full);
+    return full;
+  };
+  for (let i = 0; i < nodes.length; i++) {
+    resolve(nodes[i].id, 0);
+  }
+  return cache;
+}
+
 export function buildNodePath(nodeId: string, nodes: WorkspaceNode[]): string {
-  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const byId = new Map<string, WorkspaceNode>();
+  for (let i = 0; i < nodes.length; i++) {
+    byId.set(nodes[i].id, nodes[i]);
+  }
   const parts: string[] = [];
   let curr = byId.get(nodeId);
   let guard = 0;
@@ -146,16 +175,21 @@ export function buildNodePath(nodeId: string, nodes: WorkspaceNode[]): string {
 }
 
 export function getAllFilesWithPaths(nodes: WorkspaceNode[]): FileWithPath[] {
-  return nodes
-    .filter((n): n is WorkspaceNode & { kind: 'file' } => n.kind === 'file')
-    .map((n) => ({
+  const pathMap = buildNodePathMap(nodes);
+  const out: FileWithPath[] = [];
+  for (let i = 0; i < nodes.length; i++) {
+    const n = nodes[i];
+    if (n.kind !== 'file') continue;
+    out.push({
       ...n,
       kind: 'file' as const,
-      path: buildNodePath(n.id, nodes),
+      path: pathMap.get(n.id) ?? n.name,
       language: n.language ?? inferLanguageFromName(n.name),
       content: n.content ?? '',
-    }))
-    .sort((a, b) => a.path.localeCompare(b.path));
+    });
+  }
+  out.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  return out;
 }
 
 export function collectDescendantIds(folderId: string, nodes: WorkspaceNode[]): Set<string> {
@@ -281,6 +315,48 @@ function stripExt(name: string): string {
   return dot > 0 ? name.slice(0, dot) : name;
 }
 
+export interface WikilinkIndex {
+  byExactPath: Map<string, FileWithPath>;
+  byPathNoExt: Map<string, FileWithPath>;
+  byExactName: Map<string, FileWithPath>;
+  byStem: Map<string, FileWithPath>;
+}
+
+export function createWikilinkIndex(files: FileWithPath[]): WikilinkIndex {
+  const byExactPath = new Map<string, FileWithPath>();
+  const byPathNoExt = new Map<string, FileWithPath>();
+  const byExactName = new Map<string, FileWithPath>();
+  const byStem = new Map<string, FileWithPath>();
+  for (let i = 0; i < files.length; i++) {
+    const f = files[i];
+    const pLower = f.path.toLowerCase();
+    const pNoExt = stripExt(f.path).toLowerCase();
+    const nLower = f.name.toLowerCase();
+    const stem = stripExt(f.name).toLowerCase();
+    if (!byExactPath.has(pLower)) byExactPath.set(pLower, f);
+    if (!byPathNoExt.has(pNoExt)) byPathNoExt.set(pNoExt, f);
+    if (!byExactName.has(nLower)) byExactName.set(nLower, f);
+    if (!byStem.has(stem)) byStem.set(stem, f);
+  }
+  return { byExactPath, byPathNoExt, byExactName, byStem };
+}
+
+export function resolveFileWikilinkFromIndex(
+  target: string,
+  index: WikilinkIndex
+): FileWithPath | undefined {
+  const hashIdx = target.indexOf('#');
+  const raw = hashIdx >= 0 ? target.slice(0, hashIdx) : target;
+  const clean = raw.trim().replace(/^\.?\//, '').toLowerCase();
+  if (!clean) return undefined;
+  return (
+    index.byExactPath.get(clean) ??
+    index.byPathNoExt.get(clean) ??
+    index.byExactName.get(clean) ??
+    index.byStem.get(clean)
+  );
+}
+
 export function resolveFileWikilink(target: string, files: FileWithPath[]): FileWithPath | undefined {
   const clean = target.split('#')[0].trim().replace(/^\.?\//, '').toLowerCase();
   if (!clean) return undefined;
@@ -352,13 +428,16 @@ export function findWorkspaceBacklinks(
   files: FileWithPath[],
   enableInComments = true
 ): BacklinkItem[] {
+  const index = createWikilinkIndex(files);
   const results: BacklinkItem[] = [];
   for (const file of files) {
     if (file.id === targetFile.id) continue;
+    if (!file.content.includes('[[')) continue;
     const links = extractFileWikilinks(file.content, file.language, enableInComments);
+    if (links.length === 0) continue;
     const lines = file.content.split('\n');
     for (const link of links) {
-      const resolved = resolveFileWikilink(link.target, files);
+      const resolved = resolveFileWikilinkFromIndex(link.target, index);
       if (resolved && resolved.id === targetFile.id) {
         results.push({
           fileId: file.id,

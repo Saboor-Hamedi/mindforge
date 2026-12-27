@@ -40,7 +40,7 @@ import { createNewWindowUrl } from '../utils/storage';
 import { openNewIdeWindow } from '../utils/tauriBridge';
 import { hexWithAlpha } from '../data/themes';
 import {
-  buildNodePath,
+  buildNodePathMap,
   canMoveNodes,
   getLanguageBadge,
   inferLanguageFromName,
@@ -61,6 +61,15 @@ import {
 import { MenuContainer, MenuEntry } from './ui';
 import { FileTypeIcon, FolderTypeIcon } from '../features/explorer/FileTypeIcon';
 export { MINDFORGE_DRAG_MIME };
+
+function countLinesFast(content: string | undefined): number {
+  if (!content) return 0;
+  let count = 1;
+  for (let i = 0; i < content.length; i++) {
+    if (content.charCodeAt(i) === 10) count++;
+  }
+  return count;
+}
 
 interface ExplorerSidebarProps {
   open: boolean;
@@ -339,24 +348,69 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
     };
   }, [contextMenu, bodyContextMenu]);
 
-  const userNodes = useMemo(() => filterWorkspaceUserNodes(nodes), [nodes]);
-  const userFiles = useMemo(() => filterWorkspaceUserFiles(files), [files]);
+  // Structural cache: avoid rebuilding path maps, exclude filtering, and tree sorting when only file contents change
+  const treeCacheRef = useRef<{
+    nodes: WorkspaceNode[];
+    excludeKey: string;
+    pathMap: Map<string, string>;
+    userNodes: WorkspaceNode[];
+    visibleNodes: WorkspaceNode[];
+    excludedSummary: { hiddenFolders: number; hiddenFiles: number; hiddenPaths: string[] };
+    nodesById: Map<string, WorkspaceNode>;
+  } | null>(null);
 
-  const visibleNodes = useMemo(
-    () => filterVisibleNodes(userNodes, excludePatterns),
-    [userNodes, excludePatterns]
-  );
+  const excludeKey = excludePatterns.join('\0');
+  const { nodePathMap, userNodes, visibleNodes, excludedSummary, nodesById } = useMemo(() => {
+    const prev = treeCacheRef.current;
+    if (prev && prev.excludeKey === excludeKey && prev.nodes.length === nodes.length) {
+      let sameStructure = true;
+      for (let i = 0; i < nodes.length; i++) {
+        const a = prev.nodes[i];
+        const b = nodes[i];
+        if (a.id !== b.id || a.parentId !== b.parentId || a.name !== b.name || a.kind !== b.kind) {
+          sameStructure = false;
+          break;
+        }
+      }
+      if (sameStructure) {
+        return {
+          nodePathMap: prev.pathMap,
+          userNodes: prev.userNodes,
+          visibleNodes: prev.visibleNodes,
+          excludedSummary: prev.excludedSummary,
+          nodesById: prev.nodesById,
+        };
+      }
+    }
+    const nextPathMap = buildNodePathMap(nodes);
+    const nextUserNodes = filterWorkspaceUserNodes(nodes, nextPathMap);
+    const nextVisibleNodes = filterVisibleNodes(nextUserNodes, excludePatterns, nextPathMap);
+    const nextExcludedSummary = countExcludedNodes(nodes, excludePatterns, nextPathMap);
+    const nextNodesById = new Map(nextVisibleNodes.map((n) => [n.id, n]));
+    treeCacheRef.current = {
+      nodes,
+      excludeKey,
+      pathMap: nextPathMap,
+      userNodes: nextUserNodes,
+      visibleNodes: nextVisibleNodes,
+      excludedSummary: nextExcludedSummary,
+      nodesById: nextNodesById,
+    };
+    return {
+      nodePathMap: nextPathMap,
+      userNodes: nextUserNodes,
+      visibleNodes: nextVisibleNodes,
+      excludedSummary: nextExcludedSummary,
+      nodesById: nextNodesById,
+    };
+  }, [nodes, excludePatterns, excludeKey]);
+
+  const userFiles = useMemo(() => filterWorkspaceUserFiles(files), [files]);
   const visibleFiles = useMemo(
     () => filterVisibleFiles(userFiles, excludePatterns),
     [userFiles, excludePatterns]
   );
-  const excludedSummary = useMemo(
-    () => countExcludedNodes(nodes, excludePatterns),
-    [nodes, excludePatterns]
-  );
   const hiddenCount = excludedSummary.hiddenFiles + excludedSummary.hiddenFolders;
-
-  const nodesById = useMemo(() => new Map(visibleNodes.map((n) => [n.id, n])), [visibleNodes]);
 
   const childrenByParent = useMemo(() => {
     const map = new Map<string | null, WorkspaceNode[]>();
@@ -870,8 +924,8 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
           const lang = !isFolder ? node.language ?? inferLanguageFromName(node.name) : null;
           const badge = lang ? getLanguageBadge(lang) : null;
           const childCount = isFolder ? countDirectChildren(node.id) : 0;
-          const nodePath = buildNodePath(node.id, nodes);
-          const fileLineCount = !isFolder && node.content ? node.content.split('\n').length : 0;
+          const nodePath = nodePathMap.get(node.id) ?? node.name;
+          const fileLineCount = !isFolder ? countLinesFast(node.content) : 0;
 
           const isKeyboardFocus = lastClickedId === node.id && !isActive && !isSelected;
 
@@ -1841,7 +1895,7 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
                       label: 'Copy Path',
                       icon: <FileCode2 className="h-3.5 w-3.5" />,
                       onSelect: () => {
-                        const p = buildNodePath(node.id, nodes);
+                        const p = nodePathMap.get(node.id) ?? node.name;
                         void navigator.clipboard?.writeText(p);
                         onStatusToast(`Copied path: ${p}`);
                       },

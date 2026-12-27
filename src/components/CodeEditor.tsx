@@ -29,10 +29,11 @@ import {
 import { hexWithAlpha } from '../data/themes';
 import { fuzzyScore } from '../utils/wikilinks';
 import {
+  createWikilinkIndex,
   extractFileWikilinks,
   getLanguageBadge,
   isCursorInComment,
-  resolveFileWikilink,
+  resolveFileWikilinkFromIndex,
 } from '../utils/workspace';
 import { getTokenColor, SyntaxToken, tokenizeDocument } from '../utils/syntaxHighlighter';
 import {
@@ -251,12 +252,42 @@ const KIND_BADGE: Record<CompletionItem['kind'], { letter: string; color: string
 };
 
 let caretMirrorEl: HTMLDivElement | null = null;
+let lastCaretMeasureCache: {
+  value: string;
+  offset: number;
+  width: number;
+  fontFamily: string;
+  fontSize: string;
+  tabSize: string;
+  whiteSpace: string;
+  contentX: number;
+  contentY: number;
+} | null = null;
 
 function measureWrappedTextareaCaret(
   ta: HTMLTextAreaElement,
   offset: number
 ): { x: number; y: number } {
   if (typeof document === 'undefined') return { x: CODE_PAD_LEFT, y: CODE_PAD_TOP };
+  const clamped = Math.max(0, Math.min(offset, ta.value.length));
+  const cs = window.getComputedStyle(ta);
+  const w = ta.clientWidth;
+  if (
+    lastCaretMeasureCache &&
+    lastCaretMeasureCache.value === ta.value &&
+    lastCaretMeasureCache.offset === clamped &&
+    lastCaretMeasureCache.width === w &&
+    lastCaretMeasureCache.fontFamily === cs.fontFamily &&
+    lastCaretMeasureCache.fontSize === cs.fontSize &&
+    lastCaretMeasureCache.tabSize === cs.tabSize &&
+    lastCaretMeasureCache.whiteSpace === cs.whiteSpace
+  ) {
+    return {
+      x: lastCaretMeasureCache.contentX - ta.scrollLeft,
+      y: lastCaretMeasureCache.contentY - ta.scrollTop,
+    };
+  }
+
   if (!caretMirrorEl) {
     caretMirrorEl = document.createElement('div');
     caretMirrorEl.setAttribute('aria-hidden', 'true');
@@ -268,10 +299,9 @@ function measureWrappedTextareaCaret(
     document.body.appendChild(caretMirrorEl);
   }
 
-  const cs = window.getComputedStyle(ta);
   const mirror = caretMirrorEl;
   mirror.style.boxSizing = cs.boxSizing;
-  mirror.style.width = `${ta.clientWidth}px`;
+  mirror.style.width = `${w}px`;
   mirror.style.fontFamily = cs.fontFamily;
   mirror.style.fontSize = cs.fontSize;
   mirror.style.fontWeight = cs.fontWeight;
@@ -287,7 +317,6 @@ function measureWrappedTextareaCaret(
   mirror.style.wordBreak = cs.wordBreak;
   mirror.style.overflowWrap = cs.overflowWrap;
 
-  const clamped = Math.max(0, Math.min(offset, ta.value.length));
   const beforeText = ta.value.slice(0, clamped);
   const marker = document.createElement('span');
   marker.style.display = 'inline-block';
@@ -300,9 +329,23 @@ function measureWrappedTextareaCaret(
   mirror.textContent = beforeText;
   mirror.appendChild(marker);
 
+  const contentX = marker.offsetLeft;
+  const contentY = marker.offsetTop;
+  lastCaretMeasureCache = {
+    value: ta.value,
+    offset: clamped,
+    width: w,
+    fontFamily: cs.fontFamily,
+    fontSize: cs.fontSize,
+    tabSize: cs.tabSize,
+    whiteSpace: cs.whiteSpace,
+    contentX,
+    contentY,
+  };
+
   return {
-    x: marker.offsetLeft - ta.scrollLeft,
-    y: marker.offsetTop - ta.scrollTop,
+    x: contentX - ta.scrollLeft,
+    y: contentY - ta.scrollTop,
   };
 }
 
@@ -458,6 +501,7 @@ function extractBreadcrumbSymbols(lines: string[], language: FileWithPath['langu
 
 /* ── MEMOIZED SINGLE CODE LINE FOR ZERO-JANK 120FPS TYPING & SELECTION ── */
 interface CodeLineRowProps {
+  realLineIdx: number;
   tokens: SyntaxToken[];
   rawLine: string;
   lineHeight: number;
@@ -488,6 +532,7 @@ interface CodeLineRowProps {
 
 const MemoizedCodeLine = React.memo<CodeLineRowProps>(
   ({
+    realLineIdx,
     tokens,
     rawLine,
     lineHeight,
@@ -529,6 +574,7 @@ const MemoizedCodeLine = React.memo<CodeLineRowProps>(
 
     return (
       <div
+        data-code-line={realLineIdx}
         className="relative"
         style={{
           height: wordWrap ? undefined : `${lineHeight}px`,
@@ -776,12 +822,18 @@ const MemoizedCodeLine = React.memo<CodeLineRowProps>(
         })()}
         </span>
 
-        {/* Neovim-style Inline Virtual-Text Diagnostic (zero popups, zero hover required, zero layout shift) */}
+        {/* Neovim-style Inline Virtual-Text Diagnostic (out-of-flow in wordWrap so <pre> height always matches <textarea> 1:1) */}
         {diagMessage && foldedHiddenCount === 0 && (
           <span
             aria-hidden="true"
-            className="pointer-events-none ml-5 inline-block text-[0.84em] whitespace-pre select-none"
+            className={
+              wordWrap
+                ? 'pointer-events-none absolute top-0 right-2 max-w-[42%] truncate text-[0.82em] whitespace-nowrap select-none'
+                : 'pointer-events-none ml-5 inline-block text-[0.84em] whitespace-pre select-none'
+            }
             style={{
+              backgroundColor: wordWrap ? hexWithAlpha(palette.bg, 0.86) : undefined,
+              paddingLeft: wordWrap ? '6px' : undefined,
               color:
                 diagSeverity === 'error'
                   ? hexWithAlpha('#FB7185', 0.82)
@@ -794,11 +846,15 @@ const MemoizedCodeLine = React.memo<CodeLineRowProps>(
           </span>
         )}
 
-        {/* Inline Folded Block Hint (pure visual decoration outside caret track) */}
+        {/* Inline Folded Block Hint (out-of-flow in wordWrap so line height matches <textarea> 1:1) */}
         {foldedHiddenCount > 0 && (
           <span
             aria-hidden="true"
-            className="pointer-events-none ml-2 inline-block rounded px-1.5 text-[10px] align-baseline"
+            className={
+              wordWrap
+                ? 'pointer-events-none absolute top-0.5 right-2 rounded px-1.5 text-[10px] whitespace-nowrap'
+                : 'pointer-events-none ml-2 inline-block rounded px-1.5 text-[10px] align-baseline'
+            }
             style={{
               backgroundColor: hexWithAlpha(palette.accent, 0.14),
               color: palette.accent,
@@ -1228,9 +1284,13 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     return () => window.cancelAnimationFrame(raf);
   }, []);
 
-  // Live Mason LSP JSON-RPC diagnostics sync (debounced 450ms; silently no-ops if no LSP is installed)
+  // Clear stale LSP diagnostics only when switching files or leaving LSP-supported languages (avoids flicker/re-renders per keystroke)
   useEffect(() => {
     setLspDiagnostics([]);
+  }, [file.id, file.language]);
+
+  // Live Mason LSP JSON-RPC diagnostics sync (debounced 450ms; silently no-ops if no LSP is installed)
+  useEffect(() => {
     if (!['python', 'typescript', 'javascript', 'html', 'css', 'json', 'lua', 'rust'].includes(file.language)) {
       return;
     }
@@ -1312,13 +1372,15 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     [deferredContent, file.language, commentWikilinksEnabled]
   );
 
+  const wikilinkIndex = useMemo(() => createWikilinkIndex(files), [files]);
+
   const resolvedWikiSet = useMemo(() => {
     const set = new Set<string>();
     for (const w of allWikilinks) {
-      if (resolveFileWikilink(w.target, files)) set.add(w.target.toLowerCase());
+      if (resolveFileWikilinkFromIndex(w.target, wikilinkIndex)) set.add(w.target.toLowerCase());
     }
     return set;
-  }, [allWikilinks, files]);
+  }, [allWikilinks, wikilinkIndex]);
 
   const wikilinksByLine = useMemo(() => {
     const map = new Map<number, WikiLinkMatch[]>();
@@ -1381,8 +1443,8 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
 
   // Breadcrumb symbols for instant symbol navigation & live cursor context
   const breadcrumbSymbols = useMemo(
-    () => extractBreadcrumbSymbols(deferredContent.split('\n'), file.language),
-    [deferredContent, file.language]
+    () => extractBreadcrumbSymbols(deferredLines, file.language),
+    [deferredLines, file.language]
   );
 
   const activeBreadcrumbChain = useMemo(() => {
@@ -1746,6 +1808,66 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     settings.wordWrap,
     containerSize.width,
     containerSize.height,
+  ]);
+
+  // Subpixel-exact gutter-to-line synchronization for wordWrap mode (and exact scrollbar-adjusted <pre> wrap width).
+  // Reads all wrapped line heights in one batch, then writes matching gutter row heights with zero React re-renders.
+  useLayoutEffect(() => {
+    const preContent = preContentRef.current;
+    const gutterContent = gutterContentRef.current;
+    const ta = textareaRef.current;
+    if (!preContent) return;
+
+    if (!settings.wordWrap) {
+      preContent.style.width = 'max-content';
+      if (gutterContent) {
+        const gRows = gutterContent.querySelectorAll<HTMLElement>('[data-gutter-line]');
+        for (let i = 0; i < gRows.length; i++) {
+          gRows[i].style.height = `${lineHeight}px`;
+        }
+      }
+      return;
+    }
+
+    if (ta && ta.clientWidth > 0) {
+      preContent.style.width = `${ta.clientWidth}px`;
+    } else {
+      preContent.style.width = '100%';
+    }
+
+    if (!gutterContent) return;
+    const codeEls = preContent.querySelectorAll<HTMLElement>('[data-code-line]');
+    const gutterEls = gutterContent.querySelectorAll<HTMLElement>('[data-gutter-line]');
+    if (codeEls.length === 0 || gutterEls.length === 0) return;
+
+    // Batch read phase (avoids layout thrashing)
+    const count = Math.min(codeEls.length, gutterEls.length);
+    const heights = new Array<number>(count);
+    for (let i = 0; i < count; i++) {
+      heights[i] = Math.max(lineHeight, codeEls[i].getBoundingClientRect().height);
+    }
+
+    // Batch write phase (locks every gutter line number & active highlight 1:1 with its wrapped code line)
+    for (let i = 0; i < count; i++) {
+      const targetH = `${heights[i]}px`;
+      if (gutterEls[i].style.height !== targetH) {
+        gutterEls[i].style.height = targetH;
+      }
+    }
+  }, [
+    settings.wordWrap,
+    settings.showLineNumbers,
+    settings.fontFamily,
+    settings.tabSize,
+    effectiveFontSize,
+    lineHeight,
+    containerSize.width,
+    containerSize.height,
+    file.id,
+    file.content,
+    foldProjection.visibleLines.length,
+    virtualWindow.start,
+    virtualWindow.end,
   ]);
 
   useEffect(() => {
@@ -2942,7 +3064,13 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     setMouseSelection(null);
     onCursorChange(offset, Math.round((clampedIdx / Math.max(1, lines.length - 1)) * 100));
     if (textareaRef.current) {
-      const targetScrollTop = Math.max(0, clampedIdx * lineHeight - textareaRef.current.clientHeight * 0.35);
+      let targetScrollTop = Math.max(0, clampedIdx * lineHeight - textareaRef.current.clientHeight * 0.35);
+      if (settings.wordWrap && preContentRef.current) {
+        const lineEl = preContentRef.current.querySelector<HTMLElement>(`[data-code-line="${clampedIdx}"]`);
+        if (lineEl) {
+          targetScrollTop = Math.max(0, lineEl.offsetTop - textareaRef.current.clientHeight * 0.35);
+        }
+      }
       textareaRef.current.scrollTo({ top: targetScrollTop, behavior: 'auto' });
       applyScrollTransform(textareaRef.current.scrollTop, textareaRef.current.scrollLeft);
       suppressNextSelectOffsetRef.current = offset;
@@ -3342,14 +3470,16 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
                 return (
                   <div
                     key={`${file.id}:${realLine}`}
+                    data-gutter-line={realLine}
                     onClick={() => jumpToLine(realLine)}
                     data-tooltip={diag ? `${diag.source.toUpperCase()}: ${diag.message}` : undefined}
                     data-tooltip-pos="right"
-                    className={`group relative flex cursor-pointer items-center justify-end tabular-nums outline-none transition-colors ${
-                      foldRanges.size > 0 ? 'gap-0.5 pr-1' : 'gap-1 pr-2'
-                    }`}
+                    className={`group relative flex cursor-pointer justify-end tabular-nums outline-none transition-colors ${
+                      settings.wordWrap ? 'items-start' : 'items-center'
+                    } ${foldRanges.size > 0 ? 'gap-0.5 pr-1' : 'gap-1 pr-2'}`}
                     style={{
                       height: `${lineHeight}px`,
+                      lineHeight: `${lineHeight}px`,
                       fontWeight: isActive ? 600 : 400,
                       boxShadow:
                         isActive && settings.highlightActiveLine
@@ -3546,6 +3676,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
                 return (
                   <MemoizedCodeLine
                     key={realLineIdx}
+                    realLineIdx={realLineIdx}
                     tokens={lineTokens}
                     rawLine={rawLine}
                     lineHeight={lineHeight}

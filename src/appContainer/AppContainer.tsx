@@ -361,9 +361,64 @@ export function AppContainer() {
     setAppDataIndex,
   });
 
-  const files = useMemo(() => getAllFilesWithPaths(nodes), [nodes]);
+  const cursorRef = useRef(cursor);
+  cursorRef.current = cursor;
+
+  // Structural cache: when typing modifies only file content/updatedAt without adding/removing/renaming/moving nodes,
+  // reuse the existing sorted FileWithPath[] and patch only changed entries in O(N) instead of rebuilding paths & re-sorting.
+  const filesCacheRef = useRef<{ nodes: WorkspaceNode[]; files: FileWithPath[]; pathMap: Map<string, string> } | null>(null);
+  const { files, nodePathMap } = useMemo(() => {
+    const prev = filesCacheRef.current;
+    if (prev && prev.nodes.length === nodes.length) {
+      let structuralMatch = true;
+      for (let i = 0; i < nodes.length; i++) {
+        const a = prev.nodes[i];
+        const b = nodes[i];
+        if (
+          a.id !== b.id ||
+          a.parentId !== b.parentId ||
+          a.name !== b.name ||
+          a.kind !== b.kind ||
+          a.language !== b.language
+        ) {
+          structuralMatch = false;
+          break;
+        }
+      }
+      if (structuralMatch) {
+        let changedContentMap: Map<string, WorkspaceNode> | null = null;
+        for (let i = 0; i < nodes.length; i++) {
+          if (nodes[i] !== prev.nodes[i] && nodes[i].kind === 'file') {
+            if (!changedContentMap) changedContentMap = new Map();
+            changedContentMap.set(nodes[i].id, nodes[i]);
+          }
+        }
+        if (!changedContentMap) {
+          return { files: prev.files, nodePathMap: prev.pathMap };
+        }
+        const nextFiles = prev.files.map((f) => {
+          const updated = changedContentMap!.get(f.id);
+          if (!updated) return f;
+          return {
+            ...f,
+            content: updated.content ?? '',
+            updatedAt: updated.updatedAt,
+          };
+        });
+        filesCacheRef.current = { nodes, files: nextFiles, pathMap: prev.pathMap };
+        return { files: nextFiles, nodePathMap: prev.pathMap };
+      }
+    }
+    const nextPathMap = new Map<string, string>();
+    const nextFiles = getAllFilesWithPaths(nodes);
+    for (let i = 0; i < nextFiles.length; i++) {
+      nextPathMap.set(nextFiles[i].id, nextFiles[i].path);
+    }
+    filesCacheRef.current = { nodes, files: nextFiles, pathMap: nextPathMap };
+    return { files: nextFiles, nodePathMap: nextPathMap };
+  }, [nodes]);
   const deferredNodes = useDeferredValue(nodes);
-  const deferredFiles = useMemo(() => getAllFilesWithPaths(deferredNodes), [deferredNodes]);
+  const deferredFiles = useDeferredValue(files);
 
   const anyModalOpen = Boolean(
     createRequest ||
@@ -491,7 +546,7 @@ export function AppContainer() {
   );
   const excludedInfo = useMemo(
     () => countExcludedNodes(nodes, settings.excludePatterns),
-    [nodes, settings.excludePatterns]
+    [nodePathMap, settings.excludePatterns]
   );
   const activeFile = useMemo(() => files.find((f) => f.id === activeFileId) ?? null, [files, activeFileId]);
   const splitFile = useMemo(() => files.find((f) => f.id === splitFileId) ?? null, [files, splitFileId]);
@@ -1094,7 +1149,7 @@ export function AppContainer() {
       const prevContent = targetNode?.content ?? '';
       if (prevContent.trim().length > 0 && nextContent === '') {
         const savedVim = vimByFileRef.current[targetFileId] ?? createInitialVimState();
-        const prevSnap = { text: prevContent, cursor: Math.min(cursor, prevContent.length) };
+        const prevSnap = { text: prevContent, cursor: Math.min(cursorRef.current, prevContent.length) };
         const lastUndo = savedVim.undoStack[savedVim.undoStack.length - 1];
         if (!lastUndo || lastUndo.text !== prevContent) {
           vimByFileRef.current[targetFileId] = {
@@ -1113,7 +1168,7 @@ export function AppContainer() {
         else setCursor(nextCursor);
       }
     },
-    [cursor, files, setFileHistory, showToast]
+    [setFileHistory]
   );
 
   const handleChangeContent = useCallback(
