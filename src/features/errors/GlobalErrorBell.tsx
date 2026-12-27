@@ -232,6 +232,59 @@ interface AppErrorBoundaryState {
   lastError: string | null;
 }
 
+/**
+ * Scoped pane error boundary: catches a crash inside an editor/panel without hiding
+ * the title bar, sidebar, tabs, or the top-right Global Error Bell dropdown.
+ */
+export class PaneErrorBoundary extends React.Component<
+  { children: React.ReactNode; resetKey?: string | number | null },
+  AppErrorBoundaryState
+> {
+  state: AppErrorBoundaryState = { hasError: false, lastError: null };
+
+  static getDerivedStateFromError(error: Error): AppErrorBoundaryState {
+    return { hasError: true, lastError: error.message };
+  }
+
+  componentDidUpdate(prevProps: { resetKey?: string | number | null }): void {
+    if (this.state.hasError && prevProps.resetKey !== this.props.resetKey) {
+      this.setState({ hasError: false, lastError: null });
+    }
+  }
+
+  componentDidCatch(error: Error, info: React.ErrorInfo): void {
+    const loc = parseLocationFromStack(error.stack || info.componentStack || undefined);
+    reportAppError({
+      kind: 'render',
+      message: error.message || 'Editor render error',
+      ...loc,
+      stack: `${error.stack ?? ''}\n${info.componentStack ?? ''}`.trim(),
+    });
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-xs text-slate-400">
+          <div className="flex items-center gap-1.5 text-rose-400">
+            <AlertCircle className="h-4 w-4" />
+            <span>Pane error logged to top-right Notifications bell</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => this.setState({ hasError: false, lastError: null })}
+            className="mt-1 cursor-pointer rounded px-3 py-1 text-[11px] font-medium text-slate-200 hover:bg-white/10"
+            style={{ border: '1px solid rgba(148,163,184,0.28)' }}
+          >
+            Retry Pane
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 export class AppErrorBoundary extends React.Component<
   { children: React.ReactNode },
   AppErrorBoundaryState

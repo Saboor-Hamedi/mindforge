@@ -81,12 +81,15 @@ function detectDefinitionKindOnLine(
     }
     if (
       new RegExp(`^(?:export\\s+)?(?:default\\s+)?(?:async\\s+)?function\\s+${esc}\\b`).test(trimmed) ||
-      new RegExp(`^(?:export\\s+)?(?:const|let|var)\\s+${esc}\\s*(?::[^=]+)?=\\s*(?:async\\s+)?(?:\\([^)]*\\)|[A-Za-z_$]\\w*)\\s*=>`).test(trimmed) ||
+      new RegExp(`^(?:export\\s+)?(?:const|let|var)\\s+${esc}\\s*(?::[^=]+)?=\\s*(?:React\\.memo\\(|useCallback\\(|async\\s+)?(?:\\([^)]*\\)|[A-Za-z_$]\\w*)\\s*=>`).test(trimmed) ||
       new RegExp(`^(?:public|private|protected|static|async|readonly\\s+)*${esc}\\s*\\(`).test(trimmed)
     ) {
       return 'function';
     }
     if (new RegExp(`^(?:export\\s+)?(?:const|let|var)\\s+${esc}\\b`).test(trimmed)) {
+      return 'variable';
+    }
+    if (new RegExp(`^(?:readonly\\s+)?${esc}\\??\\s*:`).test(trimmed) && !trimmed.startsWith('case ')) {
       return 'variable';
     }
     return null;
@@ -105,8 +108,8 @@ function detectDefinitionKindOnLine(
   }
 
   if (language === 'rust') {
-    if (new RegExp(`^(?:pub\\s+)?(?:struct|enum|trait|type)\\s+${esc}\\b`).test(trimmed)) return 'type';
-    if (new RegExp(`^(?:pub\\s+)?(?:async\\s+)?fn\\s+${esc}\\b`).test(trimmed)) return 'function';
+    if (new RegExp(`^(?:pub(?:\\([^)]*\\))?\\s+)?(?:struct|enum|trait|type)\\s+${esc}\\b`).test(trimmed)) return 'type';
+    if (new RegExp(`^(?:pub(?:\\([^)]*\\))?\\s+)?(?:async\\s+)?fn\\s+${esc}\\b`).test(trimmed)) return 'function';
     return null;
   }
 

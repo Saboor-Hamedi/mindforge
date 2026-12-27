@@ -4,8 +4,23 @@ mod pty;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use tauri::Manager;
+use std::process::{Command, Stdio};
+use tauri::{Emitter, Manager};
+
+#[cfg(target_os = "windows")]
+use std::os::windows::process::CommandExt;
+
+#[cfg(target_os = "windows")]
+const CREATE_NO_WINDOW: u32 = 0x08000000;
+
+/// Creates a `Command` that never flashes a Windows console window in the desktop GUI app.
+fn hidden_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    #[allow(unused_mut)]
+    let mut cmd = Command::new(program);
+    #[cfg(target_os = "windows")]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    cmd
+}
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -295,7 +310,7 @@ fn python_exe_in_env(dir: &Path) -> Option<PathBuf> {
 }
 
 fn probe_python_version(exe: &Path) -> Option<String> {
-    let out = Command::new(exe).arg("--version").output().ok()?;
+    let out = hidden_command(exe).arg("--version").output().ok()?;
     let text = if out.stdout.is_empty() {
         String::from_utf8_lossy(&out.stderr).trim().to_string()
     } else {
@@ -415,7 +430,7 @@ async fn run_python_script(
         #[cfg(not(target_os = "windows"))]
         let exe = python_path.unwrap_or_else(|| "python3".to_string());
 
-        let mut cmd = Command::new(&exe);
+        let mut cmd = hidden_command(&exe);
         if let Some(sp) = script_path.filter(|s| !s.trim().is_empty() && Path::new(s).exists()) {
             cmd.arg(sp);
         } else if let Some(src) = code {
@@ -450,11 +465,11 @@ async fn run_shell_command(command: String, cwd: Option<String>) -> Result<Shell
                 r"C:\Program Files (x86)\Git\bin\bash.exe",
             ];
             if let Some(bash) = git_bash_candidates.iter().find(|p| Path::new(p).exists()) {
-                let mut c = Command::new(bash);
+                let mut c = hidden_command(bash);
                 c.args(["-lc", &command]);
                 c
             } else {
-                let mut c = Command::new("cmd");
+                let mut c = hidden_command("cmd");
                 c.args(["/C", &command]);
                 c
             }
@@ -564,6 +579,7 @@ async fn download_update_installer(
     app: tauri::AppHandle,
     url: String,
     filename: String,
+    total_bytes: Option<u64>,
 ) -> Result<String, String> {
     let updates_dir = app
         .path()
@@ -582,28 +598,61 @@ async fn download_update_installer(
     };
     let dest = updates_dir.join(&target_name);
     let dest_clone = dest.clone();
+    let app_handle = app.clone();
 
     tauri::async_runtime::spawn_blocking(move || {
         fs::create_dir_all(&updates_dir)
             .map_err(|e| format!("Failed creating updates dir: {}", e))?;
+        let _ = fs::remove_file(&dest_clone);
+        let _ = app_handle.emit("update:progress", 0u8);
+
         #[cfg(target_os = "windows")]
         let curl_bin = "curl.exe";
         #[cfg(not(target_os = "windows"))]
         let curl_bin = "curl";
 
-        let status = Command::new(curl_bin)
-            .args([
-                "-fSL",
-                "--retry",
-                "2",
-                "--connect-timeout",
-                "15",
-                "-o",
-                &dest_clone.to_string_lossy(),
-                &url,
-            ])
-            .status()
+        let mut cmd = Command::new(curl_bin);
+        cmd.args([
+            "-fSL",
+            "--retry",
+            "2",
+            "--connect-timeout",
+            "15",
+            "-o",
+            &dest_clone.to_string_lossy(),
+            &url,
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+        #[cfg(target_os = "windows")]
+        cmd.creation_flags(CREATE_NO_WINDOW);
+
+        let mut child = cmd
+            .spawn()
             .map_err(|e| format!("Failed to start download: {}", e))?;
+
+        let expected = total_bytes.unwrap_or(0);
+        let mut last_pct: u8 = 0;
+
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(st)) => break st,
+                Ok(None) => {
+                    if expected > 0 {
+                        if let Ok(meta) = fs::metadata(&dest_clone) {
+                            let pct = ((meta.len().saturating_mul(100)) / expected).min(99) as u8;
+                            if pct != last_pct {
+                                last_pct = pct;
+                                let _ = app_handle.emit("update:progress", pct);
+                            }
+                        }
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(120));
+                }
+                Err(e) => return Err(format!("Download wait failed: {}", e)),
+            }
+        };
 
         if !status.success() {
             let _ = fs::remove_file(&dest_clone);
@@ -615,6 +664,7 @@ async fn download_update_installer(
             let _ = fs::remove_file(&dest_clone);
             return Err(String::from("Downloaded installer was empty or invalid"));
         }
+        let _ = app_handle.emit("update:progress", 100u8);
         Ok(dest_clone.to_string_lossy().to_string())
     })
     .await
@@ -629,8 +679,18 @@ fn launch_update_installer(app: tauri::AppHandle, installer_path: String) -> Res
     }
     #[cfg(target_os = "windows")]
     {
-        Command::new("cmd")
-            .args(["/C", "start", "", &installer_path])
+        let is_msi = installer_path.to_ascii_lowercase().ends_with(".msi");
+        let mut cmd = if is_msi {
+            let mut c = Command::new("msiexec.exe");
+            c.args(["/i", &installer_path]);
+            c
+        } else {
+            Command::new(&installer_path)
+        };
+        cmd.stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
             .spawn()
             .map_err(|e| format!("Failed to launch installer: {}", e))?;
     }
@@ -664,7 +724,7 @@ pub struct NativeMasonStatus {
 
 pub(crate) fn find_on_path(bin_name: &str) -> Option<String> {
     #[cfg(target_os = "windows")]
-    let output = Command::new("where").arg(bin_name).output().ok()?;
+    let output = hidden_command("where").arg(bin_name).output().ok()?;
     #[cfg(not(target_os = "windows"))]
     let output = Command::new("which").arg(bin_name).output().ok()?;
     if !output.status.success() {
@@ -818,7 +878,7 @@ async fn mason_install_server(app: tauri::AppHandle, server_id: String) -> Resul
                 let py = "python";
                 #[cfg(not(target_os = "windows"))]
                 let py = "python3";
-                let out = Command::new(py)
+                let out = hidden_command(py)
                     .args(["-m", "pip", "install", "--upgrade", "ruff"])
                     .output()
                     .map_err(|e| format!("pip install ruff failed: {}", e))?;
@@ -830,7 +890,7 @@ async fn mason_install_server(app: tauri::AppHandle, server_id: String) -> Resul
             }
             "rust-analyzer" => {
                 if find_on_path("rust-analyzer").is_none() {
-                    let out = Command::new("rustup")
+                    let out = hidden_command("rustup")
                         .args(["component", "add", "rust-analyzer"])
                         .output()
                         .map_err(|e| format!("rustup failed: {}", e))?;
@@ -867,7 +927,7 @@ async fn mason_install_server(app: tauri::AppHandle, server_id: String) -> Resul
                 let run_npm = |extra_args: &[String]| -> Result<std::process::Output, String> {
                     #[cfg(target_os = "windows")]
                     let mut cmd = {
-                        let mut c = Command::new("cmd");
+                        let mut c = hidden_command("cmd");
                         c.args(["/C", "npm", "install", "--no-audit", "--no-fund", "--ignore-scripts"]);
                         c.args(extra_args);
                         c.args(&pkgs);

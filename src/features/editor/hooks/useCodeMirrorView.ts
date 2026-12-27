@@ -1,0 +1,537 @@
+/**
+ * @file src/features/editor/hooks/useCodeMirrorView.ts
+ * @description Manages the CodeMirror 6 EditorView lifecycle for CodeEditor:
+ *  - One-time EditorState/EditorView mount with auto-focus on boot
+ *  - Live Compartment reconfiguration (theme, language, line numbers, wrap, tabSize, twilight, markup)
+ *  - External document, cursor, breakpoint, debug-line, gutter-test, and diagnostic sync
+ *  - Native @codemirror/search Find & Replace query sync and match navigation
+ * @calledBy src/components/CodeEditor.tsx
+ */
+import React, { useCallback, useEffect, useRef } from 'react';
+import { Compartment, EditorSelection, EditorState } from '@codemirror/state';
+import {
+  drawSelection,
+  dropCursor,
+  EditorView,
+  highlightActiveLine,
+  highlightActiveLineGutter,
+  highlightSpecialChars,
+  keymap,
+  rectangularSelection,
+} from '@codemirror/view';
+import { bracketMatching, indentOnInput, indentUnit } from '@codemirror/language';
+import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
+import {
+  findNext,
+  findPrevious,
+  getSearchQuery,
+  highlightSelectionMatches,
+  replaceAll,
+  replaceNext,
+  search,
+  SearchQuery,
+  selectNextOccurrence,
+  setSearchQuery,
+} from '@codemirror/search';
+import { closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete';
+import { Diagnostic as CmDiagnostic, setDiagnostics as setCmDiagnostics } from '@codemirror/lint';
+import { AppSettings, CodeDiagnostic, FileWithPath, ThemePalette } from '../../../types';
+import { VimState } from '../../../utils/vimEngine';
+import { getIdentifierAtOffset } from '../../../utils/symbolNav';
+import { buildMfEditorTheme } from '../cm6/cmTheme';
+import { getCmLanguageExtension } from '../cm6/cmLanguages';
+import {
+  createBreakpointGutter,
+  createDimInactiveLines,
+  createInlineMarkupPlugin,
+  createMfFolding,
+  createMfLineNumbers,
+  createTestGutter,
+  debugLineDecorations,
+  inlineDiagnosticsDecorations,
+  setBreakpointsEffect,
+  setDebugLineEffect,
+  setDiagnosticsEffect,
+  setGutterTestsEffect,
+  setVisualLinesEffect,
+  visualLinesDecorations,
+} from '../cm6/cmExtensions';
+import { LspHoverCardState } from './useEditorIntelligence';
+
+interface UseCodeMirrorViewArgs {
+  file: FileWithPath;
+  settings: AppSettings;
+  palette: ThemePalette;
+  effectiveFontSize: number;
+  cursor: number;
+  vim: VimState;
+  highlightTodos: boolean;
+  editorFocusSignal: number;
+  breakpoints: number[];
+  debugActiveLine: number | null;
+  gutterTests: Array<{ id: string; name: string; line: number; status: 'idle' | 'running' | 'pass' | 'fail' }>;
+  diagnostics: CodeDiagnostic[];
+  searchOpen: boolean;
+  searchInput: string;
+  replaceInput: string;
+  searchCaseSensitive: boolean;
+  searchWholeWord: boolean;
+  searchRegex: boolean;
+  containerRef: React.MutableRefObject<HTMLDivElement | null>;
+  cmHostRef: React.MutableRefObject<HTMLDivElement | null>;
+  viewRef: React.MutableRefObject<EditorView | null>;
+  isApplyingExternalRef: React.MutableRefObject<boolean>;
+  lastFileIdRef: React.MutableRefObject<string>;
+  vimRef: React.MutableRefObject<VimState>;
+  cursorRef: React.MutableRefObject<number>;
+  contentRef: React.MutableRefObject<string>;
+  settingsRef: React.MutableRefObject<AppSettings>;
+  hoverTimerRef: React.MutableRefObject<number | null>;
+  hidePopoverTimerRef: React.MutableRefObject<number | null>;
+  cursorSyncRafRef: React.MutableRefObject<number | null>;
+  wikilinksRef: React.MutableRefObject<Array<{ target: string; start: number; end: number; inComment: boolean }>>;
+  jumpToDefRef: React.MutableRefObject<(realOffset: number, fallbackSymbol?: string) => Promise<void>>;
+  triggerHoverRef: React.MutableRefObject<(realOffset: number, left: number, top: number, quiet?: boolean) => Promise<boolean>>;
+  showPopoverRef: React.MutableRefObject<(target: string, x: number, y: number, inComment: boolean, pinned: boolean) => void>;
+  onChangeContentRef: React.MutableRefObject<(nextContent: string, nextCursor?: number) => void>;
+  onCursorChangeRef: React.MutableRefObject<(nextCursor: number, scrollPct: number) => void>;
+  onOpenWikilinkRef: React.MutableRefObject<(target: string) => void>;
+  onStatusToastRef: React.MutableRefObject<(msg: string) => void>;
+  onToggleBreakpointRef: React.MutableRefObject<((line1Based: number) => void) | undefined>;
+  onRunSingleTestRef: React.MutableRefObject<((testId: string) => void) | undefined>;
+  onFocusPaneRef: React.MutableRefObject<(() => void) | undefined>;
+  setLspHoverCard: React.Dispatch<React.SetStateAction<LspHoverCardState | null>>;
+  setMatchStats: React.Dispatch<React.SetStateAction<{ count: number; active: number; error: string | null }>>;
+  scheduleHidePopover: () => void;
+}
+
+export function useCodeMirrorView({
+  file,
+  settings,
+  palette,
+  effectiveFontSize,
+  cursor,
+  vim,
+  highlightTodos,
+  editorFocusSignal,
+  breakpoints,
+  debugActiveLine,
+  gutterTests,
+  diagnostics,
+  searchOpen,
+  searchInput,
+  replaceInput,
+  searchCaseSensitive,
+  searchWholeWord,
+  searchRegex,
+  containerRef,
+  cmHostRef,
+  viewRef,
+  isApplyingExternalRef,
+  lastFileIdRef,
+  vimRef,
+  cursorRef,
+  contentRef,
+  settingsRef,
+  hoverTimerRef,
+  hidePopoverTimerRef,
+  cursorSyncRafRef,
+  wikilinksRef,
+  jumpToDefRef,
+  triggerHoverRef,
+  showPopoverRef,
+  onChangeContentRef,
+  onCursorChangeRef,
+  onOpenWikilinkRef,
+  onStatusToastRef,
+  onToggleBreakpointRef,
+  onRunSingleTestRef,
+  onFocusPaneRef,
+  setLspHoverCard,
+  setMatchStats,
+  scheduleHidePopover,
+}: UseCodeMirrorViewArgs) {
+  // Dynamic CM6 Compartments (reconfigure in place without rebuilding EditorView)
+  const themeComp = useRef(new Compartment()).current;
+  const langComp = useRef(new Compartment()).current;
+  const lineNumbersComp = useRef(new Compartment()).current;
+  const wrapComp = useRef(new Compartment()).current;
+  const tabSizeComp = useRef(new Compartment()).current;
+  const activeLineComp = useRef(new Compartment()).current;
+  const dimComp = useRef(new Compartment()).current;
+  const markupComp = useRef(new Compartment()).current;
+
+  // Mount CodeMirror 6 EditorView ONCE per mounted editor pane
+  useEffect(() => {
+    const host = cmHostRef.current;
+    if (!host) return;
+
+    const initialDoc = contentRef.current;
+    const initialCursor = Math.max(0, Math.min(cursorRef.current, initialDoc.length));
+
+    const startState = EditorState.create({
+      doc: initialDoc,
+      selection: EditorSelection.cursor(initialCursor),
+      extensions: [
+        EditorState.allowMultipleSelections.of(true),
+        highlightSpecialChars(),
+        history(),
+        drawSelection(),
+        dropCursor(),
+        indentOnInput(),
+        bracketMatching(),
+        closeBrackets(),
+        rectangularSelection(),
+        highlightSelectionMatches(),
+        search({ top: true }),
+        createMfFolding(),
+        createBreakpointGutter((ln) => onToggleBreakpointRef.current?.(ln)),
+        createTestGutter((id) => onRunSingleTestRef.current?.(id)),
+        debugLineDecorations,
+        inlineDiagnosticsDecorations,
+        visualLinesDecorations,
+        lineNumbersComp.of(createMfLineNumbers(settingsRef.current.showLineNumbers, settingsRef.current.relativeLineNumbers)),
+        activeLineComp.of(
+          settingsRef.current.highlightActiveLine
+            ? [highlightActiveLine(), highlightActiveLineGutter()]
+            : []
+        ),
+        wrapComp.of(settingsRef.current.wordWrap ? EditorView.lineWrapping : []),
+        tabSizeComp.of([
+          EditorState.tabSize.of(settingsRef.current.tabSize),
+          indentUnit.of(' '.repeat(settingsRef.current.tabSize)),
+        ]),
+        dimComp.of(createDimInactiveLines(Boolean(settingsRef.current.dimInactiveLines))),
+        markupComp.of(createInlineMarkupPlugin(settingsRef.current.wikilinksInComments, true)),
+        langComp.of(getCmLanguageExtension(file.language, file.name, settingsRef.current.sqlDialect)),
+        themeComp.of(
+          buildMfEditorTheme({
+            palette,
+            settings: settingsRef.current,
+            effectiveFontSize,
+            vimSubMode: vimRef.current.subMode,
+          })
+        ),
+        keymap.of([
+          { key: 'Mod-d', run: selectNextOccurrence, preventDefault: true },
+          ...closeBracketsKeymap,
+          ...historyKeymap,
+          indentWithTab,
+          ...defaultKeymap,
+        ]),
+        EditorView.contentAttributes.of({
+          'data-editor-input': 'true',
+          spellcheck: 'false',
+          autocapitalize: 'off',
+          autocomplete: 'off',
+          autocorrect: 'off',
+        }),
+        EditorView.updateListener.of((update) => {
+          if (isApplyingExternalRef.current) return;
+          if (update.docChanged) {
+            const nextText = update.state.doc.toString();
+            const nextCur = update.state.selection.main.head;
+            contentRef.current = nextText;
+            cursorRef.current = nextCur;
+            onChangeContentRef.current(nextText, nextCur);
+          } else if (update.selectionSet) {
+            const nextCur = update.state.selection.main.head;
+            if (nextCur !== cursorRef.current) {
+              cursorRef.current = nextCur;
+              const scroller = update.view.scrollDOM;
+              const maxScroll = Math.max(1, scroller.scrollHeight - scroller.clientHeight);
+              onCursorChangeRef.current(nextCur, Math.round((scroller.scrollTop / maxScroll) * 100));
+            }
+          }
+        }),
+        EditorView.domEventHandlers({
+          mousedown: (e, view) => {
+            onFocusPaneRef.current?.();
+            setLspHoverCard(null);
+            if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+              const pos = view.posAtCoords({ x: e.clientX, y: e.clientY });
+              if (pos !== null) {
+                const wikiHit = wikilinksRef.current.find((w) => pos >= w.start && pos <= w.end);
+                if (wikiHit) {
+                  e.preventDefault();
+                  onOpenWikilinkRef.current(wikiHit.target);
+                  return true;
+                }
+                const ident = getIdentifierAtOffset(view.state.doc.toString(), pos);
+                if (ident) {
+                  e.preventDefault();
+                  void jumpToDefRef.current(pos, ident.name);
+                  return true;
+                }
+              }
+            }
+            return false;
+          },
+          mousemove: (e, view) => {
+            if (hoverTimerRef.current !== null) {
+              window.clearTimeout(hoverTimerRef.current);
+              hoverTimerRef.current = null;
+            }
+            const clientX = e.clientX;
+            const clientY = e.clientY;
+            hoverTimerRef.current = window.setTimeout(() => {
+              hoverTimerRef.current = null;
+              const pos = view.posAtCoords({ x: clientX, y: clientY });
+              if (pos === null) return;
+              const wikiHit = wikilinksRef.current.find((w) => pos >= w.start && pos <= w.end);
+              if (wikiHit) {
+                showPopoverRef.current(wikiHit.target, clientX, clientY + 8, wikiHit.inComment, false);
+                return;
+              }
+              const ident = getIdentifierAtOffset(view.state.doc.toString(), pos);
+              if (!ident) return;
+              const cRect = containerRef.current?.getBoundingClientRect();
+              const left = cRect ? clientX - cRect.left : 60;
+              const top = cRect ? clientY - cRect.top + 22 : 60;
+              void triggerHoverRef.current(pos, left, top, true);
+            }, 480);
+            return false;
+          },
+          mouseleave: () => {
+            if (hoverTimerRef.current !== null) {
+              window.clearTimeout(hoverTimerRef.current);
+              hoverTimerRef.current = null;
+            }
+            scheduleHidePopover();
+            return false;
+          },
+        }),
+      ],
+    });
+
+    const view = new EditorView({ state: startState, parent: host });
+    viewRef.current = view;
+
+    const tryFocusEditor = () => {
+      if (!viewRef.current) return;
+      if (document.querySelector('[role="dialog"]')) return;
+      const activeEl = document.activeElement as HTMLElement | null;
+      const tag = activeEl?.tagName;
+      if (tag === 'INPUT' || tag === 'SELECT') return;
+      if (tag === 'TEXTAREA' && !activeEl?.closest('.cm-editor')) return;
+      if (activeEl?.closest('.xterm')) return;
+      viewRef.current.focus();
+    };
+    const rafFocus = window.requestAnimationFrame(tryFocusEditor);
+    const bootFocusTimer = window.setTimeout(tryFocusEditor, 180);
+
+    return () => {
+      window.cancelAnimationFrame(rafFocus);
+      window.clearTimeout(bootFocusTimer);
+      if (cursorSyncRafRef.current !== null) {
+        window.cancelAnimationFrame(cursorSyncRafRef.current);
+        cursorSyncRafRef.current = null;
+      }
+      if (hoverTimerRef.current !== null) {
+        window.clearTimeout(hoverTimerRef.current);
+        hoverTimerRef.current = null;
+      }
+      if (hidePopoverTimerRef.current !== null) {
+        window.clearTimeout(hidePopoverTimerRef.current);
+        hidePopoverTimerRef.current = null;
+      }
+      view.destroy();
+      viewRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Reconfigure CM6 compartments live on setting/theme/vim changes
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    view.dispatch({
+      effects: [
+        ...(vim.subMode !== 'visual_line' ? [setVisualLinesEffect.of(null)] : []),
+        themeComp.reconfigure(
+          buildMfEditorTheme({ palette, settings, effectiveFontSize, vimSubMode: vim.subMode })
+        ),
+        lineNumbersComp.reconfigure(
+          createMfLineNumbers(settings.showLineNumbers, settings.relativeLineNumbers)
+        ),
+        activeLineComp.reconfigure(
+          settings.highlightActiveLine ? [highlightActiveLine(), highlightActiveLineGutter()] : []
+        ),
+        wrapComp.reconfigure(settings.wordWrap ? EditorView.lineWrapping : []),
+        tabSizeComp.reconfigure([
+          EditorState.tabSize.of(settings.tabSize),
+          indentUnit.of(' '.repeat(settings.tabSize)),
+        ]),
+        dimComp.reconfigure(createDimInactiveLines(Boolean(settings.dimInactiveLines))),
+        markupComp.reconfigure(createInlineMarkupPlugin(settings.wikilinksInComments, highlightTodos)),
+        langComp.reconfigure(getCmLanguageExtension(file.language, file.name, settings.sqlDialect)),
+      ],
+    });
+  }, [
+    palette, settings, effectiveFontSize, vim.subMode, file.language, file.name, highlightTodos,
+    themeComp, lineNumbersComp, activeLineComp, wrapComp, tabSizeComp, dimComp, markupComp, langComp, viewRef,
+  ]);
+
+  // Sync external document updates
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    const currentDoc = view.state.doc.toString();
+    const fileSwitched = lastFileIdRef.current !== file.id;
+    lastFileIdRef.current = file.id;
+    if (currentDoc !== file.content || fileSwitched) {
+      const clampedCur = Math.max(0, Math.min(cursor, file.content.length));
+      isApplyingExternalRef.current = true;
+      view.dispatch({
+        changes: { from: 0, to: currentDoc.length, insert: file.content },
+        selection: EditorSelection.cursor(clampedCur),
+        effects: setVisualLinesEffect.of(null),
+      });
+      isApplyingExternalRef.current = false;
+      contentRef.current = file.content;
+      cursorRef.current = clampedCur;
+    }
+  }, [file.id, file.content, cursor, viewRef, lastFileIdRef, isApplyingExternalRef, contentRef, cursorRef]);
+
+  // Sync external cursor jumps
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    const currentHead = view.state.selection.main.head;
+    const target = Math.max(0, Math.min(cursor, view.state.doc.length));
+    if (target !== currentHead && Math.abs(target - cursorRef.current) > 0) {
+      isApplyingExternalRef.current = true;
+      view.dispatch({
+        selection: EditorSelection.cursor(target),
+        effects: EditorView.scrollIntoView(target, { y: 'center' }),
+      });
+      isApplyingExternalRef.current = false;
+      cursorRef.current = target;
+    }
+  }, [cursor, viewRef, cursorRef, isApplyingExternalRef]);
+
+  // Sync breakpoints, debug line, gutter tests, and diagnostics into CM6
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    view.dispatch({
+      effects: [
+        setBreakpointsEffect.of(breakpoints),
+        setDebugLineEffect.of(debugActiveLine),
+        setGutterTestsEffect.of(gutterTests),
+        setDiagnosticsEffect.of(diagnostics),
+      ],
+    });
+    const cmDiags: CmDiagnostic[] = [];
+    for (const d of diagnostics) {
+      if (d.line < 1 || d.line > view.state.doc.lines) continue;
+      const line = view.state.doc.line(d.line);
+      let from = line.from;
+      let to = line.to;
+      if (d.symbol) {
+        const idx = line.text.indexOf(d.symbol);
+        if (idx !== -1) {
+          from = line.from + idx;
+          to = from + d.symbol.length;
+        }
+      } else {
+        const trimmedStart = line.text.search(/\S/);
+        if (trimmedStart !== -1) from = line.from + trimmedStart;
+      }
+      cmDiags.push({
+        from,
+        to: Math.max(from, to),
+        severity: d.severity === 'error' ? 'error' : d.severity === 'warning' ? 'warning' : 'info',
+        source: d.source,
+        message: d.message,
+      });
+    }
+    view.dispatch(setCmDiagnostics(view.state, cmDiags));
+  }, [breakpoints, debugActiveLine, gutterTests, diagnostics, viewRef]);
+
+  useEffect(() => {
+    if (editorFocusSignal > 0) {
+      window.requestAnimationFrame(() => viewRef.current?.focus());
+    }
+  }, [editorFocusSignal, viewRef]);
+
+  // Sync Find Bar -> native @codemirror/search SearchQuery
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    if (!searchOpen || !searchInput) {
+      view.dispatch({ effects: setSearchQuery.of(new SearchQuery({ search: '' })) });
+      setMatchStats({ count: 0, active: 0, error: null });
+      return;
+    }
+    if (searchRegex) {
+      try {
+        new RegExp(searchInput, searchCaseSensitive ? 'g' : 'gi');
+      } catch (err) {
+        setMatchStats({ count: 0, active: 0, error: err instanceof Error ? err.message : 'Invalid regex' });
+        return;
+      }
+    }
+    const query = new SearchQuery({
+      search: searchInput,
+      caseSensitive: searchCaseSensitive,
+      wholeWord: searchWholeWord,
+      regexp: searchRegex,
+      replace: replaceInput,
+    });
+    view.dispatch({ effects: setSearchQuery.of(query) });
+    const cursorIt = query.getCursor(view.state.doc);
+    let count = 0;
+    let active = 0;
+    const selFrom = view.state.selection.main.from;
+    let step = cursorIt.next();
+    while (!step.done && count < 5000) {
+      count++;
+      if (active === 0 && step.value.from >= selFrom) active = count;
+      step = cursorIt.next();
+    }
+    setMatchStats({ count, active: active || (count > 0 ? 1 : 0), error: null });
+  }, [searchOpen, searchInput, replaceInput, searchCaseSensitive, searchWholeWord, searchRegex, file.content, viewRef, setMatchStats]);
+
+  const handleJumpMatch = useCallback(
+    (dir: 1 | -1) => {
+      const view = viewRef.current;
+      if (!view) return;
+      if (dir === 1) findNext(view);
+      else findPrevious(view);
+      const q = getSearchQuery(view.state);
+      if (q.valid && q.search) {
+        const it = q.getCursor(view.state.doc);
+        let count = 0;
+        let active = 0;
+        const selFrom = view.state.selection.main.from;
+        let step = it.next();
+        while (!step.done && count < 5000) {
+          count++;
+          if (step.value.from === selFrom) active = count;
+          step = it.next();
+        }
+        setMatchStats((prev) => ({ ...prev, count, active: active || prev.active }));
+      }
+      view.focus();
+    },
+    [viewRef, setMatchStats]
+  );
+
+  const handleReplaceCurrent = useCallback(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    replaceNext(view);
+    view.focus();
+  }, [viewRef]);
+
+  const handleReplaceAll = useCallback(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    replaceAll(view);
+    onStatusToastRef.current('Replaced all matches');
+    view.focus();
+  }, [viewRef, onStatusToastRef]);
+
+  return { handleJumpMatch, handleReplaceCurrent, handleReplaceAll };
+}

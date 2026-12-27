@@ -580,11 +580,12 @@ function buildProjectSystemInstruction(params: {
     'Use your workspace tools (`list_files`, `read_file`, `search_files`, `get_active_excerpt`, `search_brain`) on demand to inspect ONLY the specific files/lines or MF IDE `/brain` docs needed — never guess file contents or IDE features.',
     '',
     'RULES:',
-    '1. Guide, do not vibe-code: pinpoint root causes with [[path/to/file]] + line numbers and give concise, actionable steps (at most 3-6 line focused snippets).',
-    '2. Respect workspace exclusions: ' +
+    '1. IDE Usage & Shortcuts First: When the user asks how to use, toggle, or customize an MF IDE feature, shortcut, theme, icon pack, LSP, or setting, answer using `search_brain` with the EXACT shortcut, the `:command`, and a ready-to-paste `init.lua` snippet (`vim.keymap.set(...)` / `vim.opt.*`). NEVER show internal MF IDE source code or `[[src/components/...]]` links for IDE usage questions unless the user explicitly asks to inspect or edit MF IDE source code.',
+    '2. For coding/debugging questions in the user\'s project: pinpoint root causes with [[path/to/file]] + line numbers and give concise, actionable steps (at most 3-6 line focused snippets).',
+    '3. Respect workspace exclusions: ' +
       (excludePatterns.length > 0 ? excludePatterns.join(', ') : '(none)') +
       '.',
-    '3. Keep answers crisp, direct, and low-token.',
+    '4. Keep answers crisp, direct, and low-token.',
     '',
     `CONTEXT:`,
     `- Scope: ${scope === 'active' ? 'Active & @mentioned files' : 'Workspace'}`,

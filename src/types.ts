@@ -105,6 +105,7 @@ export type KeybindingActionId =
   | 'toggleTerminal'
   | 'toggleZen'
   | 'toggleTwilight'
+  | 'toggleMinimap'
   | 'quickFix'
   | 'openMarketplace'
   | 'toggleInlineMd'
@@ -436,6 +437,7 @@ export interface AppSettings {
   wikilinksInComments: boolean;
   inlineMode: boolean;
   showLineNumbers: boolean;
+  showMinimap?: boolean;
   showCmdHud: boolean;
   showTitlebar: boolean;
   showTabs: boolean;

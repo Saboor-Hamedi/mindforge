@@ -186,17 +186,34 @@ export function buildInstallCommand(platform: TargetPlatform, asset: ReleaseAsse
 /** Downloads the release installer to `~/.mindforge/updates/<filename>` via Tauri Rust or Express backend. */
 export async function downloadUpdateAsset(
   url: string,
-  filename: string
+  filename: string,
+  totalBytes?: number,
+  onProgress?: (pct: number) => void
 ): Promise<{ ok: boolean; path?: string; error?: string }> {
+  let unlisten: (() => void) | null = null;
   try {
     const isTauri =
       typeof window !== 'undefined' &&
       ('__TAURI_INTERNALS__' in window || '__TAURI__' in window);
     if (isTauri) {
       const { invoke } = await import('@tauri-apps/api/core');
-      const savedPath = await invoke<string>('download_update_installer', { url, filename });
+      if (onProgress) {
+        const { listen } = await import('@tauri-apps/api/event');
+        unlisten = await listen<number>('update:progress', (ev) => {
+          if (typeof ev.payload === 'number' && Number.isFinite(ev.payload)) {
+            onProgress(Math.max(0, Math.min(100, Math.round(ev.payload))));
+          }
+        });
+      }
+      const savedPath = await invoke<string>('download_update_installer', {
+        url,
+        filename,
+        totalBytes: totalBytes ?? null,
+      });
+      onProgress?.(100);
       return { ok: true, path: savedPath };
     }
+    onProgress?.(10);
     const resp = await fetch('/api/update/download', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -206,9 +223,12 @@ export async function downloadUpdateAsset(
     if (!resp.ok || !data?.ok || !data.path) {
       return { ok: false, error: data?.error ?? `Download failed (HTTP ${resp.status})` };
     }
+    onProgress?.(100);
     return { ok: true, path: data.path };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : 'Download failed' };
+  } finally {
+    unlisten?.();
   }
 }
 

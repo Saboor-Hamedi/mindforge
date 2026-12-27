@@ -24,9 +24,40 @@ import { CodeDiagnostic } from '../../../types';
 export const setBreakpointsEffect = StateEffect.define<number[]>();
 export const setDebugLineEffect = StateEffect.define<number | null>();
 export const setDiagnosticsEffect = StateEffect.define<CodeDiagnostic[]>();
+export const setVisualLinesEffect = StateEffect.define<{ fromLine: number; toLine: number } | null>();
 export const setGutterTestsEffect = StateEffect.define<
   Array<{ id: string; name: string; line: number; status: 'idle' | 'running' | 'pass' | 'fail' }>
 >();
+
+/* ── Visual-Line Full-Width Uniform Highlight ── */
+
+export const visualLinesField = StateField.define<{ fromLine: number; toLine: number } | null>({
+  create: () => null,
+  update(value, tr) {
+    for (const e of tr.effects) {
+      if (e.is(setVisualLinesEffect)) return e.value;
+    }
+    return value;
+  },
+});
+
+const visualLineDeco = Decoration.line({ class: 'mf-visual-line' });
+
+export const visualLinesDecorations: Extension = [
+  visualLinesField,
+  EditorView.decorations.compute([visualLinesField], (state) => {
+    const range = state.field(visualLinesField, false);
+    if (!range) return Decoration.none;
+    const start = Math.max(1, Math.min(range.fromLine, state.doc.lines));
+    const end = Math.max(start, Math.min(range.toLine, state.doc.lines));
+    const builder = new RangeSetBuilder<Decoration>();
+    for (let ln = start; ln <= end; ln++) {
+      const line = state.doc.line(ln);
+      builder.add(line.from, line.from, visualLineDeco);
+    }
+    return builder.finish();
+  }),
+];
 
 /* ── Breakpoint Gutter & Debug Active Line ── */
 
@@ -69,15 +100,15 @@ export const debugLineField = StateField.define<number | null>({
 
 const debugLineDeco = Decoration.line({ class: 'mf-debug-active-line' });
 
-export const debugLineDecorations: Extension = EditorView.decorations.compute(
-  [debugLineField],
-  (state) => {
-    const ln = state.field(debugLineField);
+export const debugLineDecorations: Extension = [
+  debugLineField,
+  EditorView.decorations.compute([debugLineField], (state) => {
+    const ln = state.field(debugLineField, false);
     if (!ln || ln < 1 || ln > state.doc.lines) return Decoration.none;
     const line = state.doc.line(ln);
     return Decoration.set([debugLineDeco.range(line.from)]);
-  }
-);
+  }),
+];
 
 export function createBreakpointGutter(onToggle?: (line1Based: number) => void): Extension {
   return [
@@ -212,10 +243,10 @@ export const inlineDiagnosticsField = StateField.define<CodeDiagnostic[]>({
   },
 });
 
-export const inlineDiagnosticsDecorations: Extension = EditorView.decorations.compute(
-  [inlineDiagnosticsField],
-  (state) => {
-    const diags = state.field(inlineDiagnosticsField);
+export const inlineDiagnosticsDecorations: Extension = [
+  inlineDiagnosticsField,
+  EditorView.decorations.compute([inlineDiagnosticsField], (state) => {
+    const diags = state.field(inlineDiagnosticsField, false) ?? [];
     if (diags.length === 0) return Decoration.none;
     const byLine = new Map<number, CodeDiagnostic>();
     for (const d of diags) {
@@ -237,8 +268,8 @@ export const inlineDiagnosticsDecorations: Extension = EditorView.decorations.co
       );
     }
     return builder.finish();
-  }
-);
+  }),
+];
 
 /* ── Centered Chevron Fold Gutter + Inline {...} Fold Placeholder ── */
 

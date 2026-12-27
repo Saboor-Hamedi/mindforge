@@ -23,10 +23,19 @@ MindForge provides an extensive suite of intuitive, ergonomic keyboard shortcuts
 - **Ctrl + \\**: Toggle side-by-side Live Markdown Preview split
 - **Ctrl + Shift + B**: Toggle AI Engineering Mentor / Agent right pane (immediately focuses the composer on open, and restores exact prior focus and editor position on close)
 - **Ctrl + Shift + P**: Open centered Command Palette (with immediate typing focus)
-- **Ctrl + Shift + X**: Open Extensions & Open VSX Marketplace (`ArrowUp`/`ArrowDown` to navigate)
+- **Ctrl + Shift + X**: Open Extensions & Open VSX Marketplace tab (`ArrowUp`/`ArrowDown` to navigate)
+- **Ctrl + Shift + M**: Toggle Editor Minimap ON/OFF (`:minimap`, `:minimap on`, `:minimap off`)
+- **Ctrl + Shift + Z**: Toggle Zen Mode (`:zen`)
 - **Ctrl + ,**: Open Settings & Preferences instantly (`SettingTabs` + `SettingPanel`)
 - **Ctrl + ?**: Open Keyboard Shortcuts settings directly (`Settings → Shortcuts`)
 - **Alt + T**: Toggle Twilight focus dimming (dims inactive lines; `:twilight`)
+- **Alt + W** / **Ctrl + Alt + H/J/K/L**: Switch focus between split editor panes
+- **F12** / **`gd`** / **Ctrl + Click**: Go to Definition (via native Rust LSP + workspace symbol fallback)
+- **Shift + F12**: Find All References
+- **Alt + Left**: Navigate back after Go to Definition
+- **`K`** (Normal mode): Show LSP Hover documentation card
+- **Ctrl + .**: Open Quick Fix code actions menu
+- **Ctrl + Alt + N** / `:newwin`: Open a fresh New Window
 - **Alt + H / Alt + J / Alt + K**: Open syntax-highlighted Code History & Diff switcher
 - **Ctrl + J / Ctrl + `**: Toggle persistent streaming Bash Terminal dock (supports `mind .`)
 - **Ctrl + Shift + D**: Safely delete active note (with confirmation modal)
@@ -65,25 +74,45 @@ MindForge gives you full control over every single piece of the interface. Hide 
 
 ---
 
-## Task Lists & Checklist Toggles
+## Customizing Shortcuts & Options in `init.lua`
 
-- **Ctrl+Shift+X**: Toggle task checkbox (`- [ ]` <-> `- [x]`)
-  - **Normal Mode**: Toggles the checkbox on the current line and saves immediately.
-  - **Visual / VisualLine Mode**: Toggles every task checkbox within the selection simultaneously. Non-task lines are left untouched.
-  - **Live Inline View**: Rendered checkboxes display a crisp green checkmark when completed.
+MF IDE is **pure Neovim (`init.lua`)** — you do **not** use `settings.json`. Open your config anytime with `:lua` (or `Ctrl + Shift + P` → `Preferences: Open Neovim Config (init.lua)`), edit, and save (`Ctrl + S` or `:w`) to apply live:
+
+```lua
+-- Leader key (default Space)
+vim.g.mapleader = " "
+
+-- Remap ANY IDE command or toggle in Normal mode with vim.keymap.set:
+vim.keymap.set("n", "<leader>m", ":minimap", { desc = "Toggle Minimap" })
+vim.keymap.set("n", "<leader>t", ":twilight", { desc = "Toggle Twilight dim" })
+vim.keymap.set("n", "<leader>x", ":plugins", { desc = "Open Extensions" })
+vim.keymap.set("n", "<leader>g", ":graph", { desc = "Open Project Graph" })
+vim.keymap.set("n", "<leader>f", ":format", { desc = "Format active file" })
+vim.keymap.set("n", "<leader>r", ":run", { desc = "Run active file" })
+vim.keymap.set("n", "<leader>w", ":newwin", { desc = "Open New Window" })
+
+-- Toggle core editor options in init.lua:
+vim.opt.number = true           -- Line numbers
+vim.opt.relativenumber = false  -- Relative line numbers
+vim.opt.twilight = false        -- Dim inactive lines (Alt+T / :twilight)
+vim.opt.showcmd = true          -- Bottom-right Vim key HUD
+vim.opt.zoom = 100              -- Default zoom percentage (synced with Ctrl+0)
+vim.opt.tabstop = 4             -- Indentation width
+```
+
+You can also visually rebind any global shortcut in **Settings (`Ctrl + ,`) → Keybindings** (`Ctrl + ?`).
 
 ---
 
-## Customizing Keybindings (Live Rebinding)
+## Code Minimap
 
-Every shortcut in MindForge can be dynamically customized in the Settings panel:
-1. Press `Ctrl + ,` and click the **Keybindings** tab.
-2. Toggle between **Normal Mode** and **Visual Mode** or use the search bar `🔍` to find any command.
-3. Click any existing key pill (e.g. `[ k ✕ ]`) to record a new key combination.
-4. Click the `[+]` button to bind an alternate key without replacing existing shortcuts.
-5. Click `[✕]` on any key badge to unbind that key.
-6. Click `[↺]` next to any modified command (or **`↺ Reset All Defaults`** in the header) to revert to factory defaults.
-7. All custom bindings are automatically persisted to `keymap.json` in your configuration directory.
+- **Shortcut**: `Ctrl + Shift + M` (toggles Minimap ON/OFF immediately)
+- **Neovim command**: `:minimap`, `:minimap on`, `:minimap off`
+- **Custom `init.lua` keymap**:
+  ```lua
+  vim.keymap.set("n", "<leader>m", ":minimap", { desc = "Toggle Minimap" })
+  ```
+- **Visual toggle**: **Settings (`Ctrl + ,`) → Editor → Code minimap**
 
 ---
 
@@ -143,12 +172,6 @@ MindForge supports fast code folding for functions, classes, control-flow blocks
   - **`zo`**: Open (unfold) block under cursor
   - **`zM`**: Fold all top-level blocks
   - **`zR`**: Unfold all blocks
-
----
-
-## Code Minimap (NO `settings.json` needed)
-
-To enable or disable the **Code Minimap**, use the visual toggle inside **Settings (`Ctrl + ,`) → Editor → Code minimap** (under **Interface**), or toggle the built-in `wfxr.minimap` plugin in **Extensions (`Ctrl + Shift + X`)**. You do **not** need to edit `settings.json`.
 
 ---
 

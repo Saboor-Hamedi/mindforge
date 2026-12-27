@@ -22,6 +22,7 @@ import { hexWithAlpha } from '../data/themes';
 import { AppTitleBar } from '../components/AppTitleBar';
 import { ExplorerSidebar, MINDFORGE_DRAG_MIME } from '../components/ExplorerSidebar';
 import { StudioMainSurface } from '../components/StudioMainSurface';
+import { PaneErrorBoundary } from '../features/errors/GlobalErrorBell';
 import { InteractiveTerminal } from '../components/InteractiveTerminal';
 import { PythonDebugPane } from '../components/PythonDebugPane';
 import { RightInspector } from '../components/RightInspector';
@@ -170,38 +171,48 @@ export const AppWorkbenchLayout: React.FC<AppWorkbenchLayoutProps> = ({
 
       {/* Main Studio Row: Explorer Sidebar + Primary Surface + Optional Companion Drawer */}
       <div className={`flex min-h-0 flex-1 overflow-hidden ${zenMode ? '' : 'gap-2 px-2 pt-1.5 pb-1.5'}`}>
-        <ExplorerSidebar
-          {...explorerProps}
-          open={usesDedicatedSidebar ? false : explorerProps.open}
-          dbPanelNode={<DatabaseExplorerPanel {...dbPanelProps} />}
-          gitPanelNode={<GitPanel {...gitPanelProps} />}
-          testsPanelNode={<TestRunnerPanel {...testsPanelProps} />}
-          workspaceRootPath={workspaceRootPath}
-          onChooseProjectFolder={() => {
-            void fsPickFolder().then(async (picked) => {
-              if (!picked) return;
-              try {
-                await onLoadDiskRoot(picked);
-                showToast(`Opened folder: ${picked}`);
-              } catch (err) {
-                showToast(err instanceof Error ? err.message : 'Failed to open project folder');
-              }
-            });
-          }}
-        />
-
-        <StudioMainSurface
-          {...studioSurfaceProps}
-          tabBarNode={!zenMode ? tabBarNode : undefined}
-          sidebarWidth={explorerProps.width}
-          onResizeSidebarWidth={explorerProps.onResizeWidth}
-        >
-          <AppEditorPane
-            {...editorPaneProps}
-            tabBarNode={!zenMode ? tabBarNode : undefined}
+        <PaneErrorBoundary resetKey={explorerProps.view}>
+          <ExplorerSidebar
+            {...explorerProps}
+            open={usesDedicatedSidebar ? false : explorerProps.open}
+            dbPanelNode={<DatabaseExplorerPanel {...dbPanelProps} />}
+            gitPanelNode={<GitPanel {...gitPanelProps} />}
+            testsPanelNode={<TestRunnerPanel {...testsPanelProps} />}
+            workspaceRootPath={workspaceRootPath}
+            onChooseProjectFolder={() => {
+              void fsPickFolder().then(async (picked) => {
+                if (!picked) return;
+                try {
+                  await onLoadDiskRoot(picked);
+                  showToast(`Opened folder: ${picked}`);
+                } catch (err) {
+                  showToast(err instanceof Error ? err.message : 'Failed to open project folder');
+                }
+              });
+            }}
           />
-          {terminalOpen && !zenMode && <InteractiveTerminal {...terminalProps} />}
-        </StudioMainSurface>
+        </PaneErrorBoundary>
+
+        <PaneErrorBoundary resetKey={`${studioSurfaceProps.appMode}:${editorPaneProps.activeFile?.id ?? ''}`}>
+          <StudioMainSurface
+            {...studioSurfaceProps}
+            tabBarNode={!zenMode ? tabBarNode : undefined}
+            sidebarWidth={explorerProps.width}
+            onResizeSidebarWidth={explorerProps.onResizeWidth}
+          >
+            <PaneErrorBoundary resetKey={editorPaneProps.activeFile?.id ?? null}>
+              <AppEditorPane
+                {...editorPaneProps}
+                tabBarNode={!zenMode ? tabBarNode : undefined}
+              />
+            </PaneErrorBoundary>
+            {terminalOpen && !zenMode && (
+              <PaneErrorBoundary resetKey="terminal">
+                <InteractiveTerminal {...terminalProps} />
+              </PaneErrorBoundary>
+            )}
+          </StudioMainSurface>
+        </PaneErrorBoundary>
 
         {hasRightCompanion && (
           <div className="relative flex h-full shrink-0" style={{ width: rightPaneWidth }}>
@@ -234,11 +245,13 @@ export const AppWorkbenchLayout: React.FC<AppWorkbenchLayoutProps> = ({
                 boxShadow: `0 8px 26px -8px rgba(0, 0, 0, 0.48), 0 0 0 1px ${hexWithAlpha(palette.border, 0.24)}`,
               }}
             >
-              {debugPaneProps ? (
-                <PythonDebugPane {...debugPaneProps} />
-              ) : (
-                rightInspectorProps && <RightInspector {...rightInspectorProps} />
-              )}
+              <PaneErrorBoundary resetKey={debugPaneProps ? 'debug' : rightInspectorProps?.activeTab ?? 'right'}>
+                {debugPaneProps ? (
+                  <PythonDebugPane {...debugPaneProps} />
+                ) : (
+                  rightInspectorProps && <RightInspector {...rightInspectorProps} />
+                )}
+              </PaneErrorBoundary>
             </div>
           </div>
         )}

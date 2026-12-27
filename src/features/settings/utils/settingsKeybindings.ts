@@ -23,6 +23,7 @@ export const DEFAULT_KEYBINDINGS: IdeKeybinding[] = [
   { id: 'toggleTerminal', label: 'Toggle Embedded Terminal', category: 'Tools', keys: 'ctrl+j', vscodeCommand: 'workbench.action.terminal.toggleTerminal' },
   { id: 'toggleZen', label: 'Toggle Zen Focus Mode', category: 'View', keys: 'ctrl+shift+z', vscodeCommand: 'workbench.action.toggleZenMode' },
   { id: 'toggleTwilight', label: 'Toggle Twilight (Dim Inactive Lines)', category: 'View', keys: 'alt+t', vscodeCommand: 'mindforge.toggleTwilight' },
+  { id: 'toggleMinimap', label: 'Toggle Editor Minimap', category: 'View', keys: 'ctrl+shift+m', vscodeCommand: 'editor.action.toggleMinimap' },
   { id: 'quickFix', label: 'Quick Fix / Code Actions', category: 'Editor', keys: 'ctrl+.', vscodeCommand: 'editor.action.quickFix' },
   { id: 'openMarketplace', label: 'Open Plugin Marketplace', category: 'Tools', keys: 'ctrl+shift+x', vscodeCommand: 'workbench.view.extensions' },
   { id: 'toggleInlineMd', label: 'Toggle Live Markdown', category: 'Editor', keys: 'ctrl+e', vscodeCommand: 'markdown.showPreview' },

@@ -149,6 +149,7 @@ export const AppTitleBar: React.FC<AppTitleBarProps> = ({
   const studioMenuBtnRef = useRef<HTMLButtonElement | null>(null);
   const [availableUpdate, setAvailableUpdate] = useState<LiveReleaseInfo | null>(null);
   const [updateStage, setUpdateStage] = useState<'idle' | 'downloading' | 'ready'>('idle');
+  const [downloadPct, setDownloadPct] = useState<number | null>(null);
   const [downloadedInstallerPath, setDownloadedInstallerPath] = useState<string | null>(null);
 
   void setUpdateWizardOpen;
@@ -189,15 +190,20 @@ export const AppTitleBar: React.FC<AppTitleBarProps> = ({
     }
 
     setUpdateStage('downloading');
+    setDownloadPct(0);
     showToast(`Downloading MF IDE v${availableUpdate.version}…`);
-    const res = await downloadUpdateAsset(asset.url, asset.name);
+    const res = await downloadUpdateAsset(asset.url, asset.name, asset.sizeBytes, (pct) => {
+      setDownloadPct(pct);
+    });
     if (res.ok && res.path) {
       setDownloadedInstallerPath(res.path);
+      setDownloadPct(100);
       setUpdateStage('ready');
-      showToast(`MF IDE v${availableUpdate.version} ready — click Restart to install`);
+      showToast(`✓ MF IDE v${availableUpdate.version} ready — click Restart`);
     } else {
       setUpdateStage('idle');
-      showToast(res.error ?? `Download failed for v${availableUpdate.version}`);
+      setDownloadPct(null);
+      showToast(`✗ ${res.error ?? `Download failed for v${availableUpdate.version}`}`);
     }
   };
 
@@ -344,25 +350,44 @@ export const AppTitleBar: React.FC<AppTitleBarProps> = ({
                   ? `Downloading MF IDE v${availableUpdate.version}…`
                   : `Update to MF IDE v${availableUpdate.version}`
             }
-            className="mr-1 flex h-[22px] cursor-pointer items-center gap-1.5 rounded-[4px] px-2 text-[10.5px] font-medium transition-opacity hover:opacity-90 disabled:cursor-wait disabled:opacity-70"
+            className="relative mr-1 flex h-[22px] cursor-pointer items-center gap-1.5 overflow-hidden rounded-[4px] px-2 text-[10.5px] font-medium transition-opacity hover:opacity-90 disabled:cursor-wait"
             style={{
-              backgroundColor: updateStage === 'ready' ? '#68B09A' : palette.accent,
-              color: palette.bg,
+              backgroundColor:
+                updateStage === 'ready'
+                  ? '#10B981'
+                  : updateStage === 'downloading'
+                    ? hexWithAlpha(palette.accent, 0.25)
+                    : palette.accent,
+              color: updateStage === 'downloading' ? palette.text : palette.bg,
             }}
           >
-            {updateStage === 'downloading' ? (
-              <Loader2 className="h-3 w-3 animate-spin" />
-            ) : updateStage === 'ready' ? (
-              <RotateCw className="h-3 w-3" />
-            ) : (
-              <Download className="h-3 w-3" />
+            {updateStage === 'downloading' && (
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-y-0 left-0 transition-[width] duration-150 ease-out"
+                style={{
+                  width: `${Math.max(6, downloadPct ?? 0)}%`,
+                  backgroundColor: hexWithAlpha(palette.accent, 0.55),
+                }}
+              />
             )}
-            <span>
-              {updateStage === 'downloading'
-                ? 'Updating…'
-                : updateStage === 'ready'
-                  ? 'Restart'
-                  : 'Update'}
+            <span className="relative z-10 flex items-center gap-1.5">
+              {updateStage === 'downloading' ? (
+                <Loader2 className="h-3 w-3 animate-spin" />
+              ) : updateStage === 'ready' ? (
+                <RotateCw className="h-3 w-3" />
+              ) : (
+                <Download className="h-3 w-3" />
+              )}
+              <span className="tabular-nums">
+                {updateStage === 'downloading'
+                  ? downloadPct !== null && downloadPct > 0
+                    ? `Updating ${downloadPct}%`
+                    : 'Updating…'
+                  : updateStage === 'ready'
+                    ? 'Restart'
+                    : 'Update'}
+              </span>
             </span>
           </button>
         )}

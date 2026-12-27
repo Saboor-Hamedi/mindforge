@@ -332,6 +332,10 @@ export function useIdeKeybindings({
             if (e.repeat) return;
             executeCommand(':twilight');
             return;
+          case 'toggleMinimap':
+            if (e.repeat) return;
+            executeCommand(':minimap');
+            return;
           case 'openMarketplace':
             if (e.repeat) return;
             setAppMode((m) => (m === 'marketplace' ? 'normal' : 'marketplace'));

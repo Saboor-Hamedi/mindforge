@@ -426,6 +426,13 @@ export function useCommandExecutor({
           showToast(`Twilight (dim inactive lines): ${next ? 'ON' : 'OFF'}`);
           break;
         }
+        case 'minimap': {
+          const cur = settings.showMinimap ?? true;
+          const next = arg === 'on' ? true : arg === 'off' ? false : !cur;
+          updateSettings({ showMinimap: next });
+          showToast(`✓ Minimap: ${next ? 'ON' : 'OFF'}`);
+          break;
+        }
         case 'debug':
           if (activeFile?.language === 'python') {
             startPythonDebug(activeFile);

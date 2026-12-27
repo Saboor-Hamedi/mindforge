@@ -27,9 +27,11 @@ export function buildMfEditorTheme(opts: CmThemeOptions): Extension {
   const selectionBg = settings.selectionBackground
     ? hexWithAlpha(settings.selectionBackground, isLight ? 0.28 : 0.34)
     : hexWithAlpha(palette.accent, isLight ? 0.22 : 0.28);
-  const activeLineBg = settings.highlightActiveLine
-    ? hexWithAlpha(palette.surface, isLight ? 0.56 : 0.42)
-    : 'transparent';
+  const isVisualMode = vimSubMode === 'visual' || vimSubMode === 'visual_line';
+  const activeLineBg =
+    settings.highlightActiveLine && !isVisualMode
+      ? hexWithAlpha(palette.surface, isLight ? 0.56 : 0.42)
+      : 'transparent';
   const activeGutterBg = settings.highlightActiveLine
     ? hexWithAlpha(palette.surface, isLight ? 0.48 : 0.32)
     : 'transparent';
@@ -37,8 +39,6 @@ export function buildMfEditorTheme(opts: CmThemeOptions): Extension {
 
   const isBlockCaret =
     vimSubMode === 'normal' ||
-    vimSubMode === 'visual' ||
-    vimSubMode === 'visual_line' ||
     (vimSubMode === 'insert' && settings.caretKind === 'block');
   const isUnderlineCaret = vimSubMode === 'insert' && settings.caretKind === 'underline';
 
@@ -145,6 +145,9 @@ export function buildMfEditorTheme(opts: CmThemeOptions): Extension {
         backgroundColor: `${selectionBg} !important`,
       },
       '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground': {
+        backgroundColor: `${selectionBg} !important`,
+      },
+      '.mf-visual-line': {
         backgroundColor: `${selectionBg} !important`,
       },
       '.cm-cursor, .cm-dropCursor': {
