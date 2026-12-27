@@ -9,6 +9,7 @@ import { IdeKeybinding, KeybindingActionId } from '../../../types';
 export const DEFAULT_KEYBINDINGS: IdeKeybinding[] = [
   { id: 'quickOpen', label: 'Quick Open File', category: 'Navigation', keys: 'ctrl+p', vscodeCommand: 'workbench.action.quickOpen' },
   { id: 'commandPalette', label: 'Command Palette', category: 'Navigation', keys: 'ctrl+shift+p', vscodeCommand: 'workbench.action.showCommands' },
+  { id: 'goToLine', label: 'Go to Line', category: 'Navigation', keys: 'ctrl+g', vscodeCommand: 'workbench.action.gotoLine' },
   { id: 'globalSearch', label: 'Search Across Workspace', category: 'Navigation', keys: 'ctrl+shift+f', vscodeCommand: 'workbench.action.findInFiles' },
   { id: 'saveFile', label: 'Save Active File', category: 'Files', keys: 'ctrl+s', vscodeCommand: 'workbench.action.files.save' },
   { id: 'newFile', label: 'New File (in Selected Folder / Root)', category: 'Files', keys: 'ctrl+n', vscodeCommand: 'workbench.action.files.newUntitledFile' },

@@ -1,7 +1,8 @@
 /**
  * @file src/features/commandPalette/GoToLinePalette.tsx
  * @description Standalone Ctrl+G Go-to-Line palette styled to match MF IDE's main app UI.
- * Supports `line` and `line:column` navigation with live monospace code context preview.
+ * Supports `line` and `line:column` navigation, ArrowUp/ArrowDown + j/k + Shift+J/K stepping,
+ * live 3-line monospace context preview, and smooth editor jump + focus restore.
  * @calledBy src/features/commandPalette/CommandPalette.tsx
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
@@ -50,6 +51,17 @@ export const GoToLinePalette: React.FC<GoToLinePaletteProps> = ({
     [activeFile]
   );
 
+  const getOffsetForLine = (line1Based: number, col1Based = 1): number => {
+    const total = Math.max(1, lines.length);
+    const clampedLine = Math.max(1, Math.min(total, line1Based));
+    const idx = clampedLine - 1;
+    let offset = 0;
+    for (let i = 0; i < idx; i++) offset += (lines[i]?.length ?? 0) + 1;
+    const lineLen = lines[idx]?.length ?? 0;
+    const clampedCol = Math.max(1, Math.min(lineLen + 1, col1Based));
+    return offset + clampedCol - 1;
+  };
+
   const parsed = useMemo(() => {
     const total = Math.max(1, lines.length);
     const clean = query.trim();
@@ -63,27 +75,36 @@ export const GoToLinePalette: React.FC<GoToLinePaletteProps> = ({
       ? Math.max(1, Math.min(lineText.length + 1, colNum))
       : 1;
 
-    let offset = 0;
-    for (let i = 0; i < lineIdx; i++) offset += (lines[i]?.length ?? 0) + 1;
-    offset += targetCol - 1;
-
     return {
       total,
       targetLine,
       targetCol,
       hasCol: Number.isFinite(colNum),
       lineIdx,
-      offset,
+      offset: getOffsetForLine(targetLine, targetCol),
       prevLine: lineIdx > 0 ? lines[lineIdx - 1] : null,
       currLine: lineText,
       nextLine: lineIdx + 1 < lines.length ? lines[lineIdx + 1] : null,
     };
   }, [lines, query]);
 
-  const handleJump = () => {
+  const stepLine = (delta: number) => {
+    const nextLine = Math.max(1, Math.min(parsed.total, parsed.targetLine + delta));
+    setQuery(parsed.hasCol ? `${nextLine}:${parsed.targetCol}` : String(nextLine));
+  };
+
+  const handleJump = (overrideLine?: number) => {
     if (!activeFile) return;
-    onJumpToOffset(activeFile.id, parsed.offset);
+    const targetOffset =
+      typeof overrideLine === 'number'
+        ? getOffsetForLine(overrideLine, 1)
+        : parsed.offset;
+    onJumpToOffset(activeFile.id, targetOffset);
     onClose();
+    window.requestAnimationFrame(() => {
+      const editorContent = document.querySelector<HTMLElement>('[data-editor-input="true"]');
+      editorContent?.focus();
+    });
   };
 
   return (
@@ -127,9 +148,32 @@ export const GoToLinePalette: React.FC<GoToLinePaletteProps> = ({
               e.preventDefault();
               e.stopPropagation();
               onClose();
-            } else if (e.key === 'Enter') {
+              return;
+            }
+            if (e.key === 'Enter') {
               e.preventDefault();
+              e.stopPropagation();
               handleJump();
+              return;
+            }
+            if (e.key === 'ArrowDown' || (e.ctrlKey && e.key.toLowerCase() === 'j') || (!e.ctrlKey && !e.metaKey && !e.altKey && e.key === 'j')) {
+              e.preventDefault();
+              stepLine(1);
+              return;
+            }
+            if (e.key === 'ArrowUp' || (e.ctrlKey && e.key.toLowerCase() === 'k') || (!e.ctrlKey && !e.metaKey && !e.altKey && e.key === 'k')) {
+              e.preventDefault();
+              stepLine(-1);
+              return;
+            }
+            if (e.key === 'PageDown' || (!e.ctrlKey && !e.metaKey && !e.altKey && e.key === 'J')) {
+              e.preventDefault();
+              stepLine(10);
+              return;
+            }
+            if (e.key === 'PageUp' || (!e.ctrlKey && !e.metaKey && !e.altKey && e.key === 'K')) {
+              e.preventDefault();
+              stepLine(-10);
             }
           }}
           placeholder={
@@ -158,12 +202,7 @@ export const GoToLinePalette: React.FC<GoToLinePaletteProps> = ({
 
       {/* Target Line Context Preview */}
       {activeFile ? (
-        <button
-          type="button"
-          onClick={handleJump}
-          className="flex w-full cursor-pointer flex-col gap-1 px-3 py-2 text-left transition-colors"
-          style={{ backgroundColor: 'transparent' }}
-        >
+        <div className="flex flex-col gap-1.5 px-3 py-2">
           <div className="flex items-center justify-between px-1 text-[11px]">
             <span className="font-medium" style={{ color: palette.text }}>
               Line {parsed.targetLine}
@@ -172,8 +211,10 @@ export const GoToLinePalette: React.FC<GoToLinePaletteProps> = ({
                 of {parsed.total}
               </span>
             </span>
-            <kbd
-              className="inline-flex h-[18px] items-center gap-1 rounded-[4px] px-1.5 font-mono text-[10px] font-medium"
+            <button
+              type="button"
+              onClick={() => handleJump()}
+              className="inline-flex h-[19px] cursor-pointer items-center gap-1 rounded-[4px] px-1.5 font-mono text-[10px] font-medium transition-opacity hover:opacity-90"
               style={{
                 backgroundColor: hexWithAlpha(palette.accent, palette.isLight ? 0.12 : 0.18),
                 border: `1px solid ${hexWithAlpha(palette.accent, 0.35)}`,
@@ -182,7 +223,7 @@ export const GoToLinePalette: React.FC<GoToLinePaletteProps> = ({
             >
               <CornerDownLeft className="h-2.5 w-2.5" />
               Enter
-            </kbd>
+            </button>
           </div>
 
           <div
@@ -194,17 +235,23 @@ export const GoToLinePalette: React.FC<GoToLinePaletteProps> = ({
             }}
           >
             {parsed.prevLine !== null && (
-              <div className="flex items-center gap-2.5 truncate px-2.5 py-0.5 opacity-45">
+              <button
+                type="button"
+                onClick={() => handleJump(parsed.targetLine - 1)}
+                className="flex w-full cursor-pointer items-center gap-2.5 truncate px-2.5 py-0.5 text-left opacity-50 transition-opacity hover:opacity-90"
+              >
                 <span className="w-8 shrink-0 text-right tabular-nums" style={{ color: palette.muted }}>
                   {parsed.targetLine - 1}
                 </span>
                 <span className="truncate" style={{ color: palette.text }}>
                   {parsed.prevLine || ' '}
                 </span>
-              </div>
+              </button>
             )}
-            <div
-              className="flex items-center gap-2.5 truncate px-2.5 py-0.5"
+            <button
+              type="button"
+              onClick={() => handleJump()}
+              className="flex w-full cursor-pointer items-center gap-2.5 truncate px-2.5 py-0.5 text-left"
               style={{
                 backgroundColor: hexWithAlpha(palette.accent, palette.isLight ? 0.14 : 0.18),
               }}
@@ -218,19 +265,31 @@ export const GoToLinePalette: React.FC<GoToLinePaletteProps> = ({
               <span className="truncate" style={{ color: palette.text }}>
                 {parsed.currLine || '(empty line)'}
               </span>
-            </div>
+            </button>
             {parsed.nextLine !== null && (
-              <div className="flex items-center gap-2.5 truncate px-2.5 py-0.5 opacity-45">
+              <button
+                type="button"
+                onClick={() => handleJump(parsed.targetLine + 1)}
+                className="flex w-full cursor-pointer items-center gap-2.5 truncate px-2.5 py-0.5 text-left opacity-50 transition-opacity hover:opacity-90"
+              >
                 <span className="w-8 shrink-0 text-right tabular-nums" style={{ color: palette.muted }}>
                   {parsed.targetLine + 1}
                 </span>
                 <span className="truncate" style={{ color: palette.text }}>
                   {parsed.nextLine || ' '}
                 </span>
-              </div>
+              </button>
             )}
           </div>
-        </button>
+
+          <div
+            className="flex items-center justify-between px-1 text-[10px] opacity-65"
+            style={{ color: palette.muted }}
+          >
+            <span>↑↓ / j k ±1 line • Shift+J/K ±10</span>
+            <span>line:col supported</span>
+          </div>
+        </div>
       ) : (
         <div className="px-4 py-4 text-center text-[12px]" style={{ color: palette.muted }}>
           No active file open

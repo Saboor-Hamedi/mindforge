@@ -15,7 +15,7 @@
  *  - src/appContainer/AppEditorPane.tsx
  *  - src/appContainer/AppModalsLayer.tsx
  */
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { getAppConfig, setAppConfig } from '../utils/appConfigStore';
 import { Minimize2 } from 'lucide-react';
 import { hexWithAlpha } from '../data/themes';
@@ -94,6 +94,13 @@ export const AppWorkbenchLayout: React.FC<AppWorkbenchLayoutProps> = ({
     return 380;
   });
   const [resizingRight, setResizingRight] = useState(false);
+  const [hasOpenedTerminal, setHasOpenedTerminal] = useState<boolean>(terminalOpen);
+  useEffect(() => {
+    if (terminalOpen && !hasOpenedTerminal) {
+      setHasOpenedTerminal(true);
+    }
+  }, [terminalOpen, hasOpenedTerminal]);
+  const terminalVisible = terminalOpen && !zenMode;
 
   const startRightResize = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
     e.preventDefault();
@@ -206,10 +213,15 @@ export const AppWorkbenchLayout: React.FC<AppWorkbenchLayoutProps> = ({
                 tabBarNode={!zenMode ? tabBarNode : undefined}
               />
             </PaneErrorBoundary>
-            {terminalOpen && !zenMode && (
-              <PaneErrorBoundary resetKey="terminal">
-                <InteractiveTerminal {...terminalProps} />
-              </PaneErrorBoundary>
+            {hasOpenedTerminal && (
+              <div
+                className="shrink-0 flex-col"
+                style={{ display: terminalVisible ? 'flex' : 'none' }}
+              >
+                <PaneErrorBoundary resetKey="terminal">
+                  <InteractiveTerminal {...terminalProps} panelVisible={terminalVisible} />
+                </PaneErrorBoundary>
+              </div>
             )}
           </StudioMainSurface>
         </PaneErrorBoundary>

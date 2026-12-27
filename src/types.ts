@@ -106,6 +106,7 @@ export type KeybindingActionId =
   | 'toggleZen'
   | 'toggleTwilight'
   | 'toggleMinimap'
+  | 'goToLine'
   | 'quickFix'
   | 'openMarketplace'
   | 'toggleInlineMd'

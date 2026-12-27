@@ -351,6 +351,10 @@ export function useIdeKeybindings({
             if (e.repeat) return;
             executeCommand(':minimap');
             return;
+          case 'goToLine':
+            if (e.repeat) return;
+            setPaletteModal({ open: true, mode: 'line' });
+            return;
           case 'openMarketplace':
             if (e.repeat) return;
             setAppMode((m) => (m === 'marketplace' ? 'normal' : 'marketplace'));

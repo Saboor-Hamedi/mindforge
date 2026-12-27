@@ -293,13 +293,17 @@ export function useCodeMirrorView({
               const left = cRect ? clientX - cRect.left : 60;
               const top = cRect ? clientY - cRect.top + 22 : 60;
               void triggerHoverRef.current(pos, left, top, true);
-            }, 480);
+            }, 650);
             return false;
           },
-          mouseleave: () => {
+          mouseleave: (e) => {
             if (hoverTimerRef.current !== null) {
               window.clearTimeout(hoverTimerRef.current);
               hoverTimerRef.current = null;
+            }
+            const rel = e.relatedTarget as HTMLElement | null;
+            if (!rel?.closest?.('[data-lsp-hover-card="true"]')) {
+              setLspHoverCard(null);
             }
             scheduleHidePopover();
             return false;
@@ -401,22 +405,30 @@ export function useCodeMirrorView({
     }
   }, [file.id, file.content, cursor, viewRef, lastFileIdRef, isApplyingExternalRef, contentRef, cursorRef]);
 
-  // Sync external cursor jumps
+  // Sync external cursor jumps (Ctrl+G Go to Line, Ctrl+Shift+O Symbols, F12 Go to Definition, etc.)
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return;
+    if (vimRef.current.subMode === 'visual') return;
     const currentHead = view.state.selection.main.head;
     const target = Math.max(0, Math.min(cursor, view.state.doc.length));
-    if (target !== currentHead && Math.abs(target - cursorRef.current) > 0) {
+    if (target !== currentHead) {
       isApplyingExternalRef.current = true;
       view.dispatch({
         selection: EditorSelection.cursor(target),
         effects: EditorView.scrollIntoView(target, { y: 'center' }),
       });
+      // Smoothly center the jumped line in the scroller viewport
+      const block = view.lineBlockAt(target);
+      const scroller = view.scrollDOM;
+      const desiredTop = Math.max(0, block.top - scroller.clientHeight / 2 + block.height / 2);
+      if (Math.abs(scroller.scrollTop - desiredTop) > 24) {
+        scroller.scrollTo({ top: desiredTop, behavior: 'smooth' });
+      }
       isApplyingExternalRef.current = false;
       cursorRef.current = target;
     }
-  }, [cursor, viewRef, cursorRef, isApplyingExternalRef]);
+  }, [cursor, viewRef, vimRef, cursorRef, isApplyingExternalRef]);
 
   // Sync breakpoints, debug line, gutter tests, and diagnostics into CM6
   useEffect(() => {

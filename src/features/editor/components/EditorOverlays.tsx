@@ -120,10 +120,32 @@ export const EditorOverlays: React.FC<EditorOverlaysProps> = ({
   onFocusEditor,
 }) => {
   const renameInputRef = React.useRef<HTMLInputElement | null>(null);
+  const hoverCardRef = React.useRef<HTMLDivElement | null>(null);
   const renameKeyLabel = React.useMemo(() => {
     const found = settings.keybindings.find((k) => k.id === 'renameSymbol');
     return found?.keys ? formatKeyComboDisplay(found.keys) : 'F2';
   }, [settings.keybindings]);
+
+  // Dismiss LSP hover card cleanly on Escape or clicking anywhere outside the card
+  React.useEffect(() => {
+    if (!lspHoverCard) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onCloseLspHover();
+      }
+    };
+    const onMouseDown = (e: MouseEvent) => {
+      if (hoverCardRef.current && !hoverCardRef.current.contains(e.target as Node)) {
+        onCloseLspHover();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('mousedown', onMouseDown, true);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('mousedown', onMouseDown, true);
+    };
+  }, [lspHoverCard, onCloseLspHover]);
 
   React.useEffect(() => {
     if (!renameState) return;
@@ -301,6 +323,8 @@ export const EditorOverlays: React.FC<EditorOverlaysProps> = ({
       {/* Sleek Flat LSP Hover Card (K / mouse hover) */}
       {lspHoverCard && (
         <div
+          ref={hoverCardRef}
+          data-lsp-hover-card="true"
           className="mf-tooltip-pop absolute z-35 max-h-[210px] max-w-[380px] overflow-y-auto rounded-[6px] px-3 py-2 text-[11.5px] leading-relaxed"
           style={{
             left: `${lspHoverCard.left}px`,

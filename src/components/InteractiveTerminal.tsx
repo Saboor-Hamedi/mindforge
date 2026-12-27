@@ -77,6 +77,7 @@ interface InteractiveTerminalProps {
   onAskMentorAboutError?: (errorText: string) => void;
   onClear: () => void;
   onClose: () => void;
+  panelVisible?: boolean;
   files: FileWithPath[];
   palette: ThemePalette;
   fontFamily: string;
@@ -252,6 +253,7 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
   onAskMentorAboutError,
   onClear,
   onClose,
+  panelVisible = true,
   files,
   palette,
   fontFamily,
@@ -1379,8 +1381,8 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
                       palette={palette}
                       fontFamily={fontFamily}
                       fontSize={fontSize}
-                      visible={isVisible}
-                      focused={isFocused}
+                      visible={panelVisible && isVisible}
+                      focused={panelVisible && isFocused}
                       clearSignal={clearSignals[sess.id] ?? 0}
                       restartSignal={restartSignals[sess.id] ?? 0}
                       onFocus={() => {

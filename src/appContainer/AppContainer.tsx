@@ -2199,7 +2199,7 @@ export function AppContainer() {
         sqlDialect: settings.sqlDialect ?? 'postgresql',
         isRunningPython,
         onStopPython: handleStopPython,
-        terminalCwd,
+        terminalCwd: workspaceRootPath || terminalCwd,
         terminalProfile,
         activePythonEnvName: activePythonEnv?.name ?? null,
         onExecuteCommand: (cmd) => void handleTerminalCommand(cmd),

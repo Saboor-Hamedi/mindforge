@@ -71,6 +71,7 @@ export const XtermPtyPane: React.FC<XtermPtyPaneProps> = ({
   const onShellMetaRef = useRef(onShellMeta);
   const onExitRef = useRef(onExit);
   const [spawnError, setSpawnError] = useState<string | null>(null);
+  const [booting, setBooting] = useState<boolean>(true);
 
   onShellMetaRef.current = onShellMeta;
   onExitRef.current = onExit;
@@ -91,6 +92,7 @@ export const XtermPtyPane: React.FC<XtermPtyPaneProps> = ({
     let lastRows = 0;
 
     setSpawnError(null);
+    setBooting(true);
 
     const term = new Terminal({
       cursorBlink: true,
@@ -242,6 +244,7 @@ export const XtermPtyPane: React.FC<XtermPtyPaneProps> = ({
         const unData = await listen<string>(`pty:data:${spawned.sessionId}`, (event) => {
           if (disposed) return;
           if (typeof event.payload === 'string' && event.payload.length > 0) {
+            setBooting(false);
             term.write(event.payload);
           }
         });
@@ -296,9 +299,9 @@ export const XtermPtyPane: React.FC<XtermPtyPaneProps> = ({
       termRef.current = null;
       fitRef.current = null;
     };
-    // Intentionally only respawn when restartSignal changes (cwd/shell/theme changes must NOT kill running shell)
+    // Respawn when restartSignal or project cwd changes so the shell always opens in the active project folder
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [restartSignal]);
+  }, [restartSignal, cwd]);
 
   // Live theme sync without respawning PTY
   useEffect(() => {
@@ -371,6 +374,18 @@ export const XtermPtyPane: React.FC<XtermPtyPaneProps> = ({
       }}
     >
       <div ref={containerRef} className="h-full w-full" />
+      {booting && !spawnError && (
+        <div
+          className="pointer-events-none absolute top-2.5 left-3 flex items-center gap-2 text-[11px]"
+          style={{ color: palette.muted }}
+        >
+          <span
+            className="inline-block h-1.5 w-1.5 animate-pulse rounded-full"
+            style={{ backgroundColor: palette.accent }}
+          />
+          <span>Starting shell{cwd ? ` in ${cwd.split(/[\\/]/).filter(Boolean).pop()}` : ''}…</span>
+        </div>
+      )}
       {spawnError && (
         <div
           className="pointer-events-none absolute right-2 bottom-2 rounded px-2 py-1 text-[10.5px]"
