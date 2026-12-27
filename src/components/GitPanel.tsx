@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   Archive,
   ArchiveRestore,
@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import { FileWithPath, ThemePalette } from '../types';
 import { hexWithAlpha } from '../data/themes';
+import { DropdownContainer } from './ui';
 import {
   computeDiffHunks,
   computeGitStatus,
@@ -109,6 +110,7 @@ export const GitPanel: React.FC<GitPanelProps> = ({
   const [stashesOpen, setStashesOpen] = useState(false);
   const [expandedCommitId, setExpandedCommitId] = useState<string | null>(null);
   const [branchMenuOpen, setBranchMenuOpen] = useState(false);
+  const branchBtnRef = useRef<HTMLButtonElement | null>(null);
   const [newBranchName, setNewBranchName] = useState('');
 
   // Create Repo modal/sheet state
@@ -184,10 +186,14 @@ export const GitPanel: React.FC<GitPanelProps> = ({
       >
         <div className="relative flex items-center justify-between gap-1.5">
           <button
+            ref={branchBtnRef}
             type="button"
             onClick={() => setBranchMenuOpen((v) => !v)}
-            className="flex min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-1 text-[11px] font-medium transition-colors hover:bg-white/5"
-            style={{ color: palette.text }}
+            className="mf-menu-row flex min-w-0 cursor-pointer items-center gap-1.5 rounded-[4px] px-1.5 py-1 text-[11px] font-medium"
+            style={{
+              color: palette.text,
+              backgroundColor: branchMenuOpen ? hexWithAlpha(palette.text, 0.08) : 'transparent',
+            }}
             title={`Branch: ${gitState.branch} (click to switch or create)`}
           >
             <GitBranch className="h-3.5 w-3.5 shrink-0" style={{ color: palette.accent }} />
@@ -243,93 +249,93 @@ export const GitPanel: React.FC<GitPanelProps> = ({
             </button>
           </div>
 
-          {/* Branch Switcher Popover */}
-          {branchMenuOpen && (
-            <>
-              <div className="fixed inset-0 z-20" onClick={() => setBranchMenuOpen(false)} />
-              <div
-                className="mf-tooltip-pop absolute top-full left-0 z-30 mt-1 w-56 rounded-xl p-2 shadow-2xl"
-                style={{
-                  backgroundColor: palette.surface,
-                  border: `1px solid ${hexWithAlpha(palette.border, 0.75)}`,
-                }}
-              >
-                <div className="mb-1 px-1 text-[10px] font-medium" style={{ color: palette.muted }}>
-                  Branches ({gitState.branches.length})
-                </div>
-                <div className="max-h-36 space-y-0.5 overflow-y-auto">
-                  {gitState.branches.map((b) => (
-                    <div
-                      key={b}
-                      className="group flex items-center justify-between rounded px-2 py-1 font-mono text-[11px] transition-colors hover:bg-white/5"
-                      style={{
-                        color: b === gitState.branch ? palette.accent : palette.text,
-                        backgroundColor: b === gitState.branch ? hexWithAlpha(palette.accent, 0.12) : 'transparent',
-                      }}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onSwitchBranch(b);
-                          setBranchMenuOpen(false);
-                        }}
-                        className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left"
-                      >
-                        <span className="truncate">{b}</span>
-                        {b === gitState.branch && <Check className="h-3 w-3 shrink-0" />}
-                      </button>
-                      {b !== gitState.branch && (
-                        <button
-                          type="button"
-                          onClick={() => onDeleteBranch(b)}
-                          title={`Delete branch ${b}`}
-                          className="cursor-pointer rounded p-0.5 opacity-0 transition-opacity group-hover:opacity-80 hover:!opacity-100"
-                          style={{ color: '#FB7185' }}
-                        >
-                          <Trash2 className="h-3 w-3" />
-                        </button>
-                      )}
-                    </div>
-                  ))}
-                </div>
-                <div
-                  className="mt-1.5 flex items-center gap-1 pt-1.5"
-                  style={{ borderTop: `1px solid ${hexWithAlpha(palette.border, 0.45)}` }}
-                >
-                  <input
-                    value={newBranchName}
-                    onChange={(e) => setNewBranchName(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' && newBranchName.trim()) {
-                        onCreateBranch(newBranchName.trim());
-                        setNewBranchName('');
-                        setBranchMenuOpen(false);
-                      }
-                    }}
-                    placeholder="feat/new-branch"
-                    className="min-w-0 flex-1 rounded bg-transparent px-1.5 py-0.5 font-mono text-[11px] outline-none"
-                    style={{
-                      color: palette.text,
-                      border: `1px solid ${hexWithAlpha(palette.border, 0.55)}`,
-                    }}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (!newBranchName.trim()) return;
+          {/* Branch Switcher Popover — Unified DropdownContainer */}
+          <DropdownContainer
+            open={branchMenuOpen}
+            anchorRef={branchBtnRef}
+            palette={palette}
+            placement="bottom-start"
+            width={236}
+            maxHeight={168}
+            bodyClassName="p-1 space-y-0.5"
+            onClose={() => setBranchMenuOpen(false)}
+            header={
+              <div className="px-2.5 py-1.5 text-[10.5px] font-medium tabular-nums" style={{ color: palette.muted }}>
+                Branches · {gitState.branches.length}
+              </div>
+            }
+            footer={
+              <div className="flex items-center gap-1.5 p-1.5">
+                <input
+                  value={newBranchName}
+                  onChange={(e) => setNewBranchName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && newBranchName.trim()) {
                       onCreateBranch(newBranchName.trim());
                       setNewBranchName('');
                       setBranchMenuOpen(false);
-                    }}
-                    className="cursor-pointer rounded px-2 py-0.5 text-[10.5px] font-semibold"
-                    style={{ backgroundColor: palette.accent, color: palette.bg }}
-                  >
-                    Create
-                  </button>
-                </div>
+                    }
+                  }}
+                  placeholder="feat/new-branch"
+                  className="min-w-0 flex-1 rounded-[4px] bg-transparent px-2 py-1 font-mono text-[11px] outline-none placeholder:opacity-50"
+                  style={{
+                    color: palette.text,
+                    backgroundColor: hexWithAlpha(palette.bg, 0.55),
+                    border: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!newBranchName.trim()) return;
+                    onCreateBranch(newBranchName.trim());
+                    setNewBranchName('');
+                    setBranchMenuOpen(false);
+                  }}
+                  className="cursor-pointer rounded-[4px] px-2.5 py-1 text-[10.5px] font-medium transition-opacity hover:opacity-90"
+                  style={{ backgroundColor: palette.accent, color: palette.bg }}
+                >
+                  Create
+                </button>
               </div>
-            </>
-          )}
+            }
+          >
+            {gitState.branches.map((b) => (
+              <div
+                key={b}
+                className="mf-menu-row group flex items-center justify-between rounded-[4px] px-2 py-1 font-mono text-[11px]"
+                style={{
+                  color: b === gitState.branch ? palette.text : hexWithAlpha(palette.text, 0.85),
+                  backgroundColor: b === gitState.branch ? hexWithAlpha(palette.accent, 0.12) : 'transparent',
+                }}
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSwitchBranch(b);
+                    setBranchMenuOpen(false);
+                  }}
+                  className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left"
+                >
+                  <span className="truncate">{b}</span>
+                  {b === gitState.branch && (
+                    <Check className="h-3 w-3 shrink-0" style={{ color: palette.accent }} />
+                  )}
+                </button>
+                {b !== gitState.branch && (
+                  <button
+                    type="button"
+                    onClick={() => onDeleteBranch(b)}
+                    title={`Delete branch ${b}`}
+                    className="mf-menu-row-danger cursor-pointer rounded-[3px] p-0.5 opacity-0 transition-opacity group-hover:opacity-80 hover:!opacity-100"
+                    style={{ color: '#D47B84' }}
+                  >
+                    <Trash2 className="h-3 w-3" />
+                  </button>
+                )}
+              </div>
+            ))}
+          </DropdownContainer>
         </div>
 
         {/* Inline Create / Initialize Repository Drawer */}

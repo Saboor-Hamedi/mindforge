@@ -11,6 +11,7 @@ import React, { useEffect, useMemo, useRef } from 'react';
 import { ChevronDown, ChevronRight, ChevronUp, Search, X } from 'lucide-react';
 import { IdeKeybinding, KeybindingActionId, ThemePalette } from '../../types';
 import { hexWithAlpha } from '../../data/themes';
+import { getDropdownSurfaceStyle } from '../../components/ui';
 import { eventToKeyCombo, formatKeyComboDisplay, normalizeKeyCombo } from '../../utils/vscodeImport';
 
 interface EditorFindBarProps {
@@ -160,12 +161,10 @@ export const EditorFindBar: React.FC<EditorFindBarProps> = ({
     <div
       data-no-drag="true"
       data-mindforge-find-bar="true"
-      className="mf-tooltip-pop absolute top-9 right-3 z-30 grid w-[368px] max-w-[calc(100%-1.5rem)] grid-cols-[18px_1fr_auto] items-center gap-x-1.5 gap-y-1 rounded-xl p-1.5 shadow-2xl backdrop-blur-xl"
+      className="mf-popover-down absolute top-9 right-3 z-30 grid w-[364px] max-w-[calc(100%-1.5rem)] grid-cols-[18px_1fr_auto] items-center gap-x-1.5 gap-y-1 rounded-[7px] p-1.5"
       style={{
-        backgroundColor: hexWithAlpha(palette.surface, 0.96),
-        border: `1px solid ${hexWithAlpha(regexError ? '#F43F5E' : palette.border, 0.7)}`,
-        boxShadow: `0 12px 32px -8px ${hexWithAlpha('#000000', 0.55)}`,
-        fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
+        ...getDropdownSurfaceStyle(palette),
+        ...(regexError ? { border: `1px solid ${hexWithAlpha('#D47B84', 0.6)}` } : undefined),
       }}
     >
       {/* Row 1, Col 1: Expand Replace Chevron */}
@@ -173,7 +172,7 @@ export const EditorFindBar: React.FC<EditorFindBarProps> = ({
         type="button"
         onClick={onToggleReplace}
         data-tooltip={`Toggle replace (${shortcuts.replaceLabel})`}
-        className="flex h-6 w-[18px] cursor-pointer items-center justify-center rounded hover:bg-white/5"
+        className="mf-menu-row flex h-6 w-[18px] cursor-pointer items-center justify-center rounded-[4px]"
         style={{ color: palette.muted }}
       >
         {replaceOpen ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
@@ -181,10 +180,10 @@ export const EditorFindBar: React.FC<EditorFindBarProps> = ({
 
       {/* Row 1, Col 2: Find Input (Exact same 1fr column as Replace Input) */}
       <div
-        className="flex h-7 min-w-0 items-center gap-1 rounded-md px-2"
+        className="flex h-[26px] min-w-0 items-center gap-1 rounded-[4px] px-2"
         style={{
-          backgroundColor: hexWithAlpha(palette.bg, 0.78),
-          border: `1px solid ${hexWithAlpha(noMatches ? '#F43F5E' : palette.border, 0.52)}`,
+          backgroundColor: hexWithAlpha(palette.bg, 0.65),
+          border: `1px solid ${hexWithAlpha(noMatches ? '#D47B84' : palette.border, 0.36)}`,
         }}
       >
         <Search className="h-3 w-3 shrink-0 opacity-55" style={{ color: palette.muted }} />

@@ -30,6 +30,7 @@ import {
   X,
 } from 'lucide-react';
 import { AgentHeaderMenu } from '../features/agent/AgentHeaderMenu';
+import { DropdownContainer } from './ui';
 import {
   AgentSessionMeta,
   createAgentSessionApi,
@@ -186,24 +187,7 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
     };
   }, [activeTab, sessionSearchQuery]);
 
-  // Close session dropdown on click-outside or Escape
-  useEffect(() => {
-    if (!sessionDropdownOpen) return;
-    const onPointerDown = (e: MouseEvent) => {
-      if (sessionDropdownRef.current && !sessionDropdownRef.current.contains(e.target as Node)) {
-        setSessionDropdownOpen(false);
-      }
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setSessionDropdownOpen(false);
-    };
-    window.addEventListener('mousedown', onPointerDown);
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      window.removeEventListener('mousedown', onPointerDown);
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [sessionDropdownOpen]);
+  // DropdownContainer handles outside-click and Escape dismissal automatically.
 
   const activeSessionMeta = useMemo(
     () => sessions.find((s) => s.id === activeSessionId) ?? null,
@@ -1076,26 +1060,23 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
                 <ChevronDown className="h-3 w-3 shrink-0 opacity-60" />
               </button>
 
-              {sessionDropdownOpen && (
-                <div
-                  className="absolute top-full left-0 z-40 mt-1 w-72 overflow-hidden rounded-xl py-1.5"
-                  style={{
-                    backgroundColor: palette.surface,
-                    border: `1px solid ${hexWithAlpha(palette.border, 0.75)}`,
-                    boxShadow: '0 18px 44px rgba(0,0,0,0.48)',
-                  }}
-                >
-                  {/* FTS5 Search Input */}
-                  <div
-                    className="flex items-center gap-2 px-2.5 pb-1.5"
-                    style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.45)}` }}
-                  >
-                    <Search className="h-3 w-3 shrink-0 opacity-60" style={{ color: palette.muted }} />
+              <DropdownContainer
+                open={sessionDropdownOpen}
+                anchorRef={sessionDropdownRef}
+                palette={palette}
+                placement="bottom-start"
+                width={284}
+                maxHeight={260}
+                bodyClassName="py-1"
+                onClose={() => setSessionDropdownOpen(false)}
+                header={
+                  <div className="flex items-center gap-2 px-2.5 py-2">
+                    <Search className="h-3 w-3 shrink-0 opacity-55" style={{ color: palette.muted }} />
                     <input
                       autoFocus
                       value={sessionSearchQuery}
                       onChange={(e) => setSessionSearchQuery(e.target.value)}
-                      placeholder="Search sessions (SQLite FTS5)..."
+                      placeholder="Search sessions…"
                       className="w-full bg-transparent text-[11.5px] outline-none placeholder:opacity-55"
                       style={{ color: palette.text }}
                     />
@@ -1110,94 +1091,92 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
                       </button>
                     )}
                   </div>
-
-                  {/* Session List */}
-                  <div className="max-h-64 overflow-y-auto py-1">
-                    {sessionsLoading && sessions.length === 0 ? (
-                      <div className="flex items-center gap-2 px-3 py-3 text-[11px]" style={{ color: palette.muted }}>
-                        <Loader2 className="h-3 w-3 animate-spin" />
-                        <span>Searching SQLite index...</span>
-                      </div>
-                    ) : sessions.length === 0 ? (
-                      <div className="px-3 py-3 text-[11px]" style={{ color: palette.muted }}>
-                        {sessionSearchQuery.trim()
-                          ? `No sessions matching "${sessionSearchQuery.trim()}"`
-                          : 'No saved sessions yet — send a prompt to start one.'}
-                      </div>
-                    ) : (
-                      sessions.map((s) => {
-                        const isActive = s.id === activeSessionId;
-                        return (
-                          <div
-                            key={s.id}
-                            role="button"
-                            tabIndex={0}
-                            onClick={() => void handleSelectSession(s.id)}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter' || e.key === ' ') {
-                                e.preventDefault();
-                                void handleSelectSession(s.id);
-                              }
-                            }}
-                            className="group flex cursor-pointer items-start justify-between gap-2 px-2.5 py-1.5 transition-colors hover:bg-white/6"
-                            style={{
-                              backgroundColor: isActive ? hexWithAlpha(palette.accent, 0.14) : 'transparent',
-                            }}
-                          >
-                            <div className="min-w-0 flex-1">
-                              <div className="flex items-center gap-1.5">
-                                {s.pinned && (
-                                  <Pin className="h-2.5 w-2.5 shrink-0" style={{ color: palette.accent }} />
-                                )}
-                                <span
-                                  className="truncate text-[11.5px] font-medium"
-                                  style={{ color: isActive ? palette.accent : palette.text }}
-                                >
-                                  {s.title}
-                                </span>
-                              </div>
-                              {s.matchSnippet ? (
-                                <div
-                                  className="mt-0.5 line-clamp-2 text-[10px] leading-snug"
-                                  style={{ color: palette.muted }}
-                                >
-                                  {s.matchSnippet.replace(/\[|\]/g, '')}
-                                </div>
-                              ) : (
-                                <div className="mt-0.5 flex items-center gap-1.5 text-[10px]" style={{ color: palette.muted }}>
-                                  <span className="tabular-nums">{s.messageCount} msgs</span>
-                                  <span>·</span>
-                                  <span className="truncate">{s.model || s.provider}</span>
-                                </div>
-                              )}
-                            </div>
-
-                            <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
-                              <button
-                                type="button"
-                                onClick={(e) => void handleTogglePinSession(e, s)}
-                                data-tooltip={s.pinned ? 'Unpin session' : 'Pin session'}
-                                className="flex h-5 w-5 cursor-pointer items-center justify-center rounded hover:bg-white/10"
-                                style={{ color: s.pinned ? palette.accent : palette.muted }}
-                              >
-                                <Pin className="h-2.5 w-2.5" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={(e) => void handleDeleteSession(e, s.id)}
-                                data-tooltip="Delete session"
-                                className="flex h-5 w-5 cursor-pointer items-center justify-center rounded text-rose-400/80 hover:bg-rose-500/15 hover:text-rose-300"
-                              >
-                                <Trash2 className="h-2.5 w-2.5" />
-                              </button>
-                            </div>
-                          </div>
-                        );
-                      })
-                    )}
+                }
+              >
+                {sessionsLoading && sessions.length === 0 ? (
+                  <div className="flex items-center gap-2 px-3 py-3 text-[11px]" style={{ color: palette.muted }}>
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                    <span>Searching sessions…</span>
                   </div>
-                </div>
-              )}
+                ) : sessions.length === 0 ? (
+                  <div className="px-3 py-3 text-[11px] opacity-75" style={{ color: palette.muted }}>
+                    {sessionSearchQuery.trim()
+                      ? `No sessions matching "${sessionSearchQuery.trim()}"`
+                      : 'No saved sessions yet — send a prompt to start one.'}
+                  </div>
+                ) : (
+                  sessions.map((s) => {
+                    const isActive = s.id === activeSessionId;
+                    return (
+                      <div
+                        key={s.id}
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => void handleSelectSession(s.id)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            void handleSelectSession(s.id);
+                          }
+                        }}
+                        className="mf-menu-row group mx-1 flex cursor-pointer items-start justify-between gap-2 rounded-[4px] px-2 py-1.5"
+                        style={{
+                          backgroundColor: isActive ? hexWithAlpha(palette.accent, 0.12) : 'transparent',
+                        }}
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            {s.pinned && (
+                              <Pin className="h-2.5 w-2.5 shrink-0" style={{ color: palette.accent }} />
+                            )}
+                            <span
+                              className="truncate text-[11.5px] font-medium"
+                              style={{ color: isActive ? palette.text : hexWithAlpha(palette.text, 0.88) }}
+                            >
+                              {s.title}
+                            </span>
+                          </div>
+                          {s.matchSnippet ? (
+                            <div
+                              className="mt-0.5 line-clamp-2 text-[10px] leading-snug opacity-75"
+                              style={{ color: palette.muted }}
+                            >
+                              {s.matchSnippet.replace(/\[|\]/g, '')}
+                            </div>
+                          ) : (
+                            <div className="mt-0.5 flex items-center gap-1.5 text-[10px] opacity-70" style={{ color: palette.muted }}>
+                              <span className="tabular-nums">{s.messageCount} msgs</span>
+                              <span>·</span>
+                              <span className="truncate">{s.model || s.provider}</span>
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
+                          <button
+                            type="button"
+                            onClick={(e) => void handleTogglePinSession(e, s)}
+                            data-tooltip={s.pinned ? 'Unpin session' : 'Pin session'}
+                            className="mf-menu-row flex h-5 w-5 cursor-pointer items-center justify-center rounded-[4px]"
+                            style={{ color: s.pinned ? palette.accent : palette.muted }}
+                          >
+                            <Pin className="h-2.5 w-2.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => void handleDeleteSession(e, s.id)}
+                            data-tooltip="Delete session"
+                            className="mf-menu-row-danger flex h-5 w-5 cursor-pointer items-center justify-center rounded-[4px]"
+                            style={{ color: '#D47B84' }}
+                          >
+                            <Trash2 className="h-2.5 w-2.5" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </DropdownContainer>
 
               <span className="hidden shrink-0 items-center gap-1 text-[10.5px] sm:inline-flex" style={{ color: palette.muted }}>
                 <span aria-hidden="true">·</span>

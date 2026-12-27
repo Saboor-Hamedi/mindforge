@@ -109,9 +109,9 @@ export const LunaLine: React.FC<LunaLineProps> = React.memo(
         : cfg.colorMode === 'theme_accent'
         ? palette.accent
         : modeLabel === 'INSERT'
-        ? '#10B981'
+        ? '#68B09A'
         : modeLabel === 'VISUAL' || modeLabel === 'V-LINE'
-        ? '#A855F7'
+        ? '#A799CE'
         : palette.accent;
 
     const dialectMeta = DIALECT_DISPLAY[settings.sqlDialect ?? 'postgresql'];
@@ -249,13 +249,13 @@ export const LunaLine: React.FC<LunaLineProps> = React.memo(
                   className={`flex min-w-0 items-center gap-1 truncate text-[11px] font-medium ${isPowerline ? 'px-2.5' : ''}`}
                   style={{ color: palette.text }}
                 >
-                  <Check className="h-3.5 w-3.5 shrink-0 text-emerald-400" strokeWidth={2.75} />
+                  <Check className="h-3 w-3 shrink-0" strokeWidth={2.5} style={{ color: '#68B09A' }} />
                   <span className="truncate">{statusToast.replace(/^✓\s*/, '')}</span>
                 </span>
               ) : statusToast.startsWith('✗') ? (
                 <span
                   className={`flex min-w-0 items-center gap-1.5 text-[11px] font-medium ${isPowerline ? 'px-2.5' : ''}`}
-                  style={{ color: '#FB7185' }}
+                  style={{ color: '#D47B84' }}
                 >
                   <span className="truncate">{statusToast}</span>
                   <button
@@ -268,8 +268,8 @@ export const LunaLine: React.FC<LunaLineProps> = React.memo(
                     }}
                     data-tooltip={copiedToast ? 'Copied!' : 'Copy error'}
                     data-tooltip-pos="top"
-                    className="flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded transition-colors hover:bg-rose-500/20"
-                    style={{ color: copiedToast ? '#34D399' : '#FB7185' }}
+                    className="mf-menu-row-danger flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded-[3px]"
+                    style={{ color: copiedToast ? '#68B09A' : '#D47B84' }}
                   >
                     {copiedToast ? <Check className="h-2.5 w-2.5" /> : <Copy className="h-2.5 w-2.5" />}
                   </button>
@@ -333,8 +333,8 @@ export const LunaLine: React.FC<LunaLineProps> = React.memo(
                   isPowerline ? 'h-full px-3' : chipClass
                 }`}
                 style={{
-                  color: '#34D399',
-                  backgroundColor: envMenuOpen ? hexWithAlpha('#34D399', 0.12) : undefined,
+                  color: '#68B09A',
+                  backgroundColor: envMenuOpen ? hexWithAlpha('#68B09A', 0.12) : undefined,
                   ...(isPowerline ? undefined : chipSurfaceStyle),
                 }}
               >

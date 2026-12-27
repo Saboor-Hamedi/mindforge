@@ -21,6 +21,7 @@ import { AppMode, FileWithPath, OpenTab, ThemePalette } from '../types';
 import { hexWithAlpha } from '../data/themes';
 import { getLanguageBadge, inferLanguageFromName } from '../utils/workspace';
 import { UnifiedDropdown } from '../features/breadcrumb';
+import { MenuContainer, MenuEntry } from './ui';
 
 import {
   MINDFORGE_DRAG_MIME,
@@ -404,20 +405,7 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = ({
     return () => window.clearTimeout(timer);
   }, [activeFileId, appMode, tabs.length, updateScrollFlags]);
 
-  // Dismiss context menu on outside click / Escape (UnifiedDropdown manages its own dismissal)
-  useEffect(() => {
-    if (!ctxMenu) return;
-    const onPointerDown = () => setCtxMenu(null);
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setCtxMenu(null);
-    };
-    window.addEventListener('mousedown', onPointerDown);
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      window.removeEventListener('mousedown', onPointerDown);
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [ctxMenu]);
+  // Context menu dismissal & keyboard navigation are managed by MenuContainer.
 
   const scrollByAmount = (dir: -1 | 1, jumpToEnd = false) => {
     const rail = scrollRailRef.current;
@@ -1083,143 +1071,87 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = ({
         )}
       </div>
 
-      {/* Right-Click Tab Context Menu (Portaled outside Tauri drag region) */}
-      {ctxMenu &&
-        createPortal(
-          <div
-            data-no-drag="true"
-            data-dropdown="true"
-            onMouseDown={(e) => e.stopPropagation()}
-            className="mf-tooltip-pop fixed z-[999] w-52 overflow-hidden rounded-xl py-1.5 text-xs shadow-2xl"
-            style={{
-              left: ctxMenu.x,
-              top: ctxMenu.y,
-              backgroundColor: palette.surface,
-              border: `1px solid ${hexWithAlpha(palette.border, 0.65)}`,
-              fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
-              color: palette.text,
-            }}
-          >
-          {ctxMenu.kind === 'view' ? (
-            <button
-              type="button"
-              onClick={() => {
-                onCloseAppMode();
-                setCtxMenu(null);
-              }}
-              className="flex w-full cursor-pointer items-center justify-between px-3 py-1.5 text-left transition-colors hover:opacity-85"
-            >
-              <span>Close {viewMeta?.label ?? 'View'}</span>
-              <span className="text-[10px] opacity-50">Esc</span>
-            </button>
-          ) : (
-            ctxMenu.fileId && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onCloseTab(ctxMenu.fileId!);
-                    setCtxMenu(null);
-                  }}
-                  className="flex w-full cursor-pointer items-center justify-between px-3 py-1.5 text-left transition-colors hover:opacity-80"
-                >
-                  <span>Close</span>
-                  <span className="text-[10px] opacity-45">Ctrl+W</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={tabs.length <= 1}
-                  onClick={() => {
-                    onCloseOtherTabs(ctxMenu.fileId!);
-                    setCtxMenu(null);
-                  }}
-                  className="flex w-full cursor-pointer items-center justify-between px-3 py-1.5 text-left transition-colors hover:opacity-80 disabled:cursor-default disabled:opacity-35"
-                >
-                  <span>Close Others</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={ctxMenu.index === undefined || ctxMenu.index >= tabs.length - 1}
-                  onClick={() => {
-                    onCloseTabsToRight(ctxMenu.fileId!);
-                    setCtxMenu(null);
-                  }}
-                  className="flex w-full cursor-pointer items-center justify-between px-3 py-1.5 text-left transition-colors hover:opacity-80 disabled:cursor-default disabled:opacity-35"
-                >
-                  <span>Close to the Right</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onCloseSavedTabs();
-                    setCtxMenu(null);
-                  }}
-                  className="flex w-full cursor-pointer items-center justify-between px-3 py-1.5 text-left transition-colors hover:opacity-80"
-                >
-                  <span>Close Saved</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onCloseAllTabs();
-                    setCtxMenu(null);
-                  }}
-                  className="flex w-full cursor-pointer items-center justify-between px-3 py-1.5 text-left transition-colors hover:opacity-80"
-                >
-                  <span>Close All</span>
-                </button>
-
-                <div
-                  className="my-1"
-                  style={{ borderTop: `1px solid ${hexWithAlpha(palette.border, 0.35)}` }}
-                />
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    onSplitTab(ctxMenu.fileId!);
-                    setCtxMenu(null);
-                  }}
-                  className="flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-left transition-colors hover:opacity-80"
-                >
-                  <Columns2 className="h-3.5 w-3.5 opacity-70" />
-                  <span>Open in Split View</span>
-                </button>
-                {ctxMenu.path && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onCopyPath(ctxMenu.path!);
-                      setCtxMenu(null);
-                    }}
-                    className="flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-left transition-colors hover:opacity-80"
-                  >
-                    <Copy className="h-3.5 w-3.5 opacity-70" />
-                    <span>Copy Path</span>
-                  </button>
-                )}
-                {closedTabsCount > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onReopenClosedTab();
-                      setCtxMenu(null);
-                    }}
-                    className="flex w-full cursor-pointer items-center justify-between px-3 py-1.5 text-left transition-colors hover:opacity-80"
-                  >
-                    <span className="flex items-center gap-2">
-                      <RotateCcw className="h-3.5 w-3.5 opacity-70" />
-                      Reopen Closed
-                    </span>
-                    <span className="text-[10px] opacity-45">Ctrl+Shift+T</span>
-                  </button>
-                )}
-              </>
-            )
-          )}
-        </div>,
-        document.body
-      )}
+      {/* Right-Click Tab Context Menu — Unified MenuContainer */}
+      <MenuContainer
+        open={Boolean(ctxMenu)}
+        point={ctxMenu ? { x: ctxMenu.x, y: ctxMenu.y } : null}
+        palette={palette}
+        width={216}
+        onClose={() => setCtxMenu(null)}
+        items={
+          ctxMenu
+            ? ctxMenu.kind === 'view'
+              ? [
+                  {
+                    id: 'close_view',
+                    label: `Close ${viewMeta?.label ?? 'View'}`,
+                    shortcut: 'Esc',
+                    onSelect: onCloseAppMode,
+                  },
+                ]
+              : ctxMenu.fileId
+                ? (() => {
+                    const targetId = ctxMenu.fileId!;
+                    const list: MenuEntry[] = [
+                      {
+                        id: 'tab_close',
+                        label: 'Close',
+                        shortcut: 'Ctrl+W',
+                        onSelect: () => onCloseTab(targetId),
+                      },
+                      {
+                        id: 'tab_close_others',
+                        label: 'Close Others',
+                        disabled: tabs.length <= 1,
+                        onSelect: () => onCloseOtherTabs(targetId),
+                      },
+                      {
+                        id: 'tab_close_right',
+                        label: 'Close to the Right',
+                        disabled: ctxMenu.index === undefined || ctxMenu.index >= tabs.length - 1,
+                        onSelect: () => onCloseTabsToRight(targetId),
+                      },
+                      {
+                        id: 'tab_close_saved',
+                        label: 'Close Saved',
+                        onSelect: () => onCloseSavedTabs(),
+                      },
+                      {
+                        id: 'tab_close_all',
+                        label: 'Close All',
+                        onSelect: () => onCloseAllTabs(),
+                      },
+                      { kind: 'separator', id: 'tab_sep_1' },
+                      {
+                        id: 'tab_split',
+                        label: 'Open in Split View',
+                        icon: <Columns2 className="h-3.5 w-3.5" />,
+                        onSelect: () => onSplitTab(targetId),
+                      },
+                    ];
+                    if (ctxMenu.path) {
+                      list.push({
+                        id: 'tab_copy_path',
+                        label: 'Copy Path',
+                        icon: <Copy className="h-3.5 w-3.5" />,
+                        onSelect: () => onCopyPath(ctxMenu.path!),
+                      });
+                    }
+                    if (closedTabsCount > 0) {
+                      list.push({
+                        id: 'tab_reopen',
+                        label: 'Reopen Closed',
+                        icon: <RotateCcw className="h-3.5 w-3.5" />,
+                        shortcut: 'Ctrl+Shift+T',
+                        onSelect: () => onReopenClosedTab(),
+                      });
+                    }
+                    return list;
+                  })()
+                : []
+            : []
+        }
+      />
 
       {splitDragGhost &&
         createPortal(

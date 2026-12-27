@@ -249,6 +249,7 @@ export const AppTitleBar: React.FC<AppTitleBarProps> = ({
       className="mf-no-scrollbar relative z-30 flex h-9 shrink-0 items-center justify-between gap-2 pl-2.5 pr-1 text-xs select-none"
       style={{
         backgroundColor: palette.sidebarBg,
+        borderBottom: `1px solid ${hexWithAlpha(palette.border, palette.isLight ? 0.35 : 0.22)}`,
         fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
       }}
     >
@@ -268,19 +269,19 @@ export const AppTitleBar: React.FC<AppTitleBarProps> = ({
           data-shortcut-action="toggleSidebar"
           data-shortcut={getShortcutLabel('toggleSidebar') ?? 'Ctrl+B'}
           aria-label="Toggle sidebar"
-          className="group relative flex h-7 cursor-pointer items-center gap-1.5 overflow-hidden rounded-lg px-2 text-[10.5px] font-bold tracking-tight transition-colors hover:bg-white/6"
+          className="mf-menu-row group relative flex h-[26px] cursor-pointer items-center gap-1.5 overflow-hidden rounded-[5px] px-2 text-[10.5px] font-semibold tracking-tight"
           style={{
             backgroundColor: 'transparent',
             color: palette.text,
           }}
         >
-          <span className="transition-transform group-hover:scale-105">
+          <span>
             M<span style={{ color: palette.accent }}>F</span>
           </span>
           {settings.sidebarOpen && appMode === 'normal' ? (
-            <PanelLeftClose className="h-3.5 w-3.5 transition-colors" style={{ color: palette.accent }} />
+            <PanelLeftClose className="h-[13.5px] w-[13.5px] transition-colors" style={{ color: palette.accent }} />
           ) : (
-            <PanelLeftOpen className="h-3.5 w-3.5 transition-colors" style={{ color: palette.muted }} />
+            <PanelLeftOpen className="h-[13.5px] w-[13.5px] transition-colors" style={{ color: palette.muted }} />
           )}
         </button>
       </div>
@@ -296,13 +297,14 @@ export const AppTitleBar: React.FC<AppTitleBarProps> = ({
           data-tooltip="Search files & commands"
           data-shortcut-action="quickOpen"
           data-shortcut={getShortcutLabel('quickOpen') ?? 'Ctrl+P'}
-          className="flex max-w-[360px] cursor-pointer items-center gap-2 rounded-[5px] px-4 py-1 text-[11px] transition-colors hover:bg-white/8"
+          className="mf-menu-row flex h-[22px] w-full max-w-[320px] cursor-pointer items-center justify-center gap-2 rounded-[5px] px-3 text-[11px]"
           style={{
-            backgroundColor: hexWithAlpha(palette.bg, 0.38),
-            color: hexWithAlpha(palette.muted, 0.8),
+            backgroundColor: hexWithAlpha(palette.bg, palette.isLight ? 0.55 : 0.34),
+            border: `1px solid ${hexWithAlpha(palette.border, palette.isLight ? 0.35 : 0.22)}`,
+            color: hexWithAlpha(palette.muted, 0.85),
           }}
         >
-          <span className="truncate font-medium">
+          <span className="truncate font-normal">
             {activeFileId ? files.find((f) => f.id === activeFileId)?.name ?? 'MindForge' : 'MindForge'}
           </span>
         </button>
@@ -322,11 +324,9 @@ export const AppTitleBar: React.FC<AppTitleBarProps> = ({
                   ? `Downloading MF IDE v${availableUpdate.version}…`
                   : `Update to MF IDE v${availableUpdate.version}`
             }
-            className={`mr-1 flex h-6 cursor-pointer items-center gap-1.5 rounded-[5px] px-2.5 text-[11px] font-semibold transition-all hover:opacity-90 ${
-              updateStage === 'downloading' ? 'animate-pulse cursor-wait' : ''
-            }`}
+            className="mr-1 flex h-[22px] cursor-pointer items-center gap-1.5 rounded-[4px] px-2 text-[10.5px] font-medium transition-opacity hover:opacity-90 disabled:cursor-wait disabled:opacity-70"
             style={{
-              backgroundColor: updateStage === 'ready' ? '#10B981' : palette.accent,
+              backgroundColor: updateStage === 'ready' ? '#68B09A' : palette.accent,
               color: palette.bg,
             }}
           >
@@ -353,7 +353,7 @@ export const AppTitleBar: React.FC<AppTitleBarProps> = ({
           data-tooltip="Quick Open & Commands"
           data-shortcut-action="quickOpen"
           data-shortcut={getShortcutLabel('quickOpen') ?? 'Ctrl+P'}
-          className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg opacity-70 transition-all hover:opacity-100"
+          className="mf-menu-row flex h-6 w-6 cursor-pointer items-center justify-center rounded-[5px] opacity-70 hover:opacity-100"
           style={{ color: palette.muted }}
         >
           <Command className="h-3.5 w-3.5" />
@@ -363,9 +363,9 @@ export const AppTitleBar: React.FC<AppTitleBarProps> = ({
           type="button"
           onClick={() => setAppMode((m) => (m === 'graph' ? 'normal' : 'graph'))}
           data-tooltip={appMode === 'graph' ? 'Back to Code' : 'Project Graph'}
-          className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg transition-all hover:opacity-100"
+          className="mf-menu-row flex h-6 w-6 cursor-pointer items-center justify-center rounded-[5px] hover:opacity-100"
           style={{
-            backgroundColor: appMode === 'graph' ? hexWithAlpha(palette.accent, 0.14) : 'transparent',
+            backgroundColor: appMode === 'graph' ? hexWithAlpha(palette.accent, 0.12) : 'transparent',
             color: appMode === 'graph' ? palette.accent : hexWithAlpha(palette.muted, 0.78),
           }}
         >
@@ -386,9 +386,9 @@ export const AppTitleBar: React.FC<AppTitleBarProps> = ({
           data-tooltip="AI & Inspector"
           data-shortcut-action="openAi"
           data-shortcut={getShortcutLabel('openAi') ?? 'Ctrl+Shift+B'}
-          className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg transition-all hover:opacity-100"
+          className="mf-menu-row flex h-6 w-6 cursor-pointer items-center justify-center rounded-[5px] hover:opacity-100"
           style={{
-            backgroundColor: rightPaneOpen ? hexWithAlpha(palette.accent, 0.14) : 'transparent',
+            backgroundColor: rightPaneOpen ? hexWithAlpha(palette.accent, 0.12) : 'transparent',
             color: rightPaneOpen ? palette.accent : hexWithAlpha(palette.muted, 0.78),
           }}
         >
@@ -401,20 +401,20 @@ export const AppTitleBar: React.FC<AppTitleBarProps> = ({
           data-tooltip="Terminal"
           data-shortcut-action="toggleTerminal"
           data-shortcut={getShortcutLabel('toggleTerminal') ?? 'Ctrl+J'}
-          className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg transition-all hover:opacity-100"
+          className="mf-menu-row flex h-6 w-6 cursor-pointer items-center justify-center rounded-[5px] hover:opacity-100"
           style={{
-            backgroundColor: terminalOpen ? hexWithAlpha(palette.accent, 0.14) : 'transparent',
+            backgroundColor: terminalOpen ? hexWithAlpha(palette.accent, 0.12) : 'transparent',
             color: terminalOpen ? palette.accent : hexWithAlpha(palette.muted, 0.78),
           }}
         >
           <TerminalIcon className="h-3.5 w-3.5" />
         </button>
 
-            <span
-              aria-hidden="true"
-              className="mx-1 h-3.5 w-px"
-              style={{ backgroundColor: hexWithAlpha(palette.border, 0.45) }}
-            />
+        <span
+          aria-hidden="true"
+          className="mx-1 h-3.5 w-px"
+          style={{ backgroundColor: hexWithAlpha(palette.border, 0.32) }}
+        />
 
         <GlobalErrorBell palette={palette} />
 
@@ -426,10 +426,10 @@ export const AppTitleBar: React.FC<AppTitleBarProps> = ({
             data-tooltip="Settings & Studio Menu"
             data-shortcut-action="openSettings"
             data-shortcut={getShortcutLabel('openSettings') ?? 'Ctrl+,'}
-            className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg transition-all hover:opacity-100"
+            className="mf-menu-row flex h-6 w-6 cursor-pointer items-center justify-center rounded-[5px] hover:opacity-100"
             style={{
               backgroundColor:
-                studioMenuOpen || appMode === 'settings' ? hexWithAlpha(palette.bg, 0.78) : 'transparent',
+                studioMenuOpen || appMode === 'settings' ? hexWithAlpha(palette.bg, 0.72) : 'transparent',
               color:
                 studioMenuOpen || appMode === 'settings'
                   ? palette.text

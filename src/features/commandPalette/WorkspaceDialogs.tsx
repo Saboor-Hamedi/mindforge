@@ -14,6 +14,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Edit3, File, FilePlus2, Folder, FolderPlus, Trash2, X } from 'lucide-react';
 import { ThemePalette, WorkspaceNode } from '../../types';
 import { hexWithAlpha } from '../../data/themes';
+import { getDropdownSurfaceStyle } from '../../components/ui';
 
 const MENU_UI_FONT = "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif";
 
@@ -62,19 +63,15 @@ const DialogMenuShell: React.FC<DialogMenuShellProps> = ({
       <div
         data-dropdown="true"
         onMouseDown={(e) => e.stopPropagation()}
-        className="mf-tooltip-pop w-full max-w-[380px] overflow-hidden rounded-xl shadow-2xl backdrop-blur-xl"
-        style={{
-          backgroundColor: hexWithAlpha(palette.surface, 0.97),
-          border: `1px solid ${hexWithAlpha(palette.border, 0.72)}`,
-          boxShadow: `0 22px 54px -12px ${hexWithAlpha('#000000', 0.65)}`,
-        }}
+        className="mf-popover-down w-full max-w-[376px] overflow-hidden rounded-[7px]"
+        style={getDropdownSurfaceStyle(palette)}
       >
         {/* Unified Menu Header */}
         <div
-          className="flex items-center justify-between gap-2.5 px-3.5 py-2.5"
+          className="flex items-center justify-between gap-2.5 px-3 py-2"
           style={{
-            borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
-            backgroundColor: hexWithAlpha(palette.bg, 0.35),
+            borderBottom: `1px solid ${hexWithAlpha(palette.border, palette.isLight ? 0.35 : 0.24)}`,
+            backgroundColor: hexWithAlpha(palette.bg, palette.isLight ? 0.42 : 0.28),
           }}
         >
           <div className="flex min-w-0 items-center gap-2.5">

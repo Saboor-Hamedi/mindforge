@@ -58,6 +58,7 @@ import {
   FileIconThemeId,
   getActiveIconTheme,
 } from '../features/explorer/iconThemeStore';
+import { MenuContainer, MenuEntry } from './ui';
 import { FileTypeIcon, FolderTypeIcon } from '../features/explorer/FileTypeIcon';
 export { MINDFORGE_DRAG_MIME };
 
@@ -214,6 +215,7 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
   const hoverExpandTimer = useRef<number | null>(null);
   const renameInputRef = useRef<HTMLInputElement | null>(null);
   const createInputRef = useRef<HTMLInputElement | null>(null);
+  const moreActionsBtnRef = useRef<HTMLButtonElement | null>(null);
   const rowElMapRef = useRef<Map<string, HTMLDivElement>>(new Map());
   const [resizing, setResizing] = useState(false);
 
@@ -1292,10 +1294,10 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
               type="button"
               data-tooltip={focusedFolderName ? `New folder in /${focusedFolderName}` : 'New folder'}
               onClick={() => startInlineCreate('folder', focusedFolderId)}
-              className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md opacity-65 transition-all hover:bg-white/5 hover:opacity-100"
+              className="mf-menu-row flex h-[22px] w-[22px] cursor-pointer items-center justify-center rounded-[4px] opacity-65 hover:opacity-100"
               style={{ color: palette.text }}
             >
-              <FolderPlus className="h-3.5 w-3.5" />
+              <FolderPlus className="h-[13px] w-[13px]" />
             </button>
             <button
               type="button"
@@ -1304,104 +1306,74 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
                 setShowFilter((v) => !v);
                 if (showFilter) setTreeFilter('');
               }}
-              className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md transition-all hover:bg-white/5"
+              className="mf-menu-row flex h-[22px] w-[22px] cursor-pointer items-center justify-center rounded-[4px]"
               style={{
                 color: showFilter ? palette.accent : hexWithAlpha(palette.muted, 0.78),
-                backgroundColor: showFilter ? hexWithAlpha(palette.accent, 0.14) : 'transparent',
+                backgroundColor: showFilter ? hexWithAlpha(palette.accent, 0.12) : 'transparent',
               }}
             >
-              <Filter className="h-3.5 w-3.5" />
+              <Filter className="h-[13px] w-[13px]" />
             </button>
-            <div className="relative">
-              <button
-                type="button"
-                data-tooltip="More tree actions"
-                onClick={() => setMoreActionsOpen((v) => !v)}
-                className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md opacity-65 transition-all hover:bg-white/5 hover:opacity-100"
-                style={{ color: palette.text }}
-              >
-                <MoreHorizontal className="h-3.5 w-3.5" />
-              </button>
-              {moreActionsOpen && (
-                <>
-                  <div className="fixed inset-0 z-30" onClick={() => setMoreActionsOpen(false)} />
-                  <div
-                    className="mf-tooltip-pop absolute top-7 right-0 z-40 w-48 overflow-hidden rounded-[6px] p-1 text-[11px]"
-                    style={{
-                      backgroundColor: palette.surface,
-                      border: `1px solid ${hexWithAlpha(palette.border, 0.45)}`,
-                      boxShadow: '0 12px 32px -10px rgba(0, 0, 0, 0.5)',
-                    }}
-                  >
-                    {activeFileId && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          revealActiveFile();
-                          setMoreActionsOpen(false);
-                        }}
-                        className="flex w-full cursor-pointer items-center gap-2 rounded-[3px] px-2 py-1.5 text-left transition-colors hover:bg-white/5"
-                        style={{ color: palette.text }}
-                      >
-                        <LocateFixed className="h-3 w-3 opacity-65" />
-                        <span>Reveal Active File</span>
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        toggleAllFolders();
-                        setMoreActionsOpen(false);
-                      }}
-                      className="flex w-full cursor-pointer items-center gap-2 rounded-[3px] px-2 py-1.5 text-left transition-colors hover:bg-white/5"
-                      style={{ color: palette.text }}
-                    >
-                      {anyFolderExpanded ? (
-                        <ChevronsDownUp className="h-3 w-3 opacity-65" />
-                      ) : (
-                        <ChevronsUpDown className="h-3 w-3 opacity-65" />
-                      )}
-                      <span>{anyFolderExpanded ? 'Collapse All Folders' : 'Expand All Folders'}</span>
-                    </button>
-                    <div
-                      className="my-1"
-                      style={{ borderTop: `1px solid ${hexWithAlpha(palette.border, 0.3)}` }}
-                    />
-                    <div
-                      className="px-2 py-1 text-[9.5px] font-medium tracking-wider uppercase opacity-55"
-                      style={{ color: palette.muted }}
-                    >
-                      Sort Order
-                    </div>
-                    {(
-                      [
-                        { id: 'default', label: 'Default (Folders first)' },
-                        { id: 'mixed', label: 'Mixed (A–Z)' },
-                        { id: 'files-first', label: 'Files first' },
-                        { id: 'type', label: 'By type / extension' },
-                        { id: 'name-desc', label: 'Name (Z–A)' },
-                      ] as const
-                    ).map((opt) => (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() => {
-                          setSortOrder(opt.id);
-                          setMoreActionsOpen(false);
-                        }}
-                        className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-[3px] px-2 py-1 text-left transition-colors hover:bg-white/5"
-                        style={{ color: sortOrder === opt.id ? palette.text : hexWithAlpha(palette.text, 0.78) }}
-                      >
-                        <span>{opt.label}</span>
-                        {sortOrder === opt.id && (
-                          <Check className="h-3 w-3 shrink-0 opacity-80" style={{ color: palette.accent }} />
-                        )}
-                      </button>
-                    ))}
-                  </div>
-                </>
-              )}
-            </div>
+            <button
+              ref={moreActionsBtnRef}
+              type="button"
+              data-tooltip="More tree actions"
+              onClick={() => setMoreActionsOpen((v) => !v)}
+              className="mf-menu-row flex h-[22px] w-[22px] cursor-pointer items-center justify-center rounded-[4px] opacity-65 hover:opacity-100"
+              style={{
+                color: palette.text,
+                backgroundColor: moreActionsOpen ? hexWithAlpha(palette.text, 0.08) : 'transparent',
+              }}
+            >
+              <MoreHorizontal className="h-[13px] w-[13px]" />
+            </button>
+            <MenuContainer
+              open={moreActionsOpen}
+              anchorRef={moreActionsBtnRef}
+              palette={palette}
+              placement="bottom-end"
+              width={208}
+              onClose={() => setMoreActionsOpen(false)}
+              items={(() => {
+                const items: MenuEntry[] = [];
+                if (activeFileId) {
+                  items.push({
+                    id: 'reveal_active',
+                    label: 'Reveal Active File',
+                    icon: <LocateFixed className="h-3.5 w-3.5" />,
+                    onSelect: () => revealActiveFile(),
+                  });
+                }
+                items.push({
+                  id: 'toggle_all',
+                  label: anyFolderExpanded ? 'Collapse All Folders' : 'Expand All Folders',
+                  icon: anyFolderExpanded ? (
+                    <ChevronsDownUp className="h-3.5 w-3.5" />
+                  ) : (
+                    <ChevronsUpDown className="h-3.5 w-3.5" />
+                  ),
+                  onSelect: () => toggleAllFolders(),
+                });
+                items.push({ kind: 'separator', id: 'sep_sort' });
+                items.push({ kind: 'label', id: 'lbl_sort', label: 'Sort Order' });
+                const sortOpts: Array<{ id: ExplorerSortOrder; label: string }> = [
+                  { id: 'default', label: 'Default (Folders first)' },
+                  { id: 'mixed', label: 'Mixed (A–Z)' },
+                  { id: 'files-first', label: 'Files first' },
+                  { id: 'type', label: 'By type / extension' },
+                  { id: 'name-desc', label: 'Name (Z–A)' },
+                ];
+                for (const opt of sortOpts) {
+                  items.push({
+                    id: `sort_${opt.id}`,
+                    label: opt.label,
+                    checked: sortOrder === opt.id,
+                    onSelect: () => setSortOrder(opt.id),
+                  });
+                }
+                return items;
+              })()}
+            />
           </div>
         </div>
       ) : (
@@ -1721,289 +1693,177 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
             </div>
           </div>
 
-          {/* Right-Click Sidebar Body Context Menu — Smart Viewport Clamping & Workspace Menu Polish */}
-          {bodyContextMenu && (() => {
-            const menuW = 224;
-            const estH = 310;
-            const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
-            const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
-            const left = Math.max(8, Math.min(bodyContextMenu.x, vw - menuW - 8));
-            const top =
-              bodyContextMenu.y + estH > vh - 12
-                ? Math.max(8, bodyContextMenu.y - estH)
-                : Math.max(8, bodyContextMenu.y);
-            const itemCls =
-              'flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[11.5px] font-medium transition-colors hover:bg-white/10';
-            return (
-            <div
-              onClick={(e) => e.stopPropagation()}
-              className="mf-tooltip-pop fixed z-50 w-56 overflow-hidden rounded-xl p-1.5 text-xs backdrop-blur-md"
-              style={{
-                left: `${left}px`,
-                top: `${top}px`,
-                backgroundColor: palette.surface,
-                boxShadow: '0 18px 42px -10px rgba(0, 0, 0, 0.65)',
-                fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
-              }}
-            >
-              <button
-                type="button"
-                onClick={() => {
-                  setBodyContextMenu(null);
-                  startInlineCreate('file', null);
-                }}
-                className={itemCls}
-                style={{ color: palette.text }}
-              >
-                <FilePlus2 className="h-3.5 w-3.5" style={{ color: palette.accent }} />
-                <span>New File…</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setBodyContextMenu(null);
-                  startInlineCreate('folder', null);
-                }}
-                className={itemCls}
-                style={{ color: palette.text }}
-              >
-                <FolderPlus className="h-3.5 w-3.5" style={{ color: palette.highlight }} />
-                <span>New Folder…</span>
-              </button>
-
-              <div className="my-1 h-px" style={{ backgroundColor: hexWithAlpha(palette.border, 0.35) }} />
-
-              {onChooseProjectFolder && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setBodyContextMenu(null);
-                    onChooseProjectFolder();
-                  }}
-                  className={itemCls}
-                  style={{ color: palette.text }}
-                >
-                  <FolderOpen className="h-3.5 w-3.5" style={{ color: palette.accent }} />
-                  <span>{workspaceRootPath ? 'Change Project Folder…' : 'Open Project Folder…'}</span>
-                </button>
-              )}
-
-              {workspaceRootPath && onRefreshFromDisk && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setBodyContextMenu(null);
-                    onRefreshFromDisk();
-                  }}
-                  className={itemCls}
-                  style={{ color: palette.text }}
-                >
-                  <RefreshCw className="h-3.5 w-3.5" style={{ color: palette.muted }} />
-                  <span>Refresh from Disk</span>
-                </button>
-              )}
-
-              {workspaceRootPath && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setBodyContextMenu(null);
+          {/* File Explorer Root / Body Context Menu — Unified MenuContainer */}
+          <MenuContainer
+            open={Boolean(bodyContextMenu)}
+            point={bodyContextMenu}
+            palette={palette}
+            width={220}
+            onClose={() => setBodyContextMenu(null)}
+            items={(() => {
+              const items: MenuEntry[] = [
+                {
+                  id: 'root_new_file',
+                  label: 'New File…',
+                  icon: <FilePlus2 className="h-3.5 w-3.5" />,
+                  onSelect: () => startInlineCreate('file', null),
+                },
+                {
+                  id: 'root_new_folder',
+                  label: 'New Folder…',
+                  icon: <FolderPlus className="h-3.5 w-3.5" />,
+                  onSelect: () => startInlineCreate('folder', null),
+                },
+                { kind: 'separator', id: 'root_sep_1' },
+              ];
+              if (onChooseProjectFolder) {
+                items.push({
+                  id: 'root_open_folder',
+                  label: workspaceRootPath ? 'Change Project Folder…' : 'Open Project Folder…',
+                  icon: <FolderOpen className="h-3.5 w-3.5" />,
+                  onSelect: () => onChooseProjectFolder(),
+                });
+              }
+              if (workspaceRootPath && onRefreshFromDisk) {
+                items.push({
+                  id: 'root_refresh',
+                  label: 'Refresh from Disk',
+                  icon: <RefreshCw className="h-3.5 w-3.5" />,
+                  onSelect: () => onRefreshFromDisk(),
+                });
+              }
+              if (workspaceRootPath) {
+                items.push({
+                  id: 'root_copy_path',
+                  label: 'Copy Project Path',
+                  icon: <Copy className="h-3.5 w-3.5" />,
+                  onSelect: () => {
                     void navigator.clipboard?.writeText(workspaceRootPath);
                     onStatusToast(`Copied path: ${workspaceRootPath}`);
-                  }}
-                  className={itemCls}
-                  style={{ color: palette.text }}
-                >
-                  <Copy className="h-3.5 w-3.5" style={{ color: palette.muted }} />
-                  <span>Copy Project Path</span>
-                </button>
-              )}
-
-              <div className="my-1 h-px" style={{ backgroundColor: hexWithAlpha(palette.border, 0.35) }} />
-
-              <button
-                type="button"
-                onClick={() => {
-                  setBodyContextMenu(null);
-                  revealActiveFile();
-                }}
-                className={itemCls}
-                style={{ color: palette.text }}
-              >
-                <LocateFixed className="h-3.5 w-3.5" style={{ color: palette.muted }} />
-                <span>Reveal Active</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setBodyContextMenu(null);
-                  toggleAllFolders();
-                }}
-                className={itemCls}
-                style={{ color: palette.text }}
-              >
-                {anyFolderExpanded ? (
-                  <ChevronsDownUp className="h-3.5 w-3.5" style={{ color: palette.muted }} />
+                  },
+                });
+              }
+              items.push({ kind: 'separator', id: 'root_sep_2' });
+              items.push({
+                id: 'root_reveal',
+                label: 'Reveal Active File',
+                icon: <LocateFixed className="h-3.5 w-3.5" />,
+                onSelect: () => revealActiveFile(),
+              });
+              items.push({
+                id: 'root_toggle_all',
+                label: anyFolderExpanded ? 'Collapse All Folders' : 'Expand All Folders',
+                icon: anyFolderExpanded ? (
+                  <ChevronsDownUp className="h-3.5 w-3.5" />
                 ) : (
-                  <ChevronsUpDown className="h-3.5 w-3.5" style={{ color: palette.muted }} />
-                )}
-                <span>{anyFolderExpanded ? 'Collapse All' : 'Expand All'}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setBodyContextMenu(null);
+                  <ChevronsUpDown className="h-3.5 w-3.5" />
+                ),
+                onSelect: () => toggleAllFolders(),
+              });
+              items.push({
+                id: 'root_new_window',
+                label: 'New Window',
+                icon: <AppWindow className="h-3.5 w-3.5" />,
+                onSelect: () => {
                   const ok = openNewIdeWindow(createNewWindowUrl());
                   onStatusToast(ok ? '✓ Opened new window' : 'Popup blocked — allow popups for this site');
-                }}
-                className={itemCls}
-                style={{ color: palette.text }}
-              >
-                <AppWindow className="h-3.5 w-3.5" style={{ color: palette.accent }} />
-                <span>New Window</span>
-              </button>
+                },
+              });
+              if (onOpenTerminal) {
+                items.push({
+                  id: 'root_terminal',
+                  label: 'Open Terminal',
+                  icon: <Terminal className="h-3.5 w-3.5" />,
+                  onSelect: () => onOpenTerminal(),
+                });
+              }
+              return items;
+            })()}
+          />
 
-              {onOpenTerminal && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setBodyContextMenu(null);
-                    onOpenTerminal();
-                  }}
-                  className={itemCls}
-                  style={{ color: palette.text }}
-                >
-                  <Terminal className="h-3.5 w-3.5" style={{ color: palette.accent }} />
-                  <span>Open Terminal</span>
-                </button>
-              )}
-            </div>
-            );
-          })()}
-
-          {/* Right-Click File/Folder Context Menu — Smart Viewport Clamping & Workspace Menu Polish */}
-          {contextMenu && (() => {
-            const menuW = 200;
-            const estH = 260;
-            const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
-            const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
-            const left = Math.max(8, Math.min(contextMenu.x, vw - menuW - 8));
-            const top =
-              contextMenu.y + estH > vh - 12
-                ? Math.max(8, contextMenu.y - estH)
-                : Math.max(8, contextMenu.y);
-            const itemCls =
-              'flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[11.5px] font-medium transition-colors hover:bg-white/10';
-            return (
-            <div
-              onClick={(e) => e.stopPropagation()}
-              className="mf-tooltip-pop fixed z-50 w-50 overflow-hidden rounded-xl p-1.5 text-xs backdrop-blur-md"
-              style={{
-                left: `${left}px`,
-                top: `${top}px`,
-                backgroundColor: palette.surface,
-                boxShadow: '0 18px 42px -10px rgba(0, 0, 0, 0.65)',
-                fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
-              }}
-            >
-              <button
-                type="button"
-                onClick={() =>
-                  startInlineCreate(
-                    'file',
-                    contextMenu.node.kind === 'folder' ? contextMenu.node.id : contextMenu.node.parentId
-                  )
-                }
-                className={itemCls}
-                style={{ color: palette.text }}
-              >
-                <FilePlus2 className="h-3.5 w-3.5" style={{ color: palette.accent }} />
-                New File Here
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  startInlineCreate(
-                    'folder',
-                    contextMenu.node.kind === 'folder' ? contextMenu.node.id : contextMenu.node.parentId
-                  )
-                }
-                className={itemCls}
-                style={{ color: palette.text }}
-              >
-                <FolderPlus className="h-3.5 w-3.5" style={{ color: palette.highlight }} />
-                New Folder Here
-              </button>
-              <div className="my-1 h-px" style={{ backgroundColor: hexWithAlpha(palette.border, 0.35) }} />
-              <button
-                type="button"
-                onClick={() => startInlineRename(contextMenu.node)}
-                className={itemCls}
-                style={{ color: palette.text }}
-              >
-                <Edit3 className="h-3.5 w-3.5" style={{ color: palette.muted }} />
-                Rename
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  onDuplicateNodes([contextMenu.node.id]);
-                  setContextMenu(null);
-                }}
-                className={itemCls}
-                style={{ color: palette.text }}
-              >
-                <Copy className="h-3.5 w-3.5" style={{ color: palette.muted }} />
-                Duplicate
-              </button>
-              {contextMenu.node.parentId !== null && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onMoveNodes([contextMenu.node.id], null);
-                    setContextMenu(null);
-                  }}
-                  className={itemCls}
-                  style={{ color: palette.text }}
-                >
-                  <FolderUp className="h-3.5 w-3.5" style={{ color: palette.muted }} />
-                  Move to Root
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => {
-                  const p = buildNodePath(contextMenu.node.id, nodes);
-                  void navigator.clipboard?.writeText(p);
-                  onStatusToast(`Copied path: ${p}`);
-                  setContextMenu(null);
-                }}
-                className={itemCls}
-                style={{ color: palette.text }}
-              >
-                <FileCode2 className="h-3.5 w-3.5" style={{ color: palette.muted }} />
-                Copy Path
-              </button>
-              <div className="my-1 h-px" style={{ backgroundColor: hexWithAlpha(palette.border, 0.35) }} />
-              <button
-                type="button"
-                onClick={() => {
-                  const targets = selectedIds.has(contextMenu.node.id)
-                    ? nodes.filter((n) => selectedIds.has(n.id))
-                    : [contextMenu.node];
-                  onRequestDeleteNodes(targets);
-                  setContextMenu(null);
-                }}
-                className="flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[11.5px] font-medium text-rose-400 transition-colors hover:bg-rose-500/15"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-                Delete{selectedIds.has(contextMenu.node.id) && selectedIds.size > 1 ? ` (${selectedIds.size})` : ''}
-              </button>
-            </div>
-            );
-          })()}
+          {/* Folder & File Context Menu — Unified MenuContainer */}
+          <MenuContainer
+            open={Boolean(contextMenu)}
+            point={contextMenu ? { x: contextMenu.x, y: contextMenu.y } : null}
+            palette={palette}
+            width={208}
+            onClose={() => setContextMenu(null)}
+            items={
+              contextMenu
+                ? (() => {
+                    const node = contextMenu.node;
+                    const isFolder = node.kind === 'folder';
+                    const targetParentId = isFolder ? node.id : node.parentId;
+                    const multiCount = selectedIds.has(node.id) ? selectedIds.size : 1;
+                    const items: MenuEntry[] = [
+                      {
+                        kind: 'label',
+                        id: 'node_lbl',
+                        label: multiCount > 1 ? `${multiCount} selected items` : node.name,
+                      },
+                      {
+                        id: 'node_new_file',
+                        label: isFolder ? 'New File Inside…' : 'New File Here…',
+                        icon: <FilePlus2 className="h-3.5 w-3.5" />,
+                        onSelect: () => startInlineCreate('file', targetParentId),
+                      },
+                      {
+                        id: 'node_new_folder',
+                        label: isFolder ? 'New Folder Inside…' : 'New Folder Here…',
+                        icon: <FolderPlus className="h-3.5 w-3.5" />,
+                        onSelect: () => startInlineCreate('folder', targetParentId),
+                      },
+                      { kind: 'separator', id: 'node_sep_1' },
+                      {
+                        id: 'node_rename',
+                        label: 'Rename',
+                        shortcut: 'F2',
+                        icon: <Edit3 className="h-3.5 w-3.5" />,
+                        onSelect: () => startInlineRename(node),
+                      },
+                      {
+                        id: 'node_duplicate',
+                        label: 'Duplicate',
+                        icon: <Copy className="h-3.5 w-3.5" />,
+                        onSelect: () => onDuplicateNodes([node.id]),
+                      },
+                    ];
+                    if (node.parentId !== null) {
+                      items.push({
+                        id: 'node_move_root',
+                        label: 'Move to Root',
+                        icon: <FolderUp className="h-3.5 w-3.5" />,
+                        onSelect: () => onMoveNodes([node.id], null),
+                      });
+                    }
+                    items.push({
+                      id: 'node_copy_path',
+                      label: 'Copy Path',
+                      icon: <FileCode2 className="h-3.5 w-3.5" />,
+                      onSelect: () => {
+                        const p = buildNodePath(node.id, nodes);
+                        void navigator.clipboard?.writeText(p);
+                        onStatusToast(`Copied path: ${p}`);
+                      },
+                    });
+                    items.push({ kind: 'separator', id: 'node_sep_2' });
+                    items.push({
+                      id: 'node_delete',
+                      label: multiCount > 1 ? `Delete (${multiCount})` : 'Delete',
+                      icon: <Trash2 className="h-3.5 w-3.5" />,
+                      danger: true,
+                      onSelect: () => {
+                        const targets = selectedIds.has(node.id)
+                          ? nodes.filter((n) => selectedIds.has(n.id))
+                          : [node];
+                        onRequestDeleteNodes(targets);
+                      },
+                    });
+                    return items;
+                  })()
+                : []
+            }
+          />
         </>
       ) : view === 'git' ? (
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">

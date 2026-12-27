@@ -297,11 +297,11 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({
               className="m-0 whitespace-pre-wrap break-words pl-1.5"
               style={{
                 color: isErrorLine
-                  ? '#F87171'
+                  ? '#D47B84'
                   : isTracebackFrame
                     ? palette.muted
                     : entry.kind === 'err'
-                      ? '#FCA5A5'
+                      ? '#DCA0A7'
                       : palette.text,
               }}
             >
@@ -319,7 +319,7 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({
       style={{
         height: maximized ? '55%' : `${drawerHeight}px`,
         backgroundColor: palette.sidebarBg,
-        borderTop: `1px solid ${hexWithAlpha(palette.border, 0.55)}`,
+        borderTop: `1px solid ${hexWithAlpha(palette.border, palette.isLight ? 0.35 : 0.28)}`,
         fontFamily: `"${fontFamily}", monospace`,
       }}
     >
@@ -330,49 +330,49 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({
         className="absolute -top-1 right-0 left-0 z-10 h-2 cursor-ns-resize transition-colors"
       />
       <div
-        className="flex h-8 shrink-0 items-center justify-between px-3.5 text-[11px]"
+        className="flex h-7 shrink-0 items-center justify-between px-3 text-[11px]"
         style={{
-          backgroundColor: hexWithAlpha(palette.surface, 0.65),
-          borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
+          backgroundColor: hexWithAlpha(palette.surface, 0.45),
+          borderBottom: `1px solid ${hexWithAlpha(palette.border, palette.isLight ? 0.3 : 0.22)}`,
         }}
       >
-        <div className="flex items-center gap-2 font-medium" style={{ color: palette.text }}>
-          <TerminalIcon className="h-3.5 w-3.5" style={{ color: palette.accent }} />
-          <span>Output & Shell</span>
+        <div className="flex items-center gap-1.5 font-medium" style={{ color: hexWithAlpha(palette.text, 0.88) }}>
+          <TerminalIcon className="h-3 w-3 opacity-75" style={{ color: palette.accent }} />
+          <span>Output &amp; Shell</span>
         </div>
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-0.5">
           <button
             type="button"
             onClick={handleCopyAllOutput}
             title="Copy terminal output"
-            className="cursor-pointer rounded-md p-1 opacity-70 transition-opacity hover:opacity-100"
+            className="mf-menu-row flex h-5 w-5 cursor-pointer items-center justify-center rounded-[4px] opacity-65 hover:opacity-100"
             style={{ color: copiedOut ? palette.accent : palette.muted }}
           >
-            {copiedOut ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+            {copiedOut ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
           </button>
           <button
             type="button"
             onClick={() => setMaximized((m) => !m)}
             title={maximized ? 'Restore terminal height' : 'Expand terminal'}
-            className="cursor-pointer rounded-md p-1 opacity-70 transition-opacity hover:opacity-100"
+            className="mf-menu-row flex h-5 w-5 cursor-pointer items-center justify-center rounded-[4px] opacity-65 hover:opacity-100"
             style={{ color: palette.muted }}
           >
-            {maximized ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+            {maximized ? <Minimize2 className="h-3 w-3" /> : <Maximize2 className="h-3 w-3" />}
           </button>
           <button
             type="button"
             onClick={() => setLines([])}
             title="Clear output"
-            className="cursor-pointer rounded-md p-1 opacity-70 transition-opacity hover:opacity-100"
+            className="mf-menu-row flex h-5 w-5 cursor-pointer items-center justify-center rounded-[4px] opacity-65 hover:opacity-100"
             style={{ color: palette.muted }}
           >
-            <Trash2 className="h-3.5 w-3.5" />
+            <Trash2 className="h-3 w-3" />
           </button>
           <button
             type="button"
             onClick={onClose}
             title="Close terminal"
-            className="cursor-pointer rounded-md p-1 opacity-70 transition-opacity hover:opacity-100"
+            className="mf-menu-row flex h-5 w-5 cursor-pointer items-center justify-center rounded-[4px] opacity-65 hover:opacity-100"
             style={{ color: palette.muted }}
           >
             <X className="h-3.5 w-3.5" />

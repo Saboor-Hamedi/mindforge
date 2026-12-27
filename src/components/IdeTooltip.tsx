@@ -181,28 +181,29 @@ export const GlobalTooltipLayer: React.FC<GlobalTooltipLayerProps> = ({
       role="tooltip"
       className={
         coords.ready
-          ? 'mf-tooltip-pop pointer-events-none fixed z-[9999] max-w-[290px] rounded-lg px-2.5 py-1.5'
-          : 'pointer-events-none fixed z-[9999] max-w-[290px] rounded-lg px-2.5 py-1.5 opacity-0'
+          ? 'mf-popover-down pointer-events-none fixed z-[9999] max-w-[280px] rounded-[6px] px-2.5 py-1.5'
+          : 'pointer-events-none fixed z-[9999] max-w-[280px] rounded-[6px] px-2.5 py-1.5 opacity-0'
       }
       style={{
         left: `${coords.left}px`,
         top: `${coords.top}px`,
-        backgroundColor: palette.isLight ? '#18181B' : palette.surface,
+        backgroundColor: palette.isLight ? 'rgba(24, 24, 27, 0.96)' : hexWithAlpha(palette.surface, 0.96),
         color: palette.isLight ? '#FAFAFA' : palette.text,
+        border: `1px solid ${palette.isLight ? 'rgba(255,255,255,0.1)' : hexWithAlpha(palette.border, 0.4)}`,
+        backdropFilter: 'blur(12px)',
         boxShadow: palette.isLight
-          ? '0 12px 28px rgba(0,0,0,0.24)'
-          : '0 14px 32px rgba(0,0,0,0.58)',
-        fontFamily: '"Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif',
+          ? '0 10px 26px -6px rgba(0,0,0,0.28)'
+          : `0 12px 28px -6px rgba(0,0,0,0.56), inset 0 1px 0 ${hexWithAlpha(palette.text, 0.05)}`,
+        fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
       }}
     >
-      <div className="flex items-center gap-2 text-[11.5px] font-medium leading-tight">
+      <div className="flex items-center gap-2 text-[11px] font-medium leading-tight">
         <span className="truncate">{tip.text}</span>
         {tip.shortcut && (
           <kbd
-            className="shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold"
+            className="shrink-0 font-mono text-[10px] font-normal opacity-70"
             style={{
-              backgroundColor: palette.isLight ? 'rgba(255,255,255,0.14)' : hexWithAlpha(palette.bg, 0.72),
-              color: palette.isLight ? '#E4E4E7' : palette.accent,
+              color: palette.isLight ? '#D4D4D8' : palette.muted,
             }}
           >
             {tip.shortcut}
@@ -211,7 +212,7 @@ export const GlobalTooltipLayer: React.FC<GlobalTooltipLayerProps> = ({
       </div>
       {tip.sub && (
         <div
-          className="mt-0.5 text-[10.5px] leading-snug"
+          className="mt-0.5 text-[10px] leading-snug opacity-80"
           style={{ color: palette.isLight ? '#A1A1AA' : palette.muted }}
         >
           {tip.sub}

@@ -8,11 +8,10 @@
  * @collaborators
  *  - src/data/themes.ts (hexWithAlpha)
  */
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import React, { useMemo } from 'react';
 import { EyeOff, KeyRound, Trash2 } from 'lucide-react';
 import { ThemePalette } from '../../types';
-import { hexWithAlpha } from '../../data/themes';
+import { MenuContainer, MenuEntry } from '../../components/ui';
 
 interface AgentHeaderMenuProps {
   open: boolean;
@@ -37,118 +36,48 @@ export const AgentHeaderMenu: React.FC<AgentHeaderMenuProps> = ({
   onOpenExcludeSettings,
   onClose,
 }) => {
-  const menuRef = useRef<HTMLDivElement | null>(null);
-  const [coords, setCoords] = useState<{ top: number; left: number }>({ top: 48, left: 0 });
-  const widthPx = 220;
+  const items = useMemo<MenuEntry[]>(() => {
+    const list: MenuEntry[] = [
+      { kind: 'label', id: 'agent_lbl', label: `Agent · ${providerLabel}` },
+    ];
+    if (onOpenAgentSettings) {
+      list.push({
+        id: 'keys',
+        label: 'Keys & Models',
+        icon: <KeyRound className="h-3.5 w-3.5" />,
+        onSelect: onOpenAgentSettings,
+      });
+    }
+    if (onOpenExcludeSettings) {
+      list.push({
+        id: 'excludes',
+        label: 'Excluded Files',
+        icon: <EyeOff className="h-3.5 w-3.5" />,
+        onSelect: onOpenExcludeSettings,
+      });
+    }
+    list.push({ kind: 'separator', id: 'sep_danger' });
+    list.push({
+      id: 'delete_session',
+      label: 'Delete Session',
+      icon: <Trash2 className="h-3.5 w-3.5" />,
+      danger: true,
+      disabled: !hasMessages,
+      onSelect: onClearSession,
+    });
+    return list;
+  }, [providerLabel, hasMessages, onOpenAgentSettings, onOpenExcludeSettings, onClearSession]);
 
-  useLayoutEffect(() => {
-    if (!open) return;
-    const update = () => {
-      const anchor = anchorRef.current;
-      if (!anchor) return;
-      const rect = anchor.getBoundingClientRect();
-      const left = Math.max(8, Math.min(rect.right - widthPx, window.innerWidth - widthPx - 8));
-      setCoords({ top: rect.bottom + 6, left });
-    };
-    update();
-    window.addEventListener('resize', update);
-    return () => window.removeEventListener('resize', update);
-  }, [open, anchorRef]);
-
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: MouseEvent) => {
-      const target = e.target as Node;
-      if (menuRef.current?.contains(target) || anchorRef.current?.contains(target)) return;
-      onClose();
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        e.stopPropagation();
-        onClose();
-      }
-    };
-    window.addEventListener('mousedown', onDown, true);
-    window.addEventListener('keydown', onKey, true);
-    return () => {
-      window.removeEventListener('mousedown', onDown, true);
-      window.removeEventListener('keydown', onKey, true);
-    };
-  }, [open, anchorRef, onClose]);
-
-  if (!open) return null;
-
-  return createPortal(
-    <div
-      ref={menuRef}
-      role="menu"
-      data-no-drag="true"
-      data-dropdown="true"
-      className="mf-tooltip-pop fixed z-[999] overflow-hidden rounded-xl p-1.5 text-xs"
-      style={{
-        top: coords.top,
-        left: coords.left,
-        width: widthPx,
-        backgroundColor: palette.surface,
-        boxShadow: '0 18px 42px -10px rgba(0, 0, 0, 0.65)',
-        fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
-      }}
-    >
-      <div
-        className="px-2.5 pt-1 pb-1 text-[9.5px] font-semibold tracking-wider uppercase"
-        style={{ color: hexWithAlpha(palette.muted, 0.72) }}
-      >
-        Agent · {providerLabel}
-      </div>
-
-      {onOpenAgentSettings && (
-        <button
-          type="button"
-          role="menuitem"
-          onClick={() => {
-            onOpenAgentSettings();
-            onClose();
-          }}
-          className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11.5px] transition-colors hover:bg-white/8"
-          style={{ color: palette.text }}
-        >
-          <KeyRound className="h-3.5 w-3.5 shrink-0" style={{ color: palette.accent }} />
-          <span>Keys &amp; Models</span>
-        </button>
-      )}
-
-      {onOpenExcludeSettings && (
-        <button
-          type="button"
-          role="menuitem"
-          onClick={() => {
-            onOpenExcludeSettings();
-            onClose();
-          }}
-          className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11.5px] transition-colors hover:bg-white/8"
-          style={{ color: palette.text }}
-        >
-          <EyeOff className="h-3.5 w-3.5 shrink-0" style={{ color: palette.muted }} />
-          <span>Excluded Files</span>
-        </button>
-      )}
-
-      <button
-        type="button"
-        role="menuitem"
-        disabled={!hasMessages}
-        onClick={() => {
-          onClearSession();
-          onClose();
-        }}
-        className="mt-1 flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11.5px] transition-colors hover:bg-rose-500/12 disabled:cursor-default disabled:opacity-40"
-        style={{ color: '#FDA4AF' }}
-      >
-        <Trash2 className="h-3.5 w-3.5 shrink-0" />
-        <span>Delete Session</span>
-      </button>
-    </div>,
-    document.body
+  return (
+    <MenuContainer
+      open={open}
+      anchorRef={anchorRef}
+      palette={palette}
+      placement="bottom-end"
+      width={216}
+      items={items}
+      onClose={onClose}
+    />
   );
 };
+
