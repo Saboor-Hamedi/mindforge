@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { getAppConfig, setAppConfig } from '../utils/appConfigStore';
 import {
   AppWindow,
+  Check,
   CheckSquare,
   ChevronDown,
   ChevronRight,
@@ -137,6 +138,24 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
   onStatusToast,
 }) => {
   const EXPANDED_STORAGE_KEY = 'mf_explorer_expanded_v1';
+  const SORT_STORAGE_KEY = 'mf_explorer_sort_v1';
+  type ExplorerSortOrder = 'default' | 'mixed' | 'files-first' | 'type' | 'name-desc';
+  const [sortOrder, setSortOrder] = useState<ExplorerSortOrder>(() => {
+    const saved = getAppConfig<string>(SORT_STORAGE_KEY, 'default');
+    if (
+      saved === 'default' ||
+      saved === 'mixed' ||
+      saved === 'files-first' ||
+      saved === 'type' ||
+      saved === 'name-desc'
+    ) {
+      return saved;
+    }
+    return 'default';
+  });
+  useEffect(() => {
+    setAppConfig(SORT_STORAGE_KEY, sortOrder);
+  }, [sortOrder]);
   const [iconTheme, setIconTheme] = useState<FileIconThemeId>(() => getActiveIconTheme());
   useEffect(() => {
     const onIconTheme = (ev: Event) => {
@@ -345,14 +364,49 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
       list.push(n);
       map.set(validParent, list);
     }
+    const compareNames = (aName: string, bName: string) => {
+      const aDot = aName.startsWith('.');
+      const bDot = bName.startsWith('.');
+      if (aDot !== bDot) return aDot ? -1 : 1;
+      const cmp = aName.toLowerCase().localeCompare(bName.toLowerCase(), 'en', {
+        numeric: true,
+        sensitivity: 'base',
+      });
+      if (cmp !== 0) return cmp;
+      return aName < bName ? -1 : aName > bName ? 1 : 0;
+    };
+    const getExt = (name: string) => {
+      const idx = name.lastIndexOf('.');
+      return idx > 0 ? name.slice(idx + 1).toLowerCase() : '';
+    };
     for (const [, list] of map) {
       list.sort((a, b) => {
+        if (sortOrder === 'mixed') {
+          return compareNames(a.name, b.name);
+        }
+        if (sortOrder === 'files-first') {
+          if (a.kind !== b.kind) return a.kind === 'file' ? -1 : 1;
+          return compareNames(a.name, b.name);
+        }
+        if (sortOrder === 'type') {
+          if (a.kind !== b.kind) return a.kind === 'folder' ? -1 : 1;
+          if (a.kind === 'file' && b.kind === 'file') {
+            const extCmp = getExt(a.name).localeCompare(getExt(b.name), 'en');
+            if (extCmp !== 0) return extCmp;
+          }
+          return compareNames(a.name, b.name);
+        }
+        if (sortOrder === 'name-desc') {
+          if (a.kind !== b.kind) return a.kind === 'folder' ? -1 : 1;
+          return compareNames(b.name, a.name);
+        }
+        // Default VS Code order: folders first, dotfiles first, natural case-insensitive
         if (a.kind !== b.kind) return a.kind === 'folder' ? -1 : 1;
-        return a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
+        return compareNames(a.name, b.name);
       });
     }
     return map;
-  }, [visibleNodes, nodesById]);
+  }, [visibleNodes, nodesById, sortOrder]);
 
   // Filter visibility set (includes ancestors of matching items)
   const visibleByFilter = useMemo(() => {
@@ -744,10 +798,10 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
     if (!inlineCreate) return null;
     return (
       <div
-        className="relative flex items-center gap-1.5 rounded-md py-1 pr-2 text-xs"
+        className="relative flex items-center gap-[5px] rounded-[3px] py-[2.5px] pr-2 text-[11.5px]"
         style={{
-          paddingLeft: `${depth * 14 + 10}px`,
-          backgroundColor: hexWithAlpha(palette.accent, 0.1),
+          paddingLeft: `${depth * 12 + 8}px`,
+          backgroundColor: hexWithAlpha(palette.text, 0.05),
         }}
       >
         {Array.from({ length: depth }).map((_, d) => (
@@ -756,15 +810,15 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
             aria-hidden="true"
             className="pointer-events-none absolute top-0 bottom-0 w-px"
             style={{
-              left: `${d * 14 + 15}px`,
-              backgroundColor: hexWithAlpha(palette.border, 0.5),
+              left: `${d * 12 + 13}px`,
+              backgroundColor: hexWithAlpha(palette.border, 0.25),
             }}
           />
         ))}
         {inlineCreate.kind === 'folder' ? (
-          <FolderPlus className="h-3.5 w-3.5 shrink-0" style={{ color: palette.highlight }} />
+          <FolderPlus className="h-[13px] w-[13px] shrink-0 opacity-75" style={{ color: palette.muted }} />
         ) : (
-          <FilePlus2 className="h-3.5 w-3.5 shrink-0" style={{ color: palette.accent }} />
+          <FilePlus2 className="h-[13px] w-[13px] shrink-0 opacity-75" style={{ color: palette.muted }} />
         )}
         <input
           ref={createInputRef}
@@ -858,45 +912,51 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
                     y: Math.min(e.clientY, window.innerHeight - 230),
                   });
                 }}
-                className="group relative flex cursor-pointer items-center justify-between rounded-md py-[4.5px] pr-2 text-[12px] transition-colors"
+                className="group relative flex cursor-pointer items-center justify-between rounded-[3px] py-[2.5px] pr-1.5 text-[11.5px] leading-[18px] transition-colors duration-100 hover:bg-white/[0.04]"
                 style={{
-                  paddingLeft: `${depth * 14 + 10}px`,
+                  paddingLeft: `${depth * 12 + (isFolder ? 6 : 20)}px`,
                   backgroundColor: isDropHere
-                    ? hexWithAlpha(palette.accent, 0.2)
+                    ? hexWithAlpha(palette.accent, 0.16)
                     : isSelected
-                    ? hexWithAlpha(palette.highlight, 0.16)
+                    ? hexWithAlpha(palette.accent, 0.12)
                     : isActive
-                    ? hexWithAlpha(palette.bg, 0.78)
-                    : isKeyboardFocus || isFocusedFolder
-                    ? hexWithAlpha(palette.bg, 0.42)
+                    ? hexWithAlpha(palette.text, 0.065)
+                    : isKeyboardFocus
+                    ? hexWithAlpha(palette.text, 0.035)
+                    : isFocusedFolder
+                    ? hexWithAlpha(palette.text, 0.025)
                     : 'transparent',
-                  outline: isDropHere ? `1px solid ${hexWithAlpha(palette.accent, 0.7)}` : 'none',
-                  color: isSelected || isActive ? palette.text : isFolder ? hexWithAlpha(palette.text, 0.88) : hexWithAlpha(palette.text, 0.78),
+                  outline: isDropHere ? `1px solid ${hexWithAlpha(palette.accent, 0.55)}` : 'none',
+                  color: isSelected || isActive
+                    ? palette.text
+                    : isFolder
+                    ? hexWithAlpha(palette.text, 0.84)
+                    : hexWithAlpha(palette.text, 0.74),
                 }}
               >
-                {/* Whisper-subtle left accent marker on the active file */}
+                {/* Quiet thin active indicator */}
                 {isActive && (
                   <span
                     aria-hidden="true"
-                    className="pointer-events-none absolute top-1.5 bottom-1.5 left-0.5 w-[2px] rounded-full"
-                    style={{ backgroundColor: palette.accent }}
+                    className="pointer-events-none absolute top-[4px] bottom-[4px] left-0 w-[1.5px] rounded-full"
+                    style={{ backgroundColor: hexWithAlpha(palette.accent, 0.75) }}
                   />
                 )}
 
-                {/* Whisper-thin architectural tree indent guides */}
+                {/* Whisper-thin VS Code indent guides */}
                 {Array.from({ length: depth }).map((_, d) => (
                   <span
                     key={d}
                     aria-hidden="true"
-                    className="pointer-events-none absolute top-0 bottom-0 w-px transition-opacity"
+                    className="pointer-events-none absolute top-0 bottom-0 w-px opacity-50 transition-opacity group-hover/tree:opacity-100"
                     style={{
-                      left: `${d * 14 + 15}px`,
+                      left: `${d * 12 + 12}px`,
                       backgroundColor: hexWithAlpha(palette.border, 0.28),
                     }}
                   />
                 ))}
 
-                <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                <div className="flex min-w-0 flex-1 items-center gap-[5px]">
                   {showCheckboxes && (
                     <button
                       type="button"
@@ -909,16 +969,16 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
                       className="shrink-0 cursor-pointer"
                       style={{ color: isSelected ? palette.accent : palette.muted }}
                     >
-                      {isSelected ? <CheckSquare className="h-3.5 w-3.5" /> : <Square className="h-3.5 w-3.5" />}
+                      {isSelected ? <CheckSquare className="h-3 w-3" /> : <Square className="h-3 w-3" />}
                     </button>
                   )}
 
                   {isFolder ? (
                     <>
                       {isOpen ? (
-                        <ChevronDown className="h-3 w-3 shrink-0 opacity-45" />
+                        <ChevronDown className="h-[11px] w-[11px] shrink-0 opacity-40" />
                       ) : (
-                        <ChevronRight className="h-3 w-3 shrink-0 opacity-45" />
+                        <ChevronRight className="h-[11px] w-[11px] shrink-0 opacity-40" />
                       )}
                       <FolderTypeIcon
                         name={node.name}
@@ -982,8 +1042,8 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
                               e.stopPropagation();
                               startInlineCreate('file', node.id);
                             }}
-                            className="cursor-pointer rounded p-0.5 opacity-80 hover:opacity-100"
-                            style={{ color: palette.accent }}
+                            className="cursor-pointer rounded p-0.5 opacity-60 transition-opacity hover:bg-white/5 hover:opacity-100"
+                            style={{ color: palette.muted }}
                           >
                             <FilePlus2 className="h-3 w-3" />
                           </button>
@@ -995,8 +1055,8 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
                               e.stopPropagation();
                               startInlineCreate('folder', node.id);
                             }}
-                            className="cursor-pointer rounded p-0.5 opacity-80 hover:opacity-100"
-                            style={{ color: palette.highlight }}
+                            className="cursor-pointer rounded p-0.5 opacity-60 transition-opacity hover:bg-white/5 hover:opacity-100"
+                            style={{ color: palette.muted }}
                           >
                             <FolderPlus className="h-3 w-3" />
                           </button>
@@ -1011,7 +1071,7 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
                           e.stopPropagation();
                           startInlineRename(node);
                         }}
-                        className="cursor-pointer rounded p-0.5 opacity-75 hover:opacity-100"
+                        className="cursor-pointer rounded p-0.5 opacity-60 transition-opacity hover:bg-white/5 hover:opacity-100"
                         style={{ color: palette.muted }}
                       >
                         <Edit3 className="h-3 w-3" />
@@ -1024,7 +1084,7 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
                           e.stopPropagation();
                           onRequestDeleteNodes([node]);
                         }}
-                        className="cursor-pointer rounded p-0.5 opacity-75 hover:opacity-100"
+                        className="cursor-pointer rounded p-0.5 opacity-60 transition-opacity hover:bg-white/5 hover:opacity-100"
                         style={{ color: palette.muted }}
                       >
                         <Trash2 className="h-3 w-3" />
@@ -1039,13 +1099,13 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
                   {renderTree(node.id, depth + 1)}
                   {childCount === 0 && !(inlineCreate && inlineCreate.parentId === node.id) && (
                     <div
-                      className="relative py-1 text-[10.5px] italic opacity-45"
+                      className="relative py-[2px] text-[10.5px] italic opacity-35"
                       style={{
-                        paddingLeft: `${(depth + 1) * 14 + 14}px`,
+                        paddingLeft: `${(depth + 1) * 12 + 20}px`,
                         color: palette.muted,
                       }}
                     >
-                      empty folder
+                      empty
                     </div>
                   )}
                 </div>
@@ -1144,22 +1204,21 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
         fontFamily: `"${fontFamily}", monospace`,
       }}
     >
-      {/* Row 1: Exact h-9 (36px) Segmented View Switcher — 100% parallel with EditorTabBar */}
+      {/* Row 1: Quiet h-9 (36px) Segmented View Switcher */}
       <div className="flex h-9 shrink-0 items-center px-2">
         <div
-          className="grid w-full grid-cols-5 gap-0.5 rounded-[5px] p-0.5"
+          className="grid w-full grid-cols-5 gap-0.5 rounded-[4px] p-0.5"
           style={{
-            backgroundColor: hexWithAlpha(palette.bg, 0.55),
-            border: `1px solid ${hexWithAlpha(palette.border, 0.3)}`,
+            backgroundColor: hexWithAlpha(palette.bg, 0.35),
           }}
         >
           {(
             [
               { id: 'explorer' as const, label: 'Files', icon: Folder, badge: 0, badgeTone: palette.accent },
               { id: 'search' as const, label: 'Search', icon: Search, badge: 0, badgeTone: palette.accent },
-              { id: 'db' as const, label: 'DB', icon: Database, badge: 0, badgeTone: '#38BDF8' },
-              { id: 'git' as const, label: 'Git', icon: GitBranch, badge: gitChangedCount, badgeTone: palette.accent },
-              { id: 'tests' as const, label: 'Tests', icon: FlaskConical, badge: testsFailedCount, badgeTone: '#FB7185' },
+              { id: 'db' as const, label: 'DB', icon: Database, badge: 0, badgeTone: '#6BA8C9' },
+              { id: 'git' as const, label: 'Git', icon: GitBranch, badge: gitChangedCount, badgeTone: palette.muted },
+              { id: 'tests' as const, label: 'Tests', icon: FlaskConical, badge: testsFailedCount, badgeTone: '#C97B84' },
             ]
           ).map((item) => {
             const active = view === item.id;
@@ -1170,18 +1229,17 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
                 type="button"
                 onClick={() => onChangeView?.(item.id)}
                 data-tooltip={item.label}
-                className="relative flex h-6 cursor-pointer items-center justify-center gap-1 rounded-md px-1 text-[10.5px] font-medium whitespace-nowrap transition-colors"
+                className="relative flex h-6 cursor-pointer items-center justify-center gap-1 rounded-[3px] px-1 text-[10.5px] font-medium whitespace-nowrap transition-colors hover:bg-white/[0.04]"
                 style={{
-                  backgroundColor: active ? palette.surface : 'transparent',
-                  color: active ? palette.text : hexWithAlpha(palette.muted, 0.78),
-                  boxShadow: active ? `0 1px 2px ${hexWithAlpha('#000000', 0.25)}` : 'none',
+                  backgroundColor: active ? hexWithAlpha(palette.surface, 0.85) : 'transparent',
+                  color: active ? palette.text : hexWithAlpha(palette.muted, 0.72),
                 }}
               >
-                <Icon className="h-3 w-3 shrink-0" style={{ color: active ? palette.accent : 'currentColor' }} />
-                {width >= 235 && <span className="truncate">{item.label}</span>}
+                <Icon className="h-[11.5px] w-[11.5px] shrink-0" style={{ color: active ? palette.text : 'currentColor', opacity: active ? 0.9 : 0.75 }} />
+                {width >= 245 && <span className="truncate">{item.label}</span>}
                 {item.badge > 0 && (
                   <span
-                    className="font-mono text-[9.5px] font-semibold tabular-nums"
+                    className="font-mono text-[9.5px] tabular-nums opacity-85"
                     style={{ color: item.badgeTone }}
                   >
                     {item.badge}
@@ -1268,10 +1326,11 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
                 <>
                   <div className="fixed inset-0 z-30" onClick={() => setMoreActionsOpen(false)} />
                   <div
-                    className="mf-tooltip-pop absolute top-7 right-0 z-40 w-44 overflow-hidden rounded-xl p-1.5 text-[11.5px]"
+                    className="mf-tooltip-pop absolute top-7 right-0 z-40 w-48 overflow-hidden rounded-[6px] p-1 text-[11px]"
                     style={{
                       backgroundColor: palette.surface,
-                      boxShadow: '0 18px 42px -10px rgba(0, 0, 0, 0.62)',
+                      border: `1px solid ${hexWithAlpha(palette.border, 0.45)}`,
+                      boxShadow: '0 12px 32px -10px rgba(0, 0, 0, 0.5)',
                     }}
                   >
                     {activeFileId && (
@@ -1281,11 +1340,11 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
                           revealActiveFile();
                           setMoreActionsOpen(false);
                         }}
-                        className="flex w-full cursor-pointer items-center gap-2 px-2.5 py-1.5 text-left transition-colors hover:bg-white/5"
+                        className="flex w-full cursor-pointer items-center gap-2 rounded-[3px] px-2 py-1.5 text-left transition-colors hover:bg-white/5"
                         style={{ color: palette.text }}
                       >
-                        <LocateFixed className="h-3.5 w-3.5 opacity-75" />
-                        <span>Reveal Active</span>
+                        <LocateFixed className="h-3 w-3 opacity-65" />
+                        <span>Reveal Active File</span>
                       </button>
                     )}
                     <button
@@ -1294,16 +1353,51 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
                         toggleAllFolders();
                         setMoreActionsOpen(false);
                       }}
-                      className="flex w-full cursor-pointer items-center gap-2 px-2.5 py-1.5 text-left transition-colors hover:bg-white/5"
+                      className="flex w-full cursor-pointer items-center gap-2 rounded-[3px] px-2 py-1.5 text-left transition-colors hover:bg-white/5"
                       style={{ color: palette.text }}
                     >
                       {anyFolderExpanded ? (
-                        <ChevronsDownUp className="h-3.5 w-3.5 opacity-70" />
+                        <ChevronsDownUp className="h-3 w-3 opacity-65" />
                       ) : (
-                        <ChevronsUpDown className="h-3.5 w-3.5 opacity-75" />
+                        <ChevronsUpDown className="h-3 w-3 opacity-65" />
                       )}
-                      <span>{anyFolderExpanded ? 'Collapse All' : 'Expand All'}</span>
+                      <span>{anyFolderExpanded ? 'Collapse All Folders' : 'Expand All Folders'}</span>
                     </button>
+                    <div
+                      className="my-1"
+                      style={{ borderTop: `1px solid ${hexWithAlpha(palette.border, 0.3)}` }}
+                    />
+                    <div
+                      className="px-2 py-1 text-[9.5px] font-medium tracking-wider uppercase opacity-55"
+                      style={{ color: palette.muted }}
+                    >
+                      Sort Order
+                    </div>
+                    {(
+                      [
+                        { id: 'default', label: 'Default (Folders first)' },
+                        { id: 'mixed', label: 'Mixed (A–Z)' },
+                        { id: 'files-first', label: 'Files first' },
+                        { id: 'type', label: 'By type / extension' },
+                        { id: 'name-desc', label: 'Name (Z–A)' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => {
+                          setSortOrder(opt.id);
+                          setMoreActionsOpen(false);
+                        }}
+                        className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-[3px] px-2 py-1 text-left transition-colors hover:bg-white/5"
+                        style={{ color: sortOrder === opt.id ? palette.text : hexWithAlpha(palette.text, 0.78) }}
+                      >
+                        <span>{opt.label}</span>
+                        {sortOrder === opt.id && (
+                          <Check className="h-3 w-3 shrink-0 opacity-80" style={{ color: palette.accent }} />
+                        )}
+                      </button>
+                    ))}
                   </div>
                 </>
               )}
@@ -1439,10 +1533,10 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
 
           {/* Nested Tree + Root Drop Zone */}
           <div
-            className="mf-no-scrollbar flex-1 overflow-y-auto px-1.5 py-1.5 transition-colors"
+            className="group/tree mf-no-scrollbar flex-1 overflow-y-auto px-1 py-1 transition-colors"
             style={{
-              backgroundColor: dropTargetId === '__root__' ? hexWithAlpha(palette.accent, 0.08) : 'transparent',
-              outline: dropTargetId === '__root__' ? `1px dashed ${palette.accent}` : 'none',
+              backgroundColor: dropTargetId === '__root__' ? hexWithAlpha(palette.accent, 0.06) : 'transparent',
+              outline: dropTargetId === '__root__' ? `1px dashed ${hexWithAlpha(palette.accent, 0.55)}` : 'none',
               outlineOffset: '-2px',
             }}
             onClick={(e) => {
@@ -2130,10 +2224,7 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
                         ) : (
                           <ChevronDown className="h-3 w-3 shrink-0 opacity-50" />
                         )}
-                        <span
-                          className="h-1.5 w-1.5 shrink-0 rounded-full"
-                          style={{ backgroundColor: badge.color }}
-                        />
+                        <FileTypeIcon name={group.file.name} theme={iconTheme} mutedColor={palette.muted} />
                         <span className="truncate font-medium" style={{ color: palette.text }}>
                           {group.file.path}
                         </span>
@@ -2189,21 +2280,20 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
         </div>
       )}
 
-      {/* Smooth Resizable Right Edge Splitter with Visible Tactile Knob */}
+      {/* Quiet hairline right-edge splitter */}
       {onResizeWidth && (
         <div
           onPointerDown={startResize}
           onDoubleClick={() => onResizeWidth(228)}
           data-tooltip="Drag to resize sidebar (double-click to reset)"
           data-tooltip-pos="right"
-          className="group absolute top-0 -right-1.5 bottom-0 z-20 flex w-3 cursor-col-resize items-center justify-center select-none"
+          className="group absolute top-0 -right-1 bottom-0 z-20 flex w-2 cursor-col-resize items-center justify-center select-none"
         >
           <span
-            className="h-12 w-1 rounded-full transition-all group-hover:h-16"
+            className="h-full w-px transition-colors duration-150 group-hover:opacity-100"
             style={{
-              backgroundColor: resizing
-                ? palette.accent
-                : hexWithAlpha(palette.border, 0.72),
+              backgroundColor: resizing ? palette.accent : hexWithAlpha(palette.border, 0.45),
+              opacity: resizing ? 1 : 0,
             }}
           />
         </div>

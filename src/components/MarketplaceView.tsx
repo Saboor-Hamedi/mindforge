@@ -96,18 +96,63 @@ function formatDownloads(n: number): string {
   return String(n);
 }
 
-function getPluginMonogram(plugin: PluginManifest): { text: string; bg: string; fg: string } {
-  if (plugin.id === 'mindforge.gitignore') return { text: 'GI', bg: '#EA580C', fg: '#FFF7ED' };
-  if (plugin.publisher === 'GitHub') return { text: 'GH', bg: '#18181B', fg: '#FAFAFA' };
-  if (plugin.id === 'yzhang.markdown-all-in-one') return { text: 'MD', bg: '#2563EB', fg: '#EFF6FF' };
-  if (plugin.category === 'SQL') return { text: 'SQL', bg: '#0D9488', fg: '#F0FDFA' };
-  if (plugin.id.startsWith('ms-python.')) return { text: 'Py', bg: '#1D4ED8', fg: '#EFF6FF' };
-  if (plugin.id.includes('ruff')) return { text: 'Rf', bg: '#7C3AED', fg: '#F5F3FF' };
-  if (plugin.id.startsWith('vscode.')) return { text: 'MS', bg: '#0284C7', fg: '#F0F9FF' };
-  if (plugin.publisher === 'Neovim') return { text: 'Nv', bg: '#059669', fg: '#ECFDF5' };
-  if (plugin.publisher === 'folke') return { text: 'Fk', bg: '#4F46E5', fg: '#EEF2FF' };
-  return { text: plugin.name.slice(0, 2).toUpperCase(), bg: '#334155', fg: '#F8FAFC' };
+function getPluginMonogram(plugin: PluginManifest): { text: string; color: string } {
+  if (plugin.id === 'mindforge.gitignore') return { text: 'GI', color: '#CF7758' };
+  if (plugin.publisher === 'GitHub') return { text: 'GH', color: '#A3AEBC' };
+  if (plugin.id === 'yzhang.markdown-all-in-one') return { text: 'MD', color: '#6B9AC4' };
+  if (plugin.category === 'SQL') return { text: 'SQ', color: '#64B2A9' };
+  if (plugin.id.startsWith('ms-python.')) return { text: 'Py', color: '#589AC4' };
+  if (plugin.id.includes('ruff')) return { text: 'Rf', color: '#9D8EC9' };
+  if (plugin.id.startsWith('vscode.')) return { text: 'MS', color: '#6BA8C9' };
+  if (plugin.publisher === 'Neovim') return { text: 'Nv', color: '#68B09A' };
+  if (plugin.publisher === 'folke') return { text: 'Fk', color: '#8792C9' };
+  return { text: plugin.name.slice(0, 2).toUpperCase(), color: '#8A94A3' };
 }
+
+/** Resilient, compact Marketplace icon with graceful fallback monogram. */
+const ExtensionIcon: React.FC<{
+  url?: string | null;
+  label: string;
+  color: string;
+  bg?: string;
+  size: 'sm' | 'lg';
+  borderColor?: string;
+}> = ({ url, label, color, bg, size, borderColor }) => {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    setFailed(false);
+  }, [url]);
+  const cls =
+    size === 'lg'
+      ? 'h-10 w-10 rounded-[5px] text-[13px]'
+      : 'h-5 w-5 rounded-[3px] text-[8.5px]';
+  const showImg = Boolean(url) && !failed;
+  if (showImg) {
+    return (
+      <img
+        src={url ?? ''}
+        alt=""
+        loading="lazy"
+        referrerPolicy="no-referrer"
+        onError={() => setFailed(true)}
+        className={`${cls} shrink-0 object-cover`}
+        style={{ backgroundColor: bg ?? 'transparent' }}
+      />
+    );
+  }
+  return (
+    <div
+      className={`${cls} flex shrink-0 items-center justify-center font-mono font-semibold tracking-tight select-none`}
+      style={{
+        backgroundColor: bg ?? hexWithAlpha(color, 0.14),
+        color,
+        border: borderColor ? `1px solid ${borderColor}` : undefined,
+      }}
+    >
+      {label}
+    </div>
+  );
+};
 
 export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
   installedPlugins,
@@ -529,7 +574,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
           </button>
         ) : null
       }
-      contentClassName="mf-no-scrollbar min-h-0 flex-1 overflow-y-auto px-8 py-7 sm:px-11"
+      contentClassName="mf-no-scrollbar min-h-0 flex-1 overflow-y-auto px-7 py-6 sm:px-9"
       sidebarSubHeader={
         <div className="flex w-full items-center gap-1.5 px-1">
           <Search className="h-3 w-3 shrink-0 opacity-50" style={{ color: palette.muted }} />
@@ -555,57 +600,52 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
       }
       sidebarBody={
         <>
-          {/* Browse | Installed Tab Strip — High-Contrast MF IDE Segmented Switch */}
+          {/* Quiet VS Code-style underline tab strip */}
           <div
-            className="flex shrink-0 items-center gap-1 px-2 py-1.5"
+            className="flex shrink-0 items-center gap-4 px-3"
             style={{
-              borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.42)}`,
-              backgroundColor: hexWithAlpha(palette.bg, 0.35),
+              borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.24)}`,
             }}
           >
             <button
               type="button"
               onClick={() => setActiveRailTab('browse')}
-              className="flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-[5px] py-1.5 text-[11.5px] font-semibold transition-all"
+              className="relative flex cursor-pointer items-center py-2 text-[11px] font-medium whitespace-nowrap transition-colors"
               style={{
-                color: activeRailTab === 'browse' ? palette.text : palette.muted,
-                backgroundColor:
-                  activeRailTab === 'browse' ? hexWithAlpha(palette.accent, 0.18) : 'transparent',
-                boxShadow:
-                  activeRailTab === 'browse'
-                    ? `inset 0 0 0 1px ${hexWithAlpha(palette.accent, 0.48)}`
-                    : 'none',
+                color: activeRailTab === 'browse' ? palette.text : hexWithAlpha(palette.muted, 0.8),
               }}
             >
               <span>Browse</span>
+              {activeRailTab === 'browse' && (
+                <span
+                  aria-hidden="true"
+                  className="absolute right-0 bottom-0 left-0 h-[1.5px]"
+                  style={{ backgroundColor: palette.accent }}
+                />
+              )}
             </button>
             <button
               type="button"
               onClick={() => setActiveRailTab('installed')}
-              className="flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-[5px] py-1.5 text-[11.5px] font-semibold transition-all"
+              className="relative flex cursor-pointer items-center gap-1.5 py-2 text-[11px] font-medium whitespace-nowrap transition-colors"
               style={{
-                color: activeRailTab === 'installed' ? palette.text : palette.muted,
-                backgroundColor:
-                  activeRailTab === 'installed' ? hexWithAlpha(palette.accent, 0.18) : 'transparent',
-                boxShadow:
-                  activeRailTab === 'installed'
-                    ? `inset 0 0 0 1px ${hexWithAlpha(palette.accent, 0.48)}`
-                    : 'none',
+                color: activeRailTab === 'installed' ? palette.text : hexWithAlpha(palette.muted, 0.8),
               }}
             >
               <span>Installed</span>
               <span
-                className="rounded px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums"
-                style={{
-                  backgroundColor:
-                    activeRailTab === 'installed'
-                      ? hexWithAlpha(palette.accent, 0.32)
-                      : hexWithAlpha(palette.surface, 0.9),
-                  color: activeRailTab === 'installed' ? palette.text : palette.muted,
-                }}
+                className="font-mono text-[10px] tabular-nums opacity-60"
+                style={{ color: palette.muted }}
               >
                 {installedCount}
               </span>
+              {activeRailTab === 'installed' && (
+                <span
+                  aria-hidden="true"
+                  className="absolute right-0 bottom-0 left-0 h-[1.5px]"
+                  style={{ backgroundColor: palette.accent }}
+                />
+              )}
             </button>
           </div>
 
@@ -636,11 +676,11 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                   {installedLspServers.length > 0 && (
                     <div className="pb-1">
                       <div
-                        className="flex items-center justify-between px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider"
-                        style={{ color: palette.muted }}
+                        className="flex items-center justify-between px-3 py-1.5 text-[10px] font-medium tracking-[0.04em]"
+                        style={{ color: hexWithAlpha(palette.muted, 0.8) }}
                       >
                         <span>LSP Servers</span>
-                        <span className="font-mono tabular-nums opacity-75">{installedLspServers.length}</span>
+                        <span className="font-mono tabular-nums opacity-65">{installedLspServers.length}</span>
                       </div>
                       {installedLspServers.map((srv) => {
                         const st = lspStatusMap.get(srv.id);
@@ -650,29 +690,18 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                           <div
                             key={`inst_tab_lsp_${srv.id}`}
                             onClick={() => setSelected({ kind: 'lsp', id: srv.id })}
-                            className="group flex cursor-pointer items-center gap-2.5 px-3 py-2 transition-colors hover:bg-white/5"
+                            className="group mx-1 flex cursor-pointer items-center gap-2 rounded-[3px] px-2 py-1.5 transition-colors hover:bg-white/[0.04]"
                             style={{
-                              backgroundColor: isSel ? hexWithAlpha(palette.accent, 0.14) : 'transparent',
+                              backgroundColor: isSel ? hexWithAlpha(palette.text, 0.07) : 'transparent',
                             }}
                           >
-                            <div
-                              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[5px] font-mono text-[10px] font-bold"
-                              style={{ backgroundColor: hexWithAlpha(srv.color, 0.18), color: srv.color }}
-                            >
-                              {srv.monogram}
-                            </div>
+                            <ExtensionIcon label={srv.monogram} color={srv.color} size="sm" />
                             <div className="min-w-0 flex-1">
-                              <div className="flex items-center gap-1.5">
-                                <span className="truncate text-[12px] font-medium" style={{ color: palette.text }}>
-                                  {srv.name}
-                                </span>
-                                <span
-                                  className="h-1.5 w-1.5 shrink-0 rounded-full"
-                                  style={{ backgroundColor: st?.running ? '#34D399' : '#38BDF8' }}
-                                />
+                              <div className="truncate text-[11.5px] font-medium leading-[15px]" style={{ color: palette.text }}>
+                                {srv.name}
                               </div>
-                              <div className="truncate text-[10px]" style={{ color: palette.muted }}>
-                                {st?.source === 'mason' ? '~/.mindforge/lsp' : 'System PATH'}
+                              <div className="truncate text-[10px] leading-[13px]" style={{ color: hexWithAlpha(palette.muted, 0.8) }}>
+                                {st?.source === 'mason' ? 'Mason' : 'System'} · {st?.running ? 'Running' : 'Installed'}
                               </div>
                             </div>
                             <button
@@ -682,11 +711,11 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                                 e.stopPropagation();
                                 void handleUninstallLsp(srv.id);
                               }}
-                              data-tooltip={`Uninstall ${srv.name} from machine`}
-                              className="flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded px-1.5 text-[10px] font-medium text-rose-400 transition-colors hover:bg-rose-500/15 disabled:opacity-45"
+                              data-tooltip={`Uninstall ${srv.name}`}
+                              className="flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-[3px] opacity-0 transition-opacity hover:bg-rose-500/15 hover:text-rose-400 group-hover:opacity-80 disabled:opacity-40"
+                              style={{ color: palette.muted }}
                             >
                               {isBusy ? <Loader2 className="h-3 w-3 animate-spin" /> : <Trash2 className="h-3 w-3" />}
-                              <span className="hidden group-hover:inline">Uninstall</span>
                             </button>
                           </div>
                         );
@@ -701,16 +730,16 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                       style={{
                         borderTop:
                           installedLspServers.length > 0
-                            ? `1px solid ${hexWithAlpha(palette.border, 0.22)}`
+                            ? `1px solid ${hexWithAlpha(palette.border, 0.2)}`
                             : undefined,
                       }}
                     >
                       <div
-                        className="flex items-center justify-between px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider"
-                        style={{ color: palette.muted }}
+                        className="flex items-center justify-between px-3 py-1.5 text-[10px] font-medium tracking-[0.04em]"
+                        style={{ color: hexWithAlpha(palette.muted, 0.8) }}
                       >
                         <span>Themes</span>
-                        <span className="font-mono tabular-nums opacity-75">{installedThemeExts.length}</span>
+                        <span className="font-mono tabular-nums opacity-65">{installedThemeExts.length}</span>
                       </div>
                       {installedThemeExts.map((ext) => {
                         const isSel = selected?.kind === 'theme' && selected.ext.id === ext.id;
@@ -720,30 +749,24 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                           <div
                             key={`inst_tab_theme_${ext.id}`}
                             onClick={() => setSelected({ kind: 'theme', ext })}
-                            className="group flex cursor-pointer items-center gap-2.5 px-3 py-2 transition-colors hover:bg-white/5"
+                            className="group mx-1 flex cursor-pointer items-center gap-2 rounded-[3px] px-2 py-1.5 transition-colors hover:bg-white/[0.04]"
                             style={{
-                              backgroundColor: isSel ? hexWithAlpha(palette.accent, 0.14) : 'transparent',
+                              backgroundColor: isSel ? hexWithAlpha(palette.text, 0.07) : 'transparent',
                             }}
                           >
-                            <div
-                              className="flex h-7 w-7 shrink-0 items-center justify-center rounded font-mono text-[10px] font-bold"
-                              style={{
-                                backgroundColor: list[0]?.palette.bg ?? palette.surface,
-                                color: list[0]?.palette.accent ?? palette.accent,
-                                border: `1px solid ${hexWithAlpha(palette.border, 0.45)}`,
-                              }}
-                            >
-                              {ext.displayName.slice(0, 2).toUpperCase()}
-                            </div>
+                            <ExtensionIcon
+                              label={ext.displayName.slice(0, 2).toUpperCase()}
+                              color={list[0]?.palette.accent ?? palette.accent}
+                              bg={list[0]?.palette.bg ?? palette.surface}
+                              borderColor={hexWithAlpha(palette.border, 0.4)}
+                              size="sm"
+                            />
                             <div className="min-w-0 flex-1">
-                              <div className="flex items-center gap-1.5">
-                                <span className="truncate text-[12px] font-medium" style={{ color: palette.text }}>
-                                  {ext.displayName}
-                                </span>
-                                {isAct && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400" />}
+                              <div className="truncate text-[11.5px] font-medium leading-[15px]" style={{ color: palette.text }}>
+                                {ext.displayName}
                               </div>
-                              <div className="truncate text-[10px]" style={{ color: palette.muted }}>
-                                {ext.namespace} · {list.length} {list.length === 1 ? 'variant' : 'variants'}
+                              <div className="truncate text-[10px] leading-[13px]" style={{ color: hexWithAlpha(palette.muted, 0.8) }}>
+                                {ext.namespace}{isAct ? ' · Active' : ` · ${list.length} ${list.length === 1 ? 'variant' : 'variants'}`}
                               </div>
                             </div>
                             <button
@@ -753,10 +776,10 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                                 handleUninstallVsx(ext.id, ext.displayName);
                               }}
                               data-tooltip={`Uninstall ${ext.displayName}`}
-                              className="flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded px-1.5 text-[10px] font-medium text-rose-400 transition-colors hover:bg-rose-500/15"
+                              className="flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-[3px] opacity-0 transition-opacity hover:bg-rose-500/15 hover:text-rose-400 group-hover:opacity-80"
+                              style={{ color: palette.muted }}
                             >
                               <Trash2 className="h-3 w-3" />
-                              <span className="hidden group-hover:inline">Uninstall</span>
                             </button>
                           </div>
                         );
@@ -771,16 +794,16 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                       style={{
                         borderTop:
                           installedLspServers.length > 0 || installedThemeExts.length > 0
-                            ? `1px solid ${hexWithAlpha(palette.border, 0.22)}`
+                            ? `1px solid ${hexWithAlpha(palette.border, 0.2)}`
                             : undefined,
                       }}
                     >
                       <div
-                        className="flex items-center justify-between px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider"
-                        style={{ color: palette.muted }}
+                        className="flex items-center justify-between px-3 py-1.5 text-[10px] font-medium tracking-[0.04em]"
+                        style={{ color: hexWithAlpha(palette.muted, 0.8) }}
                       >
                         <span>Extensions</span>
-                        <span className="font-mono tabular-nums opacity-75">{installedBuiltin.length}</span>
+                        <span className="font-mono tabular-nums opacity-65">{installedBuiltin.length}</span>
                       </div>
                       {installedBuiltin.map((plugin) => {
                         const isSel = selected?.kind === 'plugin' && selected.id === plugin.id;
@@ -790,23 +813,18 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                           <div
                             key={`inst_tab_plugin_${plugin.id}`}
                             onClick={() => setSelected({ kind: 'plugin', id: plugin.id })}
-                            className="group flex cursor-pointer items-center gap-2.5 px-3 py-2 transition-colors hover:bg-white/5"
+                            className="group mx-1 flex cursor-pointer items-center gap-2 rounded-[3px] px-2 py-1.5 transition-colors hover:bg-white/[0.04]"
                             style={{
-                              backgroundColor: isSel ? hexWithAlpha(palette.accent, 0.14) : 'transparent',
-                              opacity: disabled ? 0.6 : 1,
+                              backgroundColor: isSel ? hexWithAlpha(palette.text, 0.07) : 'transparent',
+                              opacity: disabled ? 0.55 : 1,
                             }}
                           >
-                            <div
-                              className="flex h-7 w-7 shrink-0 items-center justify-center rounded font-mono text-[10px] font-bold"
-                              style={{ backgroundColor: mono.bg, color: mono.fg }}
-                            >
-                              {mono.text}
-                            </div>
+                            <ExtensionIcon label={mono.text} color={mono.color} size="sm" />
                             <div className="min-w-0 flex-1">
-                              <div className="truncate text-[12px] font-medium" style={{ color: palette.text }}>
+                              <div className="truncate text-[11.5px] font-medium leading-[15px]" style={{ color: palette.text }}>
                                 {plugin.name}
                               </div>
-                              <div className="truncate text-[10px]" style={{ color: palette.muted }}>
+                              <div className="truncate text-[10px] leading-[13px]" style={{ color: hexWithAlpha(palette.muted, 0.8) }}>
                                 {plugin.publisher}{disabled ? ' · Disabled' : ''}
                               </div>
                             </div>
@@ -817,10 +835,10 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                                 onUninstallPlugin(plugin);
                               }}
                               data-tooltip={`Uninstall ${plugin.name}`}
-                              className="flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded px-1.5 text-[10px] font-medium text-rose-400 transition-colors hover:bg-rose-500/15"
+                              className="flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-[3px] opacity-0 transition-opacity hover:bg-rose-500/15 hover:text-rose-400 group-hover:opacity-80"
+                              style={{ color: palette.muted }}
                             >
                               <Trash2 className="h-3 w-3" />
-                              <span className="hidden group-hover:inline">Uninstall</span>
                             </button>
                           </div>
                         );
@@ -840,14 +858,14 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
               <button
                 type="button"
                 onClick={() => setLspOpen((v) => !v)}
-                className="flex w-full cursor-pointer items-center justify-between px-3 py-2 text-[11px] font-bold uppercase tracking-wider hover:bg-white/6"
-                style={{ color: palette.text, opacity: 0.85 }}
+                className="flex w-full cursor-pointer items-center justify-between px-2.5 py-1.5 text-[10.5px] font-medium transition-colors hover:bg-white/[0.03]"
+                style={{ color: hexWithAlpha(palette.muted, 0.9) }}
               >
-                <span className="flex items-center gap-1.5">
-                  {lspOpen ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
-                  LSP Servers (Mason)
+                <span className="flex items-center gap-1">
+                  {lspOpen ? <ChevronDown className="h-3 w-3 opacity-60" /> : <ChevronRight className="h-3 w-3 opacity-60" />}
+                  LSP Servers
                 </span>
-                <span className="rounded px-1.5 py-0.5 font-mono text-[10px] tabular-nums" style={{ backgroundColor: hexWithAlpha(palette.surface, 0.75), color: palette.muted }}>
+                <span className="font-mono text-[10px] tabular-nums opacity-55">
                   {lspStatuses.filter((s) => s.installed).length}/{MASON_LSP_SERVERS.length}
                 </span>
               </button>
@@ -862,32 +880,19 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                       <div
                         key={srv.id}
                         onClick={() => setSelected({ kind: 'lsp', id: srv.id })}
-                        className="flex cursor-pointer items-center gap-2.5 px-3 py-2.5 transition-all hover:bg-white/[0.06]"
+                        className="group mx-1 flex cursor-pointer items-center gap-2 rounded-[3px] px-2 py-1.5 transition-colors hover:bg-white/[0.04]"
                         style={{
-                          backgroundColor: isSel ? hexWithAlpha(palette.accent, 0.17) : 'transparent',
-                          borderLeft: isSel ? `3px solid ${palette.accent}` : '3px solid transparent',
+                          backgroundColor: isSel ? hexWithAlpha(palette.text, 0.07) : 'transparent',
                         }}
                       >
-                        <div
-                          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[5px] font-mono text-[10px] font-bold"
-                          style={{
-                            backgroundColor: hexWithAlpha(srv.color, 0.18),
-                            color: srv.color,
-                          }}
-                        >
-                          {srv.monogram}
-                        </div>
+                        <ExtensionIcon label={srv.monogram} color={srv.color} size="sm" />
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center justify-between gap-1.5">
-                            <span className="truncate text-[12px] font-medium" style={{ color: palette.text }}>
+                            <span className="truncate text-[11.5px] font-medium leading-[15px]" style={{ color: isSel ? palette.text : hexWithAlpha(palette.text, 0.88) }}>
                               {srv.name}
                             </span>
                             {st?.installed ? (
-                              <span
-                                className="h-1.5 w-1.5 shrink-0 rounded-full"
-                                style={{ backgroundColor: st.running ? '#34D399' : '#38BDF8' }}
-                                title={st.running ? 'Running (JSON-RPC)' : 'Installed'}
-                              />
+                              <Check className="h-3 w-3 shrink-0 opacity-70" style={{ color: st.running ? '#68B09A' : palette.muted }} />
                             ) : (
                               <button
                                 type="button"
@@ -897,14 +902,17 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                                   setSelected({ kind: 'lsp', id: srv.id });
                                   void handleInstallLsp(srv.id);
                                 }}
-                                className="shrink-0 cursor-pointer rounded px-1.5 py-0.5 text-[10px] font-semibold disabled:opacity-50"
-                                style={{ backgroundColor: palette.accent, color: palette.bg }}
+                                className="shrink-0 cursor-pointer rounded-[3px] px-1.5 py-[1px] text-[9.5px] font-medium opacity-0 transition-opacity hover:bg-white/10 group-hover:opacity-100 disabled:opacity-40"
+                                style={{
+                                  border: `1px solid ${hexWithAlpha(palette.border, 0.5)}`,
+                                  color: palette.text,
+                                }}
                               >
                                 {isBusy ? '…' : 'Install'}
                               </button>
                             )}
                           </div>
-                          <div className="truncate text-[10.5px]" style={{ color: palette.muted }}>
+                          <div className="truncate text-[10px] leading-[13px]" style={{ color: hexWithAlpha(palette.muted, 0.78) }}>
                             {srv.masonName} · {srv.languages.join(', ')}
                           </div>
                         </div>
@@ -920,18 +928,17 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
           <button
             type="button"
             onClick={() => setInstalledOpen((v) => !v)}
-            className="flex w-full cursor-pointer items-center justify-between px-3 py-2 text-[11px] font-bold uppercase tracking-wider hover:bg-white/6"
+            className="flex w-full cursor-pointer items-center justify-between px-2.5 py-1.5 text-[10.5px] font-medium transition-colors hover:bg-white/[0.03]"
             style={{
-              color: palette.text,
-              opacity: 0.85,
-              borderTop: `1px solid ${hexWithAlpha(palette.border, 0.4)}`,
+              color: hexWithAlpha(palette.muted, 0.9),
+              borderTop: `1px solid ${hexWithAlpha(palette.border, 0.2)}`,
             }}
           >
-            <span className="flex items-center gap-1.5">
-              {installedOpen ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+            <span className="flex items-center gap-1">
+              {installedOpen ? <ChevronDown className="h-3 w-3 opacity-60" /> : <ChevronRight className="h-3 w-3 opacity-60" />}
               Installed
             </span>
-            <span className="rounded px-1.5 py-0.5 font-mono text-[10px] tabular-nums" style={{ backgroundColor: hexWithAlpha(palette.surface, 0.75), color: palette.muted }}>{installedCount}</span>
+            <span className="font-mono text-[10px] tabular-nums opacity-55">{installedCount}</span>
           </button>
 
           {installedOpen && (
@@ -944,31 +951,28 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                   <div
                     key={`inst_theme_${ext.id}`}
                     onClick={() => setSelected({ kind: 'theme', ext })}
-                    className="flex cursor-pointer items-center gap-2.5 px-3 py-2 transition-colors hover:bg-white/5"
+                    className="mx-1 flex cursor-pointer items-center gap-2 rounded-[3px] px-2 py-1.5 transition-colors hover:bg-white/[0.04]"
                     style={{
-                      backgroundColor: isSel ? hexWithAlpha(palette.accent, 0.14) : 'transparent',
+                      backgroundColor: isSel ? hexWithAlpha(palette.text, 0.07) : 'transparent',
                     }}
                   >
-                    <div
-                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded font-mono text-[10px] font-bold"
-                      style={{
-                        backgroundColor: list[0]?.palette.bg ?? palette.surface,
-                        color: list[0]?.palette.accent ?? palette.accent,
-                        border: `1px solid ${hexWithAlpha(palette.border, 0.5)}`,
-                      }}
-                    >
-                      {ext.displayName.slice(0, 2).toUpperCase()}
-                    </div>
+                    <ExtensionIcon
+                      label={ext.displayName.slice(0, 2).toUpperCase()}
+                      color={list[0]?.palette.accent ?? palette.accent}
+                      bg={list[0]?.palette.bg ?? palette.surface}
+                      borderColor={hexWithAlpha(palette.border, 0.4)}
+                      size="sm"
+                    />
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center justify-between gap-1.5">
-                        <span className="truncate text-[12px] font-medium" style={{ color: palette.text }}>
+                        <span className="truncate text-[11.5px] font-medium leading-[15px]" style={{ color: isSel ? palette.text : hexWithAlpha(palette.text, 0.88) }}>
                           {ext.displayName}
                         </span>
                         {isAct && (
-                          <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400" title="Active theme" />
+                          <Check className="h-3 w-3 shrink-0 opacity-75" style={{ color: '#68B09A' }} />
                         )}
                       </div>
-                      <div className="truncate text-[10.5px]" style={{ color: palette.muted }}>
+                      <div className="truncate text-[10px] leading-[13px]" style={{ color: hexWithAlpha(palette.muted, 0.78) }}>
                         {ext.namespace} · Theme
                       </div>
                     </div>
@@ -984,24 +988,19 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                   <div
                     key={plugin.id}
                     onClick={() => setSelected({ kind: 'plugin', id: plugin.id })}
-                    className="flex cursor-pointer items-center gap-2.5 px-3 py-2 transition-colors hover:bg-white/5"
+                    className="mx-1 flex cursor-pointer items-center gap-2 rounded-[3px] px-2 py-1.5 transition-colors hover:bg-white/[0.04]"
                     style={{
-                      backgroundColor: isSel ? hexWithAlpha(palette.accent, 0.14) : 'transparent',
-                      opacity: disabled ? 0.55 : 1,
+                      backgroundColor: isSel ? hexWithAlpha(palette.text, 0.07) : 'transparent',
+                      opacity: disabled ? 0.52 : 1,
                     }}
                   >
-                    <div
-                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded font-mono text-[10px] font-bold"
-                      style={{ backgroundColor: mono.bg, color: mono.fg }}
-                    >
-                      {mono.text}
-                    </div>
+                    <ExtensionIcon label={mono.text} color={mono.color} size="sm" />
                     <div className="min-w-0 flex-1">
-                      <div className="truncate text-[12px] font-medium" style={{ color: palette.text }}>
+                      <div className="truncate text-[11.5px] font-medium leading-[15px]" style={{ color: isSel ? palette.text : hexWithAlpha(palette.text, 0.88) }}>
                         {plugin.name}
                       </div>
-                      <div className="truncate text-[10.5px]" style={{ color: palette.muted }}>
-                        {plugin.publisher}
+                      <div className="truncate text-[10px] leading-[13px]" style={{ color: hexWithAlpha(palette.muted, 0.78) }}>
+                        {plugin.publisher}{disabled ? ' · Disabled' : ''}
                       </div>
                     </div>
                   </div>
@@ -1016,26 +1015,25 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
               <button
                 type="button"
                 onClick={() => setMarketplaceOpen((v) => !v)}
-                className="flex w-full cursor-pointer items-center justify-between px-3 py-2 text-[11px] font-bold uppercase tracking-wider hover:bg-white/6"
+                className="flex w-full cursor-pointer items-center justify-between px-2.5 py-1.5 text-[10.5px] font-medium transition-colors hover:bg-white/[0.03]"
                 style={{
-                  color: palette.text,
-                  opacity: 0.85,
-                  borderTop: `1px solid ${hexWithAlpha(palette.border, 0.4)}`,
+                  color: hexWithAlpha(palette.muted, 0.9),
+                  borderTop: `1px solid ${hexWithAlpha(palette.border, 0.2)}`,
                 }}
               >
-                <span className="flex items-center gap-1.5">
-                  {marketplaceOpen ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+                <span className="flex items-center gap-1">
+                  {marketplaceOpen ? <ChevronDown className="h-3 w-3 opacity-60" /> : <ChevronRight className="h-3 w-3 opacity-60" />}
                   Marketplace
                 </span>
                 {vsxTotal > 0 && !onlyBuiltin && (
-                  <span className="rounded px-1.5 py-0.5 font-mono text-[10px] tabular-nums" style={{ backgroundColor: hexWithAlpha(palette.surface, 0.75), color: palette.muted }}>
+                  <span className="font-mono text-[10px] tabular-nums opacity-55">
                     {vsxTotal.toLocaleString()}
                   </span>
                 )}
               </button>
 
               {marketplaceOpen && (
-                <div>
+                <div className="pb-1">
                   {/* Uninstalled Built-in Extensions */}
                   {availableBuiltin.map((plugin) => {
                     const isSel = selected?.kind === 'plugin' && selected.id === plugin.id;
@@ -1044,24 +1042,19 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                       <div
                         key={plugin.id}
                         onClick={() => setSelected({ kind: 'plugin', id: plugin.id })}
-                        className="flex cursor-pointer items-center gap-2.5 px-3 py-2 transition-colors hover:bg-white/5"
+                        className="group mx-1 flex cursor-pointer items-center gap-2 rounded-[3px] px-2 py-1.5 transition-colors hover:bg-white/[0.04]"
                         style={{
-                          backgroundColor: isSel ? hexWithAlpha(palette.accent, 0.14) : 'transparent',
+                          backgroundColor: isSel ? hexWithAlpha(palette.text, 0.07) : 'transparent',
                         }}
                       >
-                        <div
-                          className="flex h-7 w-7 shrink-0 items-center justify-center rounded font-mono text-[10px] font-bold"
-                          style={{ backgroundColor: mono.bg, color: mono.fg }}
-                        >
-                          {mono.text}
-                        </div>
+                        <ExtensionIcon label={mono.text} color={mono.color} size="sm" />
                         <div className="min-w-0 flex-1">
-                          <div className="truncate text-[12px] font-medium" style={{ color: palette.text }}>
+                          <div className="truncate text-[11.5px] font-medium leading-[15px]" style={{ color: isSel ? palette.text : hexWithAlpha(palette.text, 0.88) }}>
                             {plugin.name}
                           </div>
-                          <div className="flex items-center justify-between gap-2 text-[10.5px]" style={{ color: palette.muted }}>
-                            <span className="truncate">
-                              {plugin.publisher} · ↓ {plugin.downloads}
+                          <div className="flex items-center justify-between gap-2 text-[10px] leading-[13px]" style={{ color: hexWithAlpha(palette.muted, 0.78) }}>
+                            <span className="truncate tabular-nums">
+                              {plugin.publisher} · {plugin.downloads}
                             </span>
                             <button
                               type="button"
@@ -1069,8 +1062,11 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                                 e.stopPropagation();
                                 onInstallPlugin(plugin);
                               }}
-                              className="shrink-0 cursor-pointer rounded px-1.5 py-0.5 text-[10px] font-semibold"
-                              style={{ backgroundColor: palette.accent, color: palette.bg }}
+                              className="shrink-0 cursor-pointer rounded-[3px] px-1.5 py-[1px] text-[9.5px] font-medium opacity-0 transition-opacity hover:bg-white/10 group-hover:opacity-100"
+                              style={{
+                                border: `1px solid ${hexWithAlpha(palette.border, 0.5)}`,
+                                color: palette.text,
+                              }}
                             >
                               Install
                             </button>
@@ -1084,14 +1080,14 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                   {!onlyBuiltin && (
                     <>
                       {vsxError && (
-                        <div className="m-2.5 rounded-md bg-rose-500/10 px-2.5 py-2 text-[11px] text-rose-300">
+                        <div className="m-2 rounded-[4px] bg-rose-500/10 px-2.5 py-2 text-[10.5px] text-rose-300">
                           {vsxError}
                         </div>
                       )}
                       {vsxLoading && vsxResults.length === 0 ? (
                         <div className="flex items-center justify-center gap-2 py-6 text-[11px]" style={{ color: palette.muted }}>
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" style={{ color: palette.accent }} />
-                          Loading themes…
+                          <Loader2 className="h-3 w-3 animate-spin opacity-65" />
+                          Loading extensions…
                         </div>
                       ) : (
                         vsxResults.map((ext) => {
@@ -1104,38 +1100,29 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                             <div
                               key={ext.id}
                               onClick={() => setSelected({ kind: 'theme', ext })}
-                              className="flex cursor-pointer items-center gap-2.5 px-3 py-2 transition-colors hover:bg-white/5"
+                              className="group mx-1 flex cursor-pointer items-center gap-2 rounded-[3px] px-2 py-1.5 transition-colors hover:bg-white/[0.04]"
                               style={{
-                                backgroundColor: isSel ? hexWithAlpha(palette.accent, 0.14) : 'transparent',
+                                backgroundColor: isSel ? hexWithAlpha(palette.text, 0.07) : 'transparent',
                               }}
                             >
-                              {ext.iconUrl ? (
-                                <img
-                                  src={ext.iconUrl}
-                                  alt=""
-                                  loading="lazy"
-                                  className="h-7 w-7 shrink-0 rounded object-cover"
-                                  style={{ backgroundColor: hexWithAlpha(palette.bg, 0.5) }}
-                                />
-                              ) : (
-                                <div
-                                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded font-mono text-[10px] font-bold"
-                                  style={{ backgroundColor: hexWithAlpha(palette.accent, 0.14), color: palette.accent }}
-                                >
-                                  {ext.displayName.slice(0, 2).toUpperCase()}
-                                </div>
-                              )}
+                              <ExtensionIcon
+                                url={ext.iconUrl}
+                                label={ext.displayName.slice(0, 2).toUpperCase()}
+                                color={palette.muted}
+                                bg={hexWithAlpha(palette.surface, 0.65)}
+                                size="sm"
+                              />
                               <div className="min-w-0 flex-1">
-                                <div className="truncate text-[12px] font-medium" style={{ color: palette.text }}>
+                                <div className="truncate text-[11.5px] font-medium leading-[15px]" style={{ color: isSel ? palette.text : hexWithAlpha(palette.text, 0.88) }}>
                                   {ext.displayName}
                                 </div>
-                                <div className="flex items-center justify-between gap-2 text-[10.5px]" style={{ color: palette.muted }}>
-                                  <span className="truncate">
+                                <div className="flex items-center justify-between gap-2 text-[10px] leading-[13px]" style={{ color: hexWithAlpha(palette.muted, 0.78) }}>
+                                  <span className="truncate tabular-nums">
                                     {ext.namespace}
-                                    {ext.downloadCount > 0 ? ` · ↓ ${formatDownloads(ext.downloadCount)}` : ''}
+                                    {ext.downloadCount > 0 ? ` · ${formatDownloads(ext.downloadCount)}` : ''}
                                   </span>
                                   {isInst ? (
-                                    <Check className="h-3 w-3 shrink-0" style={{ color: '#34D399' }} />
+                                    <Check className="h-3 w-3 shrink-0 opacity-75" style={{ color: '#68B09A' }} />
                                   ) : (
                                     <button
                                       type="button"
@@ -1145,8 +1132,11 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                                         setSelected({ kind: 'theme', ext });
                                         void handleInstallVsx(ext);
                                       }}
-                                      className="shrink-0 cursor-pointer rounded px-1.5 py-0.5 text-[10px] font-semibold disabled:opacity-50"
-                                      style={{ backgroundColor: palette.accent, color: palette.bg }}
+                                      className="shrink-0 cursor-pointer rounded-[3px] px-1.5 py-[1px] text-[9.5px] font-medium opacity-0 transition-opacity hover:bg-white/10 group-hover:opacity-100 disabled:opacity-40"
+                                      style={{
+                                        border: `1px solid ${hexWithAlpha(palette.border, 0.5)}`,
+                                        color: palette.text,
+                                      }}
                                     >
                                       {isBusy ? '…' : 'Install'}
                                     </button>
@@ -1191,43 +1181,31 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
         const st = lspStatusMap.get(selectedLsp.id);
         const isBusy = lspBusyId === selectedLsp.id;
         return (
-          <div className="mx-auto max-w-2xl space-y-6">
+          <div className="mx-auto max-w-2xl space-y-5">
             <div
-              className="flex flex-wrap items-start gap-5 pb-6"
-              style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.28)}` }}
+              className="flex flex-wrap items-start gap-4 pb-5"
+              style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.24)}` }}
             >
-              <div
-                className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl font-mono text-lg font-bold"
-                style={{
-                  backgroundColor: hexWithAlpha(selectedLsp.color, 0.18),
-                  color: selectedLsp.color,
-                }}
-              >
-                {selectedLsp.monogram}
-              </div>
+              <ExtensionIcon label={selectedLsp.monogram} color={selectedLsp.color} size="lg" />
               <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <h2 className="text-lg font-semibold tracking-tight" style={{ color: palette.text }}>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-[15.5px] font-semibold tracking-tight" style={{ color: palette.text }}>
                     {selectedLsp.name}
                   </h2>
-                  <span className="font-mono text-[11px]" style={{ color: palette.muted }}>
+                  <span className="font-mono text-[11px] opacity-70" style={{ color: palette.muted }}>
                     {selectedLsp.masonName}
                   </span>
                   {st?.installed && (
                     <span
-                      className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[10.5px] font-semibold"
-                      style={{
-                        backgroundColor: hexWithAlpha(st.running ? '#34D399' : '#38BDF8', 0.16),
-                        color: st.running ? '#34D399' : '#38BDF8',
-                      }}
+                      className="text-[11px] font-medium"
+                      style={{ color: st.running ? '#68B09A' : palette.accent }}
                     >
-                      <Check className="h-3 w-3" />
-                      {st.running ? 'Running' : 'Installed'}
+                      · {st.running ? 'Running' : 'Installed'}
                     </span>
                   )}
                 </div>
 
-                <div className="mt-1 flex flex-wrap items-center gap-2 text-xs" style={{ color: palette.muted }}>
+                <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px]" style={{ color: palette.muted }}>
                   <span>Languages: {selectedLsp.languages.join(', ')}</span>
                   <span>·</span>
                   <span>Installer: {selectedLsp.installer}</span>
@@ -1247,16 +1225,16 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                   {selectedLsp.description}
                 </p>
 
-                <div className="mt-4 flex flex-wrap items-center gap-2">
+                <div className="mt-3.5 flex flex-wrap items-center gap-2">
                   {!st?.installed ? (
                     <button
                       type="button"
                       disabled={isBusy}
                       onClick={() => void handleInstallLsp(selectedLsp.id)}
-                      className="flex h-8 cursor-pointer items-center gap-1.5 rounded-md px-4 text-xs font-semibold disabled:opacity-50"
+                      className="flex h-[26px] cursor-pointer items-center gap-1.5 rounded-[4px] px-3 text-[11.5px] font-medium transition-opacity hover:opacity-90 disabled:opacity-50"
                       style={{ backgroundColor: palette.accent, color: palette.bg }}
                     >
-                      {isBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
+                      {isBusy ? <Loader2 className="h-3 w-3 animate-spin" /> : <Download className="h-3 w-3" />}
                       {isBusy ? 'Installing…' : `Install ${selectedLsp.name}`}
                     </button>
                   ) : (
@@ -1264,10 +1242,10 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                       <button
                         type="button"
                         onClick={() => void handleRestartLsp(selectedLsp.id)}
-                        className="flex h-8 cursor-pointer items-center gap-1.5 rounded-md px-3 text-xs font-medium hover:bg-white/5"
-                        style={{ border: `1px solid ${hexWithAlpha(palette.border, 0.5)}`, color: palette.text }}
+                        className="flex h-[26px] cursor-pointer items-center gap-1.5 rounded-[4px] px-2.5 text-[11.5px] font-medium hover:bg-white/5"
+                        style={{ border: `1px solid ${hexWithAlpha(palette.border, 0.38)}`, color: palette.text }}
                       >
-                        <RefreshCw className="h-3.5 w-3.5" />
+                        <RefreshCw className="h-3 w-3" />
                         Restart LSP
                       </button>
                       {st.source === 'mason' && (
@@ -1275,10 +1253,10 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                           type="button"
                           disabled={isBusy}
                           onClick={() => void handleUninstallLsp(selectedLsp.id)}
-                          className="flex h-8 cursor-pointer items-center gap-1.5 rounded-md px-3 text-xs font-medium hover:bg-rose-500/15 disabled:opacity-50"
-                          style={{ color: '#FB7185', border: `1px solid ${hexWithAlpha('#FB7185', 0.35)}` }}
+                          className="flex h-[26px] cursor-pointer items-center gap-1.5 rounded-[4px] px-2.5 text-[11.5px] font-medium hover:bg-white/5 disabled:opacity-50"
+                          style={{ color: '#D47B84', border: `1px solid ${hexWithAlpha('#D47B84', 0.3)}` }}
                         >
-                          <Trash2 className="h-3.5 w-3.5" />
+                          <Trash2 className="h-3 w-3" />
                           Uninstall
                         </button>
                       )}
@@ -1288,16 +1266,16 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
               </div>
             </div>
 
-            <div className="space-y-2 text-xs">
-              <div className="text-[11px] font-semibold uppercase tracking-wider" style={{ color: palette.muted }}>
+            <div className="space-y-1.5 text-xs">
+              <div className="text-[11px] font-medium" style={{ color: palette.muted }}>
                 Neovim Command &amp; Binary Path
               </div>
               <pre
-                className="overflow-x-auto rounded-[7px] p-4 font-mono text-[12px] leading-relaxed"
+                className="overflow-x-auto rounded-[5px] p-3.5 font-mono text-[11.5px] leading-relaxed"
                 style={{
                   backgroundColor: palette.sidebarBg,
                   color: palette.text,
-                  boxShadow: `inset 0 0 0 1px ${hexWithAlpha(palette.border, 0.45)}`,
+                  border: `1px solid ${hexWithAlpha(palette.border, 0.28)}`,
                 }}
               >
                 {`:LspInstall ${selectedLsp.id}\n:LspInfo\n\nBinary: ${st?.binaryPath ?? '(not installed yet)'}\nDir:    ${st?.installDir ?? `~/.mindforge/lsp/${selectedLsp.id}`}`}
@@ -1306,46 +1284,34 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
           </div>
         );
       })() : selectedThemeExt ? (
-          <div className="mx-auto max-w-2xl space-y-6">
+          <div className="mx-auto max-w-2xl space-y-5">
             <div
-              className="flex flex-wrap items-start gap-5 pb-6"
-              style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.28)}` }}
+              className="flex flex-wrap items-start gap-4 pb-5"
+              style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.24)}` }}
             >
-              {selectedThemeExt.iconUrl ? (
-                <img
-                  src={selectedThemeExt.iconUrl}
-                  alt=""
-                  className="h-14 w-14 shrink-0 rounded-xl object-cover"
-                  style={{ backgroundColor: hexWithAlpha(palette.surface, 0.7) }}
-                />
-              ) : (
-                <div
-                  className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl font-mono text-lg font-bold"
-                  style={{ backgroundColor: hexWithAlpha(palette.accent, 0.16), color: palette.accent }}
-                >
-                  {selectedThemeExt.displayName.slice(0, 2).toUpperCase()}
-                </div>
-              )}
+              <ExtensionIcon
+                url={selectedThemeExt.iconUrl}
+                label={selectedThemeExt.displayName.slice(0, 2).toUpperCase()}
+                color={palette.accent}
+                bg={hexWithAlpha(palette.surface, 0.7)}
+                size="lg"
+              />
               <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <h2 className="text-lg font-semibold tracking-tight" style={{ color: palette.text }}>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-[15.5px] font-semibold tracking-tight" style={{ color: palette.text }}>
                     {selectedThemeExt.displayName}
                   </h2>
-                  <span className="font-mono text-[11px]" style={{ color: palette.muted }}>
+                  <span className="font-mono text-[11px] opacity-70" style={{ color: palette.muted }}>
                     {selectedThemeExt.version === 'installed' ? 'cached' : `v${selectedThemeExt.version}`}
                   </span>
                   {selectedThemeActive && (
-                    <span
-                      className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[10.5px] font-semibold"
-                      style={{ backgroundColor: hexWithAlpha('#34D399', 0.16), color: '#34D399' }}
-                    >
-                      <Check className="h-3 w-3" />
-                      Active
+                    <span className="text-[11px] font-medium" style={{ color: '#68B09A' }}>
+                      · Active
                     </span>
                   )}
                 </div>
 
-                <div className="mt-1 flex flex-wrap items-center gap-2 text-xs" style={{ color: palette.muted }}>
+                <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px]" style={{ color: palette.muted }}>
                   <span className="inline-flex items-center gap-1">
                     {selectedThemeExt.namespace}
                     {extDetails?.verified && (
@@ -1400,24 +1366,17 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                 </p>
 
                 {extDetails && extDetails.tags.length > 0 && (
-                  <div className="mt-2.5 flex flex-wrap gap-1">
-                    {extDetails.tags.slice(0, 8).map((tag) => (
-                      <span
-                        key={tag}
-                        className="rounded px-1.5 py-0.5 font-mono text-[10px]"
-                        style={{
-                          backgroundColor: hexWithAlpha(palette.surface, 0.75),
-                          border: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
-                          color: palette.muted,
-                        }}
-                      >
-                        {tag}
-                      </span>
+                  <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10.5px]" style={{ color: hexWithAlpha(palette.muted, 0.75) }}>
+                    {extDetails.tags.slice(0, 8).map((tag, idx) => (
+                      <React.Fragment key={tag}>
+                        {idx > 0 && <span aria-hidden="true" className="opacity-45">·</span>}
+                        <span>{tag}</span>
+                      </React.Fragment>
                     ))}
                   </div>
                 )}
 
-                <div className="mt-4 flex flex-wrap items-center gap-2">
+                <div className="mt-3.5 flex flex-wrap items-center gap-2">
                   {selectedThemeVariants.length > 0 || installedVsxExts.some((e) => e.id === selectedThemeExt.id) ? (
                     <>
                       {!selectedThemeActive && selectedThemeVariants[0] && (
@@ -1427,10 +1386,10 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                             onApplyCustomTheme?.(selectedThemeVariants[0].id);
                             onStatusToast?.(`Applied theme: ${selectedThemeVariants[0].label}`);
                           }}
-                          className="flex h-8 cursor-pointer items-center gap-1.5 rounded-md px-3.5 text-xs font-semibold"
+                          className="flex h-[26px] cursor-pointer items-center gap-1.5 rounded-[4px] px-3 text-[11.5px] font-medium transition-opacity hover:opacity-90"
                           style={{ backgroundColor: palette.accent, color: palette.bg }}
                         >
-                          <Check className="h-3.5 w-3.5" />
+                          <Check className="h-3 w-3" />
                           Apply Theme
                         </button>
                       )}
@@ -1441,8 +1400,8 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                             onApplyCustomTheme?.(null);
                             onStatusToast?.('Restored built-in theme');
                           }}
-                          className="h-8 cursor-pointer rounded-md px-3 text-xs font-medium hover:bg-white/5"
-                          style={{ border: `1px solid ${hexWithAlpha(palette.border, 0.5)}`, color: palette.text }}
+                          className="h-[26px] cursor-pointer rounded-[4px] px-2.5 text-[11.5px] font-medium hover:bg-white/5"
+                          style={{ border: `1px solid ${hexWithAlpha(palette.border, 0.38)}`, color: palette.text }}
                         >
                           Use Built-in Theme
                         </button>
@@ -1460,15 +1419,15 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                                 setActiveIconTheme(targetIconTheme);
                                 onStatusToast?.(`✓ File Icon Theme: ${selectedThemeExt.displayName}`);
                               }}
-                              className="flex h-8 cursor-pointer items-center gap-1.5 rounded-md px-3.5 text-xs font-semibold"
+                              className="flex h-[26px] cursor-pointer items-center gap-1.5 rounded-[4px] px-3 text-[11.5px] font-medium transition-opacity hover:opacity-90"
                               style={{
                                 backgroundColor: isCurrentIcon
-                                  ? hexWithAlpha('#10B981', 0.16)
+                                  ? hexWithAlpha('#68B09A', 0.14)
                                   : palette.accent,
-                                color: isCurrentIcon ? '#34D399' : palette.bg,
+                                color: isCurrentIcon ? '#68B09A' : palette.bg,
                               }}
                             >
-                              <Check className="h-3.5 w-3.5" />
+                              <Check className="h-3 w-3" />
                               {isCurrentIcon ? 'Active File Icon Theme' : 'Set File Icon Theme'}
                             </button>
                           );
@@ -1476,10 +1435,10 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                       <button
                         type="button"
                         onClick={() => handleUninstallVsx(selectedThemeExt.id, selectedThemeExt.displayName)}
-                        className="flex h-8 cursor-pointer items-center gap-1.5 rounded-md px-3 text-xs font-medium hover:bg-rose-500/15"
-                        style={{ color: '#FB7185', border: `1px solid ${hexWithAlpha('#FB7185', 0.35)}` }}
+                        className="flex h-[26px] cursor-pointer items-center gap-1.5 rounded-[4px] px-2.5 text-[11.5px] font-medium hover:bg-white/5"
+                        style={{ color: '#D47B84', border: `1px solid ${hexWithAlpha('#D47B84', 0.3)}` }}
                       >
-                        <Trash2 className="h-3.5 w-3.5" />
+                        <Trash2 className="h-3 w-3" />
                         Uninstall
                       </button>
                     </>
@@ -1488,13 +1447,13 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                       type="button"
                       disabled={installingId === selectedThemeExt.id}
                       onClick={() => void handleInstallVsx(selectedThemeExt)}
-                      className="flex h-8 cursor-pointer items-center gap-1.5 rounded-md px-4 text-xs font-semibold disabled:opacity-50"
+                      className="flex h-[26px] cursor-pointer items-center gap-1.5 rounded-[4px] px-3 text-[11.5px] font-medium transition-opacity hover:opacity-90 disabled:opacity-50"
                       style={{ backgroundColor: palette.accent, color: palette.bg }}
                     >
                       {installingId === selectedThemeExt.id ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        <Loader2 className="h-3 w-3 animate-spin" />
                       ) : (
-                        <Download className="h-3.5 w-3.5" />
+                        <Download className="h-3 w-3" />
                       )}
                       {installingId === selectedThemeExt.id ? 'Installing…' : 'Install & Apply'}
                     </button>
@@ -1504,8 +1463,8 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
             </div>
 
             {selectedThemeVariants.length > 0 && previewVariant && (
-              <div className="space-y-4">
-                <div className="flex flex-wrap gap-2">
+              <div className="space-y-3.5">
+                <div className="flex flex-wrap gap-1.5">
                   {selectedThemeVariants.map((t) => {
                     const active = t.id === activeCustomThemeId;
                     return (
@@ -1516,46 +1475,46 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                           onApplyCustomTheme?.(t.id);
                           onStatusToast?.(`Applied theme: ${t.label}`);
                         }}
-                        className="flex cursor-pointer items-center gap-2 rounded-lg px-3 py-1.5 text-xs"
+                        className="flex cursor-pointer items-center gap-2 rounded-[4px] px-2.5 py-1 text-[11.5px] transition-colors"
                         style={{
                           backgroundColor: active
-                            ? hexWithAlpha(palette.accent, 0.16)
-                            : hexWithAlpha(palette.surface, 0.65),
-                          border: `1px solid ${active ? palette.accent : hexWithAlpha(palette.border, 0.45)}`,
-                          color: active ? palette.accent : palette.text,
+                            ? hexWithAlpha(palette.accent, 0.12)
+                            : hexWithAlpha(palette.surface, 0.45),
+                          border: `1px solid ${active ? hexWithAlpha(palette.accent, 0.55) : hexWithAlpha(palette.border, 0.3)}`,
+                          color: active ? palette.text : hexWithAlpha(palette.text, 0.85),
                         }}
                       >
                         <span className="flex items-center gap-0.5">
                           {[t.palette.bg, t.palette.sidebarBg, t.palette.accent, t.palette.text].map((hex, i) => (
-                            <span key={i} className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: hex }} />
+                            <span key={i} className="h-2 w-2 rounded-full" style={{ backgroundColor: hex }} />
                           ))}
                         </span>
                         <span>{t.label}</span>
-                        {active && <Check className="h-3 w-3" />}
+                        {active && <Check className="h-3 w-3" style={{ color: palette.accent }} />}
                       </button>
                     );
                   })}
                 </div>
 
                 <div
-                  className="overflow-hidden rounded-xl"
+                  className="overflow-hidden rounded-[6px]"
                   style={{
                     backgroundColor: previewVariant.palette.bg,
-                    border: `1px solid ${previewVariant.palette.border}`,
+                    border: `1px solid ${hexWithAlpha(previewVariant.palette.border, 0.6)}`,
                   }}
                 >
                   <div
-                    className="flex items-center justify-between px-3.5 py-2 font-mono text-[11px]"
+                    className="flex items-center justify-between px-3 py-1.5 font-mono text-[10.5px]"
                     style={{
                       backgroundColor: previewVariant.palette.sidebarBg,
-                      borderBottom: `1px solid ${previewVariant.palette.border}`,
+                      borderBottom: `1px solid ${hexWithAlpha(previewVariant.palette.border, 0.6)}`,
                       color: previewVariant.palette.muted,
                     }}
                   >
                     <span>analytics.py — {previewVariant.label}</span>
                     <span>{previewVariant.palette.isLight ? 'Light' : 'Dark'}</span>
                   </div>
-                  <pre className="m-0 overflow-x-auto p-4 font-mono text-xs leading-relaxed">
+                  <pre className="m-0 overflow-x-auto p-3.5 font-mono text-[11.5px] leading-relaxed">
                     <span style={{ color: previewVariant.palette.muted }}># Python + SQL preview{'\n'}</span>
                     <span style={{ color: previewVariant.palette.accent }}>def </span>
                     <span style={{ color: previewVariant.palette.highlight }}>fetch_top_users</span>
@@ -1572,11 +1531,11 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
 
             {/* Rich Open VSX README / Overview */}
             <div
-              className="space-y-3 pt-4"
-              style={{ borderTop: `1px solid ${hexWithAlpha(palette.border, 0.25)}` }}
+              className="space-y-2.5 pt-4"
+              style={{ borderTop: `1px solid ${hexWithAlpha(palette.border, 0.22)}` }}
             >
               <div className="flex items-center justify-between">
-                <span className="text-[11px] font-semibold tracking-wider uppercase" style={{ color: palette.muted }}>
+                <span className="text-[11px] font-medium" style={{ color: palette.muted }}>
                   Overview
                 </span>
                 {extDetailsLoading && (
@@ -1603,28 +1562,23 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
             const isInst = installedSet.has(selectedPlugin.id);
             const isDis = disabledSet.has(selectedPlugin.id);
             return (
-              <div className="mx-auto max-w-2xl space-y-6">
+              <div className="mx-auto max-w-2xl space-y-5">
                 <div
-                  className="flex flex-wrap items-start gap-5 pb-6"
-                  style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.28)}` }}
+                  className="flex flex-wrap items-start gap-4 pb-5"
+                  style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.24)}` }}
                 >
-                  <div
-                    className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl font-mono text-base font-bold"
-                    style={{ backgroundColor: mono.bg, color: mono.fg }}
-                  >
-                    {mono.text}
-                  </div>
+                  <ExtensionIcon label={mono.text} color={mono.color} size="lg" />
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <h2 className="text-lg font-semibold tracking-tight" style={{ color: palette.text }}>
+                      <h2 className="text-[15.5px] font-semibold tracking-tight" style={{ color: palette.text }}>
                         {selectedPlugin.name}
                       </h2>
-                      <span className="font-mono text-[11px]" style={{ color: palette.muted }}>
+                      <span className="font-mono text-[11px] opacity-70" style={{ color: palette.muted }}>
                         v{selectedPlugin.version}
                       </span>
                     </div>
-                    <div className="mt-1 flex items-center gap-1.5 text-xs" style={{ color: palette.muted }}>
-                      <BadgeCheck className="h-3.5 w-3.5" style={{ color: palette.accent }} />
+                    <div className="mt-1 flex items-center gap-1.5 text-[11px]" style={{ color: palette.muted }}>
+                      <BadgeCheck className="h-3.5 w-3.5 opacity-80" style={{ color: palette.accent }} />
                       <span>{selectedPlugin.publisher}</span>
                       <span>·</span>
                       <span>{selectedPlugin.category}</span>
@@ -1632,15 +1586,15 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                     <p className="mt-2.5 text-xs leading-relaxed" style={{ color: hexWithAlpha(palette.text, 0.82) }}>
                       {selectedPlugin.description}
                     </p>
-                    <div className="mt-4 flex flex-wrap items-center gap-2">
+                    <div className="mt-3.5 flex flex-wrap items-center gap-2">
                       {!isInst ? (
                         <button
                           type="button"
                           onClick={() => onInstallPlugin(selectedPlugin)}
-                          className="flex h-8 cursor-pointer items-center gap-1.5 rounded-md px-4 text-xs font-semibold"
+                          className="flex h-[26px] cursor-pointer items-center gap-1.5 rounded-[4px] px-3 text-[11.5px] font-medium transition-opacity hover:opacity-90"
                           style={{ backgroundColor: palette.accent, color: palette.bg }}
                         >
-                          <Download className="h-3.5 w-3.5" />
+                          <Download className="h-3 w-3" />
                           Install
                         </button>
                       ) : (
@@ -1648,19 +1602,19 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                           <button
                             type="button"
                             onClick={() => onTogglePluginEnabled(selectedPlugin)}
-                            className="flex h-8 cursor-pointer items-center gap-1.5 rounded-md px-3 text-xs font-medium hover:bg-white/5"
-                            style={{ border: `1px solid ${hexWithAlpha(palette.border, 0.5)}`, color: palette.text }}
+                            className="flex h-[26px] cursor-pointer items-center gap-1.5 rounded-[4px] px-2.5 text-[11.5px] font-medium hover:bg-white/5"
+                            style={{ border: `1px solid ${hexWithAlpha(palette.border, 0.38)}`, color: palette.text }}
                           >
-                            <Power className="h-3.5 w-3.5" />
+                            <Power className="h-3 w-3" />
                             {isDis ? 'Enable' : 'Disable'}
                           </button>
                           <button
                             type="button"
                             onClick={() => onUninstallPlugin(selectedPlugin)}
-                            className="flex h-8 cursor-pointer items-center gap-1.5 rounded-md px-3 text-xs font-medium hover:bg-rose-500/15"
-                            style={{ color: '#FB7185', border: `1px solid ${hexWithAlpha('#FB7185', 0.35)}` }}
+                            className="flex h-[26px] cursor-pointer items-center gap-1.5 rounded-[4px] px-2.5 text-[11.5px] font-medium hover:bg-white/5"
+                            style={{ color: '#D47B84', border: `1px solid ${hexWithAlpha('#D47B84', 0.3)}` }}
                           >
-                            <Trash2 className="h-3.5 w-3.5" />
+                            <Trash2 className="h-3 w-3" />
                             Uninstall
                           </button>
                         </>
@@ -1670,8 +1624,8 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                 </div>
 
                 {selectedPlugin.effectSummary && (
-                  <div className="space-y-1.5">
-                    <div className="text-[11px] font-semibold uppercase tracking-wider" style={{ color: palette.muted }}>
+                  <div className="space-y-1">
+                    <div className="text-[11px] font-medium" style={{ color: palette.muted }}>
                       What it enables
                     </div>
                     <p className="text-xs leading-relaxed" style={{ color: hexWithAlpha(palette.text, 0.85) }}>
@@ -1681,9 +1635,9 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                 )}
 
                 {selectedPlugin.luaSnippet && (
-                  <div className="space-y-2">
+                  <div className="space-y-1.5">
                     <div className="flex items-center justify-between">
-                      <span className="text-[11px] font-semibold uppercase tracking-wider" style={{ color: palette.muted }}>
+                      <span className="text-[11px] font-medium" style={{ color: palette.muted }}>
                         init.lua Snippet
                       </span>
                       <button
@@ -1693,7 +1647,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                           setCopiedLua(true);
                           window.setTimeout(() => setCopiedLua(false), 1400);
                         }}
-                        className="flex cursor-pointer items-center gap-1 rounded px-2 py-0.5 text-[11px] hover:bg-white/5"
+                        className="flex cursor-pointer items-center gap-1 rounded-[3px] px-2 py-0.5 text-[11px] hover:bg-white/5"
                         style={{ color: palette.muted }}
                       >
                         {copiedLua ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
@@ -1701,10 +1655,10 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                       </button>
                     </div>
                     <pre
-                      className="overflow-x-auto rounded-lg p-3.5 font-mono text-xs"
+                      className="overflow-x-auto rounded-[5px] p-3.5 font-mono text-[11.5px] leading-relaxed"
                       style={{
                         backgroundColor: palette.sidebarBg,
-                        border: `1px solid ${hexWithAlpha(palette.border, 0.4)}`,
+                        border: `1px solid ${hexWithAlpha(palette.border, 0.28)}`,
                         color: palette.highlight,
                       }}
                     >

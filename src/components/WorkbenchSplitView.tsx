@@ -104,7 +104,7 @@ export const WorkbenchSplitView: React.FC<WorkbenchSplitViewProps> = ({
         fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
       }}
     >
-      {/* ── LEFT RAIL (High-contrast MF IDE rail with crisp hierarchy & search well) ── */}
+      {/* ── LEFT RAIL (Quiet, subtle VS Code-grade sidebar) ── */}
       <aside
         className="relative flex h-full shrink-0 flex-col select-none"
         style={{
@@ -114,42 +114,39 @@ export const WorkbenchSplitView: React.FC<WorkbenchSplitViewProps> = ({
       >
         {/* Row 1 (h-9 = 36px): matches ExplorerSidebar Row 1 & EditorTabBar rhythm */}
         <div className="flex h-9 shrink-0 items-center justify-between gap-2 px-2.5">
-          <div className="flex min-w-0 items-center gap-2">
+          <div className="flex min-w-0 items-center gap-1.5">
             <button
               type="button"
               onClick={onClose}
               data-tooltip="Back to Editor (Esc)"
-              className="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md transition-colors hover:bg-white/10"
-              style={{
-                color: palette.text,
-                backgroundColor: hexWithAlpha(palette.surface, 0.55),
-                boxShadow: `inset 0 0 0 1px ${hexWithAlpha(palette.border, 0.4)}`,
-              }}
+              className="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-[4px] opacity-65 transition-all hover:bg-white/[0.06] hover:opacity-100"
+              style={{ color: palette.text }}
             >
               <ArrowLeft className="h-3.5 w-3.5" />
             </button>
             <span
-              className="truncate text-[12px] font-bold tracking-wider uppercase"
-              style={{ color: palette.text }}
+              className="truncate text-[11.5px] font-semibold tracking-tight"
+              style={{ color: hexWithAlpha(palette.text, 0.9) }}
             >
               {sidebarTitle}
             </span>
           </div>
           {sidebarHeaderActions && (
-            <div className="flex shrink-0 items-center gap-1">{sidebarHeaderActions}</div>
+            <div className="flex shrink-0 items-center gap-0.5">{sidebarHeaderActions}</div>
           )}
         </div>
 
-        {/* Row 2 (h-9): Taller, borderless, clean VS Code-style search input */}
+        {/* Row 2: Subtle search input well aligned cleanly */}
         {sidebarSubHeader && (
           <div
-            className="flex h-9 shrink-0 items-center px-2.5 pb-1.5"
-            style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.36)}` }}
+            className="flex h-8 shrink-0 items-center px-2.5 pb-1.5"
+            style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.24)}` }}
           >
             <div
-              className="flex h-7 w-full items-center rounded-[5px] px-2 transition-colors"
+              className="flex h-[26px] w-full items-center rounded-[4px] px-2 transition-colors"
               style={{
-                backgroundColor: hexWithAlpha(palette.bg, 0.72),
+                backgroundColor: hexWithAlpha(palette.bg, 0.5),
+                border: `1px solid ${hexWithAlpha(palette.border, 0.32)}`,
               }}
             >
               {sidebarSubHeader}
@@ -163,7 +160,7 @@ export const WorkbenchSplitView: React.FC<WorkbenchSplitViewProps> = ({
         {/* Optional Pinned Footer */}
         {sidebarFooter && <div className="shrink-0">{sidebarFooter}</div>}
 
-        {/* Exact same right-edge drag handle as ExplorerSidebar */}
+        {/* Quiet hairline right-edge splitter */}
         {onResizeSidebarWidth && (
           <div
             role="separator"
@@ -172,78 +169,54 @@ export const WorkbenchSplitView: React.FC<WorkbenchSplitViewProps> = ({
             onDoubleClick={() => onResizeSidebarWidth(228)}
             data-tooltip="Drag to resize sidebar (double-click to reset)"
             data-tooltip-pos="right"
-            className="group absolute top-0 -right-1.5 bottom-0 z-20 flex w-3 cursor-col-resize items-center justify-center select-none"
+            className="group absolute top-0 -right-1 bottom-0 z-20 flex w-2 cursor-col-resize items-center justify-center select-none"
           >
             <span
-              className="h-12 w-1 rounded-full transition-all group-hover:h-16"
+              className="h-full w-px transition-opacity duration-150 group-hover:opacity-100"
               style={{
-                backgroundColor: resizing
-                  ? palette.accent
-                  : hexWithAlpha(palette.border, 0.72),
+                backgroundColor: resizing ? palette.accent : hexWithAlpha(palette.border, 0.45),
+                opacity: resizing ? 1 : 0,
               }}
             />
           </div>
         )}
       </aside>
 
-      {/* ── RIGHT MAIN CARD (Signature MF IDE elevated surface with accent crest & crisp rim) ── */}
+      {/* ── RIGHT MAIN CARD (Single-elevation subtle hairline surface) ── */}
       <section
-        className="relative flex min-w-0 flex-1 flex-col overflow-hidden rounded-[7px]"
+        className="relative flex min-w-0 flex-1 flex-col overflow-hidden rounded-[6px]"
         style={{
           backgroundColor: palette.bg,
-          boxShadow: palette.isLight
-            ? `0 10px 30px -10px rgba(15, 23, 42, 0.16), 0 0 0 1px ${hexWithAlpha(palette.border, 0.72)}, inset 0 1px 0 rgba(255, 255, 255, 0.85)`
-            : `0 12px 34px -10px rgba(0, 0, 0, 0.62), 0 0 0 1px ${hexWithAlpha(palette.border, 0.56)}, inset 0 1px 0 rgba(255, 255, 255, 0.08)`,
+          border: `1px solid ${hexWithAlpha(palette.border, palette.isLight ? 0.55 : 0.34)}`,
         }}
       >
-        {/* Signature MF IDE 2px Forge Accent Crest */}
-        <div
-          aria-hidden="true"
-          className="h-[2px] w-full shrink-0"
-          style={{
-            background: `linear-gradient(90deg, ${palette.accent}, ${hexWithAlpha(palette.highlight, 0.75)} 45%, ${hexWithAlpha(palette.accent, 0.08)} 100%)`,
-          }}
-        />
-
-        {/* Row 1 (h-9 = 36px): Elevated tab bar */}
+        {/* Row 1 (h-9 = 36px): Calm tab bar */}
         <header
           className="flex h-9 shrink-0 items-center justify-between gap-3 px-2 select-none"
           style={{
             backgroundColor: palette.sidebarBg,
-            borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.42)}`,
+            borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.28)}`,
           }}
         >
           <div
-            className="relative flex h-7 items-center gap-2 rounded-[5px] px-3 text-[12px] font-semibold"
+            className="relative flex h-[26px] items-center gap-2 rounded-[4px] px-2.5 text-[11.5px] font-medium"
             style={{
               backgroundColor: palette.bg,
               color: palette.text,
-              boxShadow: `0 2px 6px rgba(0, 0, 0, 0.28), inset 0 0 0 1px ${hexWithAlpha(palette.accent, 0.35)}`,
+              border: `1px solid ${hexWithAlpha(palette.border, 0.32)}`,
             }}
           >
-            <span
-              className="h-2 w-2 shrink-0 rounded-full"
-              style={{
-                backgroundColor: palette.accent,
-                boxShadow: `0 0 8px ${hexWithAlpha(palette.accent, 0.75)}`,
-              }}
-            />
             <span>{sidebarTitle}</span>
             <button
               type="button"
               onClick={onClose}
               aria-label={`Close ${sidebarTitle}`}
               data-tooltip="Back to Editor (Esc)"
-              className="ml-0.5 flex h-4 w-4 cursor-pointer items-center justify-center rounded transition-colors hover:bg-white/15"
+              className="ml-0.5 flex h-4 w-4 cursor-pointer items-center justify-center rounded opacity-55 transition-all hover:bg-white/10 hover:opacity-100"
               style={{ color: palette.text }}
             >
               <X className="h-3 w-3" />
             </button>
-            <span
-              aria-hidden="true"
-              className="absolute right-2 bottom-0 left-2 h-[2px] rounded-full"
-              style={{ backgroundColor: palette.accent }}
-            />
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5 pr-1">
@@ -251,17 +224,16 @@ export const WorkbenchSplitView: React.FC<WorkbenchSplitViewProps> = ({
           </div>
         </header>
 
-        {/* Row 2 (h-8): Crisp high-contrast BreadcrumbBar */}
+        {/* Row 2 (h-7 = 28px): Quiet BreadcrumbBar */}
         <div
-          className="flex h-8 shrink-0 items-center gap-1.5 px-4 text-[12px] select-none"
+          className="flex h-7 shrink-0 items-center gap-1 px-4 text-[11px] select-none"
           style={{
-            backgroundColor: hexWithAlpha(palette.surface, 0.32),
-            borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.42)}`,
+            borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.22)}`,
           }}
         >
-          <span className="font-medium" style={{ color: palette.muted }}>{sidebarTitle}</span>
-          <ChevronRight className="h-3.5 w-3.5 shrink-0" style={{ color: palette.muted }} />
-          <span className="truncate font-semibold" style={{ color: palette.text }}>
+          <span style={{ color: hexWithAlpha(palette.muted, 0.8) }}>{sidebarTitle}</span>
+          <ChevronRight className="h-3 w-3 shrink-0 opacity-45" style={{ color: palette.muted }} />
+          <span className="truncate font-medium" style={{ color: hexWithAlpha(palette.text, 0.88) }}>
             {activeBreadcrumb}
           </span>
         </div>

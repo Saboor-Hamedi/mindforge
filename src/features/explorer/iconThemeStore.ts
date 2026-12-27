@@ -40,31 +40,31 @@ export function detectIconThemeFromExtension(extIdOrName: string): FileIconTheme
 }
 
 const MATERIAL_FOLDER_COLORS: Record<string, { color: string; badge?: string }> = {
-  src: { color: '#38BDF8', badge: 'src' },
-  components: { color: '#34D399' },
-  hooks: { color: '#A78BFA' },
-  utils: { color: '#FBBF24' },
-  features: { color: '#818CF8' },
-  tests: { color: '#FB7185' },
-  test: { color: '#FB7185' },
-  __tests__: { color: '#FB7185' },
-  public: { color: '#F472B6' },
-  assets: { color: '#F472B6' },
-  images: { color: '#F472B6' },
-  styles: { color: '#38BDF8' },
-  css: { color: '#38BDF8' },
-  docs: { color: '#60A5FA' },
-  data: { color: '#2DD4BF' },
-  scripts: { color: '#FB923C' },
-  'src-tauri': { color: '#F97316' },
-  server: { color: '#22C55E' },
-  api: { color: '#22C55E' },
-  routes: { color: '#22C55E' },
-  config: { color: '#94A3B8' },
-  '.mindforge': { color: '#F43F5E' },
-  '.github': { color: '#94A3B8' },
-  brain: { color: '#C084FC' },
-  appcontainer: { color: '#38BDF8' },
+  src: { color: '#6BA8C9', badge: 'src' },
+  components: { color: '#68B09A' },
+  hooks: { color: '#9D8EC9' },
+  utils: { color: '#C9A86A' },
+  features: { color: '#7D90C9' },
+  tests: { color: '#C47D88' },
+  test: { color: '#C47D88' },
+  __tests__: { color: '#C47D88' },
+  public: { color: '#BA85A2' },
+  assets: { color: '#BA85A2' },
+  images: { color: '#BA85A2' },
+  styles: { color: '#6BA8C9' },
+  css: { color: '#6BA8C9' },
+  docs: { color: '#789EC4' },
+  data: { color: '#64ACA5' },
+  scripts: { color: '#C4946E' },
+  'src-tauri': { color: '#C28A68' },
+  server: { color: '#72AA84' },
+  api: { color: '#72AA84' },
+  routes: { color: '#72AA84' },
+  config: { color: '#8A94A3' },
+  '.mindforge': { color: '#B87C86' },
+  '.github': { color: '#8A94A3' },
+  brain: { color: '#A38CC4' },
+  appcontainer: { color: '#6BA8C9' },
 };
 
 export function getFolderIconColor(
@@ -74,7 +74,7 @@ export function getFolderIconColor(
   muted: string
 ): string {
   if (theme === 'minimal') return muted;
-  if (theme === 'vscode') return '#60A5FA';
+  if (theme === 'vscode') return '#8A9BAE';
   if (theme === 'symbols') return MATERIAL_FOLDER_COLORS[folderName.toLowerCase()]?.color ?? muted;
-  return MATERIAL_FOLDER_COLORS[folderName.toLowerCase()]?.color ?? fallback;
+  return MATERIAL_FOLDER_COLORS[folderName.toLowerCase()]?.color ?? muted;
 }
