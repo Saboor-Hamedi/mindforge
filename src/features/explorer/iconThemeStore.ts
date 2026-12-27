@@ -39,33 +39,78 @@ export function detectIconThemeFromExtension(extIdOrName: string): FileIconTheme
   return 'vscode';
 }
 
-const MATERIAL_FOLDER_COLORS: Record<string, { color: string; badge?: string }> = {
-  src: { color: '#6BA8C9', badge: 'src' },
-  components: { color: '#68B09A' },
-  hooks: { color: '#9D8EC9' },
-  utils: { color: '#C9A86A' },
-  features: { color: '#7D90C9' },
-  tests: { color: '#C47D88' },
-  test: { color: '#C47D88' },
-  __tests__: { color: '#C47D88' },
-  public: { color: '#BA85A2' },
-  assets: { color: '#BA85A2' },
-  images: { color: '#BA85A2' },
-  styles: { color: '#6BA8C9' },
-  css: { color: '#6BA8C9' },
-  docs: { color: '#789EC4' },
-  data: { color: '#64ACA5' },
-  scripts: { color: '#C4946E' },
-  'src-tauri': { color: '#C28A68' },
-  server: { color: '#72AA84' },
-  api: { color: '#72AA84' },
-  routes: { color: '#72AA84' },
-  config: { color: '#8A94A3' },
-  '.mindforge': { color: '#B87C86' },
-  '.github': { color: '#8A94A3' },
-  brain: { color: '#A38CC4' },
-  appcontainer: { color: '#6BA8C9' },
+export type FolderBadgeKind =
+  | 'src'
+  | 'components'
+  | 'hooks'
+  | 'utils'
+  | 'features'
+  | 'tests'
+  | 'media'
+  | 'styles'
+  | 'docs'
+  | 'data'
+  | 'scripts'
+  | 'tauri'
+  | 'server'
+  | 'config'
+  | 'github'
+  | 'mindforge'
+  | 'node';
+
+const MATERIAL_FOLDER_META: Record<string, { color: string; openColor?: string; badge?: FolderBadgeKind }> = {
+  src: { color: '#66BB6A', badge: 'src' },
+  appcontainer: { color: '#42A5F5', badge: 'src' },
+  components: { color: '#26C6DA', badge: 'components' },
+  ui: { color: '#26C6DA', badge: 'components' },
+  hooks: { color: '#7E57C2', badge: 'hooks' },
+  utils: { color: '#26A69A', badge: 'utils' },
+  helpers: { color: '#26A69A', badge: 'utils' },
+  lib: { color: '#26A69A', badge: 'utils' },
+  features: { color: '#5C6BC0', badge: 'features' },
+  tests: { color: '#66BB6A', badge: 'tests' },
+  test: { color: '#66BB6A', badge: 'tests' },
+  __tests__: { color: '#66BB6A', badge: 'tests' },
+  spec: { color: '#66BB6A', badge: 'tests' },
+  public: { color: '#26A69A', badge: 'media' },
+  assets: { color: '#EC407A', badge: 'media' },
+  images: { color: '#EC407A', badge: 'media' },
+  img: { color: '#EC407A', badge: 'media' },
+  media: { color: '#EC407A', badge: 'media' },
+  styles: { color: '#29B6F6', badge: 'styles' },
+  css: { color: '#29B6F6', badge: 'styles' },
+  theme: { color: '#AB47BC', badge: 'styles' },
+  themes: { color: '#AB47BC', badge: 'styles' },
+  docs: { color: '#42A5F5', badge: 'docs' },
+  doc: { color: '#42A5F5', badge: 'docs' },
+  brain: { color: '#42A5F5', badge: 'docs' },
+  data: { color: '#FFCA28', badge: 'data' },
+  db: { color: '#FFCA28', badge: 'data' },
+  database: { color: '#FFCA28', badge: 'data' },
+  sql: { color: '#FFCA28', badge: 'data' },
+  scripts: { color: '#FF7043', badge: 'scripts' },
+  'src-tauri': { color: '#FF8F00', badge: 'tauri' },
+  server: { color: '#43A047', badge: 'server' },
+  api: { color: '#43A047', badge: 'server' },
+  routes: { color: '#43A047', badge: 'server' },
+  config: { color: '#78909C', badge: 'config' },
+  '.config': { color: '#78909C', badge: 'config' },
+  '.mindforge': { color: '#7C4DFF', badge: 'mindforge' },
+  '.github': { color: '#546E7A', badge: 'github' },
+  '.vscode': { color: '#1E88E5', badge: 'config' },
+  node_modules: { color: '#8BC34A', badge: 'node' },
+  casks: { color: '#EF5350' },
+  dist: { color: '#FF7043' },
+  build: { color: '#FF7043' },
+  icons: { color: '#FFCA28', badge: 'media' },
+  types: { color: '#29B6F6', badge: 'src' },
+  state: { color: '#7E57C2', badge: 'hooks' },
+  store: { color: '#7E57C2', badge: 'hooks' },
 };
+
+export function getFolderBadge(folderName: string): FolderBadgeKind | undefined {
+  return MATERIAL_FOLDER_META[folderName.toLowerCase()]?.badge;
+}
 
 export function getFolderIconColor(
   folderName: string,
@@ -74,7 +119,8 @@ export function getFolderIconColor(
   muted: string
 ): string {
   if (theme === 'minimal') return muted;
-  if (theme === 'vscode') return '#8A9BAE';
-  if (theme === 'symbols') return MATERIAL_FOLDER_COLORS[folderName.toLowerCase()]?.color ?? muted;
-  return MATERIAL_FOLDER_COLORS[folderName.toLowerCase()]?.color ?? muted;
+  if (theme === 'vscode') return '#90A4AE';
+  const meta = MATERIAL_FOLDER_META[folderName.toLowerCase()];
+  if (theme === 'symbols') return meta?.color ?? '#90A4AE';
+  return meta?.color ?? (fallback && fallback !== '#94A3B8' ? '#90A4AE' : '#90A4AE');
 }

@@ -1274,6 +1274,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       return;
     }
     const raf = window.requestAnimationFrame(() => {
+      if (document.querySelector('[role="dialog"]')) return;
       const ta = textareaRef.current;
       if (!ta) return;
       const target = Math.max(0, Math.min(liveVimCursorRef.current, ta.value.length));
@@ -1679,8 +1680,10 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
 
     if (fileChanged || focusSignalChanged) {
       if (mouseSelection !== null) setMouseSelection(null);
-      ta.focus({ preventScroll: true });
-      setFocused(true);
+      if (!document.querySelector('[role="dialog"]')) {
+        ta.focus({ preventScroll: true });
+        setFocused(true);
+      }
     }
 
     const liveText = ta.value;

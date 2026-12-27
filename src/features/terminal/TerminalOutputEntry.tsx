@@ -13,6 +13,7 @@ import React, { useState } from 'react';
 import { Check, CheckCircle2, Clock, Copy, MessageSquare, Terminal, XCircle } from 'lucide-react';
 import { ThemePalette } from '../../types';
 import { hexWithAlpha } from '../../data/themes';
+import { renderAnsiLine, stripAnsiCodes } from './ansiRenderer';
 
 export interface TerminalEntryItem {
   id: string;
@@ -100,8 +101,8 @@ export const TerminalOutputEntry: React.FC<TerminalOutputEntryProps> = ({
 
   const handleCopy = (e: React.MouseEvent) => {
     e.stopPropagation();
-    const toCopy = parsedHeader ? bodyText || entry.text : entry.text;
-    void navigator.clipboard?.writeText(toCopy);
+    const raw = parsedHeader ? bodyText || entry.text : entry.text;
+    void navigator.clipboard?.writeText(stripAnsiCodes(raw));
     setCopied(true);
     window.setTimeout(() => setCopied(false), 1400);
   };
@@ -191,7 +192,7 @@ export const TerminalOutputEntry: React.FC<TerminalOutputEntryProps> = ({
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
-                  onAskMentorAboutError(entry.text);
+                  onAskMentorAboutError(stripAnsiCodes(entry.text));
                 }}
                 className="inline-flex cursor-pointer items-center gap-1 rounded-[5px] px-1.5 py-0.5 font-sans text-[10px] font-medium transition-opacity hover:bg-white/6"
                 style={{ color: palette.accent }}
@@ -212,7 +213,7 @@ export const TerminalOutputEntry: React.FC<TerminalOutputEntryProps> = ({
           >
             {bodyLines.map((ln, idx) => (
               <div key={idx} className="min-h-[1.25em]">
-                {renderClickableLine(ln)}
+                {renderAnsiLine(ln, renderClickableLine)}
               </div>
             ))}
           </div>
@@ -225,16 +226,16 @@ export const TerminalOutputEntry: React.FC<TerminalOutputEntryProps> = ({
   if (entry.kind === 'command') {
     const cmdText = entry.text.startsWith('$ ') ? entry.text.slice(2) : entry.text;
     return (
-      <div className="mt-2 mb-1 flex items-center gap-1.5 text-[11.5px] font-semibold">
+      <div className="mt-1.5 mb-0.5 flex items-center gap-1.5 text-[11.5px] font-semibold">
         <Terminal className="h-3 w-3 shrink-0 opacity-70" style={{ color: palette.accent }} />
         <span style={{ color: palette.accent }}>{cmdText}</span>
       </div>
     );
   }
 
-  // Standard Shell / Info / Error Output
+  // Standard Shell / Info / Error Output (supports full ANSI colors)
   return (
-    <div className="group mb-1.5 space-y-1">
+    <div className="group mb-1 space-y-0.5">
       <div
         className="flex items-start justify-between gap-2 whitespace-pre-wrap break-words"
         style={{
@@ -246,9 +247,11 @@ export const TerminalOutputEntry: React.FC<TerminalOutputEntryProps> = ({
                 : palette.text,
         }}
       >
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-1 leading-[1.45]">
           {lines.map((line, i) => (
-            <div key={i}>{renderClickableLine(line)}</div>
+            <div key={i} className="min-h-[1.2em]">
+              {renderAnsiLine(line, renderClickableLine)}
+            </div>
           ))}
         </div>
         {entry.kind === 'error' && onAskMentorAboutError && (

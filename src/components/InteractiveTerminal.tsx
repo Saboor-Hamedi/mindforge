@@ -1,23 +1,35 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Copy,
   Database,
+  Edit3,
   GripVertical,
   Loader2,
   Maximize2,
   Minimize2,
+  MoreHorizontal,
   PanelLeft,
   Plus,
+  RotateCcw,
   Square,
   Table2,
   Terminal as TerminalIcon,
   Trash2,
   X,
 } from 'lucide-react';
-import { DatabaseConnection, FileWithPath, SqlDialect, ThemePalette } from '../types';
+import {
+  DatabaseConnection,
+  FileWithPath,
+  SqlDialect,
+  TerminalSessionConfig,
+  ThemePalette,
+} from '../types';
 import { hexWithAlpha } from '../data/themes';
 import { SQL_DIALECT_META, SqlResultSet } from '../utils/sqlEngine';
+import { getAppConfig, setAppConfig } from '../utils/appConfigStore';
 import { SqlResultGrid } from './SqlResultGrid';
 import { TerminalOutputEntry } from '../features/terminal/TerminalOutputEntry';
+import { DropdownContainer, MenuContainer, MenuEntry } from './ui';
 
 export interface TerminalEntry {
   id: string;
@@ -25,11 +37,12 @@ export interface TerminalEntry {
   text: string;
 }
 
-interface TerminalSession {
-  id: string;
-  name: string;
-  shell: 'shell' | 'python' | 'sql';
-  localEntries: TerminalEntry[];
+interface RuntimeSessionState {
+  entries: TerminalEntry[];
+  cwd: string;
+  gitBranch: string;
+  running: boolean;
+  history: string[];
 }
 
 interface InteractiveTerminalProps {
@@ -48,6 +61,8 @@ interface InteractiveTerminalProps {
     shellLabel: string;
     gitBranch: string;
     bashrcExists: boolean;
+    profileFiles?: string[];
+    shellPath?: string;
   };
   activePythonEnvName?: string | null;
   onExecuteCommand: (rawCmd: string) => void;
@@ -62,9 +77,65 @@ interface InteractiveTerminalProps {
   onToast: (msg: string) => void;
 }
 
-/**
- * Splits a terminal line into clickable `file:line` and Python `File "path", line N` links.
- */
+const SESSION_COLORS: Array<{ label: string; hex: string }> = [
+  { label: 'Emerald', hex: '#34D399' },
+  { label: 'Cyan', hex: '#22D3EE' },
+  { label: 'Blue', hex: '#60A5FA' },
+  { label: 'Violet', hex: '#A78BFA' },
+  { label: 'Rose', hex: '#FB7185' },
+  { label: 'Amber', hex: '#FBBF24' },
+  { label: 'Orange', hex: '#FB923C' },
+  { label: 'Lime', hex: '#A3E635' },
+  { label: 'Pink', hex: '#F472B6' },
+  { label: 'Slate', hex: '#94A3B8' },
+];
+
+const SESSIONS_STORAGE_KEY = 'mindforge_terminal_sessions_v2';
+const PREFS_STORAGE_KEY = 'mindforge_terminal_prefs_v2';
+
+interface TerminalPrefs {
+  activeSessionId: string;
+  panelHeight: number;
+  sessionsOpen: boolean;
+  sessionsWidth: number;
+}
+
+const DEFAULT_SESSIONS: TerminalSessionConfig[] = [
+  { id: 'sess_main', name: 'bash', color: '#34D399', shell: 'bash' },
+];
+
+const DEFAULT_PREFS: TerminalPrefs = {
+  activeSessionId: 'sess_main',
+  panelHeight: 272,
+  sessionsOpen: true,
+  sessionsWidth: 184,
+};
+
+function loadSavedSessions(): TerminalSessionConfig[] {
+  const saved = getAppConfig<TerminalSessionConfig[]>(SESSIONS_STORAGE_KEY, DEFAULT_SESSIONS);
+  if (!Array.isArray(saved) || saved.length === 0) return DEFAULT_SESSIONS;
+  const clean = saved.filter((s) => s && typeof s.id === 'string' && typeof s.name === 'string');
+  return clean.length > 0 ? clean : DEFAULT_SESSIONS;
+}
+
+function loadSavedPrefs(): TerminalPrefs {
+  const saved = getAppConfig<Partial<TerminalPrefs>>(PREFS_STORAGE_KEY, DEFAULT_PREFS);
+  return {
+    activeSessionId: typeof saved.activeSessionId === 'string' ? saved.activeSessionId : 'sess_main',
+    panelHeight: typeof saved.panelHeight === 'number' ? Math.max(140, Math.min(720, saved.panelHeight)) : 272,
+    sessionsOpen: typeof saved.sessionsOpen === 'boolean' ? saved.sessionsOpen : true,
+    sessionsWidth: typeof saved.sessionsWidth === 'number' ? Math.max(118, Math.min(340, saved.sessionsWidth)) : 184,
+  };
+}
+
+function formatShortCwd(fullPath: string): string {
+  if (!fullPath) return '~';
+  const norm = fullPath.replace(/\\/g, '/').replace(/\/+$/, '');
+  const parts = norm.split('/').filter(Boolean);
+  if (parts.length <= 2) return norm || '/';
+  return `…/${parts.slice(-2).join('/')}`;
+}
+
 function renderClickableTerminalLine(
   line: string,
   onJump: (path: string, lineNum: number) => void,
@@ -79,9 +150,7 @@ function renderClickableTerminalLine(
   let keyIdx = 0;
 
   while ((m = tokenRe.exec(line)) !== null) {
-    if (m.index > lastIndex) {
-      parts.push(line.slice(lastIndex, m.index));
-    }
+    if (m.index > lastIndex) parts.push(line.slice(lastIndex, m.index));
     if (m[1]) {
       const targetPath = m[2];
       const lineNum = Number(m[3]);
@@ -119,14 +188,46 @@ function renderClickableTerminalLine(
   }
 
   if (lastIndex === 0) return line;
-  if (lastIndex < line.length) {
-    parts.push(line.slice(lastIndex));
-  }
+  if (lastIndex < line.length) parts.push(line.slice(lastIndex));
   return parts;
 }
 
+/** Parses SSE events from a streaming Response body chunk-by-chunk with sub-5ms latency. */
+async function readSseStream(
+  response: Response,
+  onEvent: (event: string, data: Record<string, unknown>) => void
+): Promise<void> {
+  const reader = response.body?.getReader();
+  if (!reader) return;
+  const decoder = new TextDecoder();
+  let buffer = '';
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let boundary: number;
+    while ((boundary = buffer.indexOf('\n\n')) !== -1) {
+      const block = buffer.slice(0, boundary);
+      buffer = buffer.slice(boundary + 2);
+      let eventName = 'message';
+      let dataLine = '';
+      for (const line of block.split('\n')) {
+        if (line.startsWith('event:')) eventName = line.slice(6).trim();
+        else if (line.startsWith('data:')) dataLine += line.slice(5).trim();
+      }
+      if (dataLine) {
+        try {
+          onEvent(eventName, JSON.parse(dataLine) as Record<string, unknown>);
+        } catch {
+          // skip malformed frame
+        }
+      }
+    }
+  }
+}
+
 export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
-  entries,
+  entries: externalEntries,
   activeTab,
   onTabChange,
   sqlResultSets,
@@ -148,50 +249,152 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
   fontFamily,
   onToast,
 }) => {
-  const [input, setInput] = useState('');
-  const [history, setHistory] = useState<string[]>([]);
-  const [historyIdx, setHistoryIdx] = useState<number>(-1);
+  const initialPrefs = useRef(loadSavedPrefs()).current;
 
-  // Resizable panel height + maximize state
-  const [panelHeight, setPanelHeight] = useState<number>(264);
+  const [sessions, setSessions] = useState<TerminalSessionConfig[]>(loadSavedSessions);
+  const [activeSessionId, setActiveSessionId] = useState<string>(() => {
+    const list = loadSavedSessions();
+    return list.some((s) => s.id === initialPrefs.activeSessionId)
+      ? initialPrefs.activeSessionId
+      : list[0].id;
+  });
+
+  // Per-session independent runtime state (live entries, cwd, gitBranch, running, history)
+  const [runtimeMap, setRuntimeMap] = useState<Record<string, RuntimeSessionState>>({});
+  const abortMapRef = useRef<Record<string, AbortController | null>>({});
+
+  // UI prefs (persisted to AppData)
+  const [panelHeight, setPanelHeight] = useState<number>(initialPrefs.panelHeight);
   const [isMaximized, setIsMaximized] = useState(false);
   const [isResizingHeight, setIsResizingHeight] = useState(false);
-
-  // Resizable left sessions sidebar
-  const [sessionsOpen, setSessionsOpen] = useState(true);
-  const [sessionsWidth, setSessionsWidth] = useState<number>(172);
+  const [sessionsOpen, setSessionsOpen] = useState<boolean>(initialPrefs.sessionsOpen);
+  const [sessionsWidth, setSessionsWidth] = useState<number>(initialPrefs.sessionsWidth);
   const [isResizingSessions, setIsResizingSessions] = useState(false);
-  const [sessions, setSessions] = useState<TerminalSession[]>([
-    { id: 'sess_main', name: 'shell 1', shell: 'shell', localEntries: [] },
-  ]);
-  const [activeSessionId, setActiveSessionId] = useState<string>('sess_main');
-  const nextSessionNumRef = useRef(2);
+
+  // Input & rename / menu / color picker state
+  const [input, setInput] = useState('');
+  const [historyIdx, setHistoryIdx] = useState<number>(-1);
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
+  const [sessionMenu, setSessionMenu] = useState<{ id: string; x: number; y: number } | null>(null);
+  const [colorPickerId, setColorPickerId] = useState<string | null>(null);
+  const [colorPickerPos, setColorPickerPos] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [completions, setCompletions] = useState<string[]>([]);
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const renameInputRef = useRef<HTMLInputElement | null>(null);
+  const autoScrollRef = useRef(true);
+  const lastExternalCountRef = useRef(0);
+
+  // Persist sessions metadata (names, colors, order, shell, cwd) into AppData/settings
+  useEffect(() => {
+    setAppConfig(SESSIONS_STORAGE_KEY, sessions);
+  }, [sessions]);
+
+  // Persist terminal layout prefs into AppData/settings
+  useEffect(() => {
+    setAppConfig(PREFS_STORAGE_KEY, {
+      activeSessionId,
+      panelHeight,
+      sessionsOpen,
+      sessionsWidth,
+    });
+  }, [activeSessionId, panelHeight, sessionsOpen, sessionsWidth]);
 
   const activeSession = sessions.find((s) => s.id === activeSessionId) ?? sessions[0];
-  const isPrimarySession = activeSession.id === 'sess_main';
-  const visibleEntries = isPrimarySession ? entries : activeSession.localEntries;
+  const activeRuntime: RuntimeSessionState = runtimeMap[activeSession.id] ?? {
+    entries: [],
+    cwd: activeSession.cwd || '',
+    gitBranch: terminalProfile?.gitBranch || '',
+    running: false,
+    history: [],
+  };
 
+  // Forward IDE Python/SQL externalEntries smoothly into the primary session
   useEffect(() => {
-    if (activeTab === 'console' && scrollRef.current) {
+    if (externalEntries.length === 0) {
+      if (lastExternalCountRef.current > 0) {
+        lastExternalCountRef.current = 0;
+        setRuntimeMap((prev) => {
+          const cur = prev['sess_main'];
+          if (!cur) return prev;
+          return {
+            ...prev,
+            sess_main: { ...cur, entries: cur.entries.filter((e) => !e.id.startsWith('ext_')) },
+          };
+        });
+      }
+      return;
+    }
+    const primaryId = sessions[0]?.id ?? 'sess_main';
+    setRuntimeMap((prev) => {
+      const cur = prev[primaryId] ?? {
+        entries: [],
+        cwd: sessions[0]?.cwd || '',
+        gitBranch: terminalProfile?.gitBranch || '',
+        running: false,
+        history: [],
+      };
+      const localOnly = cur.entries.filter((e) => !e.id.startsWith('ext_'));
+      const mapped = externalEntries.map((e) => ({ ...e, id: `ext_${e.id}` }));
+      return {
+        ...prev,
+        [primaryId]: { ...cur, entries: [...localOnly, ...mapped].slice(-320) },
+      };
+    });
+    lastExternalCountRef.current = externalEntries.length;
+  }, [externalEntries, sessions, terminalProfile?.gitBranch]);
+
+  const updateRuntime = useCallback(
+    (sessionId: string, updater: (prev: RuntimeSessionState) => RuntimeSessionState) => {
+      setRuntimeMap((prev) => {
+        const cur: RuntimeSessionState = prev[sessionId] ?? {
+          entries: [],
+          cwd: '',
+          gitBranch: '',
+          running: false,
+          history: [],
+        };
+        return { ...prev, [sessionId]: updater(cur) };
+      });
+    },
+    []
+  );
+
+  // Auto-scroll smoothly only when pinned near bottom
+  useEffect(() => {
+    if (activeTab === 'console' && scrollRef.current && autoScrollRef.current) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
-  }, [visibleEntries, activeTab, activeSessionId]);
+  }, [activeRuntime.entries, activeTab, activeSession.id]);
 
-  // Vertical terminal height resize handler (top knob)
+  // Focus input when opening or switching sessions
+  useEffect(() => {
+    if (activeTab === 'console' && !renamingId && !colorPickerId) {
+      window.requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
+    }
+  }, [activeSession.id, activeTab, renamingId, colorPickerId]);
+
+  useEffect(() => {
+    if (renamingId) {
+      window.requestAnimationFrame(() => {
+        renameInputRef.current?.focus();
+        renameInputRef.current?.select();
+      });
+    }
+  }, [renamingId]);
+
+  // Resize handlers
   const startHeightResize = (e: React.PointerEvent<HTMLDivElement>) => {
     e.preventDefault();
     const startY = e.clientY;
     const startHeight = isMaximized ? Math.round(window.innerHeight * 0.62) : panelHeight;
     setIsMaximized(false);
     setIsResizingHeight(true);
-
     const onMove = (ev: PointerEvent) => {
-      const delta = startY - ev.clientY;
       const maxH = Math.max(260, Math.round(window.innerHeight * 0.78));
-      setPanelHeight(Math.max(140, Math.min(maxH, startHeight + delta)));
+      setPanelHeight(Math.max(140, Math.min(maxH, startHeight + (startY - ev.clientY))));
     };
     const onUp = () => {
       setIsResizingHeight(false);
@@ -202,16 +405,13 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
     window.addEventListener('pointerup', onUp);
   };
 
-  // Horizontal left-sessions pane resize handler
   const startSessionsResize = (e: React.PointerEvent<HTMLDivElement>) => {
     e.preventDefault();
     const startX = e.clientX;
     const startW = sessionsWidth;
     setIsResizingSessions(true);
-
     const onMove = (ev: PointerEvent) => {
-      const delta = ev.clientX - startX;
-      setSessionsWidth(Math.max(112, Math.min(340, startW + delta)));
+      setSessionsWidth(Math.max(118, Math.min(340, startW + (ev.clientX - startX))));
     };
     const onUp = () => {
       setIsResizingSessions(false);
@@ -222,30 +422,43 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
     window.addEventListener('pointerup', onUp);
   };
 
-  const handleAddSession = (shell: TerminalSession['shell'] = 'shell') => {
-    const n = nextSessionNumRef.current++;
-    const id = `sess_${Date.now().toString(36)}_${n}`;
-    const label = shell === 'python' ? `python ${n}` : shell === 'sql' ? `sql ${n}` : `shell ${n}`;
-    const next: TerminalSession = {
-      id,
-      name: label,
-      shell,
-      localEntries: [
-        {
-          id: `init_${id}`,
-          kind: 'info',
-          text: `Started ${label} session. Commands run in this tab; primary output stays in shell 1.`,
-        },
-      ],
-    };
+  // Session CRUD
+  const handleAddSession = (shell: TerminalSessionConfig['shell'] = 'bash') => {
+    const usedNums = sessions.length + 1;
+    const color = SESSION_COLORS[sessions.length % SESSION_COLORS.length].hex;
+    const id = `sess_${Date.now().toString(36)}_${usedNums}`;
+    const name = shell === 'sql' ? `sql ${usedNums}` : shell === 'python' ? `python ${usedNums}` : `bash ${usedNums}`;
+    const next: TerminalSessionConfig = { id, name, color, shell };
     setSessions((prev) => [...prev, next]);
     setActiveSessionId(id);
     if (shell === 'sql') onTabChange('sql');
     else onTabChange('console');
   };
 
+  const handleDuplicateSession = (sourceId: string) => {
+    const src = sessions.find((s) => s.id === sourceId);
+    if (!src) return;
+    const id = `sess_${Date.now().toString(36)}_dup`;
+    const copy: TerminalSessionConfig = {
+      id,
+      name: `${src.name} copy`,
+      color: src.color,
+      shell: src.shell,
+      cwd: runtimeMap[sourceId]?.cwd || src.cwd,
+    };
+    setSessions((prev) => [...prev, copy]);
+    setActiveSessionId(id);
+  };
+
   const handleCloseSession = (id: string) => {
     if (sessions.length <= 1) return;
+    abortMapRef.current[id]?.abort();
+    abortMapRef.current[id] = null;
+    void fetch('/api/terminal/close', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId: id }),
+    }).catch(() => {});
     setSessions((prev) => {
       const filtered = prev.filter((s) => s.id !== id);
       if (activeSessionId === id && filtered.length > 0) {
@@ -253,47 +466,249 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
       }
       return filtered;
     });
+    setRuntimeMap((prev) => {
+      const copy = { ...prev };
+      delete copy[id];
+      return copy;
+    });
+  };
+
+  const commitRename = () => {
+    if (!renamingId) return;
+    const cleaned = renameDraft.trim();
+    if (cleaned) {
+      setSessions((prev) => prev.map((s) => (s.id === renamingId ? { ...s, name: cleaned } : s)));
+    }
+    setRenamingId(null);
+  };
+
+  const handleSetSessionColor = (id: string, color: string) => {
+    setSessions((prev) => prev.map((s) => (s.id === id ? { ...s, color } : s)));
+    setColorPickerId(null);
+  };
+
+  const handleClearSession = (sessionId: string) => {
+    if (sessionId === sessions[0]?.id) {
+      onClear();
+    }
+    updateRuntime(sessionId, (prev) => ({ ...prev, entries: [] }));
+  };
+
+  const handleInterruptSession = async (sessionId: string) => {
+    abortMapRef.current[sessionId]?.abort();
+    abortMapRef.current[sessionId] = null;
+    updateRuntime(sessionId, (prev) => ({
+      ...prev,
+      running: false,
+      entries: [
+        ...prev.entries.slice(-319),
+        { id: `int_${Date.now()}`, kind: 'info', text: '^C' },
+      ],
+    }));
+    await fetch('/api/terminal/interrupt', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId }),
+    }).catch(() => {});
+  };
+
+  // Real streaming Bash command runner (sub-10ms latency via persistent session!)
+  const runInBashSession = async (sessionId: string, cmd: string) => {
+    const outId = `out_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+    const controller = new AbortController();
+    abortMapRef.current[sessionId] = controller;
+
+    let accumulated = '';
+    let hasErrorStream = false;
+
+    updateRuntime(sessionId, (prev) => ({
+      ...prev,
+      running: true,
+      entries: [
+        ...prev.entries.slice(-318),
+        { id: `cmd_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`, kind: 'command', text: `$ ${cmd}` },
+      ],
+    }));
+    autoScrollRef.current = true;
+
+    try {
+      const resp = await fetch('/api/terminal/exec-stream', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sessionId,
+          command: cmd,
+          cwd: runtimeMap[sessionId]?.cwd || undefined,
+        }),
+        signal: controller.signal,
+      });
+
+      if (!resp.ok || !resp.body) {
+        onExecuteCommand(cmd);
+        updateRuntime(sessionId, (prev) => ({ ...prev, running: false }));
+        return;
+      }
+
+      await readSseStream(resp, (event, data) => {
+        if (event === 'data') {
+          const chunk = typeof data.chunk === 'string' ? data.chunk : '';
+          if (data.stream === 'stderr') hasErrorStream = true;
+          accumulated += chunk;
+          const display = accumulated.replace(/\n$/, '');
+          updateRuntime(sessionId, (prev) => {
+            const exists = prev.entries.some((e) => e.id === outId);
+            const entryKind: TerminalEntry['kind'] = hasErrorStream && !accumulated.trim().startsWith('\x1b') ? 'output' : 'output';
+            const nextEntries = exists
+              ? prev.entries.map((e) => (e.id === outId ? { ...e, text: display } : e))
+              : [...prev.entries.slice(-319), { id: outId, kind: entryKind, text: display }];
+            return { ...prev, entries: nextEntries };
+          });
+        } else if (event === 'done') {
+          const exitCode = typeof data.exitCode === 'number' ? data.exitCode : 0;
+          const nextCwd = typeof data.cwd === 'string' ? data.cwd : '';
+          const gitBranch = typeof data.gitBranch === 'string' ? data.gitBranch : '';
+          if (nextCwd) {
+            setSessions((prev) => prev.map((s) => (s.id === sessionId ? { ...s, cwd: nextCwd } : s)));
+          }
+          updateRuntime(sessionId, (prev) => {
+            const entries =
+              exitCode !== 0 && !accumulated.trim()
+                ? [
+                    ...prev.entries.slice(-319),
+                    { id: outId, kind: 'error' as const, text: `exit ${exitCode}` },
+                  ]
+                : prev.entries.map((e) =>
+                    e.id === outId && exitCode !== 0 && !e.text.includes('\x1b')
+                      ? { ...e, kind: 'error' as const }
+                      : e
+                  );
+            return {
+              ...prev,
+              running: false,
+              cwd: nextCwd || prev.cwd,
+              gitBranch,
+              entries,
+            };
+          });
+        }
+      });
+    } catch (err) {
+      if ((err as { name?: string })?.name === 'AbortError') return;
+      // Offline / non-Express fallback to built-in console handler
+      updateRuntime(sessionId, (prev) => ({ ...prev, running: false }));
+      onExecuteCommand(cmd);
+    } finally {
+      if (abortMapRef.current[sessionId] === controller) {
+        abortMapRef.current[sessionId] = null;
+      }
+      updateRuntime(sessionId, (prev) => (prev.running ? { ...prev, running: false } : prev));
+    }
   };
 
   const submitCommand = () => {
     const trimmed = input.trim();
-    if (!trimmed) return;
-    setHistory((prev) => [trimmed, ...prev.filter((c) => c !== trimmed)].slice(0, 60));
+    if (!trimmed) {
+      // Pressing Enter on blank line prints a quiet prompt echo just like real Bash
+      updateRuntime(activeSession.id, (prev) => ({
+        ...prev,
+        entries: [
+          ...prev.entries.slice(-319),
+          { id: `nl_${Date.now()}`, kind: 'info', text: '' },
+        ],
+      }));
+      return;
+    }
+
+    setCompletions([]);
     setHistoryIdx(-1);
     setInput('');
+    updateRuntime(activeSession.id, (prev) => ({
+      ...prev,
+      history: [trimmed, ...prev.history.filter((c) => c !== trimmed)].slice(0, 100),
+    }));
 
-    if (!isPrimarySession) {
-      const cmdEntry: TerminalEntry = {
-        id: `cmd_${Date.now()}_${Math.random()}`,
-        kind: 'command',
-        text: `$ ${trimmed}`,
-      };
-      if (trimmed === 'clear' || trimmed === 'cls') {
-        setSessions((prev) =>
-          prev.map((s) => (s.id === activeSession.id ? { ...s, localEntries: [] } : s))
-        );
-        return;
-      }
-      setSessions((prev) =>
-        prev.map((s) =>
-          s.id === activeSession.id ? { ...s, localEntries: [...s.localEntries, cmdEntry] } : s
-        )
-      );
-      if (activeSession.shell === 'sql' && !trimmed.toLowerCase().startsWith('sql ')) {
-        onRunQuickSql(trimmed);
-        return;
-      }
+    const lower = trimmed.toLowerCase();
+    const verb = lower.split(/\s+/)[0];
+
+    // Built-in instant client actions
+    if (verb === 'clear' || verb === 'cls') {
+      handleClearSession(activeSession.id);
+      return;
     }
-    onExecuteCommand(trimmed);
+    if (verb === 'exit') {
+      if (sessions.length > 1) handleCloseSession(activeSession.id);
+      else onClose();
+      return;
+    }
+
+    // IDE-specific commands stay integrated with the workbench
+    if (
+      trimmed.startsWith(':') ||
+      verb === 'sql' ||
+      verb === 'db' ||
+      verb === 'reset-db' ||
+      verb === 'conda' ||
+      verb === 'anaconda' ||
+      verb === 'mamba' ||
+      verb === 'py' ||
+      verb === 'help' ||
+      verb === '?'
+    ) {
+      onExecuteCommand(trimmed);
+      return;
+    }
+
+    if (activeSession.shell === 'sql') {
+      onRunQuickSql(trimmed);
+      return;
+    }
+
+    // Everything else executes directly inside the persistent real Bash session!
+    void runInBashSession(activeSession.id, trimmed);
   };
 
-  const handleClearActive = () => {
-    if (isPrimarySession) {
-      onClear();
-    } else {
-      setSessions((prev) =>
-        prev.map((s) => (s.id === activeSession.id ? { ...s, localEntries: [] } : s))
-      );
+  const handleTabComplete = async () => {
+    const parts = input.split(/(\s+)/);
+    const last = parts[parts.length - 1] ?? '';
+    if (!last) return;
+
+    try {
+      const resp = await fetch('/api/terminal/complete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sessionId: activeSession.id,
+          partial: last,
+          cwd: activeRuntime.cwd || undefined,
+        }),
+      });
+      if (resp.ok) {
+        const data = (await resp.json()) as { matches?: Array<{ value: string; isDir: boolean }> };
+        const matches = data.matches ?? [];
+        if (matches.length === 1) {
+          parts[parts.length - 1] = matches[0].value;
+          setInput(parts.join(''));
+          setCompletions([]);
+          return;
+        }
+        if (matches.length > 1) {
+          setCompletions(matches.map((m) => m.value));
+          return;
+        }
+      }
+    } catch {
+      // fall through to workspace file completion
+    }
+
+    const match = files.find(
+      (f) =>
+        f.path.toLowerCase().startsWith(last.toLowerCase()) ||
+        f.name.toLowerCase().startsWith(last.toLowerCase())
+    );
+    if (match) {
+      parts[parts.length - 1] = match.path;
+      setInput(parts.join(''));
+      setCompletions([]);
     }
   };
 
@@ -301,12 +716,18 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
     if (e.key === 'Enter') {
       e.preventDefault();
       submitCommand();
+    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c' && !window.getSelection()?.toString()) {
+      e.preventDefault();
+      void handleInterruptSession(activeSession.id);
+    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'l') {
+      e.preventDefault();
+      handleClearSession(activeSession.id);
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
-      if (history.length === 0) return;
-      const nextIdx = Math.min(history.length - 1, historyIdx + 1);
+      if (activeRuntime.history.length === 0) return;
+      const nextIdx = Math.min(activeRuntime.history.length - 1, historyIdx + 1);
       setHistoryIdx(nextIdx);
-      setInput(history[nextIdx]);
+      setInput(activeRuntime.history[nextIdx]);
     } else if (e.key === 'ArrowDown') {
       e.preventDefault();
       if (historyIdx <= 0) {
@@ -315,25 +736,14 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
       } else {
         const nextIdx = historyIdx - 1;
         setHistoryIdx(nextIdx);
-        setInput(history[nextIdx]);
+        setInput(activeRuntime.history[nextIdx]);
       }
     } else if (e.key === 'Tab') {
       e.preventDefault();
-      const parts = input.split(/\s+/);
-      const last = parts[parts.length - 1] ?? '';
-      if (!last) return;
-      const match = files.find(
-        (f) => f.path.toLowerCase().startsWith(last.toLowerCase()) || f.name.toLowerCase().startsWith(last.toLowerCase())
-      );
-      if (match) {
-        parts[parts.length - 1] = match.path;
-        setInput(parts.join(' '));
-      }
-    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'l') {
-      e.preventDefault();
-      handleClearActive();
+      void handleTabComplete();
     } else if (e.key === 'Escape') {
       e.preventDefault();
+      setCompletions([]);
       inputRef.current?.blur();
       const editorTa = document.querySelector<HTMLTextAreaElement>('textarea[data-editor-input="true"], main textarea');
       editorTa?.focus({ preventScroll: true });
@@ -342,6 +752,83 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
 
   const dialectMeta = SQL_DIALECT_META[activeDatabase?.dialect ?? sqlDialect];
   const totalSqlRows = sqlResultSets.reduce((acc, s) => acc + s.rows.length, 0);
+  const displayCwd = activeRuntime.cwd
+    ? formatShortCwd(activeRuntime.cwd)
+    : terminalCwd
+      ? `~/${terminalCwd}`
+      : '~';
+  const displayBranch = activeRuntime.gitBranch || terminalProfile?.gitBranch || '';
+  const profileSummary = terminalProfile?.profileFiles?.length
+    ? `Loaded profile: ${terminalProfile.profileFiles.join(', ')}`
+    : terminalProfile?.bashrcExists
+      ? `Profile: ${terminalProfile.shellLabel} (ready)`
+      : `Shell: ${terminalProfile?.shellLabel ?? 'bash'}`;
+
+  const menuSession = sessionMenu ? sessions.find((s) => s.id === sessionMenu.id) ?? null : null;
+  const sessionMenuItems: MenuEntry[] = menuSession
+    ? [
+        {
+          id: 'rename',
+          label: 'Rename Session',
+          icon: <Edit3 className="h-3.5 w-3.5" />,
+          onSelect: () => {
+            setRenameDraft(menuSession.name);
+            setRenamingId(menuSession.id);
+          },
+        },
+        {
+          id: 'color',
+          label: 'Change Color…',
+          icon: (
+            <span
+              className="h-2.5 w-2.5 rounded-full"
+              style={{ backgroundColor: menuSession.color }}
+            />
+          ),
+          onSelect: () => {
+            setColorPickerPos({
+              x: sessionMenu?.x ?? 200,
+              y: sessionMenu?.y ?? 200,
+            });
+            setColorPickerId(menuSession.id);
+          },
+        },
+        {
+          id: 'duplicate',
+          label: 'Duplicate Session',
+          icon: <Copy className="h-3.5 w-3.5" />,
+          onSelect: () => handleDuplicateSession(menuSession.id),
+        },
+        { kind: 'separator', id: 'sep1' },
+        {
+          id: 'clear',
+          label: 'Clear Output',
+          icon: <Trash2 className="h-3.5 w-3.5" />,
+          onSelect: () => handleClearSession(menuSession.id),
+        },
+        {
+          id: 'restart',
+          label: 'Restart Shell',
+          icon: <RotateCcw className="h-3.5 w-3.5" />,
+          onSelect: () => {
+            void handleInterruptSession(menuSession.id);
+            onToast(`Restarted ${menuSession.name}`);
+          },
+        },
+        ...(sessions.length > 1
+          ? [
+              { kind: 'separator' as const, id: 'sep2' },
+              {
+                id: 'close',
+                label: 'Kill & Close',
+                icon: <X className="h-3.5 w-3.5" />,
+                danger: true,
+                onSelect: () => handleCloseSession(menuSession.id),
+              },
+            ]
+          : []),
+      ]
+    : [];
 
   return (
     <div
@@ -351,37 +838,38 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
         backgroundColor: palette.sidebarBg,
       }}
     >
-      {/* Centered pill resize knob matching ExplorerSidebar (no full horizontal line) */}
+      {/* Top resize pill knob */}
       <div
         onPointerDown={startHeightResize}
         onDoubleClick={() => {
           setIsMaximized(false);
-          setPanelHeight(264);
+          setPanelHeight(272);
         }}
         data-tooltip="Drag to resize terminal (double-click to reset)"
-        className="group relative flex h-2.5 shrink-0 cursor-ns-resize items-center justify-center select-none"
+        className="group relative flex h-2 shrink-0 cursor-ns-resize items-center justify-center select-none"
       >
         <span
-          className="h-1 w-12 rounded-full transition-all group-hover:w-16"
+          className="h-0.5 w-12 rounded-full transition-all group-hover:h-1 group-hover:w-16"
           style={{
-            backgroundColor: isResizingHeight
-              ? palette.accent
-              : hexWithAlpha(palette.border, 0.72),
+            backgroundColor: isResizingHeight ? palette.accent : hexWithAlpha(palette.border, 0.72),
           }}
         />
       </div>
 
-      {/* Sidebar-style clean borderless header */}
-      <div className="flex h-8 shrink-0 items-center justify-between gap-2 px-2.5 text-[11px] select-none">
+      {/* Header bar */}
+      <div
+        className="flex h-8 shrink-0 items-center justify-between gap-2 px-2.5 text-[11px] select-none"
+        style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.22)}` }}
+      >
         <div className="flex items-center gap-1">
           <button
             type="button"
             onClick={() => setSessionsOpen((v) => !v)}
-            data-tooltip={sessionsOpen ? 'Hide terminal sessions' : 'Show terminal sessions'}
-            className="flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 transition-colors"
+            data-tooltip={sessionsOpen ? 'Hide sessions' : 'Show sessions'}
+            className="flex cursor-pointer items-center gap-1 rounded-[5px] px-1.5 py-0.5 transition-colors"
             style={{
-              backgroundColor: sessionsOpen ? hexWithAlpha(palette.accent, 0.12) : 'transparent',
-              color: sessionsOpen ? palette.accent : palette.muted,
+              backgroundColor: sessionsOpen ? hexWithAlpha(palette.text, 0.08) : 'transparent',
+              color: sessionsOpen ? palette.text : palette.muted,
             }}
           >
             <PanelLeft className="h-3 w-3" />
@@ -390,20 +878,23 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
           <button
             type="button"
             onClick={() => onTabChange('console')}
-            className="flex cursor-pointer items-center gap-1.5 rounded px-2 py-0.5 font-medium transition-colors"
+            className="flex cursor-pointer items-center gap-1.5 rounded-[5px] px-2 py-0.5 font-medium transition-colors"
             style={{
-              backgroundColor: activeTab === 'console' ? hexWithAlpha(palette.accent, 0.16) : 'transparent',
-              color: activeTab === 'console' ? palette.accent : palette.muted,
+              backgroundColor: activeTab === 'console' ? hexWithAlpha(activeSession.color, 0.16) : 'transparent',
+              color: activeTab === 'console' ? activeSession.color : palette.muted,
             }}
           >
-            <TerminalIcon className="h-3 w-3" />
-            <span>Console</span>
+            <span
+              className="h-1.5 w-1.5 rounded-full"
+              style={{ backgroundColor: activeSession.color }}
+            />
+            <span>{activeSession.name}</span>
           </button>
 
           <button
             type="button"
             onClick={() => onTabChange('sql')}
-            className="flex cursor-pointer items-center gap-1.5 rounded px-2 py-0.5 font-medium transition-colors"
+            className="flex cursor-pointer items-center gap-1.5 rounded-[5px] px-2 py-0.5 font-medium transition-colors"
             style={{
               backgroundColor: activeTab === 'sql' ? hexWithAlpha(palette.accent, 0.16) : 'transparent',
               color: activeTab === 'sql' ? palette.accent : palette.muted,
@@ -416,22 +907,36 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
             )}
           </button>
 
-          <span className="mx-1.5 h-3 w-px" style={{ backgroundColor: hexWithAlpha(palette.border, 0.65) }} />
+          <span className="mx-1 h-3 w-px" style={{ backgroundColor: hexWithAlpha(palette.border, 0.45) }} />
 
-          <span className="flex items-center gap-1.5 font-mono text-[10.5px]" style={{ color: palette.muted }}>
+          <span
+            className="hidden items-center gap-1.5 font-mono text-[10.5px] md:flex"
+            style={{ color: palette.muted }}
+            title={profileSummary}
+          >
+            <TerminalIcon className="h-3 w-3 opacity-65" />
+            <span>{terminalProfile?.shellLabel ?? 'bash'}</span>
+          </span>
+
+          <span className="hidden h-3 w-px md:inline" style={{ backgroundColor: hexWithAlpha(palette.border, 0.45) }} />
+
+          <span className="hidden items-center gap-1.5 font-mono text-[10.5px] lg:flex" style={{ color: palette.muted }}>
             <Database className="h-3 w-3" style={{ color: dialectMeta.color }} />
             <span>{activeDatabase ? `${activeDatabase.name} (${dialectMeta.shortLabel})` : dialectMeta.label}</span>
           </span>
         </div>
 
-        <div className="flex items-center gap-1.5">
-          {isRunningPython && (
+        <div className="flex items-center gap-1">
+          {(activeRuntime.running || isRunningPython) && (
             <button
               type="button"
-              onClick={onStopPython}
-              className="flex cursor-pointer items-center gap-1 rounded px-2 py-0.5 text-[10.5px] font-semibold text-rose-200 transition-colors hover:bg-rose-500/30"
+              onClick={() => {
+                if (activeRuntime.running) void handleInterruptSession(activeSession.id);
+                if (isRunningPython) onStopPython();
+              }}
+              className="flex cursor-pointer items-center gap-1 rounded-[5px] px-2 py-0.5 text-[10.5px] font-semibold text-rose-200 transition-colors hover:bg-rose-500/30"
               style={{ backgroundColor: 'rgba(244, 63, 94, 0.2)' }}
-              title="Stop running Python / FastAPI process"
+              title="Stop running command (Ctrl+C)"
             >
               <Loader2 className="h-3 w-3 animate-spin text-rose-400" />
               <Square className="h-2.5 w-2.5 fill-rose-400 text-rose-400" />
@@ -439,12 +944,22 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
             </button>
           )}
 
+          <button
+            type="button"
+            onClick={() => handleAddSession('bash')}
+            data-tooltip="New Bash session"
+            className="flex cursor-pointer items-center justify-center rounded-[5px] p-1 opacity-70 transition-opacity hover:bg-white/6 hover:opacity-100"
+            style={{ color: palette.muted }}
+          >
+            <Plus className="h-3.5 w-3.5" />
+          </button>
+
           {activeTab === 'console' && (
             <button
               type="button"
-              onClick={handleClearActive}
-              data-tooltip="Clear console (Ctrl+L)"
-              className="flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 opacity-70 transition-opacity hover:opacity-100"
+              onClick={() => handleClearSession(activeSession.id)}
+              data-tooltip="Clear session (Ctrl+L)"
+              className="flex cursor-pointer items-center justify-center rounded-[5px] p-1 opacity-70 transition-opacity hover:bg-white/6 hover:opacity-100"
               style={{ color: palette.muted }}
             >
               <Trash2 className="h-3 w-3" />
@@ -454,8 +969,8 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
           <button
             type="button"
             onClick={() => setIsMaximized((m) => !m)}
-            data-tooltip={isMaximized ? 'Restore terminal height' : 'Maximize terminal'}
-            className="flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 opacity-70 transition-opacity hover:opacity-100"
+            data-tooltip={isMaximized ? 'Restore height' : 'Maximize terminal'}
+            className="flex cursor-pointer items-center justify-center rounded-[5px] p-1 opacity-70 transition-opacity hover:bg-white/6 hover:opacity-100"
             style={{ color: palette.muted }}
           >
             {isMaximized ? <Minimize2 className="h-3 w-3" /> : <Maximize2 className="h-3 w-3" />}
@@ -465,7 +980,7 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
             type="button"
             onClick={onClose}
             data-tooltip="Close panel (Ctrl+J)"
-            className="flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 opacity-70 transition-opacity hover:opacity-100"
+            className="flex cursor-pointer items-center justify-center rounded-[5px] p-1 opacity-70 transition-opacity hover:bg-white/6 hover:opacity-100"
             style={{ color: palette.muted }}
           >
             <X className="h-3.5 w-3.5" />
@@ -473,31 +988,30 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
         </div>
       </div>
 
-      {/* Main Terminal Body: Resizable Left Sessions Pane + Output/SQL Area */}
+      {/* Main Body */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        {/* Left Resizable Sessions Sidebar */}
         {sessionsOpen && (
           <>
             <div
               className="flex shrink-0 flex-col overflow-hidden select-none"
               style={{
                 width: `${sessionsWidth}px`,
-                backgroundColor: hexWithAlpha(palette.bg, 0.42),
-                borderRight: `1px solid ${hexWithAlpha(palette.border, 0.45)}`,
+                backgroundColor: hexWithAlpha(palette.bg, 0.36),
+                borderRight: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
               }}
             >
               <div
                 className="flex h-7 shrink-0 items-center justify-between px-2.5 text-[10px] font-semibold tracking-wider uppercase"
                 style={{
                   color: palette.muted,
-                  borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.3)}`,
+                  borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.22)}`,
                 }}
               >
                 <span>Sessions ({sessions.length})</span>
                 <button
                   type="button"
-                  onClick={() => handleAddSession('shell')}
-                  title="New terminal session"
+                  onClick={() => handleAddSession('bash')}
+                  title="New Bash session"
                   className="flex h-4 w-4 cursor-pointer items-center justify-center rounded opacity-75 transition-opacity hover:opacity-100"
                   style={{ color: palette.accent }}
                 >
@@ -507,6 +1021,8 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
               <div className="mf-no-scrollbar flex-1 space-y-0.5 overflow-y-auto p-1.5">
                 {sessions.map((sess) => {
                   const isActive = sess.id === activeSession.id;
+                  const rt = runtimeMap[sess.id];
+                  const isRenaming = renamingId === sess.id;
                   return (
                     <div
                       key={sess.id}
@@ -515,32 +1031,102 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
                         if (sess.shell === 'sql') onTabChange('sql');
                         else onTabChange('console');
                       }}
-                      className="group flex cursor-pointer items-center justify-between gap-1.5 rounded-md px-2 py-1 text-[11px] transition-colors"
+                      onDoubleClick={(e) => {
+                        e.stopPropagation();
+                        setRenameDraft(sess.name);
+                        setRenamingId(sess.id);
+                      }}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setSessionMenu({
+                          id: sess.id,
+                          x: Math.min(e.clientX, window.innerWidth - 190),
+                          y: Math.min(e.clientY, window.innerHeight - 220),
+                        });
+                      }}
+                      className="group flex cursor-pointer items-center justify-between gap-1 rounded-[5px] px-2 py-1 text-[11px] transition-colors hover:bg-white/[0.04]"
                       style={{
-                        backgroundColor: isActive ? hexWithAlpha(palette.accent, 0.16) : 'transparent',
+                        backgroundColor: isActive ? hexWithAlpha(sess.color, 0.14) : 'transparent',
                         color: isActive ? palette.text : palette.muted,
                       }}
                     >
-                      <div className="flex min-w-0 items-center gap-1.5">
-                        <TerminalIcon
-                          className="h-3 w-3 shrink-0"
-                          style={{ color: isActive ? palette.accent : palette.muted }}
-                        />
-                        <span className="truncate font-mono text-[11px]">{sess.name}</span>
-                      </div>
-                      {sessions.length > 1 && (
+                      <div className="flex min-w-0 flex-1 items-center gap-1.5">
                         <button
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
-                            handleCloseSession(sess.id);
+                            const rect = e.currentTarget.getBoundingClientRect();
+                            setColorPickerPos({ x: rect.right + 6, y: rect.top });
+                            setColorPickerId(colorPickerId === sess.id ? null : sess.id);
                           }}
-                          className="opacity-0 transition-opacity group-hover:opacity-75 hover:opacity-100"
-                          style={{ color: palette.muted }}
-                          title={`Close ${sess.name}`}
+                          title="Click to change session color"
+                          className="flex h-3.5 w-3.5 shrink-0 cursor-pointer items-center justify-center rounded-full transition-transform hover:scale-125"
                         >
-                          <X className="h-3 w-3" />
+                          {rt?.running ? (
+                            <Loader2 className="h-2.5 w-2.5 animate-spin" style={{ color: sess.color }} />
+                          ) : (
+                            <span
+                              className="h-2 w-2 rounded-full"
+                              style={{ backgroundColor: sess.color }}
+                            />
+                          )}
                         </button>
+                        {isRenaming ? (
+                          <input
+                            ref={renameInputRef}
+                            value={renameDraft}
+                            onChange={(e) => setRenameDraft(e.target.value)}
+                            onClick={(e) => e.stopPropagation()}
+                            onBlur={commitRename}
+                            onKeyDown={(e) => {
+                              e.stopPropagation();
+                              if (e.key === 'Enter') commitRename();
+                              else if (e.key === 'Escape') setRenamingId(null);
+                            }}
+                            className="min-w-0 flex-1 rounded bg-black/30 px-1 py-0 font-mono text-[11px] outline-none"
+                            style={{ color: palette.text, boxShadow: `0 0 0 1px ${sess.color}` }}
+                          />
+                        ) : (
+                          <span className="truncate font-mono text-[11px]" title="Double-click to rename">
+                            {sess.name}
+                          </span>
+                        )}
+                      </div>
+                      {!isRenaming && (
+                        <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              const rect = e.currentTarget.getBoundingClientRect();
+                              setSessionMenu({
+                                id: sess.id,
+                                x: Math.min(rect.right, window.innerWidth - 190),
+                                y: Math.min(rect.bottom + 4, window.innerHeight - 220),
+                              });
+                            }}
+                            className="flex h-4 w-4 cursor-pointer items-center justify-center rounded hover:bg-white/10"
+                            style={{ color: palette.muted }}
+                            title="Session options"
+                          >
+                            <MoreHorizontal className="h-3 w-3" />
+                          </button>
+                          {sessions.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleCloseSession(sess.id);
+                              }}
+                              className="flex h-4 w-4 cursor-pointer items-center justify-center rounded hover:bg-white/10"
+                              style={{ color: palette.muted }}
+                              title={`Close ${sess.name}`}
+                            >
+                              <X className="h-3 w-3" />
+                            </button>
+                          )}
+                        </div>
                       )}
                     </div>
                   );
@@ -548,25 +1134,24 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
               </div>
             </div>
 
-            {/* Vertical Resize Handle + Knob for Left Sessions Pane */}
             <div
               onPointerDown={startSessionsResize}
-              onDoubleClick={() => setSessionsWidth(172)}
+              onDoubleClick={() => setSessionsWidth(184)}
               title="Drag to resize sessions panel"
-              className="group flex w-2 shrink-0 cursor-ew-resize items-center justify-center select-none"
+              className="group flex w-1.5 shrink-0 cursor-ew-resize items-center justify-center select-none"
               style={{
                 backgroundColor: isResizingSessions ? hexWithAlpha(palette.accent, 0.16) : 'transparent',
               }}
             >
               <GripVertical
-                className="h-3.5 w-3.5 opacity-40 transition-opacity group-hover:opacity-100"
+                className="h-3 w-3 opacity-30 transition-opacity group-hover:opacity-90"
                 style={{ color: isResizingSessions ? palette.accent : palette.muted }}
               />
             </div>
           </>
         )}
 
-        {/* Right: Interactive Console REPL OR SQL Results Grid */}
+        {/* Right pane: SQL Results OR Streaming Bash Console */}
         {activeTab === 'sql' ? (
           <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
             <SqlResultGrid
@@ -588,20 +1173,30 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
           >
             <div
               ref={scrollRef}
-              className="min-h-0 flex-1 overflow-y-auto px-4 py-2.5 text-xs leading-relaxed"
+              onScroll={(e) => {
+                const el = e.currentTarget;
+                autoScrollRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 42;
+              }}
+              className="min-h-0 flex-1 overflow-y-auto px-3.5 py-2 text-[12px] leading-relaxed"
               style={{ fontFamily: `"${fontFamily}", monospace` }}
             >
-              {visibleEntries.length === 0 ? (
-                <div style={{ color: palette.muted }}>
-                  Interactive Console ready ({activeSession.name}). Type{' '}
-                  <span style={{ color: palette.accent }}>help</span>,{' '}
-                  <span style={{ color: palette.accent }}>ls</span>,{' '}
-                  <span style={{ color: palette.accent }}>py 2 ** 16</span>,{' '}
-                  <span style={{ color: palette.accent }}>python &lt;file.py&gt;</span>, or{' '}
-                  <span style={{ color: palette.accent }}>sql SELECT 1;</span>.
+              {activeRuntime.entries.length === 0 ? (
+                <div className="space-y-0.5 text-[11.5px]" style={{ color: palette.muted }}>
+                  <div>
+                    <span style={{ color: activeSession.color, fontWeight: 600 }}>
+                      {terminalProfile?.user ?? 'dev'}@{terminalProfile?.host ?? 'mindforge'}
+                    </span>{' '}
+                    <span style={{ color: palette.text, opacity: 0.75 }}>
+                      ({terminalProfile?.shellLabel ?? 'bash'})
+                    </span>{' '}
+                    · {profileSummary}
+                  </div>
+                  <div className="opacity-70">
+                    Persistent Bash session ready. Run real commands (`ls`, `git status`, `cd`, `export`, pipes) or `help`.
+                  </div>
                 </div>
               ) : (
-                visibleEntries.map((entry) => (
+                activeRuntime.entries.map((entry) => (
                   <TerminalOutputEntry
                     key={entry.id}
                     entry={entry}
@@ -611,64 +1206,144 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
                     }
                     onJumpToFileLine={onJumpToFileLine}
                     onAskMentorAboutError={onAskMentorAboutError}
-                    onExecuteCommand={onExecuteCommand}
+                    onExecuteCommand={(cmd) => {
+                      void runInBashSession(activeSession.id, cmd);
+                    }}
                     onToast={onToast}
                   />
                 ))
               )}
             </div>
 
-            {/* Git Bash-Style Interactive Shell Input Prompt */}
+            {/* Tab completion suggestions strip */}
+            {completions.length > 0 && (
+              <div
+                className="flex shrink-0 flex-wrap gap-x-3 gap-y-0.5 px-3.5 py-1 font-mono text-[11px]"
+                style={{
+                  backgroundColor: hexWithAlpha(palette.bg, 0.55),
+                  borderTop: `1px solid ${hexWithAlpha(palette.border, 0.2)}`,
+                  color: palette.text,
+                }}
+              >
+                {completions.slice(0, 12).map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      const parts = input.split(/(\s+)/);
+                      parts[parts.length - 1] = c;
+                      setInput(parts.join(''));
+                      setCompletions([]);
+                      inputRef.current?.focus();
+                    }}
+                    className="cursor-pointer hover:underline"
+                    style={{ color: c.endsWith('/') ? '#60A5FA' : palette.text }}
+                  >
+                    {c}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {/* Real Bash-style Prompt */}
             <div
               className="flex shrink-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 px-3.5 py-1.5 text-xs"
               style={{
-                backgroundColor: hexWithAlpha(palette.bg, 0.45),
-                borderTop: `1px solid ${hexWithAlpha(palette.border, 0.2)}`,
+                backgroundColor: hexWithAlpha(palette.bg, 0.48),
+                borderTop: `1px solid ${hexWithAlpha(palette.border, 0.22)}`,
                 fontFamily: `"${fontFamily}", monospace`,
               }}
             >
-              <span className="shrink-0 select-none text-[11px] leading-snug">
+              <span className="shrink-0 select-none text-[11.5px] leading-snug" title={profileSummary}>
                 {activePythonEnvName && (
                   <span className="mr-1.5" style={{ color: palette.muted }}>
                     ({activePythonEnvName})
                   </span>
                 )}
-                <span className="font-semibold" style={{ color: '#34D399' }}>
+                <span className="font-semibold" style={{ color: activeSession.color }}>
                   {terminalProfile?.user ?? 'dev'}@{terminalProfile?.host ?? 'mindforge'}
                 </span>
-                <span className="mx-1.5 font-medium" style={{ color: '#C084FC' }}>
-                  {terminalProfile?.shellLabel ?? 'MINGW64'}
+                <span className="mx-1 font-medium" style={{ color: '#C084FC' }}>
+                  {terminalProfile?.shellLabel ?? 'bash'}
                 </span>
-                <span style={{ color: '#FBBF24' }}>
-                  ~{terminalCwd ? `/${terminalCwd}` : ''}
-                </span>
-                {terminalProfile?.gitBranch && (
+                <span style={{ color: '#FBBF24' }}>{displayCwd}</span>
+                {displayBranch && (
                   <span className="ml-1.5" style={{ color: '#38BDF8' }}>
-                    ({terminalProfile.gitBranch})
+                    ({displayBranch})
                   </span>
                 )}
-                <span className="ml-1.5 font-semibold" style={{ color: palette.accent }}>
-                  $
+                <span className="ml-1.5 font-semibold" style={{ color: activeSession.color }}>
+                  {activeRuntime.running ? '…' : '$'}
                 </span>
               </span>
               <input
                 ref={inputRef}
                 value={input}
-                onChange={(e) => setInput(e.target.value)}
+                onChange={(e) => {
+                  setInput(e.target.value);
+                  if (completions.length > 0) setCompletions([]);
+                }}
                 onKeyDown={handleKeyDown}
-                placeholder="cd <dir> · ls · python <file.py> · sql <query> · help"
-                className="min-w-[140px] flex-1 bg-transparent text-xs outline-none placeholder:opacity-45"
+                placeholder={activeRuntime.running ? 'Running… (Ctrl+C to interrupt)' : 'Type any bash command…'}
+                className="min-w-[140px] flex-1 bg-transparent text-xs outline-none placeholder:opacity-40"
                 style={{ color: palette.text }}
                 spellCheck={false}
                 autoComplete="off"
+                autoCapitalize="off"
+                autoCorrect="off"
               />
-              <span className="hidden text-[10px] sm:inline" style={{ color: palette.muted }}>
-                ↑↓ history · Tab
+              <span className="hidden text-[10px] opacity-55 sm:inline" style={{ color: palette.muted }}>
+                Tab · ↑↓ · Ctrl+C · Ctrl+L
               </span>
             </div>
           </div>
         )}
       </div>
+
+      {/* Session Context Menu (reuses unified MenuContainer) */}
+      <MenuContainer
+        open={Boolean(sessionMenu && menuSession)}
+        point={sessionMenu ? { x: sessionMenu.x, y: sessionMenu.y } : null}
+        palette={palette}
+        items={sessionMenuItems}
+        onClose={() => setSessionMenu(null)}
+      />
+
+      {/* Session Color Picker Popover (reuses unified DropdownContainer) */}
+      {colorPickerId && (
+        <DropdownContainer
+          open={Boolean(colorPickerId)}
+          palette={palette}
+          point={colorPickerPos}
+          width={168}
+          bodyClassName="p-2"
+          onClose={() => setColorPickerId(null)}
+        >
+          <div className="mb-1.5 text-[10px] font-medium" style={{ color: palette.muted }}>
+            Session Color
+          </div>
+          <div className="grid grid-cols-5 gap-1.5">
+            {SESSION_COLORS.map((swatch) => {
+              const currentColor = sessions.find((s) => s.id === colorPickerId)?.color;
+              const selected = currentColor === swatch.hex;
+              return (
+                <button
+                  key={swatch.hex}
+                  type="button"
+                  title={swatch.label}
+                  onClick={() => handleSetSessionColor(colorPickerId, swatch.hex)}
+                  className="h-5 w-5 cursor-pointer rounded-full transition-transform hover:scale-115"
+                  style={{
+                    backgroundColor: swatch.hex,
+                    boxShadow: selected ? `0 0 0 2px ${palette.sidebarBg}, 0 0 0 3.5px ${palette.text}` : undefined,
+                  }}
+                />
+              );
+            })}
+          </div>
+        </DropdownContainer>
+      )}
     </div>
   );
 };

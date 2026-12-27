@@ -1053,6 +1053,311 @@ async function startServer() {
     }
   };
 
+  // ── Persistent High-Speed Bash Terminal Session Engine ───────────────────────────
+  interface PendingTermTask {
+    token: string;
+    command: string;
+    startedAt: number;
+    onData: (stream: 'stdout' | 'stderr', chunk: string) => void;
+    onDone: (info: { exitCode: number; cwd: string; gitBranch: string; elapsedMs: number }) => void;
+    timer: ReturnType<typeof setTimeout>;
+  }
+
+  interface PersistentShellSession {
+    id: string;
+    proc: ChildProcess;
+    cwd: string;
+    shellPath: string;
+    shellLabel: string;
+    profileLoaded: boolean;
+    profileFiles: string[];
+    stdoutBuf: string;
+    active: PendingTermTask | null;
+    queue: PendingTermTask[];
+    lastUsed: number;
+    alive: boolean;
+  }
+
+  const persistentShells = new Map<string, PersistentShellSession>();
+  let cachedBashInfo: { path: string; label: string; isWindowsGitBash: boolean } | null = null;
+  let cachedOhMyPosh: boolean | null = null;
+
+  const detectBashShell = async (): Promise<{ path: string; label: string; isWindowsGitBash: boolean }> => {
+    if (cachedBashInfo) return cachedBashInfo;
+    if (process.platform === 'win32') {
+      const candidates = [
+        'C:\\Program Files\\Git\\bin\\bash.exe',
+        'C:\\Program Files\\Git\\usr\\bin\\bash.exe',
+        'C:\\Program Files (x86)\\Git\\bin\\bash.exe',
+        path.join(process.env.LOCALAPPDATA || '', 'Programs', 'Git', 'bin', 'bash.exe'),
+        path.join(process.env.USERPROFILE || '', 'scoop', 'apps', 'git', 'current', 'bin', 'bash.exe'),
+      ];
+      for (const c of candidates) {
+        if (!c) continue;
+        const ok = await fs.access(c).then(() => true).catch(() => false);
+        if (ok) {
+          cachedBashInfo = { path: c, label: 'MINGW64', isWindowsGitBash: true };
+          return cachedBashInfo;
+        }
+      }
+      try {
+        const { stdout } = await execFileAsync('where', ['bash.exe'], { timeout: 2000 });
+        const found = stdout.split(/\r?\n/).map((s) => s.trim()).find(Boolean);
+        if (found) {
+          cachedBashInfo = { path: found, label: 'bash', isWindowsGitBash: found.toLowerCase().includes('git') };
+          return cachedBashInfo;
+        }
+      } catch {
+        // fallback below
+      }
+      cachedBashInfo = { path: 'cmd.exe', label: 'cmd', isWindowsGitBash: false };
+      return cachedBashInfo;
+    }
+
+    const unixCandidates = process.platform === 'darwin'
+      ? ['/opt/homebrew/bin/bash', '/usr/local/bin/bash', '/bin/bash', '/bin/zsh', '/bin/sh']
+      : ['/usr/bin/bash', '/bin/bash', '/bin/sh'];
+    for (const c of unixCandidates) {
+      const ok = await fs.access(c).then(() => true).catch(() => false);
+      if (ok) {
+        const label = path.basename(c);
+        cachedBashInfo = { path: c, label, isWindowsGitBash: false };
+        return cachedBashInfo;
+      }
+    }
+    cachedBashInfo = { path: '/bin/sh', label: 'sh', isWindowsGitBash: false };
+    return cachedBashInfo;
+  };
+
+  const detectProfileFiles = async (): Promise<string[]> => {
+    const homeDir = os.homedir();
+    const candidates = ['.bash_profile', '.bashrc', '.profile'];
+    const found: string[] = [];
+    for (const name of candidates) {
+      const full = path.join(homeDir, name);
+      const ok = await fs.access(full).then(() => true).catch(() => false);
+      if (ok) found.push(full);
+    }
+    return found;
+  };
+
+  const flushShellQueue = (session: PersistentShellSession) => {
+    if (!session.alive || session.active || session.queue.length === 0) return;
+    const task = session.queue.shift()!;
+    session.active = task;
+    session.lastUsed = Date.now();
+    // Wrap command cleanly: preserve exit code of user command, emit sentinel with exitCode, cwd, and git branch.
+    // Using __MF_SENTINEL__<token>__:<exit>:<pwd>:<branch>\n guarantees exact synchronization with zero output leak.
+    const sentinel = `__MF_END_${task.token}__`;
+    const wrapped =
+      `{\n${task.command}\n}\n` +
+      `__mf_ec=$?\n` +
+      `__mf_br=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || true)\n` +
+      `printf '\\n${sentinel}:%d:%s:%s\\n' "$__mf_ec" "$PWD" "$__mf_br"\n`;
+    try {
+      session.proc.stdin?.write(wrapped);
+    } catch {
+      clearTimeout(task.timer);
+      session.active = null;
+      task.onDone({ exitCode: 1, cwd: session.cwd, gitBranch: '', elapsedMs: Date.now() - task.startedAt });
+      flushShellQueue(session);
+    }
+  };
+
+  const getOrCreateShellSession = async (
+    sessionId: string,
+    requestedCwd?: string
+  ): Promise<PersistentShellSession> => {
+    const existing = persistentShells.get(sessionId);
+    if (existing && existing.alive && !existing.proc.killed) {
+      existing.lastUsed = Date.now();
+      return existing;
+    }
+    if (existing) {
+      try { existing.proc.kill(); } catch { /* ignore */ }
+      persistentShells.delete(sessionId);
+    }
+
+    const shellInfo = await detectBashShell();
+    const profileFiles = await detectProfileFiles();
+    let startCwd = process.cwd();
+    if (requestedCwd && requestedCwd.trim()) {
+      const ok = await fs.access(requestedCwd.trim()).then(() => true).catch(() => false);
+      if (ok) startCwd = requestedCwd.trim();
+    }
+
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      TERM: 'xterm-256color',
+      CLICOLOR: '1',
+      FORCE_COLOR: '1',
+      GIT_PAGER: 'cat',
+      PAGER: 'cat',
+      HISTSIZE: '2000',
+      ...(shellInfo.isWindowsGitBash ? { MSYSTEM: 'MINGW64' } : {}),
+    };
+
+    // Launch a single long-lived shell with profile sourced ONCE on startup for instant subsequent commands
+    const lowerShellPath = shellInfo.path.toLowerCase();
+    const isBashShell = lowerShellPath.includes('bash');
+    const isZshShell = lowerShellPath.includes('zsh');
+    const shellArgs = isBashShell
+      ? ['--noprofile', '--norc']
+      : isZshShell
+        ? ['-f']
+        : [];
+    const proc = spawn(shellInfo.path, shellArgs, {
+      cwd: startCwd,
+      windowsHide: true,
+      stdio: ['pipe', 'pipe', 'pipe'],
+      env,
+    });
+
+    const session: PersistentShellSession = {
+      id: sessionId,
+      proc,
+      cwd: startCwd,
+      shellPath: shellInfo.path,
+      shellLabel: shellInfo.label,
+      profileLoaded: profileFiles.length > 0,
+      profileFiles,
+      stdoutBuf: '',
+      active: null,
+      queue: [],
+      lastUsed: Date.now(),
+      alive: true,
+    };
+
+    proc.on('error', () => {
+      session.alive = false;
+      if (session.active) {
+        const t = session.active;
+        session.active = null;
+        clearTimeout(t.timer);
+        t.onDone({ exitCode: 127, cwd: session.cwd, gitBranch: '', elapsedMs: Date.now() - t.startedAt });
+      }
+      while (session.queue.length > 0) {
+        const q = session.queue.shift()!;
+        clearTimeout(q.timer);
+        q.onDone({ exitCode: 127, cwd: session.cwd, gitBranch: '', elapsedMs: Date.now() - q.startedAt });
+      }
+      persistentShells.delete(sessionId);
+    });
+
+    // Load user's real bash profile / bashrc once (silently guarding interactive prompts/errors so startup never blocks)
+    if (isBashShell) {
+      const initCmds = [
+        'shopt -s expand_aliases 2>/dev/null || true',
+        'export LS_COLORS="${LS_COLORS:-di=1;34:ln=1;36:so=1;35:pi=33:ex=1;32}"',
+        "alias ls='ls --color=auto' 2>/dev/null || true",
+        "alias grep='grep --color=auto' 2>/dev/null || true",
+        "alias ll='ls -la --color=auto' 2>/dev/null || true",
+        "alias la='ls -A --color=auto' 2>/dev/null || true",
+        '[ -f "$HOME/.bash_profile" ] && source "$HOME/.bash_profile" </dev/null >/dev/null 2>&1 || true',
+        '[ -f "$HOME/.bashrc" ] && source "$HOME/.bashrc" </dev/null >/dev/null 2>&1 || true',
+      ].join('\n') + '\n';
+      try {
+        proc.stdin?.write(initCmds);
+      } catch {
+        // ignore init failure
+      }
+    } else if (isZshShell) {
+      const initCmds = [
+        '[ -f "$HOME/.zprofile" ] && source "$HOME/.zprofile" </dev/null >/dev/null 2>&1 || true',
+        '[ -f "$HOME/.zshrc" ] && source "$HOME/.zshrc" </dev/null >/dev/null 2>&1 || true',
+      ].join('\n') + '\n';
+      try {
+        proc.stdin?.write(initCmds);
+      } catch {
+        // ignore init failure
+      }
+    }
+
+    proc.stdout?.on('data', (chunk: Buffer) => {
+      const task = session.active;
+      if (!task) return;
+      const text = chunk.toString('utf8');
+      session.stdoutBuf += text;
+      const sentinel = `__MF_END_${task.token}__:`;
+      const idx = session.stdoutBuf.indexOf(sentinel);
+      if (idx === -1) {
+        // Hold back only a tiny tail in case the sentinel splits across chunk boundaries
+        const safeLen = Math.max(0, session.stdoutBuf.length - (sentinel.length + 4));
+        if (safeLen > 0) {
+          const emit = session.stdoutBuf.slice(0, safeLen);
+          session.stdoutBuf = session.stdoutBuf.slice(safeLen);
+          task.onData('stdout', emit);
+        }
+        return;
+      }
+
+      // Sentinel line starts after newline before sentinel
+      const endLineIdx = session.stdoutBuf.indexOf('\n', idx);
+      if (endLineIdx === -1) {
+        // Wait for newline completing sentinel payload
+        return;
+      }
+      const beforeRaw = session.stdoutBuf.slice(0, idx);
+      const beforeClean = beforeRaw.endsWith('\n') ? beforeRaw.slice(0, -1) : beforeRaw;
+      if (beforeClean) {
+        task.onData('stdout', beforeClean);
+      }
+      const metaLine = session.stdoutBuf.slice(idx + sentinel.length, endLineIdx).trim();
+      session.stdoutBuf = session.stdoutBuf.slice(endLineIdx + 1);
+
+      const firstColon = metaLine.indexOf(':');
+      const secondColon = firstColon >= 0 ? metaLine.indexOf(':', firstColon + 1) : -1;
+      const exitCode = firstColon >= 0 ? Number(metaLine.slice(0, firstColon)) || 0 : 0;
+      const nextCwd =
+        firstColon >= 0 && secondColon > firstColon
+          ? metaLine.slice(firstColon + 1, secondColon) || session.cwd
+          : session.cwd;
+      const gitBranch = secondColon >= 0 ? metaLine.slice(secondColon + 1) : '';
+      session.cwd = nextCwd;
+
+      clearTimeout(task.timer);
+      session.active = null;
+      task.onDone({ exitCode, cwd: nextCwd, gitBranch, elapsedMs: Date.now() - task.startedAt });
+      flushShellQueue(session);
+    });
+
+    proc.stderr?.on('data', (chunk: Buffer) => {
+      const task = session.active;
+      if (!task) return;
+      task.onData('stderr', chunk.toString('utf8'));
+    });
+
+    proc.on('exit', () => {
+      session.alive = false;
+      if (session.active) {
+        const t = session.active;
+        session.active = null;
+        clearTimeout(t.timer);
+        t.onDone({ exitCode: 130, cwd: session.cwd, gitBranch: '', elapsedMs: Date.now() - t.startedAt });
+      }
+      while (session.queue.length > 0) {
+        const q = session.queue.shift()!;
+        clearTimeout(q.timer);
+        q.onDone({ exitCode: 130, cwd: session.cwd, gitBranch: '', elapsedMs: Date.now() - q.startedAt });
+      }
+      persistentShells.delete(sessionId);
+    });
+
+    persistentShells.set(sessionId, session);
+    return session;
+  };
+
+  // Prune idle terminal sessions every 5 minutes (sessions unused > 45 minutes)
+  setInterval(() => {
+    const cutoff = Date.now() - 45 * 60 * 1000;
+    for (const [id, sess] of persistentShells) {
+      if (!sess.active && sess.lastUsed < cutoff) {
+        try { sess.proc.kill(); } catch { /* ignore */ }
+        persistentShells.delete(id);
+      }
+    }
+  }, 5 * 60 * 1000).unref?.();
+
   app.get('/api/terminal/profile', async (req, res) => {
     const requestedCwd =
       typeof req.query.cwd === 'string' && req.query.cwd.trim() ? req.query.cwd.trim() : process.cwd();
@@ -1066,37 +1371,30 @@ async function startServer() {
     const host = os.hostname() || 'localhost';
     const homeDir = os.homedir();
     const bashrcPath = path.join(homeDir, '.bashrc');
-    let bashrcExists = false;
-    try {
-      await fs.access(bashrcPath);
-      bashrcExists = true;
-    } catch {
-      bashrcExists = false;
-    }
+    const [shellInfo, profileFiles] = await Promise.all([detectBashShell(), detectProfileFiles()]);
+    const bashrcExists = profileFiles.length > 0;
+
     let gitBranch = '';
     try {
       const { stdout } = await execFileAsync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], {
         cwd: requestedCwd,
-        timeout: 2500,
+        timeout: 1200,
       });
       gitBranch = (stdout || '').trim();
     } catch {
       gitBranch = '';
     }
-    const shellLabel =
-      process.platform === 'win32'
-        ? 'MINGW64'
-        : process.platform === 'darwin'
-          ? 'zsh'
-          : 'bash';
-    let ohMyPosh = false;
-    try {
-      const finder = process.platform === 'win32' ? 'where' : 'which';
-      await execFileAsync(finder, ['oh-my-posh'], { timeout: 2000 });
-      ohMyPosh = true;
-    } catch {
-      ohMyPosh = false;
+
+    if (cachedOhMyPosh === null) {
+      try {
+        const finder = process.platform === 'win32' ? 'where' : 'which';
+        await execFileAsync(finder, ['oh-my-posh'], { timeout: 1200 });
+        cachedOhMyPosh = true;
+      } catch {
+        cachedOhMyPosh = false;
+      }
     }
+
     res.json({
       ok: true,
       user,
@@ -1104,17 +1402,173 @@ async function startServer() {
       homeDir,
       bashrcPath,
       bashrcExists,
+      profileFiles,
+      shellPath: shellInfo.path,
       gitBranch,
-      shellLabel,
-      ohMyPosh,
+      shellLabel: shellInfo.label,
+      ohMyPosh: cachedOhMyPosh,
       cwd: requestedCwd,
     });
   });
 
-  // Execute real shell commands (git init, git remote -v, pip, oh-my-posh, cargo, etc.)
-  // directly in the user's workspace directory when running with local Express server.
+  // Real-time SSE streaming execution inside a persistent Bash session (sub-10ms latency!)
+  app.post('/api/terminal/exec-stream', async (req, res) => {
+    const command = typeof req.body?.command === 'string' ? req.body.command : '';
+    const sessionId =
+      typeof req.body?.sessionId === 'string' && req.body.sessionId.trim()
+        ? req.body.sessionId.trim().slice(0, 80)
+        : 'sess_main';
+    const requestedCwd =
+      typeof req.body?.cwd === 'string' && req.body.cwd.trim() ? req.body.cwd.trim() : undefined;
+
+    if (!command.trim()) {
+      res.status(400).json({ ok: false, error: 'No command provided.' });
+      return;
+    }
+
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+
+    const sendEvent = (event: string, data: unknown) => {
+      if (res.writableEnded) return;
+      res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    };
+
+    const session = await getOrCreateShellSession(sessionId, requestedCwd);
+    const token = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+
+    const task: PendingTermTask = {
+      token,
+      command,
+      startedAt: Date.now(),
+      onData: (stream, chunk) => {
+        sendEvent('data', { stream, chunk });
+      },
+      onDone: (info) => {
+        sendEvent('done', info);
+        if (!res.writableEnded) res.end();
+      },
+      timer: setTimeout(() => {
+        if (session.active === task) {
+          session.active = null;
+          try { session.proc.kill('SIGINT'); } catch { /* ignore */ }
+          sendEvent('data', { stream: 'stderr', chunk: '\n[Timed out after 120s — process interrupted]\n' });
+          sendEvent('done', { exitCode: 124, cwd: session.cwd, gitBranch: '', elapsedMs: Date.now() - task.startedAt });
+          if (!res.writableEnded) res.end();
+          flushShellQueue(session);
+        }
+      }, 120_000),
+    };
+
+    req.on('close', () => {
+      if (session.active === task) {
+        clearTimeout(task.timer);
+      }
+    });
+
+    session.queue.push(task);
+    flushShellQueue(session);
+  });
+
+  // Interrupt active command (Ctrl+C) without killing workspace state; recycles shell if needed
+  app.post('/api/terminal/interrupt', async (req, res) => {
+    const sessionId =
+      typeof req.body?.sessionId === 'string' && req.body.sessionId.trim()
+        ? req.body.sessionId.trim().slice(0, 80)
+        : 'sess_main';
+    const session = persistentShells.get(sessionId);
+    if (!session) {
+      res.json({ ok: true, interrupted: false });
+      return;
+    }
+    const prevCwd = session.cwd;
+    const hadActive = Boolean(session.active);
+    if (session.active) {
+      clearTimeout(session.active.timer);
+      const t = session.active;
+      session.active = null;
+      t.onDone({ exitCode: 130, cwd: prevCwd, gitBranch: '', elapsedMs: Date.now() - t.startedAt });
+    }
+    while (session.queue.length > 0) {
+      const q = session.queue.shift()!;
+      clearTimeout(q.timer);
+      q.onDone({ exitCode: 130, cwd: prevCwd, gitBranch: '', elapsedMs: Date.now() - q.startedAt });
+    }
+    try {
+      session.proc.kill('SIGKILL');
+    } catch {
+      // ignore
+    }
+    persistentShells.delete(sessionId);
+    res.json({ ok: true, interrupted: hadActive, cwd: prevCwd });
+  });
+
+  // Dispose a closed session's background Bash process
+  app.post('/api/terminal/close', (req, res) => {
+    const sessionId =
+      typeof req.body?.sessionId === 'string' && req.body.sessionId.trim()
+        ? req.body.sessionId.trim().slice(0, 80)
+        : '';
+    const session = sessionId ? persistentShells.get(sessionId) : undefined;
+    if (session) {
+      session.alive = false;
+      try { session.proc.kill('SIGTERM'); } catch { /* ignore */ }
+      persistentShells.delete(sessionId);
+    }
+    res.json({ ok: true });
+  });
+
+  // Real-time filesystem Tab completion inside the session's live cwd
+  app.post('/api/terminal/complete', async (req, res) => {
+    const sessionId =
+      typeof req.body?.sessionId === 'string' && req.body.sessionId.trim()
+        ? req.body.sessionId.trim().slice(0, 80)
+        : 'sess_main';
+    const partial = typeof req.body?.partial === 'string' ? req.body.partial : '';
+    const session = persistentShells.get(sessionId);
+    const baseCwd = session?.cwd || (typeof req.body?.cwd === 'string' ? req.body.cwd : process.cwd());
+
+    try {
+      const normalized = partial.replace(/\\/g, '/');
+      const lastSlash = normalized.lastIndexOf('/');
+      const dirPart = lastSlash >= 0 ? normalized.slice(0, lastSlash + 1) : '';
+      const prefix = lastSlash >= 0 ? normalized.slice(lastSlash + 1) : normalized;
+      const targetDir = dirPart.startsWith('~/')
+        ? path.join(os.homedir(), dirPart.slice(2))
+        : dirPart === '~'
+          ? os.homedir()
+          : path.isAbsolute(dirPart)
+            ? dirPart
+            : path.resolve(baseCwd, dirPart || '.');
+
+      const entries = await fs.readdir(targetDir, { withFileTypes: true });
+      const lowPrefix = prefix.toLowerCase();
+      const matches = entries
+        .filter((e) => e.name.toLowerCase().startsWith(lowPrefix) && (prefix.startsWith('.') || !e.name.startsWith('.')))
+        .slice(0, 24)
+        .map((e) => ({
+          value: `${dirPart}${e.name}${e.isDirectory() ? '/' : ''}`,
+          isDir: e.isDirectory(),
+          name: e.name,
+        }))
+        .sort((a, b) => (a.isDir !== b.isDir ? (a.isDir ? -1 : 1) : a.name.localeCompare(b.name)));
+
+      res.json({ ok: true, matches, cwd: baseCwd });
+    } catch {
+      res.json({ ok: true, matches: [], cwd: baseCwd });
+    }
+  });
+
+  // Backwards-compatible buffered exec endpoint (uses persistent session for fast responses!)
   app.post('/api/terminal/exec', async (req, res) => {
     const command = typeof req.body?.command === 'string' ? req.body.command.trim() : '';
+    const sessionId =
+      typeof req.body?.sessionId === 'string' && req.body.sessionId.trim()
+        ? req.body.sessionId.trim().slice(0, 80)
+        : 'sess_default_exec';
     const requestedCwd =
       typeof req.body?.cwd === 'string' && req.body.cwd.trim() ? req.body.cwd.trim() : process.cwd();
     if (!command) {
@@ -1122,74 +1576,51 @@ async function startServer() {
       return;
     }
 
-    const cwdExists = await fs
-      .access(requestedCwd)
-      .then(() => true)
-      .catch(() => false);
-    const cwd = cwdExists ? requestedCwd : process.cwd();
-
-    const winBash = 'C:\\Program Files\\Git\\bin\\bash.exe';
-    const hasGitBash =
-      process.platform === 'win32' &&
-      (await fs
-        .access(winBash)
-        .then(() => true)
-        .catch(() => false));
-
     try {
-      const child = hasGitBash
-        ? spawn(winBash, ['-lc', command], {
-            cwd,
-            windowsHide: true,
-            stdio: ['ignore', 'pipe', 'pipe'],
-            env: { ...process.env, MSYSTEM: 'MINGW64' },
-          })
-        : spawn(command, {
-            cwd,
-            shell: true,
-            windowsHide: true,
-            stdio: ['ignore', 'pipe', 'pipe'],
-            env: process.env,
-          });
-
+      const session = await getOrCreateShellSession(sessionId, requestedCwd);
       let stdout = '';
       let stderr = '';
-      let done = false;
-      const timer = setTimeout(() => {
-        if (done) return;
-        done = true;
-        try {
-          child.kill();
-        } catch {
-          // ignore
-        }
-        res.json({
-          ok: false,
-          exitCode: 124,
-          stdout,
-          stderr: stderr || 'Command timed out after 30s.',
-        });
-      }, 30_000);
+      const token = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 
-      child.stdout?.on('data', (d: Buffer) => {
-        stdout += d.toString('utf8');
-      });
-      child.stderr?.on('data', (d: Buffer) => {
-        stderr += d.toString('utf8');
-      });
-      child.on('error', (err) => {
-        if (done) return;
-        done = true;
-        clearTimeout(timer);
-        res.json({ ok: false, exitCode: 1, stdout, stderr: err.message });
-      });
-      child.on('close', (code) => {
-        if (done) return;
-        done = true;
-        clearTimeout(timer);
-        const exitCode = typeof code === 'number' ? code : 0;
-        res.json({ ok: exitCode === 0, exitCode, stdout, stderr });
-      });
+      const task: PendingTermTask = {
+        token,
+        command,
+        startedAt: Date.now(),
+        onData: (stream, chunk) => {
+          if (stream === 'stdout') stdout += chunk;
+          else stderr += chunk;
+        },
+        onDone: (info) => {
+          if (res.writableEnded) return;
+          res.json({
+            ok: info.exitCode === 0,
+            exitCode: info.exitCode,
+            stdout,
+            stderr,
+            cwd: info.cwd,
+            gitBranch: info.gitBranch,
+            elapsedMs: info.elapsedMs,
+          });
+        },
+        timer: setTimeout(() => {
+          if (session.active === task) {
+            session.active = null;
+            try { session.proc.kill('SIGINT'); } catch { /* ignore */ }
+            if (!res.writableEnded) {
+              res.json({
+                ok: false,
+                exitCode: 124,
+                stdout,
+                stderr: stderr || 'Command timed out after 30s.',
+              });
+            }
+            flushShellQueue(session);
+          }
+        }, 30_000),
+      };
+
+      session.queue.push(task);
+      flushShellQueue(session);
     } catch (err) {
       res.json({
         ok: false,

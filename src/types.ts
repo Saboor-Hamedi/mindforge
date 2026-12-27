@@ -456,3 +456,11 @@ export interface AppSettings {
   disabledPlugins: string[];
   lunaline: LunaLineConfig;
 }
+
+export interface TerminalSessionConfig {
+  id: string;
+  name: string;
+  color: string;
+  shell: 'bash' | 'python' | 'sql';
+  cwd?: string;
+}

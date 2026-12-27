@@ -428,6 +428,8 @@ export function AppContainer() {
       commandDockOpen ||
       updateWizardOpen
   );
+  const anyModalOpenRef = useRef(anyModalOpen);
+  anyModalOpenRef.current = anyModalOpen;
 
   useEffect(() => {
     if (anyModalOpen && !wasModalOpenRef.current) {
@@ -441,6 +443,7 @@ export function AppContainer() {
       preModalFocusRef.current = null;
       if (snap && appMode === 'normal') {
         const rafId = window.requestAnimationFrame(() => {
+          if (anyModalOpenRef.current) return;
           if (snap.pane === 'split' && splitFileId && splitFileId === snap.fileId) {
             const targetFile = files.find((f) => f.id === splitFileId);
             const clamped = Math.max(0, Math.min(snap.cursor, targetFile?.content.length ?? snap.cursor));

@@ -35,9 +35,11 @@ export interface TerminalProfileInfo {
   user: string;
   host: string;
   shellLabel: string;
+  shellPath?: string;
   gitBranch: string;
   bashrcExists: boolean;
   bashrcPath: string;
+  profileFiles?: string[];
   ohMyPosh?: boolean;
 }
 
@@ -124,9 +126,11 @@ export function useTerminalRunner({
           user: data.user || 'dev',
           host: data.host || 'mindforge',
           shellLabel: data.shellLabel || DEFAULT_TERMINAL_PROFILE.shellLabel,
+          shellPath: data.shellPath,
           gitBranch: data.gitBranch || '',
           bashrcExists: Boolean(data.bashrcExists),
           bashrcPath: data.bashrcPath || '~/.bashrc',
+          profileFiles: Array.isArray(data.profileFiles) ? data.profileFiles : [],
           ohMyPosh: Boolean(data.ohMyPosh),
         });
       })

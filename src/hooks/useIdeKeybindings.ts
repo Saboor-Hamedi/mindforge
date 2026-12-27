@@ -129,10 +129,25 @@ export function useIdeKeybindings({
     }
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented) return;
-
       const mod = e.ctrlKey || e.metaKey;
       const key = e.key.toLowerCase();
+
+      // Priority capture for Command Palette (Ctrl+Shift+P) & Quick Open (Ctrl+P):
+      // immune to CapsLock / non-US layouts / e.repeat toggles / editor textarea eating keydown.
+      if (mod && !e.altKey && (key === 'p' || e.code === 'KeyP')) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.repeat) return;
+        const targetMode = e.shiftKey ? 'commands' : 'files';
+        setPaletteModal((prev) =>
+          prev.open && prev.mode === targetMode
+            ? { ...prev, open: false }
+            : { open: true, mode: targetMode }
+        );
+        return;
+      }
+
+      if (e.defaultPrevented) return;
 
       const pressedCombo = eventToKeyCombo(e);
       const matchedAction = pressedCombo ? comboToAction.get(pressedCombo) : undefined;
@@ -149,6 +164,7 @@ export function useIdeKeybindings({
           e.preventDefault();
           switch (matchedAction) {
           case 'quickOpen':
+            if (e.repeat) return;
             setPaletteModal((prev) =>
               prev.open && prev.mode === 'files'
                 ? { ...prev, open: false }
@@ -156,6 +172,7 @@ export function useIdeKeybindings({
             );
             return;
           case 'commandPalette':
+            if (e.repeat) return;
             setPaletteModal((prev) =>
               prev.open && prev.mode === 'commands'
                 ? { ...prev, open: false }
@@ -524,8 +541,8 @@ export function useIdeKeybindings({
         }
       }
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [
     nodes,
     settings,

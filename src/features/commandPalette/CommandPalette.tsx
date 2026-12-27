@@ -8,11 +8,13 @@
  *  - src/features/commandPalette/paletteItems.ts
  *  - src/utils/commands.ts (findCommandDoc)
  */
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AtSign, Clock, FileCode2, Hash, Search, Terminal, X } from 'lucide-react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { AtSign, Clock, Hash, Search, Terminal, X } from 'lucide-react';
 import { FileWithPath, IdeKeybinding, ThemeKind, ThemePalette } from '../../types';
 import { hexWithAlpha } from '../../data/themes';
 import { findCommandDoc } from '../../utils/commands';
+import { FileTypeIcon } from '../explorer/FileTypeIcon';
+import { getActiveIconTheme } from '../explorer/iconThemeStore';
 import {
   buildPaletteItems,
   buildShortcutMap,
@@ -75,14 +77,33 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
 
-  useEffect(() => {
+  const focusInput = () => {
+    const el = inputRef.current;
+    if (!el) return;
+    if (document.activeElement !== el) {
+      el.focus({ preventScroll: true });
+    }
+  };
+
+  useLayoutEffect(() => {
     if (!open) return;
     setMode(initialMode);
     setQuery('');
     setSelectedIdx(0);
-    const raf = window.requestAnimationFrame(() => inputRef.current?.focus());
-    return () => window.cancelAnimationFrame(raf);
+    // Focus synchronously before paint when opening so the very first keystroke lands in the palette
+    focusInput();
   }, [open, initialMode]);
+
+  useEffect(() => {
+    if (!open || mode === 'themes' || mode === 'icon-themes') return;
+    focusInput();
+    const raf = window.requestAnimationFrame(focusInput);
+    const t = window.setTimeout(focusInput, 20);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.clearTimeout(t);
+    };
+  }, [open, initialMode, mode]);
 
   // Dismiss menu cleanly on outside click without blocking the editor with a dark modal overlay
   useEffect(() => {
@@ -179,7 +200,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   const switchMode = (next: PaletteMode) => {
     setMode(next);
     setSelectedIdx(0);
-    inputRef.current?.focus();
+    window.requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
   };
 
   const handleInputChange = (val: string) => {
@@ -273,6 +294,12 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 
       <input
         ref={inputRef}
+        type="text"
+        autoFocus
+        autoComplete="off"
+        autoCorrect="off"
+        autoCapitalize="off"
+        spellCheck={false}
         value={query}
         onChange={(e) => handleInputChange(e.target.value)}
         onKeyDown={(e) => {
@@ -357,7 +384,13 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           : `0 14px 40px rgba(0, 0, 0, 0.65), 0 0 0 1px ${hexWithAlpha(palette.border, 0.55)}`,
         fontFamily: '"Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif',
       }}
-      onMouseDown={(e) => e.stopPropagation()}
+      onMouseDown={(e) => {
+        e.stopPropagation();
+        const tag = (e.target as HTMLElement).tagName;
+        if (tag !== 'BUTTON' && tag !== 'INPUT') {
+          window.requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
+        }
+      }}
     >
       {/* Top Input Row (VS Code Quick Open style — no mode-tab clutter) */}
       {!isBottomCmdline && inputRow}
@@ -400,7 +433,11 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                       <Terminal className="h-3 w-3 shrink-0" style={{ color: active ? palette.accent : palette.muted }} />
                     )
                   ) : effectiveMode === 'files' ? (
-                    <FileCode2 className="h-3.5 w-3.5 shrink-0" style={{ color: item.badgeColor }} />
+                    <FileTypeIcon
+                      name={item.title}
+                      theme={getActiveIconTheme()}
+                      mutedColor={palette.muted}
+                    />
                   ) : null}
                   <span
                     className="truncate text-[12.5px]"

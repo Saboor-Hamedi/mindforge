@@ -21,6 +21,8 @@ import { AppMode, FileWithPath, OpenTab, ThemePalette } from '../types';
 import { hexWithAlpha } from '../data/themes';
 import { getLanguageBadge, inferLanguageFromName } from '../utils/workspace';
 import { UnifiedDropdown } from '../features/breadcrumb';
+import { FileTypeIcon } from '../features/explorer/FileTypeIcon';
+import { FileIconThemeId, getActiveIconTheme } from '../features/explorer/iconThemeStore';
 import { MenuContainer, MenuEntry } from './ui';
 
 import {
@@ -128,6 +130,16 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = ({
   const [fileDropOver, setFileDropOver] = useState(false);
   const [dropInsertIdx, setDropInsertIdx] = useState<number | null>(null);
   const [dropGhostLabel, setDropGhostLabel] = useState<string>('');
+  const [iconTheme, setIconTheme] = useState<FileIconThemeId>(() => getActiveIconTheme());
+
+  useEffect(() => {
+    const onIconTheme = (ev: Event) => {
+      const detail = (ev as CustomEvent<FileIconThemeId>).detail;
+      setIconTheme(detail || getActiveIconTheme());
+    };
+    window.addEventListener('mindforge:icon-theme-changed', onIconTheme);
+    return () => window.removeEventListener('mindforge:icon-theme-changed', onIconTheme);
+  }, []);
   const switcherRef = useRef<HTMLDivElement | null>(null);
 
   // Smooth pointer-based drag-to-reorder AND drag-out-to-split state with guaranteed release cleanup
@@ -621,7 +633,6 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = ({
             tabs.map((tab, index) => {
               const active = appMode === 'normal' && tab.fileId === activeFileId;
               const tabLang = inferLanguageFromName(tab.title);
-              const badge = getLanguageBadge(tabLang);
               const tabFile = fileMap.get(tab.fileId);
               const isTabDirty =
                 tabFile !== undefined &&
@@ -704,10 +715,9 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = ({
                   }}
                 >
 
-                  <span
-                    className="h-1.5 w-1.5 shrink-0 rounded-full"
-                    style={{ backgroundColor: badge.color, opacity: active ? 1 : 0.48 }}
-                  />
+                  <span className={active ? 'inline-flex shrink-0' : 'inline-flex shrink-0 opacity-75'}>
+                    <FileTypeIcon name={tab.title} theme={iconTheme} mutedColor={palette.muted} />
+                  </span>
                   <span className="truncate">{tab.title}</span>
 
                   {isTabDirty && (
@@ -985,8 +995,6 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = ({
                   filteredSwitcherTabs.map((tab, idx) => {
                     const active = appMode === 'normal' && tab.fileId === activeFileId;
                     const highlighted = idx === switcherIdx;
-                    const tabLang = inferLanguageFromName(tab.title);
-                    const badge = getLanguageBadge(tabLang);
                     const tabFile = fileMap.get(tab.fileId);
                     const isTabDirty =
                       tabFile !== undefined &&
@@ -1023,10 +1031,7 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = ({
                           }}
                           className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-left"
                         >
-                          <span
-                            className="h-1.5 w-1.5 shrink-0 rounded-full"
-                            style={{ backgroundColor: badge.color }}
-                          />
+                          <FileTypeIcon name={tab.title} theme={iconTheme} mutedColor={palette.muted} />
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-1.5">
                               <span
