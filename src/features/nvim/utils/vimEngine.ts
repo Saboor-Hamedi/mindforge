@@ -259,8 +259,25 @@ export function handleVimKey(
         statusMessage: `Replayed macro @${reg}`,
       };
     }
+    if (vim.pending === 'z') {
+      const actionMap: Record<string, 'toggle' | 'close' | 'open' | 'closeAll' | 'openAll'> = {
+        a: 'toggle',
+        c: 'close',
+        o: 'open',
+        M: 'closeAll',
+        R: 'openAll',
+      };
+      const foldAction = actionMap[key];
+      if (foldAction) {
+        return {
+          ...noOp({ ...vim, pending: '', lastHudKey: `z${key}` }, cursor, true),
+          foldAction,
+        };
+      }
+      return noOp({ ...vim, pending: '', lastHudKey: hud }, cursor, true);
+    }
     if (!vim.pending) {
-      if (key === 'm' || key === "'" || key === '`' || key === '@') {
+      if (key === 'm' || key === "'" || key === '`' || key === '@' || key === 'z') {
         return noOp({ ...vim, pending: key, lastHudKey: key }, cursor, true);
       }
       if (key === 'q') {

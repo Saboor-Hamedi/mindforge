@@ -60,6 +60,7 @@ export interface VimStepResult {
   jumpWikilinkUnderCursor?: boolean;
   previewWikilinkUnderCursor?: boolean;
   dispatchCommand?: string;
+  foldAction?: 'toggle' | 'close' | 'open' | 'closeAll' | 'openAll';
   statusMessage?: string;
 }
 

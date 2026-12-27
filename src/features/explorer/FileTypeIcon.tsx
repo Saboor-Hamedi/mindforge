@@ -1,7 +1,7 @@
 /**
  * @file src/features/explorer/FileTypeIcon.tsx
- * @description Authentic VS Code Material Icon Theme & vscode-icons vector SVG file and folder icons (15px).
- * Pure crisp vector geometry — zero plain-text Arial span fallbacks.
+ * @description Authentic VS Code Material Icon Theme & vscode-icons vector SVG file and folder icons.
+ * Crisp 24x24 geometric silhouettes engineered to stay razor-sharp at 13px–20px.
  */
 import React from 'react';
 import {
@@ -20,136 +20,182 @@ interface FolderTypeIconProps {
   size?: number;
 }
 
-/** Tiny crisp semantic sub-badge layered in the bottom-right corner of Material folders. */
-function renderFolderBadge(badge: FolderBadgeKind) {
+/**
+ * Clean, high-legibility Material Icon Theme bottom-right micro-emblem.
+ * Uses a single crisp white-knockout dark badge or pure silhouette so icons stay
+ * unmistakable at 14px–16px instead of turning muddy.
+ */
+function renderFolderEmblem(badge: FolderBadgeKind) {
   switch (badge) {
     case 'src':
       return (
-        <g>
-          <rect x="7.5" y="7.8" width="7.8" height="6.8" rx="1.2" fill="#1B5E20" />
-          <path d="M9.9 9.8 8.6 11.2l1.3 1.4M12.9 9.8l1.3 1.4-1.3 1.4M11.8 9.4l-.8 3.6" stroke="#A5D6A7" strokeWidth="0.95" strokeLinecap="round" strokeLinejoin="round" fill="none" />
+        <g transform="translate(11.2, 10.6)">
+          <path d="M5.6 1.8 2 5.4l3.6 3.6" stroke="#1B4332" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" fill="none" />
+          <path d="M5.6 1.8 2 5.4l3.6 3.6" stroke="#E8F5E9" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" fill="none" />
+          <path d="M8.8 1.8 12.4 5.4 8.8 9" stroke="#1B4332" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" fill="none" />
+          <path d="M8.8 1.8 12.4 5.4 8.8 9" stroke="#E8F5E9" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" fill="none" />
         </g>
       );
     case 'components':
       return (
-        <g>
-          <rect x="8.1" y="8" width="6.9" height="6.6" rx="1.2" fill="#006064" />
-          <rect x="9.3" y="9.2" width="1.9" height="1.9" rx="0.3" fill="#80DEEA" />
-          <rect x="11.9" y="9.2" width="1.9" height="1.9" rx="0.3" fill="#B2EBF2" />
-          <rect x="9.3" y="11.8" width="1.9" height="1.9" rx="0.3" fill="#B2EBF2" />
-          <rect x="11.9" y="11.8" width="1.9" height="1.9" rx="0.3" fill="#4DD0E1" />
+        <g transform="translate(11.6, 10.8)">
+          <rect x="0.8" y="0.8" width="4.4" height="4.4" rx="1" fill="#004D40" fillOpacity="0.45" />
+          <rect x="6.4" y="0.8" width="4.4" height="4.4" rx="1" fill="#004D40" fillOpacity="0.45" />
+          <rect x="0.8" y="6.4" width="4.4" height="4.4" rx="1" fill="#004D40" fillOpacity="0.45" />
+          <rect x="6.4" y="6.4" width="4.4" height="4.4" rx="1" fill="#004D40" fillOpacity="0.45" />
+          <rect x="1.2" y="1.2" width="3.6" height="3.6" rx="0.7" fill="#E0F7FA" />
+          <rect x="6.8" y="1.2" width="3.6" height="3.6" rx="0.7" fill="#80DEEA" />
+          <rect x="1.2" y="6.8" width="3.6" height="3.6" rx="0.7" fill="#80DEEA" />
+          <rect x="6.8" y="6.8" width="3.6" height="3.6" rx="0.7" fill="#E0F7FA" />
         </g>
       );
     case 'hooks':
       return (
-        <g>
-          <circle cx="11.6" cy="11.3" r="3.4" fill="#4527A0" />
-          <path d="M10.4 12.1a1.4 1.4 0 0 1 0-2l.9-.9a1.4 1.4 0 0 1 2 2l-.4.4" stroke="#EDE7F6" strokeWidth="1" strokeLinecap="round" fill="none" />
+        <g transform="translate(12, 11)">
+          <path
+            d="M4.5 9.2V4.5a3 3 0 0 1 6 0v.9M4.5 6.8h4.2"
+            stroke="#311B92"
+            strokeWidth="2.1"
+            strokeLinecap="round"
+            fill="none"
+          />
+          <path
+            d="M4.5 9.2V4.5a3 3 0 0 1 6 0v.9M4.5 6.8h4.2"
+            stroke="#EDE7F6"
+            strokeWidth="1.25"
+            strokeLinecap="round"
+            fill="none"
+          />
+          <circle cx="4.5" cy="9.4" r="1.5" fill="#EDE7F6" />
         </g>
       );
     case 'utils':
       return (
-        <g>
-          <circle cx="11.6" cy="11.3" r="3.4" fill="#00695C" />
-          <path d="M10.2 12.6l2.8-2.8M10 10.2l.8.8M12.4 12l.8.8" stroke="#E0F2F1" strokeWidth="1.05" strokeLinecap="round" fill="none" />
+        <g transform="translate(11.6, 10.6)">
+          <path
+            d="M9.6 2.2a2.6 2.6 0 0 0-3.2 3.2L2.1 9.7a1.1 1.1 0 0 0 1.5 1.5l4.3-4.3a2.6 2.6 0 0 0 3.2-3.2L9.5 5.3 8 3.8l1.6-1.6Z"
+            fill="#E0F2F1"
+            stroke="#004D40"
+            strokeWidth="0.8"
+            strokeLinejoin="round"
+          />
         </g>
       );
     case 'features':
       return (
-        <g>
-          <circle cx="11.6" cy="11.3" r="3.4" fill="#283593" />
-          <path d="M11.6 8.9l.7 1.5 1.6.2-1.2 1.1.3 1.6-1.4-.8-1.4.8.3-1.6-1.2-1.1 1.6-.2z" fill="#C5CAE9" />
+        <g transform="translate(11.6, 10.6)">
+          <path
+            d="M6 1.1 7.5 4.2l3.4.5-2.5 2.4.6 3.4L6 8.9 3 10.5l.6-3.4-2.5-2.4 3.4-.5L6 1.1Z"
+            fill="#E8EAF6"
+            stroke="#1A237E"
+            strokeWidth="0.8"
+            strokeLinejoin="round"
+          />
         </g>
       );
     case 'tests':
       return (
-        <g>
-          <circle cx="11.6" cy="11.3" r="3.4" fill="#2E7D32" />
-          <path d="M10.9 9.2h1.4M11.1 9.2v1.6l-1.5 2.4c-.1.2 0 .5.3.5h3.4c.3 0 .4-.3.3-.5l-1.5-2.4V9.2" stroke="#E8F5E9" strokeWidth="0.95" strokeLinecap="round" strokeLinejoin="round" fill="none" />
+        <g transform="translate(12, 10.5)">
+          <path
+            d="M3.2 1.2h4.2M4 1.2v3L1.5 8.8a1 1 0 0 0 .9 1.5h5.8a1 1 0 0 0 .9-1.5L6.6 4.2v-3"
+            stroke="#E8F5E9"
+            strokeWidth="1.35"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            fill="#1B5E20"
+            fillOpacity="0.45"
+          />
         </g>
       );
     case 'media':
       return (
-        <g>
-          <rect x="7.8" y="8.2" width="7.4" height="6.2" rx="1.1" fill="#880E4F" />
-          <circle cx="9.8" cy="10.1" r="0.8" fill="#FCE4EC" />
-          <path d="M8.5 13.4l2.1-2 1.3 1.2 1.1-1 1.5 1.8z" fill="#F8BBD0" />
+        <g transform="translate(11.5, 11)">
+          <rect x="0.8" y="0.8" width="10.8" height="8.8" rx="1.6" fill="#FCE4EC" fillOpacity="0.92" />
+          <circle cx="4" cy="3.7" r="1.15" fill="#AD1457" />
+          <path d="M2 8.2 4.8 5.2l2 2 1.6-1.5 2 2.5H2Z" fill="#AD1457" />
         </g>
       );
     case 'styles':
       return (
-        <g>
-          <circle cx="11.6" cy="11.3" r="3.4" fill="#0277BD" />
-          <path d="M11.6 9c-1.5 0-2.5 1-2.5 2.2 0 .9.7 1.4 1.4 1.4h.5c.3 0 .5.2.5.4 0 .5.4.7.9.7 1 0 1.7-.9 1.7-2C14.1 10.1 13.1 9 11.6 9z" fill="#E1F5FE" />
+        <g transform="translate(11.6, 10.8)">
+          <path
+            d="M6 1C3 1 .8 3 .8 5.6c0 1.8 1.2 2.8 2.5 2.8h1c.6 0 .9.3.9.8 0 .8.6 1.4 1.5 1.4 2.4 0 4.3-2 4.3-4.6C11 3.1 8.8 1 6 1Z"
+            fill="#E1F5FE"
+          />
+          <circle cx="3.8" cy="4.8" r="0.9" fill="#0277BD" />
+          <circle cx="5.9" cy="3.1" r="0.9" fill="#0277BD" />
+          <circle cx="8.2" cy="4.4" r="0.9" fill="#0277BD" />
         </g>
       );
     case 'docs':
       return (
-        <g>
-          <rect x="8.2" y="8" width="6.6" height="6.8" rx="1.1" fill="#1565C0" />
-          <path d="M9.6 9.8h3.8M9.6 11.4h3.8M9.6 13h2.4" stroke="#E3F2FD" strokeWidth="0.95" strokeLinecap="round" />
+        <g transform="translate(12, 10.6)">
+          <rect x="1.2" y="0.8" width="8.8" height="10" rx="1.5" fill="#E3F2FD" />
+          <path d="M3.2 3.8h4.8M3.2 6h4.8M3.2 8.2h3.1" stroke="#1565C0" strokeWidth="1.15" strokeLinecap="round" />
         </g>
       );
     case 'data':
       return (
-        <g>
-          <rect x="8.2" y="8.1" width="6.6" height="6.6" rx="1.2" fill="#F57F17" />
-          <ellipse cx="11.5" cy="9.9" rx="2" ry="0.8" fill="#FFF8E1" />
-          <path d="M9.5 10.2v1.3c0 .4.9.8 2 .8s2-.4 2-.8v-1.3" fill="none" stroke="#FFF8E1" strokeWidth="0.85" />
-          <path d="M9.5 11.6v1.2c0 .4.9.8 2 .8s2-.4 2-.8v-1.2" fill="none" stroke="#FFF8E1" strokeWidth="0.85" />
+        <g transform="translate(12, 10.6)">
+          <ellipse cx="5.5" cy="2.6" rx="4.2" ry="1.8" fill="#FFF8E1" />
+          <path d="M1.3 2.6v3.1c0 1 1.9 1.8 4.2 1.8s4.2-.8 4.2-1.8V2.6" fill="#FFE082" fillOpacity="0.88" />
+          <path d="M1.3 5.7v3c0 1 1.9 1.8 4.2 1.8s4.2-.8 4.2-1.8v-3" fill="#FFCA28" fillOpacity="0.95" />
+          <path d="M1.3 5.7c0 1 1.9 1.8 4.2 1.8s4.2-.8 4.2-1.8" stroke="#E65100" strokeOpacity="0.45" strokeWidth="0.9" fill="none" />
         </g>
       );
     case 'scripts':
       return (
-        <g>
-          <rect x="7.8" y="8.1" width="7.4" height="6.4" rx="1.1" fill="#BF360C" />
-          <path d="M9.3 10l1.5 1.3-1.5 1.3M11.6 12.7h2" stroke="#FFE0B2" strokeWidth="0.95" strokeLinecap="round" strokeLinejoin="round" fill="none" />
+        <g transform="translate(11.4, 11)">
+          <rect x="0.8" y="0.8" width="10.8" height="8.8" rx="1.6" fill="#263238" fillOpacity="0.85" />
+          <path d="M3.1 3.4 5.4 5.2 3.1 7M6.3 7.2h2.9" stroke="#FFCC80" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" fill="none" />
         </g>
       );
     case 'tauri':
       return (
-        <g>
-          <circle cx="11.6" cy="11.3" r="3.4" fill="#263238" />
-          <circle cx="11.2" cy="10.7" r="1.4" stroke="#24C8DB" strokeWidth="0.95" fill="none" />
-          <circle cx="12.2" cy="12" r="1.2" stroke="#FFC131" strokeWidth="0.95" fill="none" />
+        <g transform="translate(11.6, 10.6)">
+          <circle cx="4.6" cy="4.2" r="2.8" stroke="#24C8DB" strokeWidth="1.5" fill="none" />
+          <circle cx="7.4" cy="7.2" r="2.4" stroke="#FFC131" strokeWidth="1.5" fill="none" />
         </g>
       );
     case 'server':
       return (
-        <g>
-          <rect x="8" y="8.2" width="7" height="6.2" rx="1.1" fill="#1B5E20" />
-          <rect x="9.1" y="9.4" width="4.8" height="1.5" rx="0.4" fill="#C8E6C9" />
-          <rect x="9.1" y="11.6" width="4.8" height="1.5" rx="0.4" fill="#A5D6A7" />
+        <g transform="translate(11.6, 10.8)">
+          <rect x="0.8" y="0.8" width="10.4" height="3.8" rx="1" fill="#E8F5E9" />
+          <rect x="0.8" y="5.8" width="10.4" height="3.8" rx="1" fill="#C8E6C9" />
+          <circle cx="3" cy="2.7" r="0.85" fill="#2E7D32" />
+          <circle cx="3" cy="7.7" r="0.85" fill="#2E7D32" />
         </g>
       );
     case 'config':
       return (
-        <g>
-          <circle cx="11.6" cy="11.3" r="3.3" fill="#37474F" />
-          <circle cx="11.6" cy="11.3" r="1.1" fill="#CFD8DC" />
-          <path d="M11.6 8.6v.9M11.6 13.1v.9M8.9 11.3h.9M13.4 11.3h.9" stroke="#CFD8DC" strokeWidth="0.95" strokeLinecap="round" />
+        <g transform="translate(11.8, 10.8)">
+          <circle cx="5.5" cy="5.2" r="4.1" stroke="#ECEFF1" strokeWidth="1.4" fill="#37474F" fillOpacity="0.55" />
+          <circle cx="5.5" cy="5.2" r="1.5" fill="#ECEFF1" />
+          <path d="M5.5 0.5v1.5M5.5 8.4v1.5M0.8 5.2h1.5M8.7 5.2h1.5" stroke="#ECEFF1" strokeWidth="1.35" strokeLinecap="round" />
         </g>
       );
     case 'github':
       return (
-        <g>
-          <circle cx="11.6" cy="11.3" r="3.4" fill="#263238" />
-          <circle cx="11.6" cy="11.3" r="1.6" fill="#ECEFF1" />
-          <path d="M10.4 9.7l.6.8M12.8 9.7l-.6.8" stroke="#ECEFF1" strokeWidth="0.9" strokeLinecap="round" />
+        <g transform="translate(11.8, 10.8)">
+          <circle cx="5.5" cy="5.2" r="4.5" fill="#ECEFF1" />
+          <path
+            d="M3.4 4.1c0-.9.5-1.5.5-1.5s.6.2 1 .6c.4-.1.8-.1 1.2 0 .4-.4 1-.6 1-.6s.5.6.5 1.5c.3.4.5.9.5 1.5 0 1.4-.9 2-2 2.2.2.2.3.5.3.9v1.1H4.6V8.7c0-.4.1-.7.3-.9-1.1-.2-2-.8-2-2.2 0-.6.2-1.1.5-1.5Z"
+            fill="#263238"
+          />
         </g>
       );
     case 'mindforge':
       return (
-        <g>
-          <circle cx="11.6" cy="11.3" r="3.4" fill="#4A148C" />
-          <path d="M11.6 9l2 1.2v2.2l-2 1.2-2-1.2v-2.2z" fill="#E1BEE7" />
+        <g transform="translate(11.8, 10.8)">
+          <path d="M5.5.6 10 3.2v5.1L5.5 10.9 1 8.3V3.2L5.5.6Z" fill="#EDE7F6" />
+          <path d="M5.5 2.7 8 4.1v2.9L5.5 8.4 3 7V4.1l2.5-1.4Z" fill="#673AB7" />
         </g>
       );
     case 'node':
       return (
-        <g>
-          <path d="M11.6 8l3 1.7v3.3l-3 1.7-3-1.7V9.7z" fill="#33691E" />
-          <path d="M11.6 9.3l1.8 1v2l-1.8 1-1.8-1v-2z" fill="#C5E1A5" />
+        <g transform="translate(11.8, 10.6)">
+          <path d="M5.5.5 10 3.1v5.2L5.5 10.9 1 8.3V3.1L5.5.5Z" fill="#E8F5E9" />
+          <path d="M5.5 2.6 8.1 4.1v3L5.5 8.6 2.9 7.1v-3l2.6-1.5Z" fill="#558B2F" />
         </g>
       );
     default:
@@ -165,87 +211,91 @@ export const FolderTypeIcon: React.FC<FolderTypeIconProps> = React.memo(
     if (theme === 'symbols' || theme === 'minimal') {
       return (
         <svg
-          viewBox="0 0 16 16" width={size} height={size}
+          viewBox="0 0 24 24"
+          width={size}
+          height={size}
           className="shrink-0"
           fill="none"
           stroke={color}
-          strokeWidth="1.25"
+          strokeWidth="1.75"
           strokeLinecap="round"
           strokeLinejoin="round"
         >
           {isOpen ? (
-            <path d="M1.5 4.2A1 1 0 0 1 2.5 3.2h3.2l1.2 1.3H13a1 1 0 0 1 1 1v.75H2.8L1.5 12.3V4.2Zm0 8.1L2.8 6.25h11.7L13.1 12.3H1.5Z" />
+            <>
+              <path d="M3 19V6a2 2 0 0 1 2-2h4.2l2 2H19a2 2 0 0 1 2 2v1.5" />
+              <path d="M3 19h15.2a2 2 0 0 0 1.9-1.4l1.7-5.6A1.5 1.5 0 0 0 20.4 10H6.6a2 2 0 0 0-1.9 1.4L3 19Z" />
+            </>
           ) : (
-            <path d="M1.5 4.2A1 1 0 0 1 2.5 3.2h3.2l1.2 1.3H13a1 1 0 0 1 1 1v6.3a1 1 0 0 1-1 1H2.5a1 1 0 0 1-1-1V4.2Z" />
+            <path d="M3 18V6a2 2 0 0 1 2-2h4.2l2 2H19a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />
           )}
         </svg>
       );
     }
 
-    // Authentic classic VS Code two-layer shaded folder
     if (theme === 'vscode') {
       return (
-        <svg viewBox="0 0 16 16" width={size} height={size} className="shrink-0" fill="none">
+        <svg viewBox="0 0 24 24" width={size} height={size} className="shrink-0" fill="none">
           {isOpen ? (
             <>
               <path
-                d="M1.2 3.3c0-.55.45-1 1-1h3.2l1.2 1.3h6.2c.55 0 1 .45 1 1v1.2H2.8L1.2 12V3.3Z"
-                fill="#78909C"
+                d="M2.5 6.2A2.2 2.2 0 0 1 4.7 4h4.7l2 2.1h7.9a2.2 2.2 0 0 1 2.2 2.2v1.3H5.2L2.5 18.6V6.2Z"
+                fill="#607D8B"
               />
               <path
-                d="M2.6 6h12.05c.35 0 .6.33.5.67l-1.3 5.1c-.1.32-.39.55-.72.55H1.9c-.35 0-.6-.33-.5-.67L2.6 6Z"
-                fill="#B0BEC5"
+                d="M2.3 18.6 5.1 9.8h16.6a1.1 1.1 0 0 1 1.05 1.4l-2 6.8a2 2 0 0 1-1.92 1.44H4a1.7 1.7 0 0 1-1.7-0.84Z"
+                fill="#90A4AE"
               />
-              <path d="M2.7 6.5h11.6" stroke="#FFFFFF" strokeOpacity="0.28" strokeWidth="0.6" />
+              <path d="M5.4 10.4h16" stroke="#FFFFFF" strokeOpacity="0.22" strokeWidth="0.9" />
             </>
           ) : (
             <>
               <path
-                d="M1.2 3.4c0-.6.5-1.1 1.1-1.1h3.15l1.25 1.3h6.8c.6 0 1.1.5 1.1 1.1v7.1c0 .6-.5 1.1-1.1 1.1H2.3c-.6 0-1.1-.5-1.1-1.1V3.4Z"
-                fill="#78909C"
+                d="M2.2 6.2A2.2 2.2 0 0 1 4.4 4h4.9l2 2.2h8.3a2.2 2.2 0 0 1 2.2 2.2v9.4a2.2 2.2 0 0 1-2.2 2.2H4.4a2.2 2.2 0 0 1-2.2-2.2V6.2Z"
+                fill="#607D8B"
               />
               <path
-                d="M1.2 5.4h13.4v6.4c0 .6-.5 1.1-1.1 1.1H2.3c-.6 0-1.1-.5-1.1-1.1V5.4Z"
+                d="M2.2 8.6h19.6v9.2a2.2 2.2 0 0 1-2.2 2.2H4.4a2.2 2.2 0 0 1-2.2-2.2V8.6Z"
                 fill="#90A4AE"
               />
-              <path d="M1.2 5.4h13.4" stroke="#FFFFFF" strokeOpacity="0.22" strokeWidth="0.6" />
+              <path d="M2.2 8.6h19.6" stroke="#FFFFFF" strokeOpacity="0.18" strokeWidth="0.9" />
             </>
           )}
         </svg>
       );
     }
 
-    // Authentic Material Icon Theme two-layer shaded folder + semantic bottom-right sub-badge
+    // Authentic Material Icon Theme 24x24 folder silhouette + crisp micro-emblem
     return (
-      <svg viewBox="0 0 16 16" width={size} height={size} className="shrink-0" fill="none">
+      <svg viewBox="0 0 24 24" width={size} height={size} className="shrink-0" fill="none">
         {isOpen ? (
           <>
             <path
-              d="M1.1 3.55c0-.6.48-1.08 1.08-1.08h3.15l1.22 1.28h6.28c.6 0 1.08.48 1.08 1.08v1.15H2.8L1.1 12.1V3.55Z"
+              d="M2.2 6.3A2.3 2.3 0 0 1 4.5 4h4.8l2 2.1h8.1a2.3 2.3 0 0 1 2.3 2.3v1.4H5.3L2.2 18.8V6.3Z"
               fill={color}
               fillOpacity="0.68"
             />
             <path
-              d="M1.35 12.35 2.75 6.15h11.95c.26 0 .45.25.38.5l-1.26 5.25a.75.75 0 0 1-.73.57H2.05a.72.72 0 0 1-.7-.82Z"
+              d="M2.1 19 4.9 9.7h16.9a1.15 1.15 0 0 1 1.1 1.46l-2 6.85a2 2 0 0 1-1.92 1.44H3.8a1.7 1.7 0 0 1-1.7-0.45Z"
               fill={color}
             />
-            <path d="M2.9 6.6h11.4" stroke="#FFFFFF" strokeOpacity="0.26" strokeWidth="0.55" />
+            <path d="M5.3 10.3h16.1" stroke="#FFFFFF" strokeOpacity="0.24" strokeWidth="0.85" />
           </>
         ) : (
           <>
             <path
-              d="M1.1 3.6c0-.62.5-1.12 1.12-1.12h3.1l1.25 1.32h6.8c.62 0 1.13.5 1.13 1.12v7.05c0 .62-.5 1.12-1.12 1.12H2.22A1.12 1.12 0 0 1 1.1 11.97V3.6Z"
+              d="M2 6.4A2.4 2.4 0 0 1 4.4 4h4.9l2 2.2h8.3A2.4 2.4 0 0 1 22 8.6v9a2.4 2.4 0 0 1-2.4 2.4H4.4A2.4 2.4 0 0 1 2 17.6V6.4Z"
               fill={color}
               fillOpacity="0.72"
             />
             <path
-              d="M1.1 5.5h13.4v6.47c0 .62-.5 1.12-1.12 1.12H2.22A1.12 1.12 0 0 1 1.1 11.97V5.5Z"
+              d="M2 8.5h20v9.1a2.4 2.4 0 0 1-2.4 2.4H4.4A2.4 2.4 0 0 1 2 17.6V8.5Z"
               fill={color}
             />
-            <path d="M1.1 5.5h13.4" stroke="#FFFFFF" strokeOpacity="0.22" strokeWidth="0.55" />
+            <path d="M2 8.5h20" stroke="#FFFFFF" strokeOpacity="0.2" strokeWidth="0.85" />
           </>
         )}
-        {badge ? renderFolderBadge(badge) : null}
+        {badge ? renderFolderEmblem(badge) : null}
       </svg>
     );
   }
@@ -263,36 +313,37 @@ interface FileTypeIconProps {
 export const FileTypeIcon: React.FC<FileTypeIconProps> = React.memo(({ name, theme, mutedColor, size = 15 }) => {
   const lower = name.toLowerCase();
   const ext = lower.includes('.') ? lower.slice(lower.lastIndexOf('.') + 1) : '';
-  const isMono = theme === 'minimal';
 
-  if (isMono) {
+  if (theme === 'minimal') {
     return (
       <svg
-        viewBox="0 0 16 16" width={size} height={size}
+        viewBox="0 0 24 24"
+        width={size}
+        height={size}
         className="shrink-0 opacity-65"
         fill="none"
         stroke={mutedColor}
-        strokeWidth="1.2"
+        strokeWidth="1.75"
         strokeLinejoin="round"
       >
-        <path d="M3.5 1.8h5.7L12.7 5.3v8.9h-9.2V1.8Z" />
-        <path d="M9 1.8v3.7h3.7" />
+        <path d="M6 3h8l5 5v13H6V3Z" />
+        <path d="M14 3v5h5" />
       </svg>
     );
   }
 
-  // package.json — authentic Node/npm green hexagon badge
+  // package.json — authentic Node/npm green hexagon
   if (lower === 'package.json') {
     return (
-      <svg viewBox="0 0 16 16" width={size} height={size} className="shrink-0" fill="none">
-        <path d="M8 1.2 13.8 4.6v6.8L8 14.8 2.2 11.4V4.6L8 1.2Z" fill="#68A063" />
-        <path d="M8 1.2v13.6l5.8-3.4V4.6L8 1.2Z" fill="#8CC84B" fillOpacity="0.38" />
-        <path d="M5.6 9.8V6.2l4.8 3.6V6.2" stroke="#FFFFFF" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" />
+      <svg viewBox="0 0 24 24" width={size} height={size} className="shrink-0" fill="none">
+        <path d="M12 2 20.6 7v10L12 22l-8.6-5V7L12 2Z" fill="#68A063" />
+        <path d="M12 2v20l8.6-5V7L12 2Z" fill="#8CC84B" fillOpacity="0.34" />
+        <path d="M8.5 15V9l7 6V9" stroke="#FFFFFF" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" />
       </svg>
     );
   }
 
-  // Lockfiles — authentic shaded padlock
+  // Lockfiles — crisp Material padlock
   if (
     lower === 'package-lock.json' ||
     lower === 'cargo.lock' ||
@@ -301,25 +352,31 @@ export const FileTypeIcon: React.FC<FileTypeIconProps> = React.memo(({ name, the
     lower === 'bun.lock' ||
     lower === 'bun.lockb'
   ) {
-    const bodyColor = lower === 'package-lock.json' ? '#CB3837' : lower === 'cargo.lock' ? '#E4723C' : '#FBC02D';
+    const body = lower === 'package-lock.json' ? '#CB3837' : lower === 'cargo.lock' ? '#E4723C' : '#FBC02D';
     return (
-      <svg viewBox="0 0 16 16" width={size} height={size} className="shrink-0" fill="none">
-        <path d="M5 7V5a3 3 0 0 1 6 0v2" stroke="#90A4AE" strokeWidth="1.6" strokeLinecap="round" />
-        <rect x="2.8" y="6.8" width="10.4" height="7.4" rx="1.6" fill={bodyColor} />
-        <circle cx="8" cy="10.3" r="1.1" fill="#FFFFFF" fillOpacity="0.9" />
-        <path d="M8 11.1v1.4" stroke="#FFFFFF" strokeOpacity="0.9" strokeWidth="1.1" strokeLinecap="round" />
+      <svg viewBox="0 0 24 24" width={size} height={size} className="shrink-0" fill="none">
+        <path d="M7.5 10.5V7.8a4.5 4.5 0 0 1 9 0v2.7" stroke="#90A4AE" strokeWidth="2.2" strokeLinecap="round" />
+        <rect x="4.5" y="10" width="15" height="11" rx="2.5" fill={body} />
+        <circle cx="12" cy="14.8" r="1.5" fill="#FFFFFF" fillOpacity="0.92" />
+        <path d="M12 16v2.1" stroke="#FFFFFF" strokeOpacity="0.92" strokeWidth="1.5" strokeLinecap="round" />
       </svg>
     );
   }
 
   // tsconfig.json / jsconfig.json
-  if (lower.startsWith('tsconfig') && ext === 'json') {
+  if ((lower.startsWith('tsconfig') || lower.startsWith('jsconfig')) && ext === 'json') {
+    const isJs = lower.startsWith('jsconfig');
     return (
-      <svg viewBox="0 0 16 16" width={size} height={size} className="shrink-0" fill="none">
-        <rect x="1.8" y="1.8" width="12.4" height="12.4" rx="2.2" fill="#3178C6" />
-        <circle cx="11.2" cy="11.2" r="2.2" fill="#1E4D84" />
-        <path d="M4.2 6.2h4.2M6.3 6.2v4.6" stroke="#FFFFFF" strokeWidth="1.35" strokeLinecap="round" />
-        <circle cx="11.2" cy="11.2" r="1" fill="#FFFFFF" />
+      <svg viewBox="0 0 24 24" width={size} height={size} className="shrink-0" fill="none">
+        <rect x="2.5" y="2.5" width="19" height="19" rx="3" fill={isJs ? '#F7DF1E' : '#3178C6'} />
+        <path
+          d={isJs ? 'M8.5 10.5v5.2c0 1.3-.7 2-1.9 2-.8 0-1.4-.3-1.8-.9' : 'M5.5 10.5h6M8.5 10.5v7'}
+          stroke={isJs ? '#1E1E1E' : '#FFFFFF'}
+          strokeWidth="2.1"
+          strokeLinecap="round"
+        />
+        <circle cx="16.8" cy="16.8" r="3.6" fill={isJs ? '#B45309' : '#1E4D84'} />
+        <circle cx="16.8" cy="16.8" r="1.4" fill="#FFFFFF" />
       </svg>
     );
   }
@@ -327,9 +384,52 @@ export const FileTypeIcon: React.FC<FileTypeIconProps> = React.memo(({ name, the
   // vite.config.*
   if (lower.startsWith('vite.config.')) {
     return (
-      <svg viewBox="0 0 16 16" width={size} height={size} className="shrink-0" fill="none">
-        <path d="M14.2 3.2 8.4 13.7a.5.5 0 0 1-.88 0L1.8 3.2a.5.5 0 0 1 .53-.73L8 3.5l5.67-1.03a.5.5 0 0 1 .53.73Z" fill="#646CFF" />
-        <path d="M10.4 1.8 6.4 2.6l-.3 4.3 2-.4-.5 2.7 1.3-.4-.6 3.5 3.2-5.4-1.8.3.7-5.4Z" fill="#FFD62E" />
+      <svg viewBox="0 0 24 24" width={size} height={size} className="shrink-0" fill="none">
+        <path d="M21.4 4.8 12.6 20.6a.7.7 0 0 1-1.22 0L2.6 4.8a.7.7 0 0 1 .76-1.02L12 5.3l8.64-1.52a.7.7 0 0 1 .76 1.02Z" fill="#646CFF" />
+        <path d="M15.8 2.6 9.5 3.8l-.4 6.5 3-.6-.7 4.2 2-.6-.9 5.3 4.9-8.2-2.8.5 1.2-8.3Z" fill="#FFD62E" />
+      </svg>
+    );
+  }
+
+  // tailwind.config.*
+  if (lower.startsWith('tailwind.config.')) {
+    return (
+      <svg viewBox="0 0 24 24" width={size} height={size} className="shrink-0" fill="none">
+        <path
+          d="M12 6c-2.67 0-4.33 1.33-5 4 1-1.33 2.17-1.83 3.5-1.5.76.19 1.31.74 1.91 1.35.98 1 2.09 2.15 4.59 2.15 2.67 0 4.33-1.33 5-4-1 1.33-2.17 1.83-3.5 1.5-.76-.19-1.3-.74-1.91-1.35C15.61 7.15 14.5 6 12 6ZM7 12c-2.67 0-4.33 1.33-5 4 1-1.33 2.17-1.83 3.5-1.5.76.19 1.3.74 1.91 1.35C8.39 16.85 9.5 18 12 18c2.67 0 4.33-1.33 5-4-1 1.33-2.17 1.83-3.5 1.5-.76-.19-1.3-.74-1.91-1.35C10.61 13.15 9.5 12 7 12Z"
+          fill="#38BDF8"
+        />
+      </svg>
+    );
+  }
+
+  // next.config.*
+  if (lower.startsWith('next.config.')) {
+    return (
+      <svg viewBox="0 0 24 24" width={size} height={size} className="shrink-0" fill="none">
+        <circle cx="12" cy="12" r="9.5" fill="#18181B" stroke="#71717A" strokeWidth="1.2" />
+        <path d="M8.5 16V8.2l9.2 11.4M15.5 8.2v5.4" stroke="#FFFFFF" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    );
+  }
+
+  // eslint / prettier configs
+  if (lower.includes('eslint')) {
+    return (
+      <svg viewBox="0 0 24 24" width={size} height={size} className="shrink-0" fill="none">
+        <path d="M12 2.2 20.5 7v10L12 21.8 3.5 17V7L12 2.2Z" stroke="#8080F2" strokeWidth="2.1" />
+        <path d="M12 7.2 16 9.5v4.6L12 16.4l-4-2.3V9.5l4-2.3Z" fill="#4B32C3" />
+      </svg>
+    );
+  }
+  if (lower.includes('prettier')) {
+    return (
+      <svg viewBox="0 0 24 24" width={size} height={size} className="shrink-0" fill="none">
+        <rect x="3" y="4" width="12" height="2.4" rx="1.2" fill="#56B3B4" />
+        <rect x="3" y="8.4" width="17" height="2.4" rx="1.2" fill="#F7B93E" />
+        <rect x="3" y="12.8" width="9" height="2.4" rx="1.2" fill="#EA5E5E" />
+        <rect x="13.5" y="12.8" width="6.5" height="2.4" rx="1.2" fill="#BF85BF" />
+        <rect x="3" y="17.2" width="14" height="2.4" rx="1.2" fill="#56B3B4" />
       </svg>
     );
   }
@@ -337,11 +437,11 @@ export const FileTypeIcon: React.FC<FileTypeIconProps> = React.memo(({ name, the
   // tauri.conf.json
   if (lower.startsWith('tauri.conf')) {
     return (
-      <svg viewBox="0 0 16 16" width={size} height={size} className="shrink-0" fill="none">
-        <circle cx="6.8" cy="6.6" r="3.4" stroke="#24C8DB" strokeWidth="1.7" />
-        <circle cx="9.4" cy="9.7" r="3" stroke="#FFC131" strokeWidth="1.7" />
-        <circle cx="6.8" cy="6.6" r="1" fill="#24C8DB" />
-        <circle cx="9.4" cy="9.7" r="0.9" fill="#FFC131" />
+      <svg viewBox="0 0 24 24" width={size} height={size} className="shrink-0" fill="none">
+        <circle cx="9.8" cy="9.6" r="5" stroke="#24C8DB" strokeWidth="2.4" />
+        <circle cx="14.2" cy="14.8" r="4.4" stroke="#FFC131" strokeWidth="2.4" />
+        <circle cx="9.8" cy="9.6" r="1.4" fill="#24C8DB" />
+        <circle cx="14.2" cy="14.8" r="1.3" fill="#FFC131" />
       </svg>
     );
   }
@@ -349,10 +449,10 @@ export const FileTypeIcon: React.FC<FileTypeIconProps> = React.memo(({ name, the
   // Cargo.toml
   if (lower === 'cargo.toml') {
     return (
-      <svg viewBox="0 0 16 16" width={size} height={size} className="shrink-0" fill="none">
-        <rect x="2" y="4.2" width="12" height="9.4" rx="1.4" fill="#E4723C" />
-        <path d="M4.2 4.2V2.6h7.6v1.6" stroke="#B45309" strokeWidth="1.2" />
-        <path d="M2 7.6h12M6 7.6v6M10 7.6v6" stroke="#FFF7ED" strokeOpacity="0.65" strokeWidth="0.9" />
+      <svg viewBox="0 0 24 24" width={size} height={size} className="shrink-0" fill="none">
+        <rect x="3" y="6.5" width="18" height="14" rx="2" fill="#E4723C" />
+        <path d="M6.5 6.5V4h11v2.5" stroke="#C2410C" strokeWidth="2" />
+        <path d="M3 11.2h18M9 11.2v9.3M15 11.2v9.3" stroke="#FFF7ED" strokeOpacity="0.65" strokeWidth="1.3" />
       </svg>
     );
   }
@@ -360,10 +460,10 @@ export const FileTypeIcon: React.FC<FileTypeIconProps> = React.memo(({ name, the
   // README.md
   if (lower === 'readme.md' || lower === 'readme') {
     return (
-      <svg viewBox="0 0 16 16" width={size} height={size} className="shrink-0" fill="none">
-        <circle cx="8" cy="8" r="6.4" fill="#42A5F5" />
-        <circle cx="8" cy="4.9" r="1" fill="#FFFFFF" />
-        <rect x="7.05" y="6.8" width="1.9" height="4.8" rx="0.95" fill="#FFFFFF" />
+      <svg viewBox="0 0 24 24" width={size} height={size} className="shrink-0" fill="none">
+        <circle cx="12" cy="12" r="9.5" fill="#42A5F5" />
+        <circle cx="12" cy="7.4" r="1.45" fill="#FFFFFF" />
+        <rect x="10.65" y="10.2" width="2.7" height="7" rx="1.35" fill="#FFFFFF" />
       </svg>
     );
   }
@@ -371,9 +471,9 @@ export const FileTypeIcon: React.FC<FileTypeIconProps> = React.memo(({ name, the
   // CHANGELOG.md
   if (lower === 'changelog.md') {
     return (
-      <svg viewBox="0 0 16 16" width={size} height={size} className="shrink-0" fill="none">
-        <circle cx="8" cy="8" r="6.3" fill="#8BC34A" />
-        <path d="M8 4.4v3.8l2.6 1.6" stroke="#FFFFFF" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+      <svg viewBox="0 0 24 24" width={size} height={size} className="shrink-0" fill="none">
+        <circle cx="12" cy="12" r="9.5" fill="#8BC34A" />
+        <path d="M12 6.6v5.8l3.8 2.4" stroke="#FFFFFF" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" />
       </svg>
     );
   }
@@ -381,10 +481,10 @@ export const FileTypeIcon: React.FC<FileTypeIconProps> = React.memo(({ name, the
   // LICENSE
   if (lower === 'license' || lower === 'license.md' || lower === 'license.txt') {
     return (
-      <svg viewBox="0 0 16 16" width={size} height={size} className="shrink-0" fill="none">
-        <path d="M5.7 9.4 4.6 14.8l3.4-1.8 3.4 1.8-1.1-5.4" fill="#F9A825" />
-        <circle cx="8" cy="6.2" r="4.1" fill="#FFCA28" />
-        <circle cx="8" cy="6.2" r="2.2" fill="#FFF8E1" fillOpacity="0.65" />
+      <svg viewBox="0 0 24 24" width={size} height={size} className="shrink-0" fill="none">
+        <path d="M8.6 14.2 7 22l5-2.6L17 22l-1.6-7.8" fill="#F59E0B" />
+        <circle cx="12" cy="9.5" r="6" fill="#FACC15" />
+        <circle cx="12" cy="9.5" r="3.2" fill="#FEF9C3" fillOpacity="0.65" />
       </svg>
     );
   }
@@ -393,20 +493,11 @@ export const FileTypeIcon: React.FC<FileTypeIconProps> = React.memo(({ name, the
   if (lower.startsWith('.git') || lower === '.aiexclude') {
     const bg = lower === '.aiexclude' ? '#607D8B' : '#F05032';
     return (
-      <svg viewBox="0 0 16 16" width={size} height={size} className="shrink-0" fill="none">
-        <rect
-          x="3.1"
-          y="3.1"
-          width="9.8"
-          height="9.8"
-          rx="1.8"
-          transform="rotate(45 8 8)"
+      <svg viewBox="0 0 24 24" width={size} height={size} className="shrink-0" fill="none">
+        <path
+          d="M21.6 10.9 13.1 2.4a1.55 1.55 0 0 0-2.2 0L9.1 4.2l2.2 2.2a1.85 1.85 0 0 1 2.34 2.36l2.14 2.14a1.85 1.85 0 1 1-1.1 1.04l-2-2v5.26a1.85 1.85 0 1 1-1.52-.06V9.8a1.85 1.85 0 0 1-1-2.42L8 5.2 2.4 10.9a1.55 1.55 0 0 0 0 2.2l8.5 8.5a1.55 1.55 0 0 0 2.2 0l8.5-8.5a1.55 1.55 0 0 0 0-2.2Z"
           fill={bg}
         />
-        <circle cx="8" cy="5.5" r="1.15" fill="#FFFFFF" />
-        <circle cx="8" cy="10.5" r="1.15" fill="#FFFFFF" />
-        <circle cx="10.4" cy="8" r="1.1" fill="#FFFFFF" />
-        <path d="M8 6.4v3.2M8.7 6.3l1.1 1.1" stroke="#FFFFFF" strokeWidth="1.05" strokeLinecap="round" />
       </svg>
     );
   }
@@ -414,23 +505,22 @@ export const FileTypeIcon: React.FC<FileTypeIconProps> = React.memo(({ name, the
   // .env* — iconic yellow key
   if (ext === 'env' || lower.startsWith('.env')) {
     return (
-      <svg viewBox="0 0 16 16" width={size} height={size} className="shrink-0" fill="none">
-        <circle cx="5.4" cy="8" r="3.2" fill="#ECD53F" />
-        <circle cx="5.4" cy="8" r="1.25" fill="#1E1E1E" fillOpacity="0.55" />
-        <path d="M8.3 8h6M12.2 8v2.2M14 8v1.7" stroke="#ECD53F" strokeWidth="1.6" strokeLinecap="round" />
+      <svg viewBox="0 0 24 24" width={size} height={size} className="shrink-0" fill="none">
+        <circle cx="8" cy="12" r="4.8" stroke="#ECD53F" strokeWidth="2.4" />
+        <path d="M12.8 12h8.6M17.8 12v3.6M20.6 12v2.7" stroke="#ECD53F" strokeWidth="2.2" strokeLinecap="round" />
       </svg>
     );
   }
 
-  // React TSX / JSX — official crisp triple-orbit atom
+  // React TSX / JSX — crisp triple-orbit atom
   if (ext === 'tsx' || ext === 'jsx') {
     const c = ext === 'tsx' ? '#00D8FF' : '#FFCA28';
     return (
-      <svg viewBox="0 0 16 16" width={size} height={size} className="shrink-0" fill="none">
-        <circle cx="8" cy="8" r="1.35" fill={c} />
-        <ellipse cx="8" cy="8" rx="6.4" ry="2.45" stroke={c} strokeWidth="1.08" />
-        <ellipse cx="8" cy="8" rx="6.4" ry="2.45" stroke={c} strokeWidth="1.08" transform="rotate(60 8 8)" />
-        <ellipse cx="8" cy="8" rx="6.4" ry="2.45" stroke={c} strokeWidth="1.08" transform="rotate(120 8 8)" />
+      <svg viewBox="0 0 24 24" width={size} height={size} className="shrink-0" fill="none">
+        <circle cx="12" cy="12" r="2.1" fill={c} />
+        <ellipse cx="12" cy="12" rx="9.8" ry="3.75" stroke={c} strokeWidth="1.5" />
+        <ellipse cx="12" cy="12" rx="9.8" ry="3.75" stroke={c} strokeWidth="1.5" transform="rotate(60 12 12)" />
+        <ellipse cx="12" cy="12" rx="9.8" ry="3.75" stroke={c} strokeWidth="1.5" transform="rotate(120 12 12)" />
       </svg>
     );
   }
@@ -438,80 +528,84 @@ export const FileTypeIcon: React.FC<FileTypeIconProps> = React.memo(({ name, the
   // TypeScript definition (.d.ts)
   if (lower.endsWith('.d.ts')) {
     return (
-      <svg viewBox="0 0 16 16" width={size} height={size} className="shrink-0" fill="none">
-        <rect x="1.5" y="1.5" width="13" height="13" rx="2" fill="#1E4D84" stroke="#42A5F5" strokeWidth="1.1" />
-        <path d="M3.8 7.2h3.4M5.5 7.2v4.6" stroke="#90CAF9" strokeWidth="1.35" strokeLinecap="round" />
-        <path d="M12.2 8c-.4-.6-1.1-.8-1.7-.7-.8.1-1.2.6-1.2 1.1 0 .6.5.9 1.3 1.1.9.2 1.6.5 1.6 1.3 0 .8-.7 1.3-1.7 1.3-.9 0-1.5-.4-1.8-.9" stroke="#90CAF9" strokeWidth="1.25" strokeLinecap="round" />
+      <svg viewBox="0 0 24 24" width={size} height={size} className="shrink-0" fill="none">
+        <rect x="2.2" y="2.2" width="19.6" height="19.6" rx="2.6" fill="#1E3A5F" stroke="#42A5F5" strokeWidth="1.5" />
+        <path
+          d="M6.4 10.6h5M8.9 10.6v7.6M18.3 12c-.55-.8-1.45-1.2-2.6-1.1-1.35.12-2.1.85-2.1 1.75 0 1 .85 1.48 2.25 1.75 1.45.28 2.65.78 2.65 2.08 0 1.28-1.1 2.15-2.75 2.15-1.48 0-2.5-.58-3.05-1.42"
+          stroke="#90CAF9"
+          strokeWidth="1.95"
+          strokeLinecap="round"
+        />
       </svg>
     );
   }
 
-  // TypeScript — authentic #3178C6 badge with crisp white vector TS
+  // TypeScript — authentic #3178C6 square badge with exact white TS proportions
   if (ext === 'ts' || ext === 'mts' || ext === 'cts') {
     return (
-      <svg viewBox="0 0 16 16" width={size} height={size} className="shrink-0" fill="none">
-        <rect x="1.5" y="1.5" width="13" height="13" rx="2" fill="#3178C6" />
-        <path d="M3.7 7.1h3.8M5.6 7.1v5.2" stroke="#FFFFFF" strokeWidth="1.5" strokeLinecap="square" />
+      <svg viewBox="0 0 24 24" width={size} height={size} className="shrink-0" fill="none">
+        <rect x="2" y="2" width="20" height="20" rx="2.4" fill="#3178C6" />
+        <path d="M5.6 10.9h6.3M8.75 10.9v8.1" stroke="#FFFFFF" strokeWidth="2.15" strokeLinecap="square" />
         <path
-          d="M12.4 7.9c-.4-.6-1.1-.9-1.9-.8-.9.1-1.4.6-1.4 1.2 0 .7.6 1 1.5 1.2 1 .2 1.8.6 1.8 1.5 0 .9-.8 1.5-1.9 1.5-1 0-1.7-.4-2.1-1"
+          d="M19.2 12.2c-.55-.78-1.48-1.18-2.62-1.08-1.32.12-2.12.82-2.12 1.72 0 .96.82 1.46 2.25 1.75 1.48.3 2.66.78 2.66 2.06 0 1.3-1.1 2.18-2.82 2.18-1.5 0-2.52-.56-3.08-1.42"
           stroke="#FFFFFF"
-          strokeWidth="1.45"
+          strokeWidth="2.05"
           strokeLinecap="round"
         />
       </svg>
     );
   }
 
-  // JavaScript — authentic #F7DF1E badge with crisp dark vector JS
+  // JavaScript — authentic #F7DF1E square badge with exact dark JS proportions
   if (ext === 'js' || ext === 'mjs' || ext === 'cjs') {
     return (
-      <svg viewBox="0 0 16 16" width={size} height={size} className="shrink-0" fill="none">
-        <rect x="1.5" y="1.5" width="13" height="13" rx="2" fill="#F7DF1E" />
-        <path d="M6.9 6.9v4c0 1-.55 1.55-1.45 1.55-.6 0-1.05-.28-1.3-.72" stroke="#1E1E1E" strokeWidth="1.55" strokeLinecap="round" />
+      <svg viewBox="0 0 24 24" width={size} height={size} className="shrink-0" fill="none">
+        <rect x="2" y="2" width="20" height="20" rx="2.4" fill="#F7DF1E" />
+        <path d="M10.4 10.8v5.95c0 1.48-.8 2.3-2.2 2.3-.9 0-1.58-.42-1.98-1.08" stroke="#1E1E1E" strokeWidth="2.2" strokeLinecap="round" />
         <path
-          d="M12.4 7.9c-.38-.58-1.08-.88-1.85-.78-.85.1-1.35.58-1.35 1.18 0 .68.58.98 1.45 1.18.95.22 1.75.55 1.75 1.45 0 .9-.78 1.5-1.85 1.5-.98 0-1.68-.4-2.05-.98"
+          d="M19.1 12.2c-.55-.78-1.48-1.18-2.62-1.08-1.32.12-2.12.82-2.12 1.72 0 .96.82 1.46 2.25 1.75 1.48.3 2.66.78 2.66 2.06 0 1.3-1.1 2.18-2.82 2.18-1.5 0-2.52-.56-3.08-1.42"
           stroke="#1E1E1E"
-          strokeWidth="1.45"
+          strokeWidth="2.05"
           strokeLinecap="round"
         />
       </svg>
     );
   }
 
-  // Python — official dual-tone #3776AB / #FFD43B snakes
+  // Python — official dual-tone interlocking serpents
   if (ext === 'py' || ext === 'pyi' || ext === 'pyw') {
     return (
-      <svg viewBox="0 0 16 16" width={size} height={size} className="shrink-0" fill="none">
+      <svg viewBox="0 0 24 24" width={size} height={size} className="shrink-0" fill="none">
         <path
-          d="M7.9 1.6C5.1 1.6 5.3 2.8 5.3 2.8v1.8h3.1v.55H3.9S2.1 4.95 2.1 7.8s1.55 2.75 1.55 2.75h1.05V9.1s-.08-1.65 1.6-1.65h2.9s1.5-.02 1.5-1.5V3.1s.25-1.5-2.8-1.5ZM6.55 2.65a.58.58 0 1 1 0 1.16.58.58 0 0 1 0-1.16Z"
+          d="M11.9 2.2c-4.3 0-4 1.86-4 1.86v2.76h4.6v.82H5.8S2.9 7.3 2.9 11.7s2.36 4.2 2.36 4.2h1.6v-2.14s-.1-2.46 2.4-2.46h4.34s2.3-.04 2.3-2.28V4.48S16.25 2.2 11.9 2.2ZM9.85 3.8a.86.86 0 1 1 0 1.72.86.86 0 0 1 0-1.72Z"
           fill="#3776AB"
         />
         <path
-          d="M8.1 14.4c2.8 0 2.6-1.2 2.6-1.2v-1.8H7.6v-.55h4.5s1.8.2 1.8-2.65-1.55-2.75-1.55-2.75H11.3V6.9s.08 1.65-1.6 1.65H6.8s-1.5.02-1.5 1.5v2.85s-.25 1.5 2.8 1.5Zm1.35-1.05a.58.58 0 1 1 0-1.16.58.58 0 0 1 0 1.16Z"
+          d="M12.1 21.8c4.3 0 4-1.86 4-1.86v-2.76h-4.6v-.82h6.7s2.9.34 2.9-4.06-2.36-4.2-2.36-4.2h-1.6v2.14s.1 2.46-2.4 2.46h-4.34s-2.3.04-2.3 2.28v4.54s-.35 2.28 4 2.28Zm2.05-1.6a.86.86 0 1 1 0-1.72.86.86 0 0 1 0 1.72Z"
           fill="#FFD43B"
         />
       </svg>
     );
   }
 
-  // HTML5 — official orange shield with white 5
+  // HTML5 — exact shield
   if (ext === 'html' || ext === 'htm') {
     return (
-      <svg viewBox="0 0 16 16" width={size} height={size} className="shrink-0" fill="none">
-        <path d="M2.2 1.8h11.6L12.7 13 8 14.4 3.3 13 2.2 1.8Z" fill="#E44D26" />
-        <path d="M8 2.8v10.6l3.8-1.1.9-9.5H8Z" fill="#F16529" />
-        <path d="M11.3 5.1H4.8l.2 2.6h5.8l-.2 2.8L8 11.3l-2.6-.8-.15-1.6" stroke="#FFFFFF" strokeWidth="1.25" strokeLinecap="square" strokeLinejoin="miter" />
+      <svg viewBox="0 0 24 24" width={size} height={size} className="shrink-0" fill="none">
+        <path d="M3.2 2.4h17.6l-1.6 17L12 21.6l-7.2-2.2-1.6-17Z" fill="#E44D26" />
+        <path d="M12 3.9v16.1l5.8-1.7 1.3-14.4H12Z" fill="#F16529" />
+        <path d="M16.9 7.5H7.2l.3 3.9h9l-.35 4.2L12 16.9l-4-1.2-.22-2.4" stroke="#FFFFFF" strokeWidth="1.95" strokeLinecap="square" strokeLinejoin="miter" />
       </svg>
     );
   }
 
-  // CSS3 — official blue shield with white 3
+  // CSS3 — exact shield
   if (ext === 'css') {
     return (
-      <svg viewBox="0 0 16 16" width={size} height={size} className="shrink-0" fill="none">
-        <path d="M2.2 1.8h11.6L12.7 13 8 14.4 3.3 13 2.2 1.8Z" fill="#264DE4" />
-        <path d="M8 2.8v10.6l3.8-1.1.9-9.5H8Z" fill="#2965F1" />
-        <path d="M4.8 5.1h6.4L10.9 7.8H6.1M10.9 7.8l-.3 2.8L8 11.3l-2.6-.8-.15-1.4" stroke="#FFFFFF" strokeWidth="1.25" strokeLinecap="square" strokeLinejoin="miter" />
+      <svg viewBox="0 0 24 24" width={size} height={size} className="shrink-0" fill="none">
+        <path d="M3.2 2.4h17.6l-1.6 17L12 21.6l-7.2-2.2-1.6-17Z" fill="#264DE4" />
+        <path d="M12 3.9v16.1l5.8-1.7 1.3-14.4H12Z" fill="#2965F1" />
+        <path d="M7.2 7.5h9.6l-.4 4.1H9.1m7.3 0-.45 4.2L12 16.9l-4-1.2-.22-2.1" stroke="#FFFFFF" strokeWidth="1.95" strokeLinecap="square" strokeLinejoin="miter" />
       </svg>
     );
   }
@@ -520,125 +614,111 @@ export const FileTypeIcon: React.FC<FileTypeIconProps> = React.memo(({ name, the
   if (ext === 'scss' || ext === 'sass' || ext === 'less') {
     const bg = ext === 'less' ? '#1D365D' : '#CD6799';
     return (
-      <svg viewBox="0 0 16 16" width={size} height={size} className="shrink-0" fill="none">
-        <rect x="1.5" y="1.5" width="13" height="13" rx="2.4" fill={bg} />
-        <path d="M10.6 5.6c-.4-.7-1.4-1.1-2.6-1-1.3.1-2.2.8-2.2 1.8 0 1 .9 1.4 2.2 1.7 1.4.3 2.4.8 2.4 2 0 1.2-1 2-2.6 2-1.3 0-2.3-.5-2.8-1.3" stroke="#FFFFFF" strokeWidth="1.45" strokeLinecap="round" />
+      <svg viewBox="0 0 24 24" width={size} height={size} className="shrink-0" fill="none">
+        <rect x="2.4" y="2.4" width="19.2" height="19.2" rx="3.4" fill={bg} />
+        <path d="M16 8.3c-.6-1.1-2-1.7-3.9-1.5-2 .15-3.4 1.2-3.4 2.7 0 1.5 1.4 2.1 3.4 2.6 2.1.45 3.6 1.2 3.6 3 0 1.8-1.5 3-3.9 3-2 0-3.5-.8-4.2-2" stroke="#FFFFFF" strokeWidth="2.1" strokeLinecap="round" />
       </svg>
     );
   }
 
-  // JSON / JSONC — crisp Material amber curly braces
+  // JSON / JSONC — Material amber braces
   if (ext === 'json' || ext === 'jsonc') {
     return (
-      <svg viewBox="0 0 16 16" width={size} height={size} className="shrink-0" fill="none">
+      <svg viewBox="0 0 24 24" width={size} height={size} className="shrink-0" fill="none">
         <path
-          d="M5.9 2.6c-1.3 0-2 .65-2 1.9v1.8c0 .8-.4 1.35-1.15 1.7.75.35 1.15.9 1.15 1.7v1.8c0 1.25.7 1.9 2 1.9"
+          d="M8.8 4C6.8 4 5.7 5 5.7 6.9v2.7c0 1.2-.6 2-1.8 2.4 1.2.4 1.8 1.2 1.8 2.4v2.7c0 1.9 1.1 2.9 3.1 2.9"
           stroke="#FBC02D"
-          strokeWidth="1.55"
+          strokeWidth="2.2"
           strokeLinecap="round"
           strokeLinejoin="round"
         />
         <path
-          d="M10.1 2.6c1.3 0 2 .65 2 1.9v1.8c0 .8.4 1.35 1.15 1.7-.75.35-1.15.9-1.15 1.7v1.8c0 1.25-.7 1.9-2 1.9"
+          d="M15.2 4c2 0 3.1 1 3.1 2.9v2.7c0 1.2.6 2 1.8 2.4-1.2.4-1.8 1.2-1.8 2.4v2.7c0 1.9-1.1 2.9-3.1 2.9"
           stroke="#FBC02D"
-          strokeWidth="1.55"
+          strokeWidth="2.2"
           strokeLinecap="round"
           strokeLinejoin="round"
         />
-        <circle cx="8" cy="8" r="1" fill="#FBC02D" />
+        <circle cx="12" cy="12" r="1.45" fill="#FBC02D" />
       </svg>
     );
   }
 
-  // Markdown — official #42A5F5 rounded card with white M + down arrow
+  // Markdown / MDX — clean card
   if (ext === 'md' || ext === 'mdx') {
     const c = ext === 'mdx' ? '#FFB300' : '#42A5F5';
     return (
-      <svg viewBox="0 0 16 16" width={size} height={size} className="shrink-0" fill="none">
-        <rect x="1.2" y="3.2" width="13.6" height="9.6" rx="1.6" fill={c} />
-        <path d="M3.2 10.4V5.6l1.95 2.4 1.95-2.4v4.8" stroke="#FFFFFF" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" />
-        <path d="M11.1 5.6v4.6m0 0-1.6-1.7m1.6 1.7 1.6-1.7" stroke="#FFFFFF" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" />
+      <svg viewBox="0 0 24 24" width={size} height={size} className="shrink-0" fill="none">
+        <rect x="1.8" y="4.8" width="20.4" height="14.4" rx="2.4" fill={c} />
+        <path d="M5 15.6V8.4l2.9 3.5 2.9-3.5v7.2" stroke="#FFFFFF" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" />
+        <path d="M16.8 8.4v6.8m0 0-2.4-2.5m2.4 2.5 2.4-2.5" stroke="#FFFFFF" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" />
       </svg>
     );
   }
 
-  // Rust — copper cogwheel
+  // Rust — crisp copper cogwheel
   if (ext === 'rs') {
     return (
-      <svg viewBox="0 0 16 16" width={size} height={size} className="shrink-0" fill="none">
-        <circle cx="8" cy="8" r="4.6" stroke="#DE753F" strokeWidth="2.1" />
+      <svg viewBox="0 0 24 24" width={size} height={size} className="shrink-0" fill="none">
+        <circle cx="12" cy="12" r="7" stroke="#DE753F" strokeWidth="3.1" />
         <path
-          d="M8 1.3v1.6M8 13.1v1.6M1.3 8h1.6M13.1 8h1.6M3.2 3.2l1.2 1.2M11.6 11.6l1.2 1.2M12.8 3.2l-1.2 1.2M4.4 11.6l-1.2 1.2"
+          d="M12 1.9v2.4M12 19.7v2.4M1.9 12h2.4M19.7 12h2.4M4.8 4.8l1.8 1.8M17.4 17.4l1.8 1.8M19.2 4.8l-1.8 1.8M6.6 17.4l-1.8 1.8"
           stroke="#DE753F"
-          strokeWidth="1.8"
+          strokeWidth="2.6"
           strokeLinecap="round"
         />
-        <path d="M6.4 10V6.2h2.1c.7 0 1.2.4 1.2 1.1 0 .6-.4 1-.9 1.1l1.1 1.6" stroke="#FFFFFF" strokeWidth="1.05" strokeLinecap="round" strokeLinejoin="round" />
+        <path d="M9.6 15V9.3h3.2c1.1 0 1.8.65 1.8 1.65 0 .9-.58 1.5-1.4 1.65l1.65 2.4" stroke="#F8FAFC" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" />
       </svg>
     );
   }
 
-  // Ruby / Cask — faceted crimson gem
+  // Ruby / Cask
   if (ext === 'rb' || ext === 'cask') {
     return (
-      <svg viewBox="0 0 16 16" width={size} height={size} className="shrink-0" fill="none">
-        <path d="M4.2 2.4h7.6l2.6 3.7L8 13.8 1.6 6.1 4.2 2.4Z" fill="#E53935" />
-        <path d="M4.2 2.4 8 6.1 1.6 6.1 4.2 2.4ZM11.8 2.4 14.4 6.1H8l3.8-3.7Z" fill="#FF8A80" fillOpacity="0.45" />
-        <path d="M1.6 6.1H14.4L8 13.8 1.6 6.1Z" fill="#B71C1C" fillOpacity="0.28" />
-        <path d="M5.5 6.1 8 13.8l2.5-7.7" stroke="#FFCDD2" strokeOpacity="0.55" strokeWidth="0.7" />
+      <svg viewBox="0 0 24 24" width={size} height={size} className="shrink-0" fill="none">
+        <path d="M6.3 3.5h11.4l4 5.5L12 20.8 2.3 9 6.3 3.5Z" fill="#E53935" />
+        <path d="M6.3 3.5 12 9H2.3l4-5.5ZM17.7 3.5 21.7 9H12l5.7-5.5Z" fill="#FF8A80" fillOpacity="0.45" />
+        <path d="M2.3 9h19.4L12 20.8 2.3 9Z" fill="#B71C1C" fillOpacity="0.28" />
       </svg>
     );
   }
 
-  // Lua — authentic deep indigo planet + crater + orbiting satellite
+  // Lua — deep indigo planet + crater + satellite
   if (ext === 'lua') {
     return (
-      <svg viewBox="0 0 16 16" width={size} height={size} className="shrink-0" fill="none">
-        <circle cx="7.4" cy="8.7" r="5" fill="#3F51B5" />
-        <circle cx="9.2" cy="6.8" r="1.45" fill="#FFFFFF" />
-        <circle cx="13" cy="3.1" r="1.35" fill="#5C6BC0" />
+      <svg viewBox="0 0 24 24" width={size} height={size} className="shrink-0" fill="none">
+        <circle cx="11" cy="13.2" r="7.5" fill="#3F51B5" />
+        <circle cx="13.8" cy="10.2" r="2.2" fill="#FFFFFF" />
+        <circle cx="19.6" cy="4.6" r="2.1" fill="#5C6BC0" />
       </svg>
     );
   }
 
-  // SQL / Postgres / SQLite / DB — rich 3-layer database cylinder
+  // SQL / Postgres / SQLite / DB — clean 3-tier cylinder
   if (ext === 'sql' || ext === 'psql' || ext === 'sqlite' || ext === 'db') {
-    const main = lower.includes('pg') || lower.includes('postgres')
-      ? '#336791'
-      : ext === 'sqlite'
-        ? '#42A5F5'
-        : '#FFCA28';
-    const top = lower.includes('pg') || lower.includes('postgres')
-      ? '#64B5F6'
-      : ext === 'sqlite'
-        ? '#90CAF9'
-        : '#FFE082';
+    const main = lower.includes('pg') || lower.includes('postgres') ? '#336791' : ext === 'sqlite' ? '#42A5F5' : '#FFCA28';
+    const top = lower.includes('pg') || lower.includes('postgres') ? '#64B5F6' : ext === 'sqlite' ? '#90CAF9' : '#FFE082';
     return (
-      <svg viewBox="0 0 16 16" width={size} height={size} className="shrink-0" fill="none">
-        <path d="M2.6 4.1v7.8c0 1.2 2.4 2.2 5.4 2.2s5.4-1 5.4-2.2V4.1H2.6Z" fill={main} />
-        <ellipse cx="8" cy="4.1" rx="5.4" ry="2.1" fill={top} />
-        <path d="M2.6 6.7c0 1.1 2.4 2 5.4 2s5.4-.9 5.4-2M2.6 9.3c0 1.1 2.4 2 5.4 2s5.4-.9 5.4-2" stroke="#1E1E1E" strokeOpacity="0.28" strokeWidth="0.9" />
+      <svg viewBox="0 0 24 24" width={size} height={size} className="shrink-0" fill="none">
+        <path d="M4 6.2v11.6c0 1.8 3.6 3.2 8 3.2s8-1.4 8-3.2V6.2H4Z" fill={main} />
+        <ellipse cx="12" cy="6.2" rx="8" ry="3.1" fill={top} />
+        <path d="M4 10.1c0 1.65 3.6 3 8 3s8-1.35 8-3M4 14c0 1.65 3.6 3 8 3s8-1.35 8-3" stroke="#1E1E1E" strokeOpacity="0.28" strokeWidth="1.2" />
       </svg>
     );
   }
 
-  // Shell / Bash / Zsh / PS1 / Bat / Cmd
+  // Shell / Bash / Zsh / PowerShell
   if (
-    ext === 'sh' ||
-    ext === 'bash' ||
-    ext === 'zsh' ||
-    ext === 'ps1' ||
-    ext === 'bat' ||
-    ext === 'cmd' ||
+    ['sh', 'bash', 'zsh', 'ps1', 'bat', 'cmd'].includes(ext) ||
     lower === '.bashrc' ||
     lower === '.bash_profile' ||
     lower === '.zshrc'
   ) {
-    const accent = ext === 'ps1' ? '#42A5F5' : '#4EAA25';
+    const accent = ext === 'ps1' ? '#42A5F5' : '#4ADE80';
     return (
-      <svg viewBox="0 0 16 16" width={size} height={size} className="shrink-0" fill="none">
-        <rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="#263238" stroke="#455A64" strokeWidth="0.8" />
-        <path d="M4.2 6l2.8 2.2-2.8 2.2M8.1 10.6h3.6" stroke={accent} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+      <svg viewBox="0 0 24 24" width={size} height={size} className="shrink-0" fill="none">
+        <rect x="2" y="3.8" width="20" height="16.4" rx="2.8" fill="#1E293B" stroke="#475569" strokeWidth="1.2" />
+        <path d="M6.3 9l4.2 3.2-4.2 3.2M12.2 15.8h5.4" stroke={accent} strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" />
       </svg>
     );
   }
@@ -646,9 +726,9 @@ export const FileTypeIcon: React.FC<FileTypeIconProps> = React.memo(({ name, the
   // YAML / YML
   if (ext === 'yaml' || ext === 'yml') {
     return (
-      <svg viewBox="0 0 16 16" width={size} height={size} className="shrink-0" fill="none">
-        <rect x="1.8" y="2.2" width="12.4" height="11.6" rx="2" fill="#EF5350" />
-        <path d="M4.3 5.3h2.2l1.5 2.4 1.5-2.4h2.2M8 7.7v3.4" stroke="#FFFFFF" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" />
+      <svg viewBox="0 0 24 24" width={size} height={size} className="shrink-0" fill="none">
+        <rect x="2.6" y="3.2" width="18.8" height="17.6" rx="2.8" fill="#EF5350" />
+        <path d="M6.4 8h3.2L12 11.8 14.4 8h3.2M12 11.8v5.1" stroke="#FFFFFF" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
       </svg>
     );
   }
@@ -656,33 +736,59 @@ export const FileTypeIcon: React.FC<FileTypeIconProps> = React.memo(({ name, the
   // TOML / INI / CONF
   if (ext === 'toml' || ext === 'ini' || ext === 'conf' || ext === 'cfg') {
     return (
-      <svg viewBox="0 0 16 16" width={size} height={size} className="shrink-0" fill="none">
-        <path d="M4.5 2.4H2.4v11.2h2.1M11.5 2.4h2.1v11.2h-2.1" stroke="#90A4AE" strokeWidth="1.5" strokeLinecap="square" />
-        <path d="M5.4 5.2h5.2M8 5.2v5.8" stroke="#EF5350" strokeWidth="1.65" strokeLinecap="round" />
+      <svg viewBox="0 0 24 24" width={size} height={size} className="shrink-0" fill="none">
+        <path d="M6.8 3.6H3.6v16.8h3.2M17.2 3.6h3.2v16.8h-3.2" stroke="#90A4AE" strokeWidth="2.2" strokeLinecap="square" />
+        <path d="M8.1 7.8h7.8M12 7.8v8.8" stroke="#EF5350" strokeWidth="2.3" strokeLinecap="round" />
       </svg>
     );
   }
 
-  // SVG — vivid amber vector shape with corner nodes
+  // Vue / Svelte / Astro
+  if (ext === 'vue') {
+    return (
+      <svg viewBox="0 0 24 24" width={size} height={size} className="shrink-0" fill="none">
+        <path d="M2 4h4l6 10.4L18 4h4L12 21.3 2 4Z" fill="#41B883" />
+        <path d="M6 4h4l2 3.5L14 4h4l-6 10.4L6 4Z" fill="#35495E" />
+      </svg>
+    );
+  }
+  if (ext === 'svelte') {
+    return (
+      <svg viewBox="0 0 24 24" width={size} height={size} className="shrink-0" fill="none">
+        <path d="M18.3 5.2c-1.8-2.5-5.3-3.2-7.8-1.5L6.1 6.6a5.4 5.4 0 0 0-2 6.8l.4.9-.5.9a5.4 5.4 0 0 0 1.6 6.1c1.9 1.6 4.7 1.8 6.9.4l4.4-2.8a5.4 5.4 0 0 0 2-6.8l-.4-.9.5-.9a5.4 5.4 0 0 0-.7-5.1Z" fill="#FF3E00" />
+        <path d="M10.4 17.6a3 3 0 0 1-3.1-1.3 2.7 2.7 0 0 1 .7-3.6l.6-.4 1.1 1.6-.6.4a.8.8 0 0 0-.2 1.1c.3.4.9.5 1.3.2l4.4-2.8a.8.8 0 0 0 .2-1.1.8.8 0 0 0-1.1-.2l-.6.4-1.1-1.6.6-.4a2.8 2.8 0 0 1 3.8.7 2.7 2.7 0 0 1-.7 3.6l-4.4 2.8c-.3.1-.6.2-.9.2Z" fill="#FFFFFF" />
+      </svg>
+    );
+  }
+  if (ext === 'astro') {
+    return (
+      <svg viewBox="0 0 24 24" width={size} height={size} className="shrink-0" fill="none">
+        <path d="M8 17.5 11.4 5.6a.7.7 0 0 1 1.34 0L16 17.5l-2.6-1.4-1.4-5.2-1.4 5.2L8 17.5Z" fill="#FFFFFF" />
+        <path d="M9.6 17.2c.6 1.8 1.9 3 3.7 3.3-1-1.1-1.2-2.2-.8-3.4-.9.4-2 .4-2.9.1Z" fill="#FF5D01" />
+      </svg>
+    );
+  }
+
+  // SVG
   if (ext === 'svg') {
     return (
-      <svg viewBox="0 0 16 16" width={size} height={size} className="shrink-0" fill="none">
-        <path d="M8 2.1 13.7 8 8 13.9 2.3 8 8 2.1Z" fill="#FFB300" fillOpacity="0.22" stroke="#FFB300" strokeWidth="1.25" />
-        <circle cx="8" cy="2.3" r="1.2" fill="#FFB300" />
-        <circle cx="13.7" cy="8" r="1.2" fill="#FFB300" />
-        <circle cx="8" cy="13.7" r="1.2" fill="#FFB300" />
-        <circle cx="2.3" cy="8" r="1.2" fill="#FFB300" />
+      <svg viewBox="0 0 24 24" width={size} height={size} className="shrink-0" fill="none">
+        <path d="M12 3.2 20.6 12 12 20.8 3.4 12 12 3.2Z" fill="#FFB300" fillOpacity="0.2" stroke="#FFB300" strokeWidth="1.8" />
+        <circle cx="12" cy="3.5" r="1.8" fill="#FFB300" />
+        <circle cx="20.4" cy="12" r="1.8" fill="#FFB300" />
+        <circle cx="12" cy="20.5" r="1.8" fill="#FFB300" />
+        <circle cx="3.6" cy="12" r="1.8" fill="#FFB300" />
       </svg>
     );
   }
 
-  // Images & Icons — crisp teal photo frame
+  // Images & Icons
   if (['png', 'jpg', 'jpeg', 'gif', 'webp', 'ico', 'icns', 'bmp'].includes(ext)) {
     return (
-      <svg viewBox="0 0 16 16" width={size} height={size} className="shrink-0" fill="none">
-        <rect x="1.5" y="2.4" width="13" height="11.2" rx="1.8" fill="#26A69A" />
-        <circle cx="5.2" cy="5.8" r="1.25" fill="#FFE082" />
-        <path d="M2.2 12.6 5.9 8.2l2.6 2.8 1.9-2 3.4 3.6H2.2Z" fill="#E0F2F1" />
+      <svg viewBox="0 0 24 24" width={size} height={size} className="shrink-0" fill="none">
+        <rect x="2.2" y="3.6" width="19.6" height="16.8" rx="2.6" fill="#26A69A" />
+        <circle cx="7.8" cy="8.8" r="1.9" fill="#FFE082" />
+        <path d="M3.4 18.8 8.8 12.2l3.9 4.2 2.8-3 5.1 5.4H3.4Z" fill="#E0F2F1" />
       </svg>
     );
   }
@@ -690,12 +796,12 @@ export const FileTypeIcon: React.FC<FileTypeIconProps> = React.memo(({ name, the
   // Docker
   if (lower === 'dockerfile' || lower.startsWith('docker-compose') || lower === '.dockerignore') {
     return (
-      <svg viewBox="0 0 16 16" width={size} height={size} className="shrink-0" fill="none">
-        <rect x="3.2" y="6.1" width="2.2" height="2" rx="0.2" fill="#2496ED" />
-        <rect x="5.9" y="6.1" width="2.2" height="2" rx="0.2" fill="#2496ED" />
-        <rect x="8.6" y="6.1" width="2.2" height="2" rx="0.2" fill="#2496ED" />
-        <rect x="5.9" y="3.7" width="2.2" height="2" rx="0.2" fill="#2496ED" />
-        <path d="M1.4 8.9h11.3c.6-.2 1.2-.6 1.6-1.2-.3 2.9-2.2 5.4-6.1 5.4-3.7 0-6.1-1.6-6.8-4.2Z" fill="#2496ED" />
+      <svg viewBox="0 0 24 24" width={size} height={size} className="shrink-0" fill="none">
+        <rect x="4.8" y="9.1" width="3.2" height="3" rx="0.3" fill="#2496ED" />
+        <rect x="8.8" y="9.1" width="3.2" height="3" rx="0.3" fill="#2496ED" />
+        <rect x="12.8" y="9.1" width="3.2" height="3" rx="0.3" fill="#2496ED" />
+        <rect x="8.8" y="5.5" width="3.2" height="3" rx="0.3" fill="#2496ED" />
+        <path d="M2 13.4h17c.9-.3 1.8-.9 2.4-1.8-.4 4.3-3.3 8.1-9.2 8.1-5.6 0-9.1-2.4-10.2-6.3Z" fill="#2496ED" />
       </svg>
     );
   }
@@ -703,9 +809,9 @@ export const FileTypeIcon: React.FC<FileTypeIconProps> = React.memo(({ name, the
   // Go
   if (ext === 'go') {
     return (
-      <svg viewBox="0 0 16 16" width={size} height={size} className="shrink-0" fill="none">
-        <rect x="1.5" y="3" width="13" height="10" rx="2" fill="#00ADD8" />
-        <path d="M7.1 7.6H5.6M7.2 6.8a2 2 0 1 0 .1 2.2M10.8 6.5a1.6 1.6 0 1 0 0 3.2 1.6 1.6 0 0 0 0-3.2Z" stroke="#FFFFFF" strokeWidth="1.25" strokeLinecap="round" />
+      <svg viewBox="0 0 24 24" width={size} height={size} className="shrink-0" fill="none">
+        <rect x="2" y="4.5" width="20" height="15" rx="3" fill="#00ADD8" />
+        <path d="M10.7 11.4H8.4M10.8 10.2a3 3 0 1 0 .1 3.3M16.2 9.8a2.4 2.4 0 1 0 0 4.8 2.4 2.4 0 0 0 0-4.8Z" stroke="#FFFFFF" strokeWidth="1.9" strokeLinecap="round" />
       </svg>
     );
   }
@@ -714,21 +820,35 @@ export const FileTypeIcon: React.FC<FileTypeIconProps> = React.memo(({ name, the
   if (['c', 'h', 'cpp', 'cc', 'cxx', 'hpp'].includes(ext)) {
     const isCpp = ext === 'cpp' || ext === 'cc' || ext === 'cxx' || ext === 'hpp';
     return (
-      <svg viewBox="0 0 16 16" width={size} height={size} className="shrink-0" fill="none">
-        <path d="M8 1.5 13.8 4.8v6.4L8 14.5 2.2 11.2V4.8L8 1.5Z" fill={isCpp ? '#00599C' : '#5C6BC0'} />
-        <path d="M9.6 6.2a2.6 2.6 0 1 0 0 3.6" stroke="#FFFFFF" strokeWidth="1.45" strokeLinecap="round" />
-        {isCpp && <path d="M10.8 8h2M11.8 7v2" stroke="#FFFFFF" strokeWidth="1" strokeLinecap="round" />}
+      <svg viewBox="0 0 24 24" width={size} height={size} className="shrink-0" fill="none">
+        <path d="M12 2.2 20.6 7.2v9.6L12 21.8 3.4 16.8V7.2L12 2.2Z" fill={isCpp ? '#00599C' : '#5C6BC0'} />
+        <path d="M14.4 9.3a3.9 3.9 0 1 0 0 5.4" stroke="#FFFFFF" strokeWidth="2.1" strokeLinecap="round" />
+        {isCpp && <path d="M16.2 12h3M17.7 10.5v3" stroke="#FFFFFF" strokeWidth="1.5" strokeLinecap="round" />}
       </svg>
     );
   }
 
-  // Java
+  // Java / Kotlin / Swift / PHP / Dart / Prisma
   if (ext === 'java' || ext === 'jar' || ext === 'class') {
     return (
-      <svg viewBox="0 0 16 16" width={size} height={size} className="shrink-0" fill="none">
-        <path d="M3.4 7.6h7.2v2.9a3.1 3.1 0 0 1-3.1 3.1H6.5a3.1 3.1 0 0 1-3.1-3.1V7.6Z" fill="#5382A1" />
-        <path d="M10.6 8.3h1.1a1.5 1.5 0 0 1 0 3h-1.1" stroke="#5382A1" strokeWidth="1.3" />
-        <path d="M5.6 5.8c0-1 1-1.3 1-2.3M8.2 5.8c0-1 1-1.3 1-2.3" stroke="#E76F00" strokeWidth="1.25" strokeLinecap="round" />
+      <svg viewBox="0 0 24 24" width={size} height={size} className="shrink-0" fill="none">
+        <path d="M5.2 11.4h10.8v4.3a4.6 4.6 0 0 1-4.6 4.6H9.8a4.6 4.6 0 0 1-4.6-4.6v-4.3Z" fill="#5382A1" />
+        <path d="M16 12.4h1.6a2.2 2.2 0 0 1 0 4.4H16" stroke="#5382A1" strokeWidth="1.9" />
+        <path d="M8.4 8.6c0-1.5 1.5-1.9 1.5-3.4M12.3 8.6c0-1.5 1.5-1.9 1.5-3.4" stroke="#E76F00" strokeWidth="1.8" strokeLinecap="round" />
+      </svg>
+    );
+  }
+  if (ext === 'kt' || ext === 'kts') {
+    return (
+      <svg viewBox="0 0 24 24" width={size} height={size} className="shrink-0" fill="none">
+        <path d="M3 3h18l-9 9 9 9H3V3Z" fill="#7F52FF" />
+      </svg>
+    );
+  }
+  if (ext === 'prisma') {
+    return (
+      <svg viewBox="0 0 24 24" width={size} height={size} className="shrink-0" fill="none">
+        <path d="M12.2 2.5 4.2 16.8l4.8 4.6 10.9-3.6L12.2 2.5Zm0 4.1 4.6 9.3-6.7 2.2 2.1-11.5Z" fill="#5A67D8" />
       </svg>
     );
   }
@@ -736,8 +856,8 @@ export const FileTypeIcon: React.FC<FileTypeIconProps> = React.memo(({ name, the
   // XML
   if (ext === 'xml' || ext === 'plist') {
     return (
-      <svg viewBox="0 0 16 16" width={size} height={size} className="shrink-0" fill="none">
-        <path d="M5 4.4 1.6 8 5 11.6M11 4.4 14.4 8 11 11.6M9.1 3 6.9 13" stroke="#8BC34A" strokeWidth="1.45" strokeLinecap="round" strokeLinejoin="round" />
+      <svg viewBox="0 0 24 24" width={size} height={size} className="shrink-0" fill="none">
+        <path d="M7.5 6.6 2.4 12l5.1 5.4M16.5 6.6 21.6 12l-5.1 5.4M13.6 4.5l-3.2 15" stroke="#8BC34A" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" />
       </svg>
     );
   }
@@ -745,15 +865,25 @@ export const FileTypeIcon: React.FC<FileTypeIconProps> = React.memo(({ name, the
   // GraphQL
   if (ext === 'graphql' || ext === 'gql') {
     return (
-      <svg viewBox="0 0 16 16" width={size} height={size} className="shrink-0" fill="none">
-        <path d="M8 2.2 13 5.1v5.8L8 13.8 3 10.9V5.1L8 2.2Z" stroke="#E10098" strokeWidth="1.15" />
-        <path d="M8 2.2 13 10.9H3L8 2.2Z" stroke="#E10098" strokeWidth="1" />
-        <circle cx="8" cy="2.2" r="1.1" fill="#E10098" />
-        <circle cx="13" cy="5.1" r="1.1" fill="#E10098" />
-        <circle cx="13" cy="10.9" r="1.1" fill="#E10098" />
-        <circle cx="8" cy="13.8" r="1.1" fill="#E10098" />
-        <circle cx="3" cy="10.9" r="1.1" fill="#E10098" />
-        <circle cx="3" cy="5.1" r="1.1" fill="#E10098" />
+      <svg viewBox="0 0 24 24" width={size} height={size} className="shrink-0" fill="none">
+        <path d="M12 3.3 19.5 7.6v8.8L12 20.7 4.5 16.4V7.6L12 3.3Z" stroke="#E10098" strokeWidth="1.6" />
+        <path d="M12 3.3 19.5 16.4H4.5L12 3.3Z" stroke="#E10098" strokeWidth="1.4" />
+        <circle cx="12" cy="3.3" r="1.6" fill="#E10098" />
+        <circle cx="19.5" cy="7.6" r="1.6" fill="#E10098" />
+        <circle cx="19.5" cy="16.4" r="1.6" fill="#E10098" />
+        <circle cx="12" cy="20.7" r="1.6" fill="#E10098" />
+        <circle cx="4.5" cy="16.4" r="1.6" fill="#E10098" />
+        <circle cx="4.5" cy="7.6" r="1.6" fill="#E10098" />
+      </svg>
+    );
+  }
+
+  // CSV / TSV
+  if (ext === 'csv' || ext === 'tsv') {
+    return (
+      <svg viewBox="0 0 24 24" width={size} height={size} className="shrink-0" fill="none">
+        <rect x="3" y="4" width="18" height="16" rx="2.4" fill="#2E7D32" />
+        <path d="M3 9.5h18M3 14.5h18M9 9.5v10.5M15 9.5v10.5" stroke="#E8F5E9" strokeWidth="1.4" strokeOpacity="0.85" />
       </svg>
     );
   }
@@ -761,19 +891,41 @@ export const FileTypeIcon: React.FC<FileTypeIconProps> = React.memo(({ name, the
   // PDF
   if (ext === 'pdf') {
     return (
-      <svg viewBox="0 0 16 16" width={size} height={size} className="shrink-0" fill="none">
-        <path d="M3 1.8h6.2L13 5.6v8.6H3V1.8Z" fill="#EF5350" />
-        <path d="M9.2 1.8v3.8H13" fill="#FFCDD2" />
-        <path d="M5 10.2h6M5 12h4.2" stroke="#FFFFFF" strokeWidth="1.1" strokeLinecap="round" />
+      <svg viewBox="0 0 24 24" width={size} height={size} className="shrink-0" fill="none">
+        <path d="M4.5 2.6h9.4L19.5 8.2v13.2h-15V2.6Z" fill="#EF5350" />
+        <path d="M13.9 2.6v5.6h5.6" fill="#FFCDD2" />
+        <path d="M7.5 15.3h9M7.5 18h6.2" stroke="#FFFFFF" strokeWidth="1.6" strokeLinecap="round" />
       </svg>
     );
   }
 
-  // Default crisp VS Code / Material folded document icon
+  // Archives
+  if (['zip', 'tar', 'gz', 'tgz', '7z', 'rar'].includes(ext)) {
+    return (
+      <svg viewBox="0 0 24 24" width={size} height={size} className="shrink-0" fill="none">
+        <rect x="4" y="3" width="16" height="18" rx="2.4" fill="#8D6E63" />
+        <path d="M12 3v2M12 7v2M12 11v2" stroke="#FFF8E1" strokeWidth="2.2" strokeLinecap="square" />
+        <rect x="9.5" y="14.5" width="5" height="4" rx="1" fill="#FFF8E1" />
+      </svg>
+    );
+  }
+
+  // Plain text / Logs
+  if (ext === 'txt' || ext === 'log') {
+    return (
+      <svg viewBox="0 0 24 24" width={size} height={size} className="shrink-0" fill="none">
+        <path d="M4.8 2.6h9.2L19.4 8v13.4H4.8V2.6Z" fill="#90A4AE" fillOpacity="0.22" stroke="#90A4AE" strokeWidth="1.5" strokeLinejoin="round" />
+        <path d="M14 2.6V8h5.4" fill="#90A4AE" fillOpacity="0.32" stroke="#90A4AE" strokeWidth="1.4" strokeLinejoin="round" />
+        <path d="M8 12h8M8 15.2h8M8 18.2h5" stroke="#90A4AE" strokeWidth="1.5" strokeLinecap="round" />
+      </svg>
+    );
+  }
+
+  // Default crisp Material folded document icon
   return (
-    <svg viewBox="0 0 16 16" width={size} height={size} className="shrink-0" fill="none">
-      <path d="M3.2 1.8h6l3.6 3.6v8.8H3.2V1.8Z" fill="#90A4AE" fillOpacity="0.22" stroke="#90A4AE" strokeWidth="1.1" strokeLinejoin="round" />
-      <path d="M9.2 1.8v3.6h3.6" fill="#90A4AE" fillOpacity="0.35" stroke="#90A4AE" strokeWidth="1.05" strokeLinejoin="round" />
+    <svg viewBox="0 0 24 24" width={size} height={size} className="shrink-0" fill="none">
+      <path d="M4.8 2.6h9.2L19.4 8v13.4H4.8V2.6Z" fill="#90A4AE" fillOpacity="0.22" stroke="#90A4AE" strokeWidth="1.5" strokeLinejoin="round" />
+      <path d="M14 2.6V8h5.4" fill="#90A4AE" fillOpacity="0.35" stroke="#90A4AE" strokeWidth="1.4" strokeLinejoin="round" />
     </svg>
   );
 });

@@ -787,6 +787,173 @@ export function tokenizeDocument(
   return result;
 }
 
+export interface IncrementalTokenState {
+  language: CodeLanguage;
+  enableWikilinks: boolean;
+  lines: string[];
+  tokens: SyntaxToken[][];
+  /** Encoded lexer end-state per line: 0=normal, 1=blockComment, 2=py""", 3=py''' */
+  endStates: Uint8Array;
+}
+
+function encodeLexerState(inBlockComment: boolean, inPythonTriple: '"""' | "'''" | null): number {
+  if (inBlockComment) return 1;
+  if (inPythonTriple === '"""') return 2;
+  if (inPythonTriple === "'''") return 3;
+  return 0;
+}
+
+function decodeBlockComment(code: number): boolean {
+  return code === 1;
+}
+
+function decodePyTriple(code: number): '"""' | "'''" | null {
+  if (code === 2) return '"""';
+  if (code === 3) return "'''";
+  return null;
+}
+
+/**
+ * Incremental O(edited lines) syntax tokenizer for real-time 1,000–50,000 line editing.
+ * Reuses untouched line token arrays by reference so React.memo skips unchanged rows completely.
+ */
+export function tokenizeLinesIncremental(
+  lines: string[],
+  language: CodeLanguage,
+  enableWikilinksInComments: boolean,
+  prev: IncrementalTokenState | null
+): IncrementalTokenState {
+  const n = lines.length;
+  const canReuse =
+    prev !== null &&
+    prev.language === language &&
+    prev.enableWikilinks === enableWikilinksInComments;
+
+  if (!canReuse) {
+    const tokens = new Array<SyntaxToken[]>(n);
+    const endStates = new Uint8Array(n);
+    const wikiFlag = enableWikilinksInComments ? '1' : '0';
+    let curState = 0;
+
+    for (let i = 0; i < n; i++) {
+      const line = lines[i];
+      const inBlock = decodeBlockComment(curState);
+      const inPy = decodePyTriple(curState);
+      const cacheKey = `${language}|${wikiFlag}|${inBlock ? '1' : '0'}|${inPy ?? ''}|${line}`;
+      let entry = LINE_TOKEN_CACHE.get(cacheKey);
+      if (!entry) {
+        const singlePrefix =
+          inBlock ? '/*\n' : inPy === '"""' ? '"""\n' : inPy === "'''" ? "'''\n" : '';
+        const singleDoc = tokenizeDocument(`${singlePrefix}${line}`, language, enableWikilinksInComments);
+        tokens[i] = singlePrefix ? singleDoc[1] ?? [] : singleDoc[0] ?? [];
+        entry = LINE_TOKEN_CACHE.get(cacheKey);
+        curState = entry ? encodeLexerState(entry.nextBlockComment, entry.nextPythonTriple) : 0;
+      } else {
+        tokens[i] = entry.tokens;
+        curState = encodeLexerState(entry.nextBlockComment, entry.nextPythonTriple);
+      }
+      endStates[i] = curState;
+    }
+    return { language, enableWikilinks: enableWikilinksInComments, lines, tokens, endStates };
+  }
+
+  // Find changed prefix and suffix in O(N) pointer comparison
+  const oldLines = prev.lines;
+  const oldLen = oldLines.length;
+  let prefix = 0;
+  const minLen = Math.min(oldLen, n);
+  while (prefix < minLen && oldLines[prefix] === lines[prefix]) {
+    prefix++;
+  }
+
+  // Exact match — return previous state untouched!
+  if (prefix === oldLen && prefix === n) {
+    return prev;
+  }
+
+  let oldSuffix = oldLen - 1;
+  let newSuffix = n - 1;
+  while (oldSuffix >= prefix && newSuffix >= prefix && oldLines[oldSuffix] === lines[newSuffix]) {
+    oldSuffix--;
+    newSuffix--;
+  }
+
+  const nextTokens = new Array<SyntaxToken[]>(n);
+  const nextEndStates = new Uint8Array(n);
+
+  // Copy unchanged prefix references
+  for (let i = 0; i < prefix; i++) {
+    nextTokens[i] = prev.tokens[i];
+    nextEndStates[i] = prev.endStates[i];
+  }
+
+  let curState = prefix > 0 ? nextEndStates[prefix - 1] : 0;
+  const lineDelta = n - oldLen;
+  const firstTailNewIdx = newSuffix + 1;
+
+  // Re-tokenize changed range, and continue past it ONLY if lexer multi-line state diverged
+  let idx = prefix;
+  while (idx < n) {
+    const line = lines[idx];
+    const inBlock = decodeBlockComment(curState);
+    const inPy = decodePyTriple(curState);
+
+    // Once past the edited span, check if our lexer state matches previous state at this line
+    if (idx >= firstTailNewIdx) {
+      const oldIdx = idx - lineDelta;
+      const expectedPrevEntryState = oldIdx > 0 ? prev.endStates[oldIdx - 1] : 0;
+      if (curState === expectedPrevEntryState) {
+        // State converged! Reuse ALL remaining line token arrays in O(N) pointer copy.
+        for (let t = idx; t < n; t++) {
+          const ot = t - lineDelta;
+          nextTokens[t] = prev.tokens[ot];
+          nextEndStates[t] = prev.endStates[ot];
+        }
+        return {
+          language,
+          enableWikilinks: enableWikilinksInComments,
+          lines,
+          tokens: nextTokens,
+          endStates: nextEndStates,
+        };
+      }
+    }
+
+    // Tokenize single line using the shared cache
+    const wikiFlag = enableWikilinksInComments ? '1' : '0';
+    const cacheKey = `${language}|${wikiFlag}|${inBlock ? '1' : '0'}|${inPy ?? ''}|${line}`;
+    const cached = LINE_TOKEN_CACHE.get(cacheKey);
+    if (cached) {
+      nextTokens[idx] = cached.tokens;
+      curState = encodeLexerState(cached.nextBlockComment, cached.nextPythonTriple);
+      nextEndStates[idx] = curState;
+    } else {
+      // Delegate single-line tokenization with exact incoming state
+      const singlePrefix =
+        inBlock ? '/*\n' : inPy === '"""' ? '"""\n' : inPy === "'''" ? "'''\n" : '';
+      const singleDoc = tokenizeDocument(`${singlePrefix}${line}`, language, enableWikilinksInComments);
+      const lineToks = singlePrefix ? singleDoc[1] ?? [] : singleDoc[0] ?? [];
+      nextTokens[idx] = lineToks;
+      const entry = LINE_TOKEN_CACHE.get(cacheKey);
+      if (entry) {
+        curState = encodeLexerState(entry.nextBlockComment, entry.nextPythonTriple);
+      } else {
+        curState = 0;
+      }
+      nextEndStates[idx] = curState;
+    }
+    idx++;
+  }
+
+  return {
+    language,
+    enableWikilinks: enableWikilinksInComments,
+    lines,
+    tokens: nextTokens,
+    endStates: nextEndStates,
+  };
+}
+
 export function getTokenColor(kind: TokenKind, palette: ThemePalette): string {
   const light = palette.isLight;
   switch (kind) {

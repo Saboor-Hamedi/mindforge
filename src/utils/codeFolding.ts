@@ -19,6 +19,33 @@ export interface FoldProjection {
   realLineStarts: number[];
 }
 
+const EMPTY_INDEX_MAP: number[] = [];
+const EMPTY_HIDDEN_COUNTS = new Map<number, number>();
+
+export function findEnclosingFoldStart(foldRanges: Map<number, number>, line: number): number {
+  if (foldRanges.has(line)) return line;
+  let best = -1;
+  for (const [start, end] of foldRanges.entries()) {
+    if (start <= line && line <= end && start > best) {
+      best = start;
+    }
+  }
+  return best;
+}
+
+export function getTopLevelFoldStarts(foldRanges: Map<number, number>): number[] {
+  const entries = Array.from(foldRanges.entries()).sort((a, b) => a[0] - b[0] || b[1] - a[1]);
+  const out: number[] = [];
+  let coverEnd = -1;
+  for (const [start, end] of entries) {
+    if (start > coverEnd) {
+      out.push(start);
+      coverEnd = end;
+    }
+  }
+  return out;
+}
+
 /**
  * Computes foldable block ranges (0-based startLine -> 0-based endLine) for Python,
  * TypeScript/JavaScript/CSS/JSON/Rust, Lua, SQL, and Markdown.
@@ -118,17 +145,30 @@ export function computeFoldRanges(lines: string[], language: CodeLanguage): Map<
 
   // Brace & bracket languages: TS, JS, JSON, CSS, Rust, HTML, SQL, Bash, Text
   const stack: Array<{ ch: string; line: number }> = [];
+  let inBlockComment = false;
   for (let i = 0; i < n; i++) {
     const line = lines[i];
     let inStr: string | null = null;
     for (let c = 0; c < line.length; c++) {
       const ch = line[c];
+      if (inBlockComment) {
+        if (ch === '*' && line[c + 1] === '/') {
+          inBlockComment = false;
+          c++;
+        }
+        continue;
+      }
       if (inStr) {
         if (ch === '\\') {
           c++;
           continue;
         }
         if (ch === inStr) inStr = null;
+        continue;
+      }
+      if (ch === '/' && line[c + 1] === '*') {
+        inBlockComment = true;
+        c++;
         continue;
       }
       if (ch === '"' || ch === "'" || ch === '`') {
@@ -168,25 +208,26 @@ function buildLineStarts(lines: string[]): number[] {
 
 /**
  * Builds a zero-desync bidirectional document projection when any code blocks are folded.
- * Fast-path returns identity references when `foldedStarts.size === 0`.
+ * Zero-allocation fast-path returns empty index maps when `foldedStarts.size === 0`
+ * (every caller falls back to identity index when `!isFolded`).
  */
 export function buildFoldProjection(
   fullText: string,
   fullLines: string[],
   foldRanges: Map<number, number>,
-  foldedStarts: Set<number>
+  foldedStarts: Set<number>,
+  precomputedRealLineStarts?: number[]
 ): FoldProjection {
-  const realLineStarts = buildLineStarts(fullLines);
+  const realLineStarts = precomputedRealLineStarts ?? buildLineStarts(fullLines);
 
   if (foldedStarts.size === 0) {
-    const identity = fullLines.map((_, i) => i);
     return {
       isFolded: false,
       viewText: fullText,
       visibleLines: fullLines,
-      viewToRealLine: identity,
-      realToViewLine: identity,
-      hiddenCountByRealStart: new Map(),
+      viewToRealLine: EMPTY_INDEX_MAP,
+      realToViewLine: EMPTY_INDEX_MAP,
+      hiddenCountByRealStart: EMPTY_HIDDEN_COUNTS,
       viewLineStarts: realLineStarts,
       realLineStarts,
     };
