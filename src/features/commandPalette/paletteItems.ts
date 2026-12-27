@@ -16,7 +16,7 @@ import { fuzzyScore } from '../../utils/wikilinks';
 import { extractFileSymbols, getLanguageBadge } from '../../utils/workspace';
 import { formatKeyComboDisplay } from '../../utils/vscodeImport';
 
-export type PaletteMode = 'files' | 'commands' | 'colon' | 'symbols' | 'line' | 'themes';
+export type PaletteMode = 'files' | 'commands' | 'colon' | 'symbols' | 'line' | 'themes' | 'icon-themes';
 
 export interface PaletteDocInfo {
   usage: string;
@@ -90,6 +90,7 @@ interface BuildItemsArgs {
   onCreateFileByPath: (path: string) => void;
   onRunCommand: (cmd: string) => void;
   onOpenThemePicker?: () => void;
+  onOpenIconThemePicker?: () => void;
 }
 
 export function buildPaletteItems({
@@ -104,6 +105,7 @@ export function buildPaletteItems({
   onCreateFileByPath,
   onRunCommand,
   onOpenThemePicker,
+  onOpenIconThemePicker,
 }: BuildItemsArgs): PaletteRow[] {
   if (mode === 'line') {
     if (!activeFile) return [];
@@ -214,10 +216,12 @@ export function buildPaletteItems({
         title: e.usage,
         subtitle: e.description,
         fillValue: e.cmd,
-        keepOpen: e.cmd === 'color-theme',
+        keepOpen: e.cmd === 'color-theme' || e.cmd === 'icontheme',
         action: () => {
           if (e.cmd === 'color-theme' && onOpenThemePicker) {
             onOpenThemePicker();
+          } else if (e.cmd === 'icontheme' && onOpenIconThemePicker) {
+            onOpenIconThemePicker();
           } else {
             onRunCommand(`:${e.cmd}`);
           }

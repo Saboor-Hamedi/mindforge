@@ -56,8 +56,8 @@ import { MINDFORGE_DRAG_MIME, setActiveMindforgeDrag } from '../utils/dragBus';
 import {
   FileIconThemeId,
   getActiveIconTheme,
-  getFolderIconColor as resolveThemeFolderColor,
 } from '../features/explorer/iconThemeStore';
+import { FileTypeIcon, FolderTypeIcon } from '../features/explorer/FileTypeIcon';
 export { MINDFORGE_DRAG_MIME };
 
 interface ExplorerSidebarProps {
@@ -920,26 +920,16 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
                       ) : (
                         <ChevronRight className="h-3 w-3 shrink-0 opacity-45" />
                       )}
-                      {isOpen ? (
-                        <FolderOpen
-                          className="h-3.5 w-3.5 shrink-0 opacity-90"
-                          style={{ color: resolveThemeFolderColor(node.name, iconTheme, palette.highlight, palette.muted) }}
-                        />
-                      ) : (
-                        <Folder
-                          className="h-3.5 w-3.5 shrink-0 opacity-85"
-                          style={{ color: resolveThemeFolderColor(node.name, iconTheme, palette.highlight, palette.muted) }}
-                        />
-                      )}
+                      <FolderTypeIcon
+                        name={node.name}
+                        isOpen={isOpen}
+                        theme={iconTheme}
+                        fallbackColor={palette.highlight}
+                        mutedColor={palette.muted}
+                      />
                     </>
                   ) : (
-                    <span
-                      className="mx-1 h-1.5 w-1.5 shrink-0 rounded-full"
-                      style={{
-                        backgroundColor: badge?.color ?? palette.muted,
-                        opacity: isActive ? 1 : 0.65,
-                      }}
-                    />
+                    <FileTypeIcon name={node.name} theme={iconTheme} mutedColor={palette.muted} />
                   )}
 
                   {isRenaming ? (

@@ -891,13 +891,24 @@ async function startServer() {
       } else if (item.isFile()) {
         try {
           const stat = await fs.stat(full);
-          if (stat.size <= 512 * 1024) {
+          const lowerName = item.name.toLowerCase();
+          const isBinaryOrLock =
+            lowerName === 'package-lock.json' ||
+            lowerName === 'cargo.lock' ||
+            lowerName === 'pnpm-lock.yaml' ||
+            lowerName === 'yarn.lock' ||
+            /\.(png|jpe?g|gif|ico|icns|webp|bmp|woff2?|ttf|otf|pdf|zip|gz|tar|7z|exe|dll|so|dylib|rlib|wasm|sqlite|db|map|mp3|mp4|wav|avi)$/i.test(
+              lowerName
+            );
+          if (!isBinaryOrLock && stat.size <= 256 * 1024) {
             const rawContent = await fs.readFile(full, 'utf-8');
             const content = rawContent.includes('\r') ? rawContent.replace(/\r\n?/g, '\n') : rawContent;
             out.push({ path: rel, name: item.name, isDir: false, content });
+          } else {
+            out.push({ path: rel, name: item.name, isDir: false, content: null });
           }
         } catch {
-          // skip unreadable or binary files
+          out.push({ path: rel, name: item.name, isDir: false, content: null });
         }
       }
     }
@@ -949,7 +960,7 @@ async function startServer() {
       }
       await fs.mkdir(rootPath, { recursive: true });
       const entries: Array<{ path: string; name: string; isDir: boolean; content: string | null }> = [];
-      await scanDirRecursive(rootPath, rootPath, entries, 500);
+      await scanDirRecursive(rootPath, rootPath, entries, 2000);
       res.json({ entries });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'Failed reading directory' });

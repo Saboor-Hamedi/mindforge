@@ -19,6 +19,7 @@ import {
   PaletteMode,
 } from './paletteItems';
 import { ThemePickerPalette } from './ThemePickerPalette';
+import { IconThemePickerPalette } from './IconThemePickerPalette';
 
 export interface CommandPaletteProps {
   open: boolean;
@@ -85,7 +86,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 
   // Dismiss menu cleanly on outside click without blocking the editor with a dark modal overlay
   useEffect(() => {
-    if (!open || mode === 'themes') return;
+    if (!open || mode === 'themes' || mode === 'icon-themes') return;
     const onOutside = (e: MouseEvent) => {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
         onClose();
@@ -120,6 +121,11 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           setQuery('');
           setSelectedIdx(0);
         },
+        onOpenIconThemePicker: () => {
+          setMode('icon-themes');
+          setQuery('');
+          setSelectedIdx(0);
+        },
       }),
     [effectiveMode, query, files, activeFile, history, kbByCmd, palette, onSelectFile, onCreateFileByPath, onRunCommand]
   );
@@ -134,6 +140,21 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   }, [selectedIdx]);
 
   if (!open) return null;
+
+  if (mode === 'icon-themes') {
+    return (
+      <IconThemePickerPalette
+        palette={palette}
+        onBack={() => {
+          setMode('commands');
+          setQuery('');
+          setSelectedIdx(0);
+          window.requestAnimationFrame(() => inputRef.current?.focus());
+        }}
+        onClose={onClose}
+      />
+    );
+  }
 
   if (mode === 'themes' && onPreviewTheme && onCommitTheme) {
     return (

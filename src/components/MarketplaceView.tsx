@@ -47,6 +47,11 @@ import {
   removeInstalledOpenVsxGeneralExtension,
   searchOpenVsxThemes,
 } from '../features/marketplace/openVsxThemes';
+import {
+  detectIconThemeFromExtension,
+  getActiveIconTheme,
+  setActiveIconTheme,
+} from '../features/explorer/iconThemeStore';
 import { MarkdownRenderer } from '../utils/markdown';
 import {
   LspServerId,
@@ -1442,6 +1447,32 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                           Use Built-in Theme
                         </button>
                       )}
+                      {selectedThemeVariants.length === 0 &&
+                        /icon/i.test(`${selectedThemeExt.name} ${selectedThemeExt.displayName}`) && (() => {
+                          const targetIconTheme = detectIconThemeFromExtension(
+                            `${selectedThemeExt.id} ${selectedThemeExt.displayName}`
+                          );
+                          const isCurrentIcon = getActiveIconTheme() === targetIconTheme;
+                          return (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setActiveIconTheme(targetIconTheme);
+                                onStatusToast?.(`✓ File Icon Theme: ${selectedThemeExt.displayName}`);
+                              }}
+                              className="flex h-8 cursor-pointer items-center gap-1.5 rounded-md px-3.5 text-xs font-semibold"
+                              style={{
+                                backgroundColor: isCurrentIcon
+                                  ? hexWithAlpha('#10B981', 0.16)
+                                  : palette.accent,
+                                color: isCurrentIcon ? '#34D399' : palette.bg,
+                              }}
+                            >
+                              <Check className="h-3.5 w-3.5" />
+                              {isCurrentIcon ? 'Active File Icon Theme' : 'Set File Icon Theme'}
+                            </button>
+                          );
+                        })()}
                       <button
                         type="button"
                         onClick={() => handleUninstallVsx(selectedThemeExt.id, selectedThemeExt.displayName)}

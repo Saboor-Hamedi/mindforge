@@ -178,18 +178,23 @@ fn collect_entries_recursive(
                 content: None,
             });
             collect_entries_recursive(root, &path, out, max_files)?;
-        } else if meta.is_file() && !should_skip_file(&name) && meta.len() <= 256 * 1024 {
-            let content = fs::read_to_string(&path)
-                .ok()
-                .map(|s| s.replace("\r\n", "\n").replace('\r', "\n"));
-            if content.is_some() {
-                out.push(NativeFsEntry {
-                    path: rel,
-                    name,
-                    is_dir: false,
-                    content,
-                });
-            }
+        } else if meta.is_file() {
+            // Always list every file in the Explorer tree (including .png, .ico, .svg, lockfiles)
+            // so folders like src-tauri/icons/android/mipmap-* never appear empty; only skip
+            // eagerly reading binary/huge file contents into memory.
+            let content = if !should_skip_file(&name) && meta.len() <= 256 * 1024 {
+                fs::read_to_string(&path)
+                    .ok()
+                    .map(|s| s.replace("\r\n", "\n").replace('\r', "\n"))
+            } else {
+                None
+            };
+            out.push(NativeFsEntry {
+                path: rel,
+                name,
+                is_dir: false,
+                content,
+            });
         }
     }
     Ok(())
@@ -221,7 +226,7 @@ async fn read_workspace_dir(root_path: String) -> Result<Vec<NativeFsEntry>, Str
             return Err(format!("Directory does not exist: {}", root_path));
         }
         let mut entries = Vec::new();
-        collect_entries_recursive(&root, &root, &mut entries, 500)?;
+        collect_entries_recursive(&root, &root, &mut entries, 2000)?;
         Ok(entries)
     })
     .await
