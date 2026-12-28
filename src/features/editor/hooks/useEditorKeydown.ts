@@ -22,7 +22,12 @@ import { eventToKeyCombo, normalizeKeyCombo } from '../../../utils/vscodeImport'
 import { handleVimKey, VimState } from '../../../utils/vimEngine';
 import { getVisualSelection } from '../../nvim/utils/vimTypesAndMotions';
 import { setVisualLinesEffect } from '../cm6/cmExtensions';
-import { computeMinimalChange } from '../cm6/editorDiff';
+import {
+  computeMinimalChange,
+  expandLineRangeForFolds,
+  getFoldedBlockAtLine,
+  getLinewiseDeleteRange,
+} from '../cm6/editorDiff';
 import { KeySoundKind } from '../../../utils/soundEngine';
 import { getIdentifierAtOffset } from '../../../utils/symbolNav';
 import {
@@ -57,6 +62,7 @@ interface UseEditorKeydownArgs {
   customKeymapsRef: React.MutableRefObject<CustomKeymap[]>;
   isApplyingExternalRef: React.MutableRefObject<boolean>;
   cursorSyncRafRef: React.MutableRefObject<number | null>;
+  lastReportedCursorRef: React.MutableRefObject<number>;
   wikilinksRef: React.MutableRefObject<Array<{ target: string; start: number; end: number; inComment: boolean }>>;
   onChangeContentRef: React.MutableRefObject<(nextContent: string, nextCursor?: number) => void>;
   onCursorChangeRef: React.MutableRefObject<(nextCursor: number, scrollPct: number) => void>;
@@ -102,6 +108,7 @@ export function useEditorKeydown({
   customKeymapsRef,
   isApplyingExternalRef,
   cursorSyncRafRef,
+  lastReportedCursorRef,
   wikilinksRef,
   onChangeContentRef,
   onCursorChangeRef,
@@ -142,7 +149,123 @@ export function useEditorKeydown({
 
       const mod = e.ctrlKey || e.metaKey;
       const key = e.key.toLowerCase();
-      const pressedCombo = eventToKeyCombo(e.nativeEvent);
+      const isFunctionKey = e.key.length >= 2 && e.key[0] === 'F' && e.key.charCodeAt(1) >= 48 && e.key.charCodeAt(1) <= 57;
+
+      // Ultra-fast O(1) native CM6 path for Normal, Visual, and Visual-Line j / k / h / l / Arrow motions.
+      // Runs BEFORE any keybinding array scans or doc.toString() serializations for zero-latency 120fps motion,
+      // and cleanly skips over folded blocks in every modal state.
+      const fastVim = vimRef.current;
+      const isFastNavMode =
+        fastVim.subMode === 'normal' ||
+        fastVim.subMode === 'visual' ||
+        fastVim.subMode === 'visual_line';
+      if (
+        isFastNavMode &&
+        !fastVim.pending &&
+        !mod &&
+        !e.altKey &&
+        !e.shiftKey &&
+        !autocomplete &&
+        !quickFixMenu &&
+        (e.key === 'j' || e.key === 'k' || e.key === 'h' || e.key === 'l' ||
+          e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'ArrowLeft' || e.key === 'ArrowRight')
+      ) {
+        e.preventDefault();
+        e.stopPropagation();
+        const isFastVisualChar = fastVim.subMode === 'visual';
+        const isFastVisualLine = fastVim.subMode === 'visual_line';
+        const curPos = isFastVisualChar
+          ? Math.max(0, Math.min(cursorRef.current, view.state.doc.length))
+          : view.state.selection.main.head;
+        const doc = view.state.doc;
+        const curLine = doc.lineAt(curPos);
+        const curCol = curPos - curLine.from;
+        let nextCur = curPos;
+        let nextWant = fastVim.desiredCol ?? null;
+
+        if (e.key === 'j' || e.key === 'ArrowDown') {
+          const want = nextWant ?? curCol;
+          nextWant = want;
+          const fold = getFoldedBlockAtLine(view.state, curLine.number);
+          const nextNum = (fold ? fold.endLine : curLine.number) + 1;
+          if (nextNum <= doc.lines) {
+            const targetLine = doc.line(nextNum);
+            const maxCol = Math.max(0, targetLine.length - 1);
+            nextCur = targetLine.from + Math.min(want, targetLine.length > 0 ? maxCol : 0);
+          }
+        } else if (e.key === 'k' || e.key === 'ArrowUp') {
+          const want = nextWant ?? curCol;
+          nextWant = want;
+          if (curLine.number > 1) {
+            const prevFold = getFoldedBlockAtLine(view.state, curLine.number - 1);
+            const targetLine = doc.line(prevFold ? prevFold.startLine : curLine.number - 1);
+            const maxCol = Math.max(0, targetLine.length - 1);
+            nextCur = targetLine.from + Math.min(want, targetLine.length > 0 ? maxCol : 0);
+          }
+        } else if (e.key === 'h' || e.key === 'ArrowLeft') {
+          nextCur = Math.max(curLine.from, curPos - 1);
+          nextWant = nextCur - curLine.from;
+        } else if (e.key === 'l' || e.key === 'ArrowRight') {
+          const maxPos = isFastVisualChar ? curLine.to : (curLine.length > 0 ? curLine.to - 1 : curLine.from);
+          nextCur = Math.min(maxPos, curPos + 1);
+          nextWant = nextCur - curLine.from;
+        }
+
+        vimRef.current = { ...fastVim, desiredCol: nextWant };
+        if (nextCur !== curPos) {
+          const selection =
+            isFastVisualChar && fastVim.anchor !== null
+              ? (() => {
+                  const anchorPos = Math.max(0, Math.min(fastVim.anchor, doc.length));
+                  return nextCur >= anchorPos
+                    ? EditorSelection.range(anchorPos, Math.min(nextCur + 1, doc.length))
+                    : EditorSelection.range(Math.min(anchorPos + 1, doc.length), nextCur);
+                })()
+              : EditorSelection.cursor(nextCur);
+
+          const visualLinesRange = isFastVisualLine
+            ? (() => {
+                const anchorPos = Math.max(0, Math.min(fastVim.anchor ?? nextCur, doc.length));
+                const expanded = expandLineRangeForFolds(
+                  view.state,
+                  doc.lineAt(anchorPos).number,
+                  doc.lineAt(nextCur).number
+                );
+                return { fromLine: expanded.startLine, toLine: expanded.endLine };
+              })()
+            : null;
+
+          isApplyingExternalRef.current = true;
+          view.dispatch({
+            selection,
+            effects: [
+              ...(isFastVisualLine ? [setVisualLinesEffect.of(visualLinesRange)] : []),
+              EditorView.scrollIntoView(nextCur, { y: 'nearest', yMargin: 48 }),
+            ],
+          });
+          isApplyingExternalRef.current = false;
+          cursorRef.current = nextCur;
+          lastReportedCursorRef.current = nextCur;
+          // Throttle React status-bar cursor sync during rapid j/k without reading
+          // scroller.scrollHeight (which forces synchronous layout reflow on folded blocks!).
+          if (cursorSyncRafRef.current === null) {
+            cursorSyncRafRef.current = window.setTimeout(() => {
+              cursorSyncRafRef.current = null;
+              const liveView = viewRef.current;
+              if (!liveView) return;
+              const safeCur = Math.max(0, Math.min(cursorRef.current, liveView.state.doc.length));
+              const lineNum = liveView.state.doc.lineAt(safeCur).number;
+              const totalLines = Math.max(1, liveView.state.doc.lines);
+              const pct = totalLines <= 1 ? 0 : Math.round(((lineNum - 1) / (totalLines - 1)) * 100);
+              lastReportedCursorRef.current = safeCur;
+              onCursorChangeRef.current(safeCur, pct);
+            }, 64);
+          }
+        }
+        return;
+      }
+
+      const pressedCombo = mod || e.altKey || isFunctionKey ? eventToKeyCombo(e.nativeEvent) : '';
       const matchesAction = (id: AppSettings['keybindings'][number]['id'], fallback: string) => {
         if (!pressedCombo) return false;
         const bound = settingsRef.current.keybindings.find((k) => k.id === id);
@@ -168,6 +291,34 @@ export function useEditorKeydown({
       if (matchesAction('zoomReset', 'ctrl+0')) {
         e.preventDefault();
         onAdjustZoomRef.current('reset');
+        return;
+      }
+
+      // Code Folding shortcuts (handles both e.code and shifted '{' / '}' keys across layouts)
+      const isLeftBracket = e.code === 'BracketLeft' || e.key === '[' || e.key === '{';
+      const isRightBracket = e.code === 'BracketRight' || e.key === ']' || e.key === '}';
+      if (mod && e.shiftKey && !e.altKey && isLeftBracket) {
+        e.preventDefault();
+        e.stopPropagation();
+        foldCode(view);
+        return;
+      }
+      if (mod && e.shiftKey && !e.altKey && isRightBracket) {
+        e.preventDefault();
+        e.stopPropagation();
+        unfoldCode(view);
+        return;
+      }
+      if (mod && e.altKey && !e.shiftKey && isLeftBracket) {
+        e.preventDefault();
+        e.stopPropagation();
+        foldAll(view);
+        return;
+      }
+      if (mod && e.altKey && !e.shiftKey && isRightBracket) {
+        e.preventDefault();
+        e.stopPropagation();
+        unfoldAll(view);
         return;
       }
 
@@ -304,7 +455,7 @@ export function useEditorKeydown({
         if (!e.repeat) onRecordKeystrokeRef.current();
       }
 
-      // Ctrl+C in Visual / Visual-Line copies the active Vim selection cleanly
+      // Ctrl+C in Visual / Visual-Line copies the active Vim selection cleanly (fold-aware)
       if (
         mod &&
         !e.shiftKey &&
@@ -315,13 +466,26 @@ export function useEditorKeydown({
         e.preventDefault();
         e.stopPropagation();
         const docStr = view.state.doc.toString();
-        const [selS, selE] = getVisualSelection(
-          docStr,
-          vimRef.current.subMode,
-          vimRef.current.anchor,
-          Math.max(0, Math.min(cursorRef.current, docStr.length))
-        );
-        const copied = docStr.slice(selS, selE);
+        const clampedCur = Math.max(0, Math.min(cursorRef.current, docStr.length));
+        let copied = '';
+        if (vimRef.current.subMode === 'visual_line') {
+          const anchorPos = Math.max(0, Math.min(vimRef.current.anchor ?? clampedCur, docStr.length));
+          const expanded = expandLineRangeForFolds(
+            view.state,
+            view.state.doc.lineAt(anchorPos).number,
+            view.state.doc.lineAt(clampedCur).number
+          );
+          const delRange = getLinewiseDeleteRange(view.state, expanded.startLine, expanded.endLine);
+          copied = docStr.slice(delRange.sliceFrom, delRange.sliceTo);
+        } else {
+          const [selS, selE] = getVisualSelection(
+            docStr,
+            vimRef.current.subMode,
+            vimRef.current.anchor,
+            clampedCur
+          );
+          copied = docStr.slice(selS, selE);
+        }
         if (copied) {
           writeToSystemClipboard(copied);
           onStatusToastRef.current(`Copied ${copied.length} chars`);
@@ -342,74 +506,6 @@ export function useEditorKeydown({
           ? Math.max(0, Math.min(cursorRef.current, view.state.doc.length))
           : view.state.selection.main.head;
         const prevRegister = currentVim.register;
-
-        // Ultra-fast O(1) native CM6 path for single-step j / k / h / l / Arrow motions in Normal mode
-        if (
-          currentVim.subMode === 'normal' &&
-          !currentVim.pending &&
-          !mod &&
-          (e.key === 'j' || e.key === 'k' || e.key === 'h' || e.key === 'l' ||
-            e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'ArrowLeft' || e.key === 'ArrowRight')
-        ) {
-          e.preventDefault();
-          e.stopPropagation();
-          const doc = view.state.doc;
-          const curLine = doc.lineAt(curPos);
-          const curCol = curPos - curLine.from;
-          let nextCur = curPos;
-          let nextWant = currentVim.desiredCol ?? null;
-
-          if (e.key === 'j' || e.key === 'ArrowDown') {
-            const want = nextWant ?? curCol;
-            nextWant = want;
-            if (curLine.number < doc.lines) {
-              const targetLine = doc.line(curLine.number + 1);
-              const maxCol = Math.max(0, targetLine.length - 1);
-              nextCur = targetLine.from + Math.min(want, targetLine.length > 0 ? maxCol : 0);
-            }
-          } else if (e.key === 'k' || e.key === 'ArrowUp') {
-            const want = nextWant ?? curCol;
-            nextWant = want;
-            if (curLine.number > 1) {
-              const targetLine = doc.line(curLine.number - 1);
-              const maxCol = Math.max(0, targetLine.length - 1);
-              nextCur = targetLine.from + Math.min(want, targetLine.length > 0 ? maxCol : 0);
-            }
-          } else if (e.key === 'h' || e.key === 'ArrowLeft') {
-            nextCur = Math.max(curLine.from, curPos - 1);
-            nextWant = nextCur - curLine.from;
-          } else if (e.key === 'l' || e.key === 'ArrowRight') {
-            const maxPos = curLine.length > 0 ? curLine.to - 1 : curLine.from;
-            nextCur = Math.min(maxPos, curPos + 1);
-            nextWant = nextCur - curLine.from;
-          }
-
-          vimRef.current = { ...currentVim, desiredCol: nextWant };
-          if (nextCur !== curPos) {
-            isApplyingExternalRef.current = true;
-            view.dispatch({
-              selection: EditorSelection.cursor(nextCur),
-              effects: EditorView.scrollIntoView(nextCur, { y: 'nearest', yMargin: 48 }),
-            });
-            isApplyingExternalRef.current = false;
-            cursorRef.current = nextCur;
-            if (cursorSyncRafRef.current === null) {
-              cursorSyncRafRef.current = window.requestAnimationFrame(() => {
-                cursorSyncRafRef.current = null;
-                const liveView = viewRef.current;
-                if (!liveView) return;
-                const scroller = liveView.scrollDOM;
-                const maxScroll = Math.max(1, scroller.scrollHeight - scroller.clientHeight);
-                onCursorChangeRef.current(
-                  cursorRef.current,
-                  Math.round((scroller.scrollTop / maxScroll) * 100)
-                );
-              });
-            }
-          }
-          return;
-        }
-
         const docStr = view.state.doc.toString();
 
         // Intercept u / Ctrl+r in Normal mode to use CM6's native undo/redo
@@ -426,6 +522,204 @@ export function useEditorKeydown({
           redo(view);
           onStatusToastRef.current('Redo');
           return;
+        }
+
+        // Fold-aware Visual / Visual-Line operators (d, x, c, y, >, <):
+        // expand selection across every touched CM6 folded block so V + d deletes ALL folded lines.
+        if (
+          isCurrentVisual &&
+          !mod &&
+          !currentVim.pending &&
+          (e.key === 'd' || e.key === 'x' || e.key === 'c' || e.key === 'y' || e.key === '>' || e.key === '<')
+        ) {
+          const anchorPos = Math.max(0, Math.min(currentVim.anchor ?? curPos, docStr.length));
+          const anchorLine = view.state.doc.lineAt(anchorPos).number;
+          const cursorLine = view.state.doc.lineAt(curPos).number;
+          const expanded = expandLineRangeForFolds(view.state, anchorLine, cursorLine);
+          if (expanded.hasFolds) {
+            e.preventDefault();
+            e.stopPropagation();
+            const totalLines = expanded.endLine - expanded.startLine + 1;
+            const delRange = getLinewiseDeleteRange(view.state, expanded.startLine, expanded.endLine);
+            const blockText = docStr.slice(delRange.sliceFrom, delRange.sliceTo);
+            writeToSystemClipboard(blockText);
+
+            if (e.key === 'y') {
+              const nextCur = expanded.from;
+              isApplyingExternalRef.current = true;
+              view.dispatch({
+                selection: EditorSelection.cursor(nextCur),
+                effects: [setVisualLinesEffect.of(null)],
+              });
+              isApplyingExternalRef.current = false;
+              cursorRef.current = nextCur;
+              lastReportedCursorRef.current = nextCur;
+              const nextVim: VimState = {
+                ...currentVim,
+                subMode: 'normal',
+                anchor: null,
+                pending: '',
+                desiredCol: null,
+                register: blockText,
+                registerLinewise: true,
+                lastHudKey: 'y',
+              };
+              vimRef.current = nextVim;
+              onCursorChangeRef.current(nextCur, 0);
+              onVimChangeRef.current(nextVim);
+              onStatusToastRef.current(`Yanked ${totalLines} lines (incl. folded block)`);
+              return;
+            }
+
+            if (e.key === '>' || e.key === '<') {
+              const allLines = docStr.split('\n');
+              for (let ln = expanded.startLine; ln <= expanded.endLine; ln++) {
+                const idx = ln - 1;
+                if (e.key === '>') {
+                  if (allLines[idx].length > 0) allLines[idx] = '    ' + allLines[idx];
+                } else {
+                  allLines[idx] = allLines[idx].replace(/^(?: {1,4}|\t)/, '');
+                }
+              }
+              const nextDoc = allLines.join('\n');
+              const diff = computeMinimalChange(docStr, nextDoc);
+              const nextCur = Math.max(0, Math.min(expanded.from, nextDoc.length));
+              isApplyingExternalRef.current = true;
+              view.dispatch({
+                ...(diff ? { changes: diff } : {}),
+                selection: EditorSelection.cursor(nextCur),
+                effects: [
+                  setVisualLinesEffect.of(null),
+                  EditorView.scrollIntoView(nextCur, { y: 'nearest', yMargin: 48 }),
+                ],
+              });
+              isApplyingExternalRef.current = false;
+              contentRef.current = nextDoc;
+              cursorRef.current = nextCur;
+              lastReportedCursorRef.current = nextCur;
+              const nextVim: VimState = {
+                ...currentVim,
+                subMode: 'normal',
+                anchor: null,
+                pending: '',
+                desiredCol: null,
+                lastHudKey: e.key,
+              };
+              vimRef.current = nextVim;
+              onChangeContentRef.current(nextDoc, nextCur);
+              onVimChangeRef.current(nextVim);
+              return;
+            }
+
+            const replaceFrom = e.key === 'c' ? expanded.from : delRange.from;
+            const replaceTo = e.key === 'c' ? expanded.to : delRange.to;
+            const nextDoc = docStr.slice(0, replaceFrom) + docStr.slice(replaceTo);
+            const nextCur = Math.max(0, Math.min(replaceFrom, nextDoc.length));
+            isApplyingExternalRef.current = true;
+            view.dispatch({
+              changes: { from: replaceFrom, to: replaceTo, insert: '' },
+              selection: EditorSelection.cursor(nextCur),
+              effects: [
+                setVisualLinesEffect.of(null),
+                EditorView.scrollIntoView(nextCur, { y: 'nearest', yMargin: 48 }),
+              ],
+            });
+            isApplyingExternalRef.current = false;
+            contentRef.current = nextDoc;
+            cursorRef.current = nextCur;
+            lastReportedCursorRef.current = nextCur;
+            const nextVim: VimState = {
+              ...currentVim,
+              subMode: e.key === 'c' ? 'insert' : 'normal',
+              anchor: null,
+              pending: '',
+              desiredCol: null,
+              register: blockText,
+              registerLinewise: true,
+              lastHudKey: e.key,
+            };
+            vimRef.current = nextVim;
+            onChangeContentRef.current(nextDoc, nextCur);
+            onVimChangeRef.current(nextVim);
+            onStatusToastRef.current(
+              `${e.key === 'c' ? 'Changed' : 'Deleted'} ${totalLines} lines (incl. folded block)`
+            );
+            return;
+          }
+        }
+
+        // Fold-aware Normal-mode dd / yy / cc / D: operate on the ENTIRE folded block like real Neovim
+        if (
+          currentVim.subMode === 'normal' &&
+          !mod &&
+          ((currentVim.pending === 'd' && e.key === 'd') ||
+            (currentVim.pending === 'y' && e.key === 'y') ||
+            (currentVim.pending === 'c' && e.key === 'c') ||
+            (!currentVim.pending && e.key === 'D'))
+        ) {
+          const curLine = view.state.doc.lineAt(curPos);
+          const fold = getFoldedBlockAtLine(view.state, curLine.number);
+          if (fold) {
+            e.preventDefault();
+            e.stopPropagation();
+            const totalFoldLines = fold.endLine - fold.startLine + 1;
+            const isDeleteToEol = !currentVim.pending && e.key === 'D';
+            const delFrom = isDeleteToEol ? curPos : fold.from;
+            const hasTrailingNl = !isDeleteToEol && fold.to < docStr.length;
+            const delTo = isDeleteToEol
+              ? fold.to
+              : hasTrailingNl
+                ? fold.to + 1
+                : fold.to;
+            const effectiveFrom =
+              !isDeleteToEol && !hasTrailingNl && delFrom > 0 ? delFrom - 1 : delFrom;
+            const blockText = docStr.slice(delFrom, delTo);
+            writeToSystemClipboard(blockText);
+
+            if (e.key === 'y') {
+              const nextVim: VimState = {
+                ...currentVim,
+                pending: '',
+                register: blockText,
+                registerLinewise: true,
+                lastHudKey: 'yy',
+              };
+              vimRef.current = nextVim;
+              onVimChangeRef.current(nextVim);
+              onStatusToastRef.current(`Yanked folded block (${totalFoldLines} lines)`);
+              return;
+            }
+
+            const replaceTo = e.key === 'c' ? fold.to : delTo;
+            const replaceFrom = e.key === 'c' ? fold.from : effectiveFrom;
+            const nextDoc = docStr.slice(0, replaceFrom) + docStr.slice(replaceTo);
+            const nextCur = Math.max(0, Math.min(replaceFrom, nextDoc.length));
+            isApplyingExternalRef.current = true;
+            view.dispatch({
+              changes: { from: replaceFrom, to: replaceTo, insert: '' },
+              selection: EditorSelection.cursor(nextCur),
+              effects: EditorView.scrollIntoView(nextCur, { y: 'nearest', yMargin: 48 }),
+            });
+            isApplyingExternalRef.current = false;
+            contentRef.current = nextDoc;
+            cursorRef.current = nextCur;
+            lastReportedCursorRef.current = nextCur;
+            const nextVim: VimState = {
+              ...currentVim,
+              subMode: e.key === 'c' ? 'insert' : 'normal',
+              pending: '',
+              register: blockText,
+              registerLinewise: !isDeleteToEol,
+              lastHudKey: isDeleteToEol ? 'D' : `${e.key}${e.key}`,
+            };
+            vimRef.current = nextVim;
+            onChangeContentRef.current(nextDoc, nextCur);
+            onVimChangeRef.current(nextVim);
+            onStatusToastRef.current(
+              `${e.key === 'c' ? 'Changed' : 'Deleted'} folded block (${totalFoldLines} lines)`
+            );
+            return;
+          }
         }
 
         const res = handleVimKey(
@@ -469,7 +763,8 @@ export function useEditorKeydown({
             if (nextDoc === docStr) {
               const l1 = view.state.doc.lineAt(anchorPos).number;
               const l2 = view.state.doc.lineAt(nextCur).number;
-              visualLinesRange = { fromLine: Math.min(l1, l2), toLine: Math.max(l1, l2) };
+              const expanded = expandLineRangeForFolds(view.state, l1, l2);
+              visualLinesRange = { fromLine: expanded.startLine, toLine: expanded.endLine };
             } else {
               const countLine = (offset: number) => {
                 let ln = 1;
@@ -495,6 +790,7 @@ export function useEditorKeydown({
             });
             contentRef.current = nextDoc;
             cursorRef.current = nextCur;
+            lastReportedCursorRef.current = nextCur;
             onChangeContentRef.current(nextDoc, nextCur);
           } else {
             view.dispatch({
@@ -505,6 +801,7 @@ export function useEditorKeydown({
               ],
             });
             cursorRef.current = nextCur;
+            lastReportedCursorRef.current = nextCur;
             const scroller = view.scrollDOM;
             const maxScroll = Math.max(1, scroller.scrollHeight - scroller.clientHeight);
             onCursorChangeRef.current(nextCur, Math.round((scroller.scrollTop / maxScroll) * 100));
@@ -603,6 +900,7 @@ export function useEditorKeydown({
       customKeymapsRef,
       isApplyingExternalRef,
       cursorSyncRafRef,
+      lastReportedCursorRef,
       wikilinksRef,
       onChangeContentRef,
       onCursorChangeRef,

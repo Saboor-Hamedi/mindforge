@@ -188,6 +188,7 @@ export function buildMfEditorTheme(opts: CmThemeOptions): Extension {
         margin: '0 0 0 4px',
         verticalAlign: 'baseline',
         cursor: 'pointer',
+        contain: 'layout style',
       },
       '.mf-fold-badge': {
         display: 'inline-flex',
@@ -199,6 +200,7 @@ export function buildMfEditorTheme(opts: CmThemeOptions): Extension {
         color: palette.accent,
         backgroundColor: hexWithAlpha(palette.accent, isLight ? 0.13 : 0.17),
         boxShadow: `inset 0 0 0 1px ${hexWithAlpha(palette.accent, isLight ? 0.32 : 0.36)}`,
+        contain: 'layout style',
       },
       '.mf-fold-count': {
         fontSize: '10px',

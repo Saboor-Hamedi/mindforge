@@ -5,6 +5,8 @@
  * @calledBy src/components/UpdateWizardModal.tsx
  */
 
+import { getAppVersion } from '../../utils/appVersion';
+
 export type TargetPlatform = 'windows' | 'macos' | 'linux';
 
 export interface ReleaseAssetInfo {
@@ -87,8 +89,7 @@ async function safeParseJson<T>(resp: Response): Promise<T | null> {
 
 /** Fetch live release metadata from GitHub Releases API, falling back to `/api/release`. */
 export async function fetchLiveReleaseInfo(): Promise<LiveReleaseInfo> {
-  let localVersion =
-    typeof __APP_VERSION__ === 'string' && __APP_VERSION__.trim() ? __APP_VERSION__.trim() : '1.2.5';
+  let localVersion = getAppVersion();
   let localNotes: string[] = [];
   let localPublishedAt = new Date().toISOString();
 

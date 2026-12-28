@@ -98,6 +98,19 @@ export function flushAppConfig(): void {
 }
 
 /**
+ * Forces an immediate atomic disk write for critical state changes such as switching
+ * or opening a project folder, so closing a window or restarting never loses it.
+ */
+export function persistAppConfigNow(): void {
+  if (flushTimer !== null && typeof window !== 'undefined') {
+    window.clearTimeout(flushTimer);
+    flushTimer = null;
+  }
+  dirty = true;
+  void persistToDiskNow();
+}
+
+/**
  * Loads `~/.mindforge/appData/app_config.json` into memory once on startup.
  */
 export async function hydrateAppConfig(): Promise<void> {

@@ -18,3 +18,4 @@ export { SettingExclusions } from './tabs/SettingExclusions';
 export { SettingDatabases } from './tabs/SettingDatabases';
 export { SettingAgent } from './tabs/SettingAgent';
 export { SettingSync } from './tabs/SettingSync';
+export { SettingUpdate } from './tabs/SettingUpdate';

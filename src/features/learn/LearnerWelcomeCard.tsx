@@ -1,32 +1,56 @@
 /**
  * @file src/features/learn/LearnerWelcomeCard.tsx
- * @description Minimalist, distraction-free empty editor canvas shown when no file tab
- * is open. Displays a subtle app mark and quiet keyboard-driven quick actions.
- * @calledBy src/appContainer/AppEditorPane.tsx
- * @collaborators
- *  - src/data/themes.ts (hexWithAlpha)
+ * @description Clean VS Code-style empty editor welcome canvas shown when no file tab is open.
+ * Features Start quick actions (Open Folder, New Python, New SQL, Connect Database) alongside
+ * persistent Recent Projects for instant one-click switching, fully theme-aware for light & dark themes.
  */
-import React from 'react';
-import { Database, FileCode2, FilePlus2 } from 'lucide-react';
+import React, { useState } from 'react';
+import { Database, FileCode2, FilePlus2, FolderOpen, X } from 'lucide-react';
 import { ThemePalette } from '../../types';
 import { hexWithAlpha } from '../../data/themes';
 import { PracticeSnippet } from './practiceSnippets';
 
 interface LearnerWelcomeCardProps {
   palette: ThemePalette;
+  recentProjects?: string[];
+  onOpenFolder?: () => void;
+  onOpenRecentProject?: (rootPath: string) => void;
+  onRemoveRecentProject?: (rootPath: string) => void;
   onNewPythonFile: () => void;
   onNewSqlQuery: () => void;
   onConnectDatabase: () => void;
   onOpenSnippet: (snippet: PracticeSnippet) => void;
 }
 
+function getFolderDisplayName(fullPath: string): string {
+  const parts = fullPath.replace(/\\/g, '/').replace(/\/+$/, '').split('/');
+  return parts[parts.length - 1] || fullPath;
+}
+
 export const LearnerWelcomeCard: React.FC<LearnerWelcomeCardProps> = ({
   palette,
+  recentProjects = [],
+  onOpenFolder,
+  onOpenRecentProject,
+  onRemoveRecentProject,
   onNewPythonFile,
   onNewSqlQuery,
   onConnectDatabase,
 }) => {
+  const [hoveredKey, setHoveredKey] = useState<string | null>(null);
+  const hoverBg = hexWithAlpha(palette.text, palette.isLight ? 0.055 : 0.06);
+
   const actions = [
+    ...(onOpenFolder
+      ? [
+          {
+            label: 'Open Folder…',
+            shortcut: 'Ctrl+K O',
+            icon: <FolderOpen className="h-3.5 w-3.5" />,
+            onClick: onOpenFolder,
+          },
+        ]
+      : []),
     {
       label: 'New Python File',
       shortcut: 'F5 to run',
@@ -47,59 +71,153 @@ export const LearnerWelcomeCard: React.FC<LearnerWelcomeCardProps> = ({
     },
   ];
 
+  const hasRecent = recentProjects.length > 0 && Boolean(onOpenRecentProject);
+
   return (
     <div
-      className="flex flex-1 flex-col items-center justify-center px-6 py-10 select-none"
+      className="flex flex-1 flex-col items-center justify-center overflow-y-auto px-6 py-10 select-none"
       style={{
         color: palette.muted,
         fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
       }}
     >
-      <div className="flex w-full max-w-xs flex-col items-center gap-6">
-        {/* Quiet Monochrome App Mark */}
-        <div className="flex flex-col items-center gap-2 opacity-65">
+      <div className={`flex w-full ${hasRecent ? 'max-w-2xl' : 'max-w-xs'} flex-col items-center gap-8`}>
+        {/* Quiet App Mark */}
+        <div className="flex flex-col items-center gap-2 opacity-75">
           <img
             src="/icon.png"
             alt="MF IDE"
-            className="h-10 w-10 rounded-xl object-contain opacity-85"
+            className="h-10 w-10 rounded-xl object-contain"
           />
           <span
             className="font-mono text-[11px] font-medium tracking-[0.18em] uppercase"
-            style={{ color: hexWithAlpha(palette.muted, 0.8) }}
+            style={{ color: hexWithAlpha(palette.muted, 0.85) }}
           >
             MF IDE
           </span>
         </div>
 
-        {/* Clean Minimal Action Rows */}
-        <div className="w-full space-y-1">
-          {actions.map((item) => (
-            <button
-              key={item.label}
-              type="button"
-              onClick={item.onClick}
-              className="group flex w-full cursor-pointer items-center justify-between gap-4 rounded-lg px-3 py-2 text-xs transition-colors hover:bg-white/5"
-              style={{ color: hexWithAlpha(palette.text, 0.78) }}
+        {/* VS Code-style Two-Column Start / Recent Grid */}
+        <div className={`grid w-full gap-8 ${hasRecent ? 'md:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)]' : 'grid-cols-1'}`}>
+          {/* Start Actions */}
+          <div className="space-y-2">
+            <div
+              className="px-2.5 text-[10.5px] font-semibold tracking-wider uppercase opacity-70"
+              style={{ color: palette.muted }}
             >
-              <span className="flex items-center gap-2.5">
-                <span className="opacity-65 transition-opacity group-hover:opacity-100" style={{ color: palette.accent }}>
-                  {item.icon}
-                </span>
-                <span className="font-medium">{item.label}</span>
-              </span>
-              <kbd
-                className="font-mono text-[10px] opacity-60"
+              Start
+            </div>
+            <div className="space-y-0.5">
+              {actions.map((item) => {
+                const key = `act:${item.label}`;
+                const isHov = hoveredKey === key;
+                return (
+                  <button
+                    key={item.label}
+                    type="button"
+                    onClick={item.onClick}
+                    onMouseEnter={() => setHoveredKey(key)}
+                    onMouseLeave={() => setHoveredKey(null)}
+                    className="flex w-full cursor-pointer items-center justify-between gap-4 rounded-lg px-2.5 py-2 text-xs transition-colors"
+                    style={{
+                      color: hexWithAlpha(palette.text, isHov ? 0.98 : 0.82),
+                      backgroundColor: isHov ? hoverBg : 'transparent',
+                    }}
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <span
+                        className="transition-opacity"
+                        style={{ color: palette.accent, opacity: isHov ? 1 : 0.78 }}
+                      >
+                        {item.icon}
+                      </span>
+                      <span className="font-medium">{item.label}</span>
+                    </span>
+                    <kbd
+                      className="font-mono text-[10px] opacity-60"
+                      style={{ color: palette.muted }}
+                    >
+                      {item.shortcut}
+                    </kbd>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Recent Projects */}
+          {hasRecent && (
+            <div className="min-w-0 space-y-2">
+              <div
+                className="px-2.5 text-[10.5px] font-semibold tracking-wider uppercase opacity-70"
                 style={{ color: palette.muted }}
               >
-                {item.shortcut}
-              </kbd>
-            </button>
-          ))}
+                Recent Projects
+              </div>
+              <div className="space-y-0.5">
+                {recentProjects.slice(0, 8).map((projPath) => {
+                  const key = `rec:${projPath}`;
+                  const isHov = hoveredKey === key;
+                  const name = getFolderDisplayName(projPath);
+                  return (
+                    <div
+                      key={projPath}
+                      onMouseEnter={() => setHoveredKey(key)}
+                      onMouseLeave={() => setHoveredKey(null)}
+                      className="group flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 transition-colors"
+                      style={{ backgroundColor: isHov ? hoverBg : 'transparent' }}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => onOpenRecentProject?.(projPath)}
+                        title={projPath}
+                        className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 text-left"
+                      >
+                        <FolderOpen
+                          className="h-3.5 w-3.5 shrink-0"
+                          style={{ color: palette.accent, opacity: isHov ? 1 : 0.7 }}
+                        />
+                        <span className="min-w-0 flex-1">
+                          <span
+                            className="block truncate text-xs font-medium"
+                            style={{ color: hexWithAlpha(palette.text, isHov ? 0.98 : 0.85) }}
+                          >
+                            {name}
+                          </span>
+                          <span
+                            className="block truncate font-mono text-[10px] opacity-60"
+                            style={{ color: palette.muted }}
+                          >
+                            {projPath}
+                          </span>
+                        </span>
+                      </button>
+                      {onRemoveRecentProject && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onRemoveRecentProject(projPath);
+                          }}
+                          title="Remove from recent"
+                          aria-label={`Remove ${name} from recent projects`}
+                          className="flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded opacity-0 transition-opacity group-hover:opacity-65 hover:!opacity-100"
+                          style={{ color: palette.muted }}
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Quiet Shortcut Footer */}
         <div
-          className="flex items-center gap-3 text-[10.5px] opacity-55"
+          className="flex items-center gap-3 text-[10.5px] opacity-60"
           style={{ color: palette.muted }}
         >
           <span>

@@ -11,6 +11,7 @@ import { hexWithAlpha } from '../data/themes';
 import { PythonEnvInfo } from '../utils/tauriBridge';
 import { NeovimQuickMenu } from '../features/statusbar/NeovimQuickMenu';
 import { PythonEnvDropdown } from '../features/statusbar/PythonEnvDropdown';
+import { Version } from './Version';
 
 interface LunaLineProps {
   settings: AppSettings;
@@ -366,6 +367,16 @@ export const LunaLine: React.FC<LunaLineProps> = React.memo(
               </span>
             )
           )}
+
+          {sep}
+          <span
+            data-tooltip="MindForge version"
+            data-tooltip-pos="top"
+            className={`opacity-75 ${isPowerline ? 'h-full px-3 flex items-center' : isRounded ? 'px-1' : ''}`}
+            style={{ color: hexWithAlpha(palette.text, 0.72) }}
+          >
+            <Version />
+          </span>
 
           {cfg.showCursorPos && (
             <>

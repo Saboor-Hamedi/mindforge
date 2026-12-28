@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import { ThemePalette } from '../types';
 import { hexWithAlpha } from '../data/themes';
+import { Version, getAppVersion } from './Version';
 import {
   buildInstallCommand,
   detectHostPlatform,
@@ -259,7 +260,7 @@ export const UpdateWizardModal: React.FC<UpdateWizardModalProps> = ({
                       MF IDE v{release.version}
                     </h3>
                     <p className="mt-0.5 text-xs" style={{ color: palette.muted }}>
-                      Installed: v{release.currentVersion} · Detected: {PLATFORM_LABELS[platform]}
+                      Installed: <Version version={release.currentVersion} /> · Detected: {PLATFORM_LABELS[platform]}
                     </p>
                   </div>
                 </div>
@@ -436,7 +437,7 @@ export const UpdateWizardModal: React.FC<UpdateWizardModalProps> = ({
               </div>
               <h3 className="mt-3.5 text-base font-semibold">MF IDE Is Ready</h3>
               <p className="mt-1 max-w-sm text-xs leading-relaxed" style={{ color: palette.muted }}>
-                Run the downloaded installer to update MF IDE v{release?.version ?? '1.2.3'} on{' '}
+                Run the downloaded installer to update MF IDE v{release?.version ?? getAppVersion()} on{' '}
                 {PLATFORM_LABELS[platform]}.
               </p>
             </div>

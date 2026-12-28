@@ -51,6 +51,13 @@ export function useGitWorkflow({
   const [gitBusy, setGitBusy] = useState(false);
   const [gitFeedback, setGitFeedback] = useState<{ kind: 'info' | 'success' | 'error'; message: string } | null>(null);
 
+  // Auto-dismiss inline Git status message after 5 seconds without disturbing layout
+  useEffect(() => {
+    if (!gitFeedback) return;
+    const timer = window.setTimeout(() => setGitFeedback(null), 5000);
+    return () => window.clearTimeout(timer);
+  }, [gitFeedback]);
+
   // Persist local Git state whenever commits/staging/branch change
   useEffect(() => {
     saveLocalGitState(gitState);
@@ -343,9 +350,9 @@ export function useGitWorkflow({
         return;
       }
 
-      showToast(
-        `${opts?.amend ? 'Amended' : 'Committed'} ${next.commits[0].shortHash}: ${message}`
-      );
+      const commitSummary = `${opts?.amend ? 'Amended' : 'Committed'} ${next.commits[0].shortHash}: ${message}`;
+      setGitFeedback({ kind: 'success', message: commitSummary });
+      showToast(commitSummary);
     },
     [gitState, visibleFiles, resolveActiveDiskBranch, runNativeGit, setTerminalOpen, showToast]
   );

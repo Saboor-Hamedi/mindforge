@@ -59,6 +59,7 @@ import {
 } from '../cm6/cmExtensions';
 import { computeMinimalChange } from '../cm6/editorDiff';
 import { LspHoverCardState } from './useEditorIntelligence';
+import { reportAppError } from '../../errors/GlobalErrorBell';
 
 interface UseCodeMirrorViewArgs {
   file: FileWithPath;
@@ -91,6 +92,7 @@ interface UseCodeMirrorViewArgs {
   hoverTimerRef: React.MutableRefObject<number | null>;
   hidePopoverTimerRef: React.MutableRefObject<number | null>;
   cursorSyncRafRef: React.MutableRefObject<number | null>;
+  lastReportedCursorRef: React.MutableRefObject<number>;
   wikilinksRef: React.MutableRefObject<Array<{ target: string; start: number; end: number; inComment: boolean }>>;
   jumpToDefRef: React.MutableRefObject<(realOffset: number, fallbackSymbol?: string) => Promise<void>>;
   triggerHoverRef: React.MutableRefObject<(realOffset: number, left: number, top: number, quiet?: boolean) => Promise<boolean>>;
@@ -138,6 +140,7 @@ export function useCodeMirrorView({
   hoverTimerRef,
   hidePopoverTimerRef,
   cursorSyncRafRef,
+  lastReportedCursorRef,
   wikilinksRef,
   jumpToDefRef,
   triggerHoverRef,
@@ -237,11 +240,13 @@ export function useCodeMirrorView({
             const nextCur = update.state.selection.main.head;
             contentRef.current = nextText;
             cursorRef.current = nextCur;
+            lastReportedCursorRef.current = nextCur;
             onChangeContentRef.current(nextText, nextCur);
           } else if (update.selectionSet) {
             const nextCur = update.state.selection.main.head;
             if (nextCur !== cursorRef.current) {
               cursorRef.current = nextCur;
+              lastReportedCursorRef.current = nextCur;
               const scroller = update.view.scrollDOM;
               const maxScroll = Math.max(1, scroller.scrollHeight - scroller.clientHeight);
               onCursorChangeRef.current(nextCur, Math.round((scroller.scrollTop / maxScroll) * 100));
@@ -332,7 +337,7 @@ export function useCodeMirrorView({
       window.cancelAnimationFrame(rafFocus);
       window.clearTimeout(bootFocusTimer);
       if (cursorSyncRafRef.current !== null) {
-        window.cancelAnimationFrame(cursorSyncRafRef.current);
+        window.clearTimeout(cursorSyncRafRef.current);
         cursorSyncRafRef.current = null;
       }
       if (hoverTimerRef.current !== null) {
@@ -349,7 +354,8 @@ export function useCodeMirrorView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Reconfigure CM6 compartments live on setting/theme/vim changes
+  // Reconfigure CM6 compartments independently so Vim mode switches (i/v/V/Esc) never
+  // re-parse the language grammar or rebuild indent guides, line numbers, or markup plugins.
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return;
@@ -359,57 +365,141 @@ export function useCodeMirrorView({
         themeComp.reconfigure(
           buildMfEditorTheme({ palette, settings, effectiveFontSize, vimSubMode: vim.subMode })
         ),
-        lineNumbersComp.reconfigure(
-          createMfLineNumbers(settings.showLineNumbers, settings.relativeLineNumbers)
-        ),
-        activeLineComp.reconfigure(
-          settings.highlightActiveLine ? [highlightActiveLine(), highlightActiveLineGutter()] : []
-        ),
-        wrapComp.reconfigure(settings.wordWrap ? EditorView.lineWrapping : []),
+      ],
+    });
+  }, [palette, settings, effectiveFontSize, vim.subMode, themeComp, viewRef]);
+
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    view.dispatch({
+      effects: lineNumbersComp.reconfigure(
+        createMfLineNumbers(settings.showLineNumbers, settings.relativeLineNumbers)
+      ),
+    });
+  }, [settings.showLineNumbers, settings.relativeLineNumbers, lineNumbersComp, viewRef]);
+
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    view.dispatch({
+      effects: activeLineComp.reconfigure(
+        settings.highlightActiveLine ? [highlightActiveLine(), highlightActiveLineGutter()] : []
+      ),
+    });
+  }, [settings.highlightActiveLine, activeLineComp, viewRef]);
+
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    view.dispatch({
+      effects: wrapComp.reconfigure(settings.wordWrap ? EditorView.lineWrapping : []),
+    });
+  }, [settings.wordWrap, wrapComp, viewRef]);
+
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    view.dispatch({
+      effects: [
         tabSizeComp.reconfigure([
           EditorState.tabSize.of(settings.tabSize),
           indentUnit.of(' '.repeat(settings.tabSize)),
         ]),
-        dimComp.reconfigure(createDimInactiveLines(Boolean(settings.dimInactiveLines))),
-        markupComp.reconfigure(createInlineMarkupPlugin(settings.wikilinksInComments, highlightTodos)),
         indentComp.reconfigure(createIndentGuides(settings.tabSize, true)),
-        langComp.reconfigure(getCmLanguageExtension(file.language, file.name, settings.sqlDialect)),
       ],
     });
-  }, [
-    palette, settings, effectiveFontSize, vim.subMode, file.language, file.name, highlightTodos,
-    themeComp, lineNumbersComp, activeLineComp, wrapComp, tabSizeComp, dimComp, markupComp, indentComp, langComp, viewRef,
-  ]);
+  }, [settings.tabSize, tabSizeComp, indentComp, viewRef]);
 
-  // Sync external document updates
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return;
-    const currentDoc = view.state.doc.toString();
+    view.dispatch({
+      effects: dimComp.reconfigure(createDimInactiveLines(Boolean(settings.dimInactiveLines))),
+    });
+  }, [settings.dimInactiveLines, dimComp, viewRef]);
+
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    view.dispatch({
+      effects: markupComp.reconfigure(createInlineMarkupPlugin(settings.wikilinksInComments, highlightTodos)),
+    });
+  }, [settings.wikilinksInComments, highlightTodos, markupComp, viewRef]);
+
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    view.dispatch({
+      effects: langComp.reconfigure(getCmLanguageExtension(file.language, file.name, settings.sqlDialect)),
+    });
+  }, [file.language, file.name, settings.sqlDialect, langComp, viewRef]);
+
+  // Sync external document updates (NEVER depend on `cursor` so j/k never serializes the whole doc)
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
     const fileSwitched = lastFileIdRef.current !== file.id;
     lastFileIdRef.current = file.id;
+    if (!fileSwitched && contentRef.current === file.content && view.state.doc.length === file.content.length) {
+      return;
+    }
+    const currentDoc = view.state.doc.toString();
     if (currentDoc !== file.content || fileSwitched) {
-      const clampedCur = Math.max(0, Math.min(cursor, file.content.length));
-      const change = fileSwitched
+      const clampedCur = Math.max(0, Math.min(cursorRef.current, file.content.length));
+      const rawChange = fileSwitched
         ? { from: 0, to: currentDoc.length, insert: file.content }
         : computeMinimalChange(currentDoc, file.content);
+      const change = rawChange
+        ? {
+            from: Math.max(0, Math.min(rawChange.from, currentDoc.length)),
+            to: Math.max(0, Math.min(rawChange.to, currentDoc.length)),
+            insert: rawChange.insert,
+          }
+        : null;
+      if (change && change.to < change.from) change.to = change.from;
       isApplyingExternalRef.current = true;
-      view.dispatch({
-        ...(change ? { changes: change } : {}),
-        selection: EditorSelection.cursor(clampedCur),
-        effects: setVisualLinesEffect.of(null),
-      });
-      isApplyingExternalRef.current = false;
+      try {
+        view.dispatch({
+          ...(change ? { changes: change } : {}),
+          selection: EditorSelection.cursor(clampedCur),
+          effects: setVisualLinesEffect.of(null),
+        });
+      } catch (err) {
+        reportAppError({
+          kind: 'runtime',
+          message: err instanceof Error ? err.message : String(err),
+          stack: err instanceof Error ? err.stack : undefined,
+        });
+        // Safe recovery: replace full doc with valid cursor 0
+        view.dispatch({
+          changes: { from: 0, to: view.state.doc.length, insert: file.content },
+          selection: EditorSelection.cursor(Math.min(clampedCur, file.content.length)),
+          effects: setVisualLinesEffect.of(null),
+        });
+      } finally {
+        isApplyingExternalRef.current = false;
+      }
       contentRef.current = file.content;
       cursorRef.current = clampedCur;
+      lastReportedCursorRef.current = clampedCur;
     }
-  }, [file.id, file.content, cursor, viewRef, lastFileIdRef, isApplyingExternalRef, contentRef, cursorRef]);
+  }, [file.id, file.content, viewRef, lastFileIdRef, isApplyingExternalRef, contentRef, cursorRef]);
 
   // Sync external cursor jumps (Ctrl+G Go to Line, Ctrl+Shift+O Symbols, F12 Go to Definition, etc.)
+  // Skip when in visual/visual_line, when a rAF sync from rapid j/k is in flight, or when React
+  // is echoing back the cursor offset CM6 just reported (prevents stale snap-back & viewport jitter).
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return;
-    if (vimRef.current.subMode === 'visual') return;
+    if (
+      vimRef.current.subMode === 'visual' ||
+      vimRef.current.subMode === 'visual_line' ||
+      cursorSyncRafRef.current !== null ||
+      cursor === lastReportedCursorRef.current
+    ) {
+      return;
+    }
     const currentHead = view.state.selection.main.head;
     const target = Math.max(0, Math.min(cursor, view.state.doc.length));
     if (target !== currentHead) {
@@ -418,17 +508,11 @@ export function useCodeMirrorView({
         selection: EditorSelection.cursor(target),
         effects: EditorView.scrollIntoView(target, { y: 'center' }),
       });
-      // Smoothly center the jumped line in the scroller viewport
-      const block = view.lineBlockAt(target);
-      const scroller = view.scrollDOM;
-      const desiredTop = Math.max(0, block.top - scroller.clientHeight / 2 + block.height / 2);
-      if (Math.abs(scroller.scrollTop - desiredTop) > 24) {
-        scroller.scrollTo({ top: desiredTop, behavior: 'smooth' });
-      }
       isApplyingExternalRef.current = false;
       cursorRef.current = target;
+      lastReportedCursorRef.current = target;
     }
-  }, [cursor, viewRef, vimRef, cursorRef, isApplyingExternalRef]);
+  }, [cursor, viewRef, vimRef, cursorRef, cursorSyncRafRef, lastReportedCursorRef, isApplyingExternalRef]);
 
   // Sync breakpoints, debug line, gutter tests, and diagnostics into CM6
   useEffect(() => {
@@ -442,31 +526,40 @@ export function useCodeMirrorView({
         setDiagnosticsEffect.of(diagnostics),
       ],
     });
+    const docLen = view.state.doc.length;
     const cmDiags: CmDiagnostic[] = [];
-    for (const d of diagnostics) {
-      if (d.line < 1 || d.line > view.state.doc.lines) continue;
-      const line = view.state.doc.line(d.line);
-      let from = line.from;
-      let to = line.to;
-      if (d.symbol) {
-        const idx = line.text.indexOf(d.symbol);
-        if (idx !== -1) {
-          from = line.from + idx;
-          to = from + d.symbol.length;
+    if (docLen > 0) {
+      for (const d of diagnostics) {
+        if (d.line < 1 || d.line > view.state.doc.lines) continue;
+        const line = view.state.doc.line(d.line);
+        let from = line.from;
+        let to = line.to;
+        if (d.symbol) {
+          const idx = line.text.indexOf(d.symbol);
+          if (idx !== -1) {
+            from = line.from + idx;
+            to = from + d.symbol.length;
+          }
+        } else {
+          const trimmedStart = line.text.search(/\S/);
+          if (trimmedStart !== -1) from = line.from + trimmedStart;
         }
-      } else {
-        const trimmedStart = line.text.search(/\S/);
-        if (trimmedStart !== -1) from = line.from + trimmedStart;
+        const safeFrom = Math.max(0, Math.min(from, docLen));
+        const safeTo = Math.max(safeFrom, Math.min(to, docLen));
+        cmDiags.push({
+          from: safeFrom,
+          to: safeTo,
+          severity: d.severity === 'error' ? 'error' : d.severity === 'warning' ? 'warning' : 'info',
+          source: d.source,
+          message: d.message,
+        });
       }
-      cmDiags.push({
-        from,
-        to: Math.max(from, to),
-        severity: d.severity === 'error' ? 'error' : d.severity === 'warning' ? 'warning' : 'info',
-        source: d.source,
-        message: d.message,
-      });
     }
-    view.dispatch(setCmDiagnostics(view.state, cmDiags));
+    try {
+      view.dispatch(setCmDiagnostics(view.state, cmDiags));
+    } catch {
+      // Ignore transient lint range mismatch during rapid document switches
+    }
   }, [breakpoints, debugActiveLine, gutterTests, diagnostics, viewRef]);
 
   useEffect(() => {

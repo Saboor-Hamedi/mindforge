@@ -7,6 +7,7 @@ import React from 'react';
 import { AppSettings, ThemePalette } from '../../types';
 import { hexWithAlpha } from '../../data/themes';
 import { SettingNavItem, SettingTabId } from './SettingTypes';
+import { getAppVersion } from '../Version';
 
 interface SettingTabsProps {
   navItems: SettingNavItem[];
@@ -43,6 +44,8 @@ export const SettingTabs: React.FC<SettingTabsProps> = ({
         return 'API keys & models';
       case 'sync':
         return 'JSON, Lua & backups';
+      case 'update':
+        return `Version v${getAppVersion()}`;
     }
   };
 

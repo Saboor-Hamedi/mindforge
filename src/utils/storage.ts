@@ -12,7 +12,7 @@ import { DEFAULT_INSTALLED_PLUGINS, normalizePluginId } from '../data/plugins';
 import { deduplicateWorkspaceNodes, getAllFilesWithPaths } from './workspace';
 import { DEFAULT_KEYBINDINGS } from './vscodeImport';
 import { DEFAULT_EXCLUDE_PATTERNS } from './excludeFilter';
-import { getAppConfig, getAppConfigString, removeAppConfig, setAppConfig } from './appConfigStore';
+import { getAppConfig, getAppConfigString, persistAppConfigNow, removeAppConfig, setAppConfig } from './appConfigStore';
 
 export function getCurrentWindowId(): string | null {
   if (typeof window === 'undefined') return null;
@@ -213,14 +213,65 @@ export function loadWorkspace(): WorkspaceNode[] {
   return sanitizeLoadedWorkspace(patched);
 }
 
+const WORKSPACE_ROOT_BASE_KEY = 'mindforge_workspace_root_v1';
+const RECENT_PROJECTS_KEY = 'mindforge_recent_projects_v1';
+
+export function loadRecentProjects(): string[] {
+  try {
+    const raw = getAppConfig<unknown>(RECENT_PROJECTS_KEY, []);
+    if (!Array.isArray(raw)) return [];
+    return raw.filter((p): p is string => typeof p === 'string' && p.trim().length > 0).slice(0, 12);
+  } catch {
+    return [];
+  }
+}
+
+export function recordRecentProject(rootPath: string): string[] {
+  const clean = rootPath.trim();
+  if (!clean) return loadRecentProjects();
+  const norm = clean.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+  const next = [
+    clean,
+    ...loadRecentProjects().filter(
+      (p) => p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase() !== norm
+    ),
+  ].slice(0, 12);
+  setAppConfig(RECENT_PROJECTS_KEY, next);
+  return next;
+}
+
+export function removeRecentProject(rootPath: string): string[] {
+  const norm = rootPath.trim().replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+  const next = loadRecentProjects().filter(
+    (p) => p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase() !== norm
+  );
+  setAppConfig(RECENT_PROJECTS_KEY, next);
+  persistAppConfigNow();
+  return next;
+}
+
 export function loadWorkspaceRootPath(): string | null {
-  return getAppConfigString(scopedKey('mindforge_workspace_root_v1'));
+  return getAppConfigString(scopedKey(WORKSPACE_ROOT_BASE_KEY));
 }
 
 export function saveWorkspaceRootPath(rootPath: string | null): void {
-  const key = scopedKey('mindforge_workspace_root_v1');
-  if (rootPath) setAppConfig(key, rootPath);
-  else removeAppConfig(key);
+  const winId = getCurrentWindowId();
+  const key = scopedKey(WORKSPACE_ROOT_BASE_KEY);
+  if (rootPath) {
+    setAppConfig(key, rootPath);
+    recordRecentProject(rootPath);
+    // Always keep the main/default key synced to the most recently opened project so
+    // closing a new window and restarting the app reopens the latest project, not the old one.
+    if (winId) {
+      setAppConfig(WORKSPACE_ROOT_BASE_KEY, rootPath);
+    }
+  } else {
+    removeAppConfig(key);
+    if (!winId) {
+      removeAppConfig(WORKSPACE_ROOT_BASE_KEY);
+    }
+  }
+  persistAppConfigNow();
 }
 
 export interface WorkspaceSessionTabs {

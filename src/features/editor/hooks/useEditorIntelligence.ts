@@ -38,6 +38,7 @@ import {
 } from '../../lsp/lspClient';
 import { offsetToLspPosition } from '../cm6/editorHelpers';
 import { applyLspTextEdits, computeMinimalChange } from '../cm6/editorDiff';
+import { getBuiltinHoverInfo } from '../utils/builtinHover';
 
 export interface RenameSymbolState {
   oldName: string;
@@ -514,28 +515,41 @@ export function useEditorIntelligence({
 
   const handleTriggerLspHover = useCallback(
     async (realOffset: number, screenLeft: number, screenTop: number, quiet = false) => {
-      if (!isLspSupportedLang) return false;
-      const pos = offsetToLspPosition(contentRef.current, realOffset);
-      const res = await requestLspHover({
-        language: file.language,
-        filePath: file.path,
-        content: contentRef.current,
-        line: pos.line,
-        character: pos.character,
-        workspaceRoot: workspaceRootPath,
-      });
-      if (res.ok && res.contents) {
+      const showHoverCard = (text: string, serverId?: string) => {
         const cRect = containerRef.current?.getBoundingClientRect();
         const maxW = cRect ? cRect.width : 900;
         const maxH = cRect ? cRect.height : 600;
         setLspHoverCard({
-          text: res.contents.length > 900 ? `${res.contents.slice(0, 900)}…` : res.contents,
-          serverId: res.serverId,
+          text: text.length > 900 ? `${text.slice(0, 900)}…` : text,
+          serverId,
           left: Math.max(12, Math.min(screenLeft, maxW - 390)),
           top: Math.max(8, Math.min(screenTop, maxH - 180)),
         });
+      };
+
+      if (isLspSupportedLang) {
+        const pos = offsetToLspPosition(contentRef.current, realOffset);
+        const res = await requestLspHover({
+          language: file.language,
+          filePath: file.path,
+          content: contentRef.current,
+          line: pos.line,
+          character: pos.character,
+          workspaceRoot: workspaceRootPath,
+        });
+        if (res.ok && res.contents) {
+          showHoverCard(res.contents, res.serverId);
+          return true;
+        }
+      }
+
+      // Instant built-in hover fallback for HTML tags/attrs, CSS props, JS Web APIs, Python builtins
+      const builtin = getBuiltinHoverInfo(contentRef.current, realOffset, file.language);
+      if (builtin) {
+        showHoverCard(builtin.text, builtin.serverId);
         return true;
       }
+
       if (!quiet) setLspHoverCard(null);
       return false;
     },
@@ -709,14 +723,15 @@ export function useEditorIntelligence({
       const view = viewRef.current;
       const ac = autocompleteRef.current;
       if (!view || !ac) return;
-      const from = ac.mode === 'wikilink' ? Math.max(0, ac.triggerOffset - 2) : ac.triggerOffset;
-      const to = Math.min(view.state.doc.length, ac.triggerOffset + ac.query.length);
+      const docLen = view.state.doc.length;
+      const from = Math.max(0, Math.min(docLen, ac.mode === 'wikilink' ? Math.max(0, ac.triggerOffset - 2) : ac.triggerOffset));
+      const to = Math.max(from, Math.min(docLen, ac.triggerOffset + ac.query.length));
       const insertText = item.insertText;
       const cursorOffset = insertText.length - (item.cursorBack ?? 0);
 
       view.dispatch({
         changes: { from, to, insert: insertText },
-        selection: EditorSelection.cursor(from + Math.max(0, cursorOffset)),
+        selection: EditorSelection.cursor(Math.min(from + Math.max(0, cursorOffset), docLen - (to - from) + insertText.length)),
       });
 
       if (item.autoImportText) {

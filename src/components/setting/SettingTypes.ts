@@ -23,6 +23,7 @@ export type SettingsSection =
   | 'carets'
   | 'sounds'
   | 'lunaline'
+  | 'update'
   | 'workspace';
 
 export type SettingTabId =
@@ -32,7 +33,8 @@ export type SettingTabId =
   | 'agent'
   | 'keybindings'
   | 'exclusions'
-  | 'sync';
+  | 'sync'
+  | 'update';
 
 export interface SettingNavItem {
   id: SettingTabId;
@@ -75,6 +77,7 @@ export function mapSectionToTab(s?: SettingsSection): SettingTabId {
   if (s === 'agent') return 'agent';
   if (s === 'keybindings') return 'keybindings';
   if (s === 'exclusions') return 'exclusions';
+  if (s === 'update') return 'update';
   return 'sync';
 }
 

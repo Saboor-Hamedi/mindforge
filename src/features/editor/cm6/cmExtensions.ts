@@ -45,9 +45,9 @@ const visualLineDeco = Decoration.line({ class: 'mf-visual-line' });
 
 export const visualLinesDecorations: Extension = [
   visualLinesField,
-  EditorView.decorations.compute([visualLinesField], (state) => {
+  EditorView.decorations.compute([visualLinesField, 'doc'], (state) => {
     const range = state.field(visualLinesField, false);
-    if (!range) return Decoration.none;
+    if (!range || state.doc.lines === 0) return Decoration.none;
     const start = Math.max(1, Math.min(range.fromLine, state.doc.lines));
     const end = Math.max(start, Math.min(range.toLine, state.doc.lines));
     const builder = new RangeSetBuilder<Decoration>();
@@ -102,7 +102,7 @@ const debugLineDeco = Decoration.line({ class: 'mf-debug-active-line' });
 
 export const debugLineDecorations: Extension = [
   debugLineField,
-  EditorView.decorations.compute([debugLineField], (state) => {
+  EditorView.decorations.compute([debugLineField, 'doc'], (state) => {
     const ln = state.field(debugLineField, false);
     if (!ln || ln < 1 || ln > state.doc.lines) return Decoration.none;
     const line = state.doc.line(ln);
@@ -245,9 +245,9 @@ export const inlineDiagnosticsField = StateField.define<CodeDiagnostic[]>({
 
 export const inlineDiagnosticsDecorations: Extension = [
   inlineDiagnosticsField,
-  EditorView.decorations.compute([inlineDiagnosticsField], (state) => {
+  EditorView.decorations.compute([inlineDiagnosticsField, 'doc'], (state) => {
     const diags = state.field(inlineDiagnosticsField, false) ?? [];
-    if (diags.length === 0) return Decoration.none;
+    if (diags.length === 0 || state.doc.length === 0) return Decoration.none;
     const byLine = new Map<number, CodeDiagnostic>();
     for (const d of diags) {
       if (d.line >= 1 && d.line <= state.doc.lines && !byLine.has(d.line)) {

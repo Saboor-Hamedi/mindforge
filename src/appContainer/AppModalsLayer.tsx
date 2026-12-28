@@ -34,6 +34,7 @@ import { GlobalTooltipLayer } from '../components/IdeTooltip';
 import { PythonEnvPickerModal } from '../features/python/PythonEnvPickerModal';
 import { NvimCmdlinePopup } from '../features/nvim/NvimCmdlinePopup';
 import { ZoomHudOverlay } from '../components/ZoomHudOverlay';
+import { UpdateWizardModal } from '../components/UpdateWizardModal';
 
 export interface AppModalsLayerProps {
   settings: AppSettings;
@@ -120,8 +121,6 @@ export const AppModalsLayer: React.FC<AppModalsLayerProps> = ({
   showToast,
 }) => {
   void Suspense;
-  void updateWizardOpen;
-  void setUpdateWizardOpen;
   void schemaDiagramConn;
   void setSchemaDiagramConn;
   void runQuickSql;
@@ -188,6 +187,13 @@ export const AppModalsLayer: React.FC<AppModalsLayerProps> = ({
         fontFamily={settings.fontFamily}
         onConfirm={handleDeleteNodes}
         onClose={() => setDeleteTargets([])}
+      />
+
+      <UpdateWizardModal
+        open={updateWizardOpen}
+        palette={palette}
+        onStatusToast={showToast}
+        onClose={() => setUpdateWizardOpen(false)}
       />
 
       <PythonEnvPickerModal

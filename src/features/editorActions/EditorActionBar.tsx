@@ -30,6 +30,7 @@ export interface EditorActionBarProps {
   canRun: boolean;
   isSqlFile: boolean;
   isPythonFile: boolean;
+  isHtmlFile?: boolean;
   onRun?: () => void;
   leading?: React.ReactNode;
 }
@@ -47,6 +48,7 @@ export const EditorActionBar: React.FC<EditorActionBarProps> = ({
   canRun,
   isSqlFile,
   isPythonFile,
+  isHtmlFile = false,
   onRun,
   leading,
 }) => (
@@ -68,6 +70,7 @@ export const EditorActionBar: React.FC<EditorActionBarProps> = ({
         palette={palette}
         isSqlFile={isSqlFile}
         isPythonFile={isPythonFile}
+        isHtmlFile={isHtmlFile}
         onRun={onRun}
       />
     )}

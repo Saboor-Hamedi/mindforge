@@ -230,7 +230,7 @@ export const GitPanel: React.FC<GitPanelProps> = ({
   ];
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+    <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
       {/* Header: Active branch, Repo/Remote controls & Fetch */}
       <div
         className="shrink-0 space-y-2 px-2.5 pt-2.5 pb-2"
@@ -483,45 +483,6 @@ export const GitPanel: React.FC<GitPanelProps> = ({
             </button>
           </div>
         </div>
-
-        {/* Inline Feedback Banner */}
-        {gitFeedback && (
-          <div
-            className="flex items-start justify-between gap-2 rounded-[5px] px-2 py-1.5 text-[10.5px] leading-snug"
-            style={{
-              backgroundColor:
-                gitFeedback.kind === 'error'
-                  ? 'rgba(244, 63, 94, 0.12)'
-                  : gitFeedback.kind === 'success'
-                    ? 'rgba(16, 185, 129, 0.11)'
-                    : hexWithAlpha(palette.accent, 0.1),
-              border: `1px solid ${
-                gitFeedback.kind === 'error'
-                  ? 'rgba(244, 63, 94, 0.35)'
-                  : gitFeedback.kind === 'success'
-                    ? 'rgba(16, 185, 129, 0.3)'
-                    : hexWithAlpha(palette.accent, 0.25)
-              }`,
-              color:
-                gitFeedback.kind === 'error'
-                  ? '#FDA4AF'
-                  : gitFeedback.kind === 'success'
-                    ? '#6EE7B7'
-                    : palette.text,
-            }}
-          >
-            <span className="min-w-0 flex-1 break-words">{gitFeedback.message}</span>
-            {onClearFeedback && (
-              <button
-                type="button"
-                onClick={onClearFeedback}
-                className="shrink-0 cursor-pointer opacity-70 hover:opacity-100"
-              >
-                <X className="h-3 w-3" />
-              </button>
-            )}
-          </div>
-        )}
 
         {/* Inline Create / Initialize Repository Drawer */}
         {createRepoOpen && (
@@ -1457,6 +1418,49 @@ export const GitPanel: React.FC<GitPanelProps> = ({
               )}
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Floating Bottom Status Pill (auto-dismisses after 5s without shifting layout) */}
+      {gitFeedback && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="mf-tooltip-pop pointer-events-auto absolute right-2.5 bottom-2.5 left-2.5 z-20 flex items-center justify-between gap-2 rounded-[6px] px-2.5 py-1.5 text-[10.5px] leading-snug backdrop-blur-md"
+          style={{
+            backgroundColor:
+              gitFeedback.kind === 'error'
+                ? hexWithAlpha('#1F0D14', 0.94)
+                : gitFeedback.kind === 'success'
+                  ? hexWithAlpha('#0A1F19', 0.94)
+                  : hexWithAlpha(palette.sidebarBg, 0.95),
+            border: `1px solid ${
+              gitFeedback.kind === 'error'
+                ? 'rgba(244, 63, 94, 0.42)'
+                : gitFeedback.kind === 'success'
+                  ? 'rgba(16, 185, 129, 0.38)'
+                  : hexWithAlpha(palette.accent, 0.35)
+            }`,
+            color:
+              gitFeedback.kind === 'error'
+                ? '#FDA4AF'
+                : gitFeedback.kind === 'success'
+                  ? '#6EE7B7'
+                  : palette.text,
+            boxShadow: '0 8px 22px rgba(0, 0, 0, 0.38)',
+          }}
+        >
+          <span className="min-w-0 flex-1 truncate">{gitFeedback.message}</span>
+          {onClearFeedback && (
+            <button
+              type="button"
+              onClick={onClearFeedback}
+              className="shrink-0 cursor-pointer opacity-65 transition-opacity hover:opacity-100"
+              aria-label="Dismiss message"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          )}
         </div>
       )}
     </div>

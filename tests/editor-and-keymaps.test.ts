@@ -1,11 +1,23 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
+import { EditorState } from '@codemirror/state';
+import { codeFolding, foldEffect } from '@codemirror/language';
 import {
   applyLspTextEdits,
   computeMinimalChange,
+  expandLineRangeForFolds,
+  getLinewiseDeleteRange,
   lspLineColToOffset,
 } from '../src/features/editor/cm6/editorDiff';
+import { createInitialVimState, handleVimKey } from '../src/utils/vimEngine';
+import {
+  inlineDiagnosticsDecorations,
+  setDiagnosticsEffect,
+  setVisualLinesEffect,
+  visualLinesDecorations,
+} from '../src/features/editor/cm6/cmExtensions';
+import { EditorView } from '@codemirror/view';
 import {
   DEFAULT_KEYBINDINGS,
   findDuplicateKeybinding,
@@ -98,5 +110,96 @@ describe('Dynamic keybindings & command catalog', () => {
     assert.ok(rn);
     assert.ok(rn.aliases?.includes('renamesymbol'));
     assert.ok(fileRename?.aliases?.includes('rename'));
+  });
+});
+
+describe('Folded Visual-Line selection and deletion', () => {
+  it('expands line range across folded blocks so V + d deletes every folded line', () => {
+    const doc = [
+      'const top = 1;',
+      'function demo() {',
+      '  const a = 1;',
+      '  const b = 2;',
+      '  return a + b;',
+      '}',
+      'const bottom = 2;',
+    ].join('\n');
+
+    let state = EditorState.create({ doc, extensions: [codeFolding()] });
+    const foldFrom = state.doc.line(2).to;
+    const foldTo = state.doc.line(6).to;
+    state = state.update({ effects: foldEffect.of({ from: foldFrom, to: foldTo }) }).state;
+
+    // Selecting just the folded header line (line 2) expands to lines 2..6
+    const expanded = expandLineRangeForFolds(state, 2, 2);
+    assert.equal(expanded.hasFolds, true);
+    assert.equal(expanded.startLine, 2);
+    assert.equal(expanded.endLine, 6);
+
+    const del = getLinewiseDeleteRange(state, expanded.startLine, expanded.endLine);
+    const nextDoc = doc.slice(0, del.from) + doc.slice(del.to);
+    assert.equal(nextDoc, 'const top = 1;\nconst bottom = 2;');
+  });
+
+  it('expands multi-line selection touching a folded block and handles EOF cleanly', () => {
+    const doc = [
+      'const keep = 0;',
+      'const start = 1;',
+      'function tail() {',
+      '  return 42;',
+      '}',
+    ].join('\n');
+
+    let state = EditorState.create({ doc, extensions: [codeFolding()] });
+    state = state.update({
+      effects: foldEffect.of({ from: state.doc.line(3).to, to: state.doc.line(5).to }),
+    }).state;
+
+    // Selecting lines 2..3 (ending on the folded header) expands through line 5 (EOF)
+    const expanded = expandLineRangeForFolds(state, 2, 3);
+    assert.equal(expanded.hasFolds, true);
+    assert.equal(expanded.startLine, 2);
+    assert.equal(expanded.endLine, 5);
+
+    const del = getLinewiseDeleteRange(state, expanded.startLine, expanded.endLine);
+    const nextDoc = doc.slice(0, del.from) + doc.slice(del.to);
+    assert.equal(nextDoc, 'const keep = 0;');
+  });
+
+  it('deletes trailing visual-line selection at EOF without leaving a blank line and keeps D no-op on empty line', () => {
+    const doc = 'alpha\nbeta\ngamma';
+    let vim = createInitialVimState();
+    let step = handleVimKey('V', false, doc, doc.indexOf('gamma'), vim);
+    step = handleVimKey('d', false, step.text, step.cursor, step.vim);
+    assert.equal(step.text, 'alpha\nbeta');
+    assert.equal(step.vim.register, 'gamma');
+    assert.equal(step.vim.registerLinewise, true);
+
+    const emptyDoc = 'first\n\nlast';
+    const dEmpty = handleVimKey('D', false, emptyDoc, 6, createInitialVimState());
+    assert.equal(dEmpty.text, emptyDoc);
+    assert.equal(dEmpty.vim.undoStack.length, 0);
+  });
+
+  it('recomputes CM6 inline diagnostics & visual-line decorations on doc changes without RangeError', () => {
+    let state = EditorState.create({
+      doc: 'x',
+      extensions: [inlineDiagnosticsDecorations, visualLinesDecorations],
+    });
+    state = state.update({
+      effects: [
+        setDiagnosticsEffect.of([
+          { line: 1, severity: 'error', source: 'ruff', message: 'Undefined x' },
+        ]),
+        setVisualLinesEffect.of({ fromLine: 1, toLine: 1 }),
+      ],
+    }).state;
+
+    // Delete the entire document to length 0, then insert a new character (previously threw mapPos RangeError!)
+    state = state.update({ changes: { from: 0, to: 1, insert: '' } }).state;
+    const decosEmpty = state.facet(EditorView.decorations);
+    assert.ok(Array.isArray(decosEmpty));
+    state = state.update({ changes: { from: 0, to: 0, insert: 'a' } }).state;
+    assert.equal(state.doc.toString(), 'a');
   });
 });

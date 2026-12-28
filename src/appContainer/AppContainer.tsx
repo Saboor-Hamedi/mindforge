@@ -94,10 +94,12 @@ import {
   loadActivity,
   loadAiMessages,
   loadCmdHistory,
+  loadRecentProjects,
   loadScans,
   loadSettings,
   loadTabs,
   loadWorkspace,
+  removeRecentProject,
   loadWorkspaceRootPath,
   loadWorkspaceSessionTabs,
   saveActiveFileId,
@@ -269,6 +271,7 @@ export function AppContainer() {
   const [workspaceRootPath, setWorkspaceRootPath] = useState<string | null>(() =>
     loadWorkspaceRootPath()
   );
+  const [recentProjects, setRecentProjects] = useState<string[]>(() => loadRecentProjects());
   const [isWorkspaceLoading, setIsWorkspaceLoading] = useState<boolean>(() => {
     const savedRoot = loadWorkspaceRootPath();
     if (!savedRoot) return false;
@@ -495,14 +498,8 @@ export function AppContainer() {
         const rafId = window.requestAnimationFrame(() => {
           if (anyModalOpenRef.current) return;
           if (snap.pane === 'split' && splitFileId && splitFileId === snap.fileId) {
-            const targetFile = files.find((f) => f.id === splitFileId);
-            const clamped = Math.max(0, Math.min(snap.cursor, targetFile?.content.length ?? snap.cursor));
-            setSplitCursor(clamped);
             setSplitFocusSignal((s) => s + 1);
           } else if (activeFileId && activeFileId === snap.fileId) {
-            const targetFile = files.find((f) => f.id === activeFileId);
-            const clamped = Math.max(0, Math.min(snap.cursor, targetFile?.content.length ?? snap.cursor));
-            setCursor(clamped);
             setEditorFocusSignal((s) => s + 1);
           } else if (activeFileId) {
             setEditorFocusSignal((s) => s + 1);
@@ -663,6 +660,29 @@ export function AppContainer() {
     [settings.themeKind, settings.accentOverrides, settings.customThemeId]
   );
 
+  // Sync a tiny paint-hint mirror for index.html's synchronous pre-hydration boot loader
+  // so light/marketplace themes never flash dark on startup.
+  useEffect(() => {
+    try {
+      const root = document.documentElement;
+      root.style.setProperty('--mf-boot-bg', palette.bg);
+      root.style.setProperty('--mf-boot-fg', palette.text);
+      root.style.setProperty('--mf-boot-accent', palette.accent);
+      root.classList.toggle('mf-boot-light', Boolean(palette.isLight));
+      localStorage.setItem(
+        'mf_boot_theme_v1',
+        JSON.stringify({
+          bg: palette.bg,
+          text: palette.text,
+          accent: palette.accent,
+          isLight: Boolean(palette.isLight),
+        })
+      );
+    } catch {
+      // ignore storage errors in restricted contexts
+    }
+  }, [palette.bg, palette.text, palette.accent, palette.isLight]);
+
   const {
     updateSettings,
     handleAdjustZoom,
@@ -735,6 +755,11 @@ export function AppContainer() {
         jumpOffset !== undefined
           ? Math.max(0, Math.min(jumpOffset, found.content.length))
           : Math.max(0, Math.min(cursorByFileRef.current[id] ?? 0, found.content.length));
+      if (jumpOffset !== undefined) {
+        // Explicit navigation jump (Ctrl+G, Ctrl+Shift+O, etc.): never let modal-close restore old cursor
+        preModalFocusRef.current = null;
+        cursorByFileRef.current[id] = restoredOffset;
+      }
       setCursor(restoredOffset);
       setScrollPct(0);
       setVim((v) => ({ ...createInitialVimState(), register: v.register, registerLinewise: v.registerLinewise }));
@@ -905,6 +930,7 @@ export function AppContainer() {
         setSplitCursor(restoredSplitCursor);
         setWorkspaceRootPath(rootPath);
         saveWorkspaceRootPath(rootPath);
+        setRecentProjects(loadRecentProjects());
         return merged;
       } finally {
         setIsWorkspaceLoading(false);
@@ -1815,6 +1841,7 @@ export function AppContainer() {
     debugSession,
     navHistoryRef,
     setPaletteModal,
+    sidebarView,
     setSidebarView,
     setSavedBaselines,
     setCreateRequest,
@@ -2189,6 +2216,23 @@ export function AppContainer() {
         setSettingsInitialSection,
         setAppMode,
         showToast,
+        recentProjects,
+        onOpenFolder: () => {
+          void fsPickFolder().then((picked) => {
+            if (!picked) return;
+            void loadDiskWorkspaceFromRoot(picked, { restoreSession: true })
+              .then((loaded) => showToast(`Opened ${loaded.length} items`))
+              .catch((err) => showToast(err instanceof Error ? err.message : 'Failed to open folder'));
+          });
+        },
+        onOpenRecentProject: (rootPath: string) => {
+          void loadDiskWorkspaceFromRoot(rootPath, { restoreSession: true })
+            .then((loaded) => showToast(`Opened ${loaded.length} items`))
+            .catch((err) => showToast(err instanceof Error ? err.message : 'Project folder not found'));
+        },
+        onRemoveRecentProject: (rootPath: string) => {
+          setRecentProjects(removeRecentProject(rootPath));
+        },
       }}
       terminalProps={{
         entries: terminalEntries,

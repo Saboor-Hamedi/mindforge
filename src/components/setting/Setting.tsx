@@ -7,6 +7,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
   Database,
+  Download,
   EyeOff,
   FileCode2,
   KeyRound,
@@ -45,6 +46,7 @@ import { SettingExclusions } from './tabs/SettingExclusions';
 import { SettingDatabases } from './tabs/SettingDatabases';
 import { SettingAgent } from './tabs/SettingAgent';
 import { SettingSync } from './tabs/SettingSync';
+import { SettingUpdate } from './tabs/SettingUpdate';
 
 export const Setting: React.FC<SettingProps> = ({
   settings,
@@ -350,6 +352,13 @@ export const Setting: React.FC<SettingProps> = ({
         icon: <FileCode2 className="h-4 w-4" />,
         group: 'Integrations & System',
       },
+      {
+        id: 'update',
+        label: 'Update',
+        subtitle: 'Check for MindForge updates and install the latest release',
+        icon: <Download className="h-4 w-4" />,
+        group: 'Integrations & System',
+      },
     ],
     []
   );
@@ -585,6 +594,17 @@ export const Setting: React.FC<SettingProps> = ({
         actionText: 'View',
       },
       {
+        id: 'update',
+        label: 'Check for Updates',
+        sectionLabel: 'Update',
+        keywords: 'update upgrade version release latest github installer',
+        onAction: () => {
+          setTab('update');
+          setQuickSearch('');
+        },
+        actionText: 'Update',
+      },
+      {
         id: 'init-lua',
         label: 'Open .mindforge/init.lua',
         sectionLabel: 'Config & Sync',
@@ -596,7 +616,6 @@ export const Setting: React.FC<SettingProps> = ({
         actionText: 'Open',
       },
     ];
-    void onOpenUpdateWizard;
     return items.filter(
       (it) =>
         it.label.toLowerCase().includes(q) ||
@@ -790,6 +809,13 @@ export const Setting: React.FC<SettingProps> = ({
           )}
           {tab === 'agent' && (
             <SettingAgent palette={palette} onStatusToast={onStatusToast} />
+          )}
+          {tab === 'update' && (
+            <SettingUpdate
+              palette={palette}
+              onOpenUpdateWizard={onOpenUpdateWizard}
+              onStatusToast={onStatusToast}
+            />
           )}
           {tab === 'sync' && (
             <SettingSync

@@ -134,6 +134,18 @@ export function useNodeOperations({
         showToast('Skipped move — an item with the same name already exists there');
         return;
       }
+      if (workspaceRootPath) {
+        for (const id of dragIds) {
+          const oldRel = buildNodePath(id, nodes);
+          const newRel = buildNodePath(id, next);
+          if (oldRel && newRel && oldRel !== newRel && !oldRel.startsWith('.mindforge/')) {
+            void fsRenamePath(
+              joinDiskPath(workspaceRootPath, oldRel),
+              joinDiskPath(workspaceRootPath, newRel)
+            ).catch(() => {});
+          }
+        }
+      }
       setNodes(next);
       setTabs((prevTabs) =>
         prevTabs.map((t) => {
@@ -147,7 +159,7 @@ export function useNodeOperations({
         : 'workspace root';
       showToast(`Moved ${dragIds.length} item${dragIds.length === 1 ? '' : 's'} to ${targetName}`);
     },
-    [nodes, setNodes, setTabs, showToast]
+    [nodes, workspaceRootPath, setNodes, setTabs, showToast]
   );
 
   const handleReplaceInFiles = useCallback(

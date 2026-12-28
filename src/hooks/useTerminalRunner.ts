@@ -23,6 +23,7 @@ import {
   detectPythonEnvs,
   isTauriRuntime,
   joinDiskPath,
+  openHtmlInBrowser,
   PythonEnvInfo,
   runRealPythonScript,
   stopRealPythonScript,
@@ -336,12 +337,30 @@ export function useTerminalRunner({
   );
 
   const runActiveCodeFile = useCallback(() => {
-    setTerminalOpen(true);
     if (!activeFile) {
+      setTerminalOpen(true);
       setTerminalTab('console');
-      appendTerminalEntry('Open a .py, .sql, .js, or .lua file to run it.', 'info');
+      appendTerminalEntry('Open a .py, .sql, .js, .html, or .lua file to run it.', 'info');
       return;
     }
+    if (activeFile.language === 'html' || /\.html?$/i.test(activeFile.name)) {
+      void openHtmlInBrowser({
+        relPath: activeFile.path,
+        htmlContent: activeFile.content,
+        workspaceRoot: workspaceRootPath,
+      }).then((res) => {
+        if (res.ok) {
+          showToast(`Opened ${activeFile.name} in browser`);
+          appendTerminalEntry(`▶ Opened ${activeFile.path} in browser (${res.target})`, 'info');
+        } else {
+          const msg = res.error ? `Browser open failed: ${res.error}` : 'Failed to open HTML in browser';
+          showToast(msg);
+          appendTerminalEntry(`✖ ${msg}`, 'error');
+        }
+      });
+      return;
+    }
+    setTerminalOpen(true);
     if (activeFile.language === 'python') {
       void runPythonFileAsync(activeFile.content, activeFile.path);
       return;

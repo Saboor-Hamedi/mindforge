@@ -321,22 +321,33 @@ export function handleVimKey(
     }
     if (key === 'i' || key === 'a') return noOp({ ...vim, pending: key, lastHudKey: hud }, cursor, true);
     if (key === 'd' || key === 'x' || key === 'c') {
-      const removed = text.slice(selStart, selEnd);
-      const nextText = text.slice(0, selStart) + text.slice(selEnd);
+      let delStart = selStart;
+      const delEnd = selEnd;
+      const isLinewise = vim.subMode === 'visual_line';
+      const removed = text.slice(delStart, delEnd);
+      if (isLinewise && key !== 'c' && delEnd === text.length && delStart > 0 && text[delStart - 1] === '\n') {
+        delStart -= 1;
+      }
+      const nextText = text.slice(0, delStart) + text.slice(delEnd);
       const nextVim = pushUndo(vim, text, cursor);
+      const rawNextCur = Math.max(0, Math.min(delStart, Math.max(0, nextText.length - (nextText.length > 0 && key !== 'c' ? 1 : 0))));
+      const nextCursor = isLinewise && key !== 'c' && nextText.length > 0
+        ? firstNonBlankOnLine(nextText, getLineBounds(nextText, rawNextCur).start)
+        : Math.max(0, Math.min(delStart, nextText.length));
       return {
         handled: true,
         text: nextText,
-        cursor: selStart,
-        selectionStart: selStart,
-        selectionEnd: selStart,
+        cursor: nextCursor,
+        selectionStart: nextCursor,
+        selectionEnd: nextCursor,
         vim: {
           ...nextVim,
           subMode: key === 'c' ? 'insert' : 'normal',
           anchor: null,
           pending: '',
+          desiredCol: null,
           register: removed,
-          registerLinewise: vim.subMode === 'visual_line',
+          registerLinewise: isLinewise,
           lastHudKey: hud,
         },
       };
@@ -349,7 +360,7 @@ export function handleVimKey(
         cursor: selStart,
         selectionStart: selStart,
         selectionEnd: selStart,
-        vim: { ...vim, subMode: 'normal', anchor: null, pending: '', register: yanked, registerLinewise: vim.subMode === 'visual_line', lastHudKey: hud },
+        vim: { ...vim, subMode: 'normal', anchor: null, pending: '', desiredCol: null, register: yanked, registerLinewise: vim.subMode === 'visual_line', lastHudKey: hud },
         statusMessage: `Yanked ${yanked.length} chars`,
       };
     }
@@ -790,9 +801,13 @@ export function handleVimKey(
       return move(Math.max(start, end - (vim.subMode === 'normal' ? 1 : 0)), '$', Number.MAX_SAFE_INTEGER);
     }
     case 'G': {
-      const lastLineIdx = text.split('\n').length - 1;
-      const targetLineIdx = hasExplicitCount ? Math.max(0, Math.min(lastLineIdx, countPrefix - 1)) : lastLineIdx;
-      const targetPos = firstNonBlankOnLine(text, getLineOffset(text, targetLineIdx));
+      let targetPos: number;
+      if (hasExplicitCount) {
+        targetPos = firstNonBlankOnLine(text, getLineOffset(text, countPrefix - 1));
+      } else {
+        const lastNl = text.lastIndexOf('\n');
+        targetPos = firstNonBlankOnLine(text, lastNl === -1 ? 0 : lastNl + 1);
+      }
       return noOp(
         { ...vim, pending: '', desiredCol: null, lastJumpCursor: cursor, lastHudKey: hasExplicitCount ? `${countPrefix}G` : 'G' },
         targetPos,
@@ -993,17 +1008,20 @@ export function handleVimKey(
         return noOp({ ...vim, pending: `${hasExplicitCount ? countPrefix : ''}${key}`, lastHudKey: key }, cursor, true);
       case 'D': {
         const { end } = getLineBounds(text, cursor);
+        if (cursor === end) {
+          return noOp({ ...vim, pending: '', register: '', registerLinewise: false, lastHudKey: 'D' }, cursor, true);
+        }
         const slice = text.slice(cursor, end);
         const nextVim = pushUndo(vim, text, cursor);
         const nextText = text.slice(0, cursor) + text.slice(end);
-        const nextCursor = Math.max(getLineBounds(nextText, cursor).start, cursor - (cursor === end ? 0 : 1));
+        const nextCursor = Math.max(getLineBounds(nextText, cursor).start, cursor - 1);
         return {
           handled: true,
           text: nextText,
           cursor: nextCursor,
           selectionStart: nextCursor,
           selectionEnd: nextCursor,
-          vim: { ...nextVim, register: slice, registerLinewise: false, lastHudKey: 'D' },
+          vim: { ...nextVim, desiredCol: null, register: slice, registerLinewise: false, lastHudKey: 'D' },
         };
       }
       case 'C': {

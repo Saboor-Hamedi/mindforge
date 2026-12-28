@@ -95,62 +95,65 @@ export const MemoizedMinimap = React.memo<CodeMinimapProps>(
     const wrapRef = useRef<HTMLDivElement | null>(null);
 
     useEffect(() => {
-      const canvas = canvasRef.current;
-      const wrap = wrapRef.current;
-      if (!canvas || !wrap) return;
-      const rect = wrap.getBoundingClientRect();
-      const w = Math.max(48, Math.floor(rect.width - 12));
-      const h = Math.max(120, Math.floor(rect.height - 16));
-      const dpr = Math.min(2, window.devicePixelRatio || 1);
-      if (canvas.width !== w * dpr || canvas.height !== h * dpr) {
-        canvas.width = w * dpr;
-        canvas.height = h * dpr;
-        canvas.style.width = `${w}px`;
-        canvas.style.height = `${h}px`;
-      }
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return;
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.clearRect(0, 0, w, h);
-
-      const total = lines.length;
-      if (total === 0) return;
-
-      const rowPitch = 4;
-      const maxSlots = Math.max(1, Math.floor(h / rowPitch));
-      const useDownsample = total > maxSlots;
-      const mutedFill = hexWithAlpha(palette.muted, 0.34);
-
-      for (let slot = 0; slot < Math.min(total, maxSlots); slot++) {
-        const lineIdx = useDownsample ? Math.floor((slot / maxSlots) * total) : slot;
-        const raw = lines[lineIdx] ?? '';
-        let indent = 0;
-        while (indent < raw.length && (raw.charCodeAt(indent) === 32 || raw.charCodeAt(indent) === 9)) {
-          indent += raw.charCodeAt(indent) === 9 ? 2 : 1;
+      const rafId = window.requestAnimationFrame(() => {
+        const canvas = canvasRef.current;
+        const wrap = wrapRef.current;
+        if (!canvas || !wrap) return;
+        const rect = wrap.getBoundingClientRect();
+        const w = Math.max(48, Math.floor(rect.width - 12));
+        const h = Math.max(120, Math.floor(rect.height - 16));
+        const dpr = Math.min(2, window.devicePixelRatio || 1);
+        if (canvas.width !== w * dpr || canvas.height !== h * dpr) {
+          canvas.width = w * dpr;
+          canvas.height = h * dpr;
+          canvas.style.width = `${w}px`;
+          canvas.style.height = `${h}px`;
         }
-        const trimmedLen = raw.length - indent;
-        const y = slot * rowPitch;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, w, h);
 
-        if (
-          lineIdx === activeLineIdx ||
-          (useDownsample && Math.abs(lineIdx - activeLineIdx) < Math.ceil(total / maxSlots))
-        ) {
-          ctx.fillStyle = hexWithAlpha(palette.accent, 0.24);
-          ctx.fillRect(0, y - 0.5, w, 3.5);
+        const total = lines.length;
+        if (total === 0) return;
+
+        const rowPitch = 4;
+        const maxSlots = Math.max(1, Math.floor(h / rowPitch));
+        const useDownsample = total > maxSlots;
+        const mutedFill = hexWithAlpha(palette.muted, 0.34);
+
+        for (let slot = 0; slot < Math.min(total, maxSlots); slot++) {
+          const lineIdx = useDownsample ? Math.floor((slot / maxSlots) * total) : slot;
+          const raw = lines[lineIdx] ?? '';
+          let indent = 0;
+          while (indent < raw.length && (raw.charCodeAt(indent) === 32 || raw.charCodeAt(indent) === 9)) {
+            indent += raw.charCodeAt(indent) === 9 ? 2 : 1;
+          }
+          const trimmedLen = raw.length - indent;
+          const y = slot * rowPitch;
+
+          if (
+            lineIdx === activeLineIdx ||
+            (useDownsample && Math.abs(lineIdx - activeLineIdx) < Math.ceil(total / maxSlots))
+          ) {
+            ctx.fillStyle = hexWithAlpha(palette.accent, 0.24);
+            ctx.fillRect(0, y - 0.5, w, 3.5);
+          }
+
+          if (diagnosticsByLine.has(lineIdx)) {
+            ctx.fillStyle = '#F43F5E';
+            ctx.fillRect(0, y, w, 2);
+            continue;
+          }
+
+          if (trimmedLen <= 0) continue;
+          const x = Math.min(w * 0.4, indent * 1.1);
+          const bw = Math.min(w - x, Math.max(4, trimmedLen * 0.85));
+          ctx.fillStyle = lineIdx === activeLineIdx ? palette.accent : mutedFill;
+          ctx.fillRect(x, y, bw, 2);
         }
-
-        if (diagnosticsByLine.has(lineIdx)) {
-          ctx.fillStyle = '#F43F5E';
-          ctx.fillRect(0, y, w, 2);
-          continue;
-        }
-
-        if (trimmedLen <= 0) continue;
-        const x = Math.min(w * 0.4, indent * 1.1);
-        const bw = Math.min(w - x, Math.max(4, trimmedLen * 0.85));
-        ctx.fillStyle = lineIdx === activeLineIdx ? palette.accent : mutedFill;
-        ctx.fillRect(x, y, bw, 2);
-      }
+      });
+      return () => window.cancelAnimationFrame(rafId);
     }, [lines, activeLineIdx, diagnosticsByLine, palette.accent, palette.muted]);
 
     return (

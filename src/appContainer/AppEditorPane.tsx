@@ -151,6 +151,10 @@ export interface AppEditorPaneProps {
   setSettingsInitialSection: (s: SettingsSection) => void;
   setAppMode: (m: AppMode) => void;
   showToast: (msg: string) => void;
+  recentProjects?: string[];
+  onOpenFolder?: () => void;
+  onOpenRecentProject?: (rootPath: string) => void;
+  onRemoveRecentProject?: (rootPath: string) => void;
 }
 
 export const AppEditorPane: React.FC<AppEditorPaneProps> = ({
@@ -220,6 +224,10 @@ export const AppEditorPane: React.FC<AppEditorPaneProps> = ({
   setSettingsInitialSection,
   setAppMode,
   showToast,
+  recentProjects,
+  onOpenFolder,
+  onOpenRecentProject,
+  onRemoveRecentProject,
 }) => {
   const paneRootRef = useRef<HTMLDivElement | null>(null);
   const [dropZone, setDropZone] = useState<DropZone | null>(null);
@@ -520,6 +528,10 @@ export const AppEditorPane: React.FC<AppEditorPaneProps> = ({
         ) : (
         <LearnerWelcomeCard
           palette={palette}
+          recentProjects={recentProjects}
+          onOpenFolder={onOpenFolder}
+          onOpenRecentProject={onOpenRecentProject}
+          onRemoveRecentProject={onRemoveRecentProject}
           onNewPythonFile={() =>
             createNodeByPath(
               'file',

@@ -1,28 +1,21 @@
 /**
  * @file src/appContainer/AppWorkbenchLayout.tsx
- * @description Pure layout shell for the entire MindForge IDE desktop workbench.
- * Renders the frameless TitleBar, ExplorerSidebar (with Database & Git panels),
- * StudioMainSurface (containing AppEditorPane & InteractiveTerminal), PythonDebugPane,
- * RightInspector, LunaLine status bar, and AppModalsLayer.
+ * @description Main workbench shell for MindForge IDE.
+ * Coordinates the global title bar, Zen Mode exit pill, drag-and-drop import zone,
+ * the 3 partitioned workbench slots (WorkbenchSidebarSlot, WorkbenchMainSlot,
+ * WorkbenchRightSlot), the LunaLine status bar, and AppModalsLayer.
  * @calledBy src/appContainer/AppContainer.tsx
  * @collaborators
- *  - src/components/AppTitleBar.tsx
- *  - src/components/ExplorerSidebar.tsx
- *  - src/components/StudioMainSurface.tsx
- *  - src/components/InteractiveTerminal.tsx
- *  - src/components/RightInspector.tsx
- *  - src/components/LunaLine.tsx
- *  - src/appContainer/AppEditorPane.tsx
+ *  - src/appContainer/WorkbenchSidebarSlot.tsx
+ *  - src/appContainer/WorkbenchMainSlot.tsx
+ *  - src/appContainer/WorkbenchRightSlot.tsx
  *  - src/appContainer/AppModalsLayer.tsx
  */
-import React, { useCallback, useEffect, useState } from 'react';
-import { getAppConfig, setAppConfig } from '../utils/appConfigStore';
+import React from 'react';
 import { Minimize2 } from 'lucide-react';
-import { hexWithAlpha } from '../data/themes';
 import { AppTitleBar } from '../components/AppTitleBar';
 import { ExplorerSidebar, MINDFORGE_DRAG_MIME } from '../components/ExplorerSidebar';
 import { StudioMainSurface } from '../components/StudioMainSurface';
-import { PaneErrorBoundary } from '../features/errors/GlobalErrorBell';
 import { InteractiveTerminal } from '../components/InteractiveTerminal';
 import { PythonDebugPane } from '../components/PythonDebugPane';
 import { RightInspector } from '../components/RightInspector';
@@ -30,9 +23,11 @@ import { LunaLine } from '../components/LunaLine';
 import { GitPanel } from '../components/GitPanel';
 import { TestRunnerPanel } from '../components/TestRunnerPanel';
 import { DatabaseExplorerPanel } from '../features/sql/DatabaseExplorerPanel';
-import { fsPickFolder } from '../utils/tauriBridge';
-import { AppEditorPane, AppEditorPaneProps } from './AppEditorPane';
+import { AppEditorPaneProps } from './AppEditorPane';
 import { AppModalsLayer, AppModalsLayerProps } from './AppModalsLayer';
+import { WorkbenchSidebarSlot } from './WorkbenchSidebarSlot';
+import { WorkbenchMainSlot } from './WorkbenchMainSlot';
+import { WorkbenchRightSlot } from './WorkbenchRightSlot';
 
 export interface AppWorkbenchLayoutProps {
   titleBarProps: React.ComponentProps<typeof AppTitleBar>;
@@ -88,51 +83,6 @@ export const AppWorkbenchLayout: React.FC<AppWorkbenchLayoutProps> = ({
   onLoadDiskRoot,
   showToast,
 }) => {
-  const [rightPaneWidth, setRightPaneWidth] = useState<number>(() => {
-    const saved = Number(getAppConfig<number | string>('mindforge_right_pane_width_v1', 380));
-    if (Number.isFinite(saved) && saved >= 260 && saved <= 720) return saved;
-    return 380;
-  });
-  const [resizingRight, setResizingRight] = useState(false);
-  const [hasOpenedTerminal, setHasOpenedTerminal] = useState<boolean>(terminalOpen);
-  useEffect(() => {
-    if (terminalOpen && !hasOpenedTerminal) {
-      setHasOpenedTerminal(true);
-    }
-  }, [terminalOpen, hasOpenedTerminal]);
-  const terminalVisible = terminalOpen && !zenMode;
-
-  const startRightResize = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    e.stopPropagation();
-    const startX = e.clientX;
-    const startW = rightPaneWidth;
-    setResizingRight(true);
-    document.body.style.cursor = 'col-resize';
-    document.body.style.userSelect = 'none';
-
-    const onMove = (ev: PointerEvent) => {
-      const delta = startX - ev.clientX;
-      const next = Math.max(260, Math.min(720, Math.round(startW + delta)));
-      setRightPaneWidth(next);
-    };
-    const onUp = (ev: PointerEvent) => {
-      const delta = startX - ev.clientX;
-      const finalW = Math.max(260, Math.min(720, Math.round(startW + delta)));
-      setResizingRight(false);
-      document.body.style.cursor = '';
-      document.body.style.userSelect = '';
-      setAppConfig('mindforge_right_pane_width_v1', finalW);
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-      window.removeEventListener('pointercancel', onUp);
-    };
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
-    window.addEventListener('pointercancel', onUp);
-  }, [rightPaneWidth]);
-
-  const hasRightCompanion = !zenMode && Boolean(debugPaneProps || rightInspectorProps);
   const usesDedicatedSidebar = studioSurfaceProps.appMode === 'settings';
 
   return (
@@ -176,97 +126,36 @@ export const AppWorkbenchLayout: React.FC<AppWorkbenchLayoutProps> = ({
         </button>
       )}
 
-      {/* Main Studio Row: Explorer Sidebar + Primary Surface + Optional Companion Drawer */}
+      {/* Main Studio Row: Left Sidebar + Center Editor/Terminal + Right Companion */}
       <div className={`flex min-h-0 flex-1 overflow-hidden ${zenMode ? '' : 'gap-2 px-2 pt-1.5 pb-1.5'}`}>
-        <PaneErrorBoundary resetKey={explorerProps.view}>
-          <ExplorerSidebar
-            {...explorerProps}
-            open={usesDedicatedSidebar ? false : explorerProps.open}
-            dbPanelNode={<DatabaseExplorerPanel {...dbPanelProps} />}
-            gitPanelNode={<GitPanel {...gitPanelProps} />}
-            testsPanelNode={<TestRunnerPanel {...testsPanelProps} />}
-            workspaceRootPath={workspaceRootPath}
-            onChooseProjectFolder={() => {
-              void fsPickFolder().then(async (picked) => {
-                if (!picked) return;
-                try {
-                  await onLoadDiskRoot(picked);
-                  showToast(`Opened folder: ${picked}`);
-                } catch (err) {
-                  showToast(err instanceof Error ? err.message : 'Failed to open project folder');
-                }
-              });
-            }}
-          />
-        </PaneErrorBoundary>
+        <WorkbenchSidebarSlot
+          explorerProps={explorerProps}
+          dbPanelProps={dbPanelProps}
+          gitPanelProps={gitPanelProps}
+          testsPanelProps={testsPanelProps}
+          usesDedicatedSidebar={usesDedicatedSidebar}
+          workspaceRootPath={workspaceRootPath}
+          onLoadDiskRoot={onLoadDiskRoot}
+          showToast={showToast}
+        />
 
-        <PaneErrorBoundary resetKey={`${studioSurfaceProps.appMode}:${editorPaneProps.activeFile?.id ?? ''}`}>
-          <StudioMainSurface
-            {...studioSurfaceProps}
-            tabBarNode={!zenMode ? tabBarNode : undefined}
-            sidebarWidth={explorerProps.width}
-            onResizeSidebarWidth={explorerProps.onResizeWidth}
-          >
-            <PaneErrorBoundary resetKey={editorPaneProps.activeFile?.id ?? null}>
-              <AppEditorPane
-                {...editorPaneProps}
-                tabBarNode={!zenMode ? tabBarNode : undefined}
-              />
-            </PaneErrorBoundary>
-            {hasOpenedTerminal && (
-              <div
-                className="shrink-0 flex-col"
-                style={{ display: terminalVisible ? 'flex' : 'none' }}
-              >
-                <PaneErrorBoundary resetKey="terminal">
-                  <InteractiveTerminal {...terminalProps} panelVisible={terminalVisible} />
-                </PaneErrorBoundary>
-              </div>
-            )}
-          </StudioMainSurface>
-        </PaneErrorBoundary>
+        <WorkbenchMainSlot
+          studioSurfaceProps={studioSurfaceProps}
+          tabBarNode={tabBarNode}
+          editorPaneProps={editorPaneProps}
+          terminalProps={terminalProps}
+          sidebarWidth={explorerProps.width}
+          onResizeSidebarWidth={explorerProps.onResizeWidth}
+          zenMode={zenMode}
+          terminalOpen={terminalOpen}
+        />
 
-        {hasRightCompanion && (
-          <div className="relative flex h-full shrink-0" style={{ width: rightPaneWidth }}>
-            {/* Smooth 12px Left-Edge Resize Splitter with Visible Pill Handle */}
-            <div
-              role="separator"
-              aria-orientation="vertical"
-              title="Drag to resize right sidebar (double-click to reset)"
-              onPointerDown={startRightResize}
-              onDoubleClick={() => {
-                setRightPaneWidth(380);
-                setAppConfig('mindforge_right_pane_width_v1', 380);
-              }}
-              className="group absolute top-0 bottom-0 -left-2 z-30 flex w-3 cursor-col-resize items-center justify-center"
-            >
-              <span
-                className="h-12 w-1 rounded-full transition-all group-hover:h-16"
-                style={{
-                  backgroundColor: resizingRight
-                    ? palette.accent
-                    : hexWithAlpha(palette.border, 0.72),
-                }}
-              />
-            </div>
-
-            <div
-              className="flex h-full w-full min-w-0 overflow-hidden rounded-[5px]"
-              style={{
-                backgroundColor: palette.bg,
-                boxShadow: `0 8px 26px -8px rgba(0, 0, 0, 0.48), 0 0 0 1px ${hexWithAlpha(palette.border, 0.24)}`,
-              }}
-            >
-              <PaneErrorBoundary resetKey={debugPaneProps ? 'debug' : rightInspectorProps?.activeTab ?? 'right'}>
-                {debugPaneProps ? (
-                  <PythonDebugPane {...debugPaneProps} />
-                ) : (
-                  rightInspectorProps && <RightInspector {...rightInspectorProps} />
-                )}
-              </PaneErrorBoundary>
-            </div>
-          </div>
-        )}
+        <WorkbenchRightSlot
+          debugPaneProps={debugPaneProps}
+          rightInspectorProps={rightInspectorProps}
+          palette={palette}
+          visible={!zenMode}
+        />
       </div>
 
       {/* Bottom LunaLine Status Bar */}

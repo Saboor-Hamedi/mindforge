@@ -82,14 +82,33 @@ export function moveVertical(
   delta: number,
   preferredCol?: number | null
 ): number {
-  const lines = text.split('\n');
-  const { lineIdx, col } = getLineBounds(text, pos);
+  const { start, end, col } = getLineBounds(text, pos);
   const wantCol = typeof preferredCol === 'number' ? preferredCol : col;
-  const targetLine = Math.max(0, Math.min(lines.length - 1, lineIdx + delta));
-  let offset = 0;
-  for (let i = 0; i < targetLine; i++) offset += lines[i].length + 1;
-  const maxCol = Math.max(0, lines[targetLine].length - 1);
-  return offset + Math.min(wantCol, maxCol);
+
+  let curStart = start;
+  let curEnd = end;
+
+  if (delta > 0) {
+    for (let step = 0; step < delta; step++) {
+      if (curEnd >= text.length) break;
+      const nextStart = curEnd + 1;
+      const nextNl = text.indexOf('\n', nextStart);
+      curStart = nextStart;
+      curEnd = nextNl === -1 ? text.length : nextNl;
+    }
+  } else if (delta < 0) {
+    for (let step = 0; step < -delta; step++) {
+      if (curStart <= 0) break;
+      const prevEnd = curStart - 1;
+      const prevNl = prevEnd === 0 ? -1 : text.lastIndexOf('\n', prevEnd - 1);
+      curStart = prevNl + 1;
+      curEnd = prevEnd;
+    }
+  }
+
+  const lineLen = curEnd - curStart;
+  const maxCol = Math.max(0, lineLen - 1);
+  return curStart + Math.min(wantCol, maxCol);
 }
 
 export function isWordChar(ch: string): boolean {
@@ -192,10 +211,15 @@ export function findMatchingBracket(text: string, cursor: number): number | null
 }
 
 export function getLineOffset(text: string, targetLineIdx: number): number {
-  const lines = text.split('\n');
-  const clamped = Math.max(0, Math.min(lines.length - 1, targetLineIdx));
+  if (targetLineIdx <= 0) return 0;
   let offset = 0;
-  for (let i = 0; i < clamped; i++) offset += lines[i].length + 1;
+  let line = 0;
+  while (line < targetLineIdx) {
+    const nl = text.indexOf('\n', offset);
+    if (nl === -1) return offset;
+    offset = nl + 1;
+    line++;
+  }
   return offset;
 }
 

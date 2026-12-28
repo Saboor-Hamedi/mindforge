@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { getCodeCompletions } from '../src/features/editor/utils/completionEngine';
+import { getBuiltinHoverInfo } from '../src/features/editor/utils/builtinHover';
 
 const EMPTY_PLUGINS = new Set<string>();
 
@@ -59,5 +60,26 @@ describe('Web Intelligence (HTML, CSS, Inline Style & Emmet)', () => {
     assert.ok(out.includes('<ul class="nav">'));
     assert.ok(out.includes('<li class="item">Link 1</li>'));
     assert.ok(out.includes('<li class="item">Link 2</li>'));
+  });
+
+  it('provides built-in hover docs for HTML tags, attributes, CSS properties, JS APIs, and Python builtins', () => {
+    const html = '<section class="hero" data-id="1" style="display: flex"></section>';
+    const tagHover = getBuiltinHoverInfo(html, html.indexOf('section') + 2, 'html');
+    assert.ok(tagHover?.text.includes('<section>'));
+
+    const attrHover = getBuiltinHoverInfo(html, html.indexOf('class') + 1, 'html');
+    assert.ok(attrHover?.text.includes('HTML Attribute'));
+
+    const dataHover = getBuiltinHoverInfo(html, html.indexOf('data-id') + 2, 'html');
+    assert.ok(dataHover?.text.includes('Custom Data Attribute'));
+
+    const cssHover = getBuiltinHoverInfo(html, html.indexOf('display') + 1, 'html');
+    assert.ok(cssHover?.text.includes('CSS Property'));
+
+    const jsHover = getBuiltinHoverInfo('document.querySelector("div")', 10, 'javascript');
+    assert.ok(jsHover?.text.includes('querySelector'));
+
+    const pyHover = getBuiltinHoverInfo('len(items)', 1, 'python');
+    assert.ok(pyHover?.text.includes('Python Built-in'));
   });
 });

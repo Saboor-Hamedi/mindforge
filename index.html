@@ -1,16 +1,126 @@
 <!doctype html>
 <html lang="en">
-  <head>
+ <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" type="image/png" href="/icon.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
       rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;500&family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600&family=Victor+Mono:ital,wght@0,400;0,500;1,400&display=swap"
     />
-    <title>MINDFORGE</title>
+    <script>
+      (function () {
+        try {
+          var raw = localStorage.getItem('mf_boot_theme_v1');
+          var t = raw ? JSON.parse(raw) : null;
+          var root = document.documentElement;
+          var isLight = t && typeof t.isLight === 'boolean'
+            ? t.isLight
+            : window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches;
+          var bg = t && typeof t.bg === 'string' ? t.bg : (isLight ? '#f8fafc' : '#0d1117');
+          var fg = t && typeof t.text === 'string' ? t.text : (isLight ? '#0f172a' : '#e6edf3');
+          var accent = t && typeof t.accent === 'string' ? t.accent : (isLight ? '#2563eb' : '#60a5fa');
+          root.style.setProperty('--mf-boot-bg', bg);
+          root.style.setProperty('--mf-boot-fg', fg);
+          root.style.setProperty('--mf-boot-accent', accent);
+          if (isLight) root.classList.add('mf-boot-light');
+        } catch (e) {}
+      })();
+    </script>
+    <style>
+      :root {
+        --mf-boot-bg: #0d1117;
+        --mf-boot-fg: #e6edf3;
+        --mf-boot-accent: #60a5fa;
+      }
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        background-color: var(--mf-boot-bg);
+        color: var(--mf-boot-fg);
+        overflow: hidden;
+      }
+      #mf-boot-loader {
+        position: fixed;
+        inset: 0;
+        z-index: 99999;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 14px;
+        background-color: var(--mf-boot-bg);
+        font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+        transition: opacity 220ms ease, visibility 220ms ease;
+      }
+      #mf-boot-loader.mf-boot-hidden {
+        opacity: 0;
+        visibility: hidden;
+        pointer-events: none;
+      }
+      .mf-boot-mark {
+        width: 44px;
+        height: 44px;
+        border-radius: 11px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: rgba(255, 255, 255, 0.04);
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+      }
+      html.mf-boot-light .mf-boot-mark {
+        background: rgba(15, 23, 42, 0.04);
+        border: 1px solid rgba(15, 23, 42, 0.1);
+        box-shadow: 0 10px 24px rgba(15, 23, 42, 0.08);
+      }
+      .mf-boot-mark img {
+        width: 28px;
+        height: 28px;
+        object-fit: contain;
+        border-radius: 6px;
+        display: block;
+      }
+      .mf-boot-track {
+        width: 148px;
+        height: 2.5px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.08);
+        overflow: hidden;
+        position: relative;
+      }
+      html.mf-boot-light .mf-boot-track {
+        background: rgba(15, 23, 42, 0.1);
+      }
+      .mf-boot-bar {
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        width: 46%;
+        border-radius: 999px;
+        background: var(--mf-boot-accent);
+        opacity: 0.9;
+        animation: mf-boot-slide 1.15s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+      }
+      .mf-boot-label {
+        font-size: 11.5px;
+        letter-spacing: 0.01em;
+        color: var(--mf-boot-fg);
+        opacity: 0.56;
+      }
+      @keyframes mf-boot-slide {
+        0% {
+          transform: translateX(-110%);
+        }
+        100% {
+          transform: translateX(330%);
+        }
+      }
+    </style>
+        <title>MINDFORGE</title>
     <meta
       name="description"
       content="Fast, minimal local-first IDE built with Tauri, Rust, and TypeScript for Python, SQL (PostgreSQL, MariaDB, SQLite), and Neovim workflows."
@@ -20,80 +130,7 @@
       property="og:description"
       content="Fast, minimal local-first IDE built with Tauri, Rust, and TypeScript for Python, SQL (PostgreSQL, MariaDB, SQLite), and Neovim workflows."
     />
-    <style>
-      html,
-      body {
-        margin: 0;
-        padding: 0;
-        background: #0d1117;
-        color: #e6edf3;
-        font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
-      }
-      #mf-boot-loader {
-        position: fixed;
-        inset: 0;
-        z-index: 9999;
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        justify-content: center;
-        gap: 14px;
-        background: #0d1117;
-        transition: opacity 220ms ease, visibility 220ms ease;
-      }
-      #mf-boot-loader.mf-boot-hidden {
-        opacity: 0;
-        visibility: hidden;
-        pointer-events: none;
-      }
-      .mf-boot-mark {
-        width: 40px;
-        height: 40px;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        background: transparent;
-        border: none;
-        animation: mf-boot-pulse 1.8s ease-in-out infinite;
-      }
-      .mf-boot-mark img {
-        width: 36px;
-        height: 36px;
-        object-fit: contain;
-        background: transparent;
-        border: none;
-      }
-      .mf-boot-track {
-        width: 148px;
-        height: 2px;
-        border-radius: 999px;
-        background: rgba(255, 255, 255, 0.08);
-        overflow: hidden;
-        position: relative;
-      }
-      .mf-boot-bar {
-        position: absolute;
-        inset: 0;
-        width: 42%;
-        border-radius: 999px;
-        background: linear-gradient(90deg, transparent, #38bdf8, transparent);
-        animation: mf-boot-slide 1.15s cubic-bezier(0.4, 0, 0.2, 1) infinite;
-      }
-      .mf-boot-label {
-        font-size: 11.5px;
-        font-weight: 500;
-        letter-spacing: 0.02em;
-        color: rgba(230, 237, 243, 0.58);
-      }
-      @keyframes mf-boot-pulse {
-        0%, 100% { transform: scale(1); opacity: 0.88; }
-        50% { transform: scale(1.04); opacity: 1; }
-      }
-      @keyframes mf-boot-slide {
-        0% { transform: translateX(-110%); }
-        100% { transform: translateX(260%); }
-      }
-    </style>
+
   </head>
   <body>
     <div id="mf-boot-loader" role="status" aria-label="Loading MindForge IDE">

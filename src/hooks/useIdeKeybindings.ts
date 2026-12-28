@@ -34,6 +34,7 @@ interface UseIdeKeybindingsOptions {
   setPaletteModal: React.Dispatch<
     React.SetStateAction<{ open: boolean; mode: 'files' | 'commands' | 'symbols' | 'line' }>
   >;
+  sidebarView: SidebarView;
   setSidebarView: React.Dispatch<React.SetStateAction<SidebarView>>;
   setSavedBaselines: React.Dispatch<React.SetStateAction<Record<string, string>>>;
   setCreateRequest: React.Dispatch<
@@ -86,6 +87,7 @@ export function useIdeKeybindings({
   debugSession,
   navHistoryRef,
   setPaletteModal,
+  sidebarView,
   setSidebarView,
   setSavedBaselines,
   setCreateRequest,
@@ -127,6 +129,31 @@ export function useIdeKeybindings({
         comboToAction.set(norm, kb.id);
       }
     }
+
+    const focusActiveEditor = () => {
+      if (activePane === 'split' && splitFile) {
+        setSplitFocusSignal?.((s) => s + 1);
+      } else {
+        setEditorFocusSignal?.((s) => s + 1);
+      }
+    };
+
+    const toggleSidebarView = (view: SidebarView) => {
+      if (settings.zenMode) {
+        setAppMode('normal');
+        setSidebarView(view);
+        updateSettings({ zenMode: false, sidebarOpen: true });
+        return;
+      }
+      if (appMode === 'normal' && settings.sidebarOpen && sidebarView === view) {
+        updateSettings({ sidebarOpen: false });
+        focusActiveEditor();
+      } else {
+        setAppMode('normal');
+        setSidebarView(view);
+        updateSettings({ sidebarOpen: true });
+      }
+    };
 
     const onKeyDown = (e: KeyboardEvent) => {
       // Never fire IDE shortcuts while the centered Keybinding Recorder Modal is capturing keys
@@ -236,8 +263,7 @@ export function useIdeKeybindings({
             );
             return;
           case 'globalSearch':
-            setSidebarView('search');
-            updateSettings({ sidebarOpen: true });
+            toggleSidebarView('search');
             return;
           case 'saveFile':
             saveWorkspace(nodes);
@@ -309,7 +335,12 @@ export function useIdeKeybindings({
           case 'openSettings':
             if (e.repeat) return;
             setSettingsInitialSection('appearance');
-            setAppMode((m) => (m === 'settings' ? 'normal' : 'settings'));
+            if (appMode === 'settings') {
+              setAppMode('normal');
+              focusActiveEditor();
+            } else {
+              setAppMode('settings');
+            }
             return;
           case 'openShortcuts':
             if (e.repeat) return;
@@ -326,14 +357,22 @@ export function useIdeKeybindings({
               setAppMode('normal');
               updateSettings({ sidebarOpen: true });
             } else {
-              updateSettings({ sidebarOpen: !settings.sidebarOpen });
+              const nextOpen = !settings.sidebarOpen;
+              updateSettings({ sidebarOpen: nextOpen });
+              if (!nextOpen) focusActiveEditor();
             }
             return;
           case 'toggleInspector':
-            setRightPaneOpen((v) => !v);
+            setRightPaneOpen((v) => {
+              if (v) focusActiveEditor();
+              return !v;
+            });
             return;
           case 'toggleTerminal':
-            setTerminalOpen((v) => !v);
+            setTerminalOpen((v) => {
+              if (v) focusActiveEditor();
+              return !v;
+            });
             return;
           case 'toggleZen':
             if (e.repeat) return;
@@ -357,7 +396,12 @@ export function useIdeKeybindings({
             return;
           case 'openMarketplace':
             if (e.repeat) return;
-            setAppMode((m) => (m === 'marketplace' ? 'normal' : 'marketplace'));
+            if (appMode === 'marketplace') {
+              setAppMode('normal');
+              focusActiveEditor();
+            } else {
+              setAppMode('marketplace');
+            }
             return;
           case 'toggleInlineMd':
             updateSettings({ inlineMode: !settings.inlineMode });
@@ -457,12 +501,17 @@ export function useIdeKeybindings({
         return;
       }
 
-      // Ctrl+Shift+G -> open Git / Source Control panel (blocks WebView2 browser find-previous)
+      // Ctrl+Shift+G -> toggle Git / Source Control panel (blocks WebView2 browser find-previous)
       if (mod && e.shiftKey && !e.altKey && key === 'g') {
         e.preventDefault();
-        setAppMode('normal');
-        setSidebarView('git');
-        updateSettings({ sidebarOpen: true });
+        toggleSidebarView('git');
+        return;
+      }
+
+      // Ctrl+Shift+E -> toggle Explorer sidebar
+      if (mod && e.shiftKey && !e.altKey && key === 'e') {
+        e.preventDefault();
+        toggleSidebarView('explorer');
         return;
       }
 
@@ -656,6 +705,7 @@ export function useIdeKeybindings({
     debugSession,
     navHistoryRef,
     setPaletteModal,
+    sidebarView,
     setSidebarView,
     setSavedBaselines,
     setCreateRequest,

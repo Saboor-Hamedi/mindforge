@@ -233,22 +233,27 @@ interface AppErrorBoundaryState {
 }
 
 /**
- * Scoped pane error boundary: catches a crash inside an editor/panel without hiding
- * the title bar, sidebar, tabs, or the top-right Global Error Bell dropdown.
+ * Scoped pane error boundary: logs errors strictly to the top-right Notifications bell
+ * dropdown and auto-recovers silently without rendering any blocking panel over the editor.
  */
 export class PaneErrorBoundary extends React.Component<
   { children: React.ReactNode; resetKey?: string | number | null },
   AppErrorBoundaryState
 > {
   state: AppErrorBoundaryState = { hasError: false, lastError: null };
+  private recoverRaf: number | null = null;
+  private retryCount = 0;
 
   static getDerivedStateFromError(error: Error): AppErrorBoundaryState {
     return { hasError: true, lastError: error.message };
   }
 
   componentDidUpdate(prevProps: { resetKey?: string | number | null }): void {
-    if (this.state.hasError && prevProps.resetKey !== this.props.resetKey) {
-      this.setState({ hasError: false, lastError: null });
+    if (prevProps.resetKey !== this.props.resetKey) {
+      this.retryCount = 0;
+      if (this.state.hasError) {
+        this.setState({ hasError: false, lastError: null });
+      }
     }
   }
 
@@ -260,26 +265,24 @@ export class PaneErrorBoundary extends React.Component<
       ...loc,
       stack: `${error.stack ?? ''}\n${info.componentStack ?? ''}`.trim(),
     });
+    if (this.retryCount < 3) {
+      this.retryCount++;
+      if (this.recoverRaf !== null) window.cancelAnimationFrame(this.recoverRaf);
+      this.recoverRaf = window.requestAnimationFrame(() => {
+        this.recoverRaf = null;
+        this.setState({ hasError: false, lastError: null });
+      });
+    }
+  }
+
+  componentWillUnmount(): void {
+    if (this.recoverRaf !== null) window.cancelAnimationFrame(this.recoverRaf);
   }
 
   render() {
     if (this.state.hasError) {
-      return (
-        <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-xs text-slate-400">
-          <div className="flex items-center gap-1.5 text-rose-400">
-            <AlertCircle className="h-4 w-4" />
-            <span>Pane error logged to top-right Notifications bell</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => this.setState({ hasError: false, lastError: null })}
-            className="mt-1 cursor-pointer rounded px-3 py-1 text-[11px] font-medium text-slate-200 hover:bg-white/10"
-            style={{ border: '1px solid rgba(148,163,184,0.28)' }}
-          >
-            Retry Pane
-          </button>
-        </div>
-      );
+      // Never overlay a blocking panel on top of the editor; errors live solely in the Bell dropdown.
+      return <div className="min-h-0 flex-1" aria-hidden="true" />;
     }
     return this.props.children;
   }
@@ -290,6 +293,8 @@ export class AppErrorBoundary extends React.Component<
   AppErrorBoundaryState
 > {
   state: AppErrorBoundaryState = { hasError: false, lastError: null };
+  private recoverRaf: number | null = null;
+  private retryCount = 0;
 
   static getDerivedStateFromError(error: Error): AppErrorBoundaryState {
     return { hasError: true, lastError: error.message };
@@ -303,24 +308,23 @@ export class AppErrorBoundary extends React.Component<
       ...loc,
       stack: `${error.stack ?? ''}\n${info.componentStack ?? ''}`.trim(),
     });
+    if (this.retryCount < 2) {
+      this.retryCount++;
+      if (this.recoverRaf !== null) window.cancelAnimationFrame(this.recoverRaf);
+      this.recoverRaf = window.requestAnimationFrame(() => {
+        this.recoverRaf = null;
+        this.setState({ hasError: false, lastError: null });
+      });
+    }
+  }
+
+  componentWillUnmount(): void {
+    if (this.recoverRaf !== null) window.cancelAnimationFrame(this.recoverRaf);
   }
 
   render() {
     if (this.state.hasError) {
-      return (
-        <div className="flex h-screen flex-col items-center justify-center gap-3 bg-[#0d1117] p-6 text-center text-slate-200">
-          <AlertCircle className="h-7 w-7 text-rose-400" />
-          <div className="text-sm font-semibold">Recovered from a render error</div>
-          <div className="max-w-md font-mono text-xs text-slate-400">{this.state.lastError}</div>
-          <button
-            type="button"
-            onClick={() => this.setState({ hasError: false, lastError: null })}
-            className="cursor-pointer rounded-lg bg-rose-500 px-4 py-1.5 text-xs font-semibold text-white"
-          >
-            Continue
-          </button>
-        </div>
-      );
+      return null;
     }
     return this.props.children;
   }

@@ -474,6 +474,73 @@ export async function tauriRunGitCommand(
   }
 }
 
+/**
+ * Open an HTML file in the system's default browser (Tauri desktop) or a new browser tab (web).
+ * Automatically flushes latest unsaved buffer content to disk when a workspaceRoot is active
+ * so sibling CSS/JS/image relative paths resolve cleanly.
+ */
+export async function openHtmlInBrowser(opts: {
+  relPath?: string | null;
+  htmlContent?: string;
+  workspaceRoot?: string | null;
+}): Promise<{ ok: boolean; target: string; error?: string }> {
+  const { relPath, htmlContent = '', workspaceRoot } = opts;
+
+  if (isTauriRuntime()) {
+    let absPath: string | null = null;
+    if (workspaceRoot && relPath) {
+      absPath = joinDiskPath(workspaceRoot, relPath);
+    } else {
+      try {
+        const info = await invoke<{ appDataDir?: string }>('get_system_info');
+        const baseName = (relPath?.split(/[\\/]/).pop() || 'preview.html').replace(/[^A-Za-z0-9._-]/g, '_');
+        if (info?.appDataDir) {
+          absPath = joinDiskPath(info.appDataDir, `preview/${baseName.endsWith('.html') || baseName.endsWith('.htm') ? baseName : `${baseName}.html`}`);
+        }
+      } catch {
+        absPath = null;
+      }
+    }
+
+    if (absPath) {
+      try {
+        if (htmlContent || !workspaceRoot) {
+          await tauriWriteTextFile(absPath, htmlContent);
+        }
+        await invoke<void>('open_in_browser', { target: absPath });
+        return { ok: true, target: absPath };
+      } catch (err) {
+        // Fallback to shell `start` if an older Rust binary hasn't compiled `open_in_browser` yet
+        try {
+          await tauriRunShellCommand(`start "" "${absPath}"`, workspaceRoot ?? undefined);
+          return { ok: true, target: absPath };
+        } catch {
+          return {
+            ok: false,
+            target: absPath,
+            error: err instanceof Error ? err.message : String(err),
+          };
+        }
+      }
+    }
+  }
+
+  try {
+    const blob = new Blob([htmlContent], { type: 'text/html;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const opened = window.open(url, '_blank', 'noopener,noreferrer');
+    window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    if (opened) return { ok: true, target: relPath || 'preview.html' };
+    return { ok: false, target: relPath || 'preview.html', error: 'Popup blocked by browser' };
+  } catch (err) {
+    return {
+      ok: false,
+      target: relPath || 'preview.html',
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
 export async function tauriSetWindowTitle(title: string): Promise<void> {
   if (!isTauriRuntime()) return;
   try {

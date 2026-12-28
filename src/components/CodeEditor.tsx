@@ -207,12 +207,14 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   const hoverTimerRef = useRef<number | null>(null);
   const hidePopoverTimerRef = useRef<number | null>(null);
   const cursorSyncRafRef = useRef<number | null>(null);
+  const lastReportedCursorRef = useRef<number>(cursor);
 
   const effectiveFontSize = Math.round(settings.fontSize * settings.zoomLevel * 10) / 10;
   const isPythonFile = file.language === 'python';
   const isSqlFile = file.language === 'sql';
   const isLuaConfig = file.language === 'lua' || file.name.toLowerCase().endsWith('.lua');
   const isRunnableJs = file.language === 'javascript' || file.language === 'typescript';
+  const isHtmlFile = file.language === 'html' || /\.html?$/i.test(file.name);
   const blackFormatterActive = activePlugins.has('ms-python.black-formatter');
   const sqlToolsActive =
     activePlugins.has('mtxr.sqltools') || activePlugins.has('inferrinizzard.prettier-sql-vscode');
@@ -233,6 +235,10 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   const deferredLines = useMemo(() => deferredContent.split('\n'), [deferredContent]);
 
   const activeLineIdx = useMemo(() => {
+    const view = viewRef.current;
+    if (view && cursor >= 0 && cursor <= view.state.doc.length) {
+      return Math.max(0, view.state.doc.lineAt(cursor).number - 1);
+    }
     const clamped = Math.max(0, Math.min(cursor, file.content.length));
     let line = 0;
     for (let i = 0; i < clamped; i++) {
@@ -415,6 +421,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     hoverTimerRef,
     hidePopoverTimerRef,
     cursorSyncRafRef,
+    lastReportedCursorRef,
     wikilinksRef,
     jumpToDefRef,
     triggerHoverRef,
@@ -448,6 +455,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     customKeymapsRef,
     isApplyingExternalRef,
     cursorSyncRafRef,
+    lastReportedCursorRef,
     wikilinksRef,
     onChangeContentRef,
     onCursorChangeRef,
@@ -523,9 +531,10 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
             canDebug={Boolean(isPythonFile && onDebugCodeFile)}
             isDebugging={Boolean(debugActiveLine)}
             onDebug={onDebugCodeFile}
-            canRun={Boolean((isPythonFile || isRunnableJs || isSqlFile) && onRunCodeFile)}
+            canRun={Boolean((isPythonFile || isRunnableJs || isSqlFile || isHtmlFile) && onRunCodeFile)}
             isSqlFile={isSqlFile}
             isPythonFile={isPythonFile}
+            isHtmlFile={isHtmlFile}
             onRun={onRunCodeFile}
             leading={
               <>

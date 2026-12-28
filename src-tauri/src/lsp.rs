@@ -598,8 +598,12 @@ fn resolve_workspace_root(workspace_root: Option<&str>) -> String {
 fn diag_source_label(server_id: &str) -> &'static str {
     match server_id {
         "ruff" => "ruff",
+        "pyright" => "pyright",
+        "typescript-language-server" => "tsserver",
+        "vscode-langservers-extracted" => "web-lsp",
         "lua-language-server" => "lua",
-        _ => "pyforge",
+        "rust-analyzer" => "rust-analyzer",
+        _ => "lsp",
     }
 }
 
@@ -783,10 +787,18 @@ fn get_or_start_session(
                 continue;
             }
 
-            // Server-initiated request (must answer so servers like pyright/tsserver don't stall!)
+            // Server-initiated request (must answer per LSP spec so servers like pyright/html-lsp/tsserver don't stall!)
             if let (Some(id_val), Some(m)) = (req_id, method) {
                 let result = match m {
-                    "workspace/configuration" => json!([]),
+                    "workspace/configuration" => {
+                        let count = msg
+                            .get("params")
+                            .and_then(|p| p.get("items"))
+                            .and_then(|items| items.as_array())
+                            .map(|a| a.len())
+                            .unwrap_or(0);
+                        Value::Array(vec![Value::Object(serde_json::Map::new()); count])
+                    }
                     "workspace/workspaceFolders" => json!([{
                         "uri": path_to_file_uri(&reader_session.workspace_root),
                         "name": Path::new(&reader_session.workspace_root)

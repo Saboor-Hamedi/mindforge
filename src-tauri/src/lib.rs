@@ -524,6 +524,75 @@ async fn run_git_command(args: Vec<String>, cwd: Option<String>) -> Result<Shell
     .map_err(|e| format!("Git task failed: {}", e))?
 }
 
+/// Open a local HTML file or HTTP preview URL in the system's default web browser.
+/// On Windows, uses `rundll32 url.dll,FileProtocolHandler` (with `explorer.exe` / `cmd /C start` fallback)
+/// so paths with spaces, `&`, or Unicode characters open reliably without console flashes or escaping bugs.
+#[tauri::command]
+async fn open_in_browser(target: String) -> Result<(), String> {
+    let trimmed = target.trim().to_string();
+    if trimmed.is_empty() {
+        return Err(String::from("Empty browser target"));
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let is_url = trimmed.starts_with("http://")
+            || trimmed.starts_with("https://")
+            || trimmed.starts_with("file://");
+        if !is_url && !Path::new(&trimmed).exists() {
+            return Err(format!("HTML file not found: {}", trimmed));
+        }
+
+        #[cfg(target_os = "windows")]
+        let status = {
+            let url_arg = if is_url {
+                trimmed.clone()
+            } else {
+                let norm = trimmed.replace('\\', "/");
+                if norm.starts_with('/') {
+                    format!("file://{}", norm)
+                } else {
+                    format!("file:///{}", norm)
+                }
+            };
+            let first = hidden_command("rundll32.exe")
+                .args(["url.dll,FileProtocolHandler", &url_arg])
+                .status();
+            match first {
+                Ok(s) if s.success() => Ok(s),
+                _ => {
+                    if !is_url {
+                        let exp = hidden_command("explorer.exe").arg(&trimmed).status();
+                        if exp.is_ok() {
+                            exp
+                        } else {
+                            hidden_command("cmd")
+                                .args(["/C", "start", "", &trimmed])
+                                .status()
+                        }
+                    } else {
+                        hidden_command("cmd")
+                            .args(["/C", "start", "", &trimmed])
+                            .status()
+                    }
+                }
+            }
+        };
+
+        #[cfg(target_os = "macos")]
+        let status = Command::new("open").arg(&trimmed).status();
+
+        #[cfg(all(unix, not(target_os = "macos")))]
+        let status = Command::new("xdg-open").arg(&trimmed).status();
+
+        match status {
+            Ok(s) if s.success() => Ok(()),
+            Ok(s) => Err(format!("Browser launcher exited with code {:?}", s.code())),
+            Err(e) => Err(format!("Failed to launch browser: {}", e)),
+        }
+    })
+    .await
+    .map_err(|e| format!("Browser task failed: {}", e))?
+}
+
 fn get_mindforge_app_config_path(app: &tauri::AppHandle) -> PathBuf {
     if let Ok(home) = app.path().home_dir() {
         return home.join(".mindforge").join("appData").join("app_config.json");
@@ -784,6 +853,7 @@ pub(crate) fn canonical_mason_id(raw: &str) -> String {
             String::from("typescript-language-server")
         }
         "emmet-ls" | "emmet" => String::from("emmet-language-server"),
+        "liveserver" | "live-server" => String::from("live-server"),
         "prettierd" => String::from("prettier"),
         "lua_ls" | "lua" => String::from("lua-language-server"),
         "rust_analyzer" | "rust" => String::from("rust-analyzer"),
@@ -1134,6 +1204,7 @@ pub fn run() {
             run_python_script,
             run_shell_command,
             run_git_command,
+            open_in_browser,
             pty::pty_spawn,
             pty::pty_write,
             pty::pty_resize,
