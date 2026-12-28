@@ -78,7 +78,7 @@ export const GraphInspectorPanel: React.FC<GraphInspectorPanelProps> = React.mem
           type="button"
           onClick={() => onTogglePin(selectedNode.id)}
           data-tooltip={isSelectedPinned ? 'Unpin node' : 'Pin node position (Right-click)'}
-          className="cursor-pointer rounded p-1 transition-colors hover:bg-white/5"
+          className="cursor-pointer rounded p-1 transition-colors hover:bg-[var(--mf-hover)]"
           style={{ color: isSelectedPinned ? palette.accent : palette.muted }}
         >
           {isSelectedPinned ? <PinOff className="h-3.5 w-3.5" /> : <Pin className="h-3.5 w-3.5" />}
@@ -144,7 +144,7 @@ export const GraphInspectorPanel: React.FC<GraphInspectorPanelProps> = React.mem
                 key={`${c.node.id}_${idx}`}
                 type="button"
                 onClick={() => onFocusNode(c.node.id)}
-                className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1 text-left transition-colors hover:bg-white/5"
+                className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1 text-left transition-colors hover:bg-[var(--mf-hover)]"
               >
                 <span className="truncate text-[11.5px]" style={{ color: palette.text }}>
                   {c.node.label}
@@ -169,7 +169,7 @@ export const GraphInspectorPanel: React.FC<GraphInspectorPanelProps> = React.mem
                 key={`${c.node.id}_${idx}`}
                 type="button"
                 onClick={() => onFocusNode(c.node.id)}
-                className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1 text-left transition-colors hover:bg-white/5"
+                className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1 text-left transition-colors hover:bg-[var(--mf-hover)]"
               >
                 <span className="truncate text-[11.5px]" style={{ color: palette.text }}>
                   {c.node.label}

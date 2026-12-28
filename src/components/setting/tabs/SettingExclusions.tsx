@@ -87,7 +87,7 @@ export const SettingExclusions: React.FC<SettingExclusionsProps> = ({
   return (
     <div>
       <div
-        className="mb-3 flex items-center justify-between gap-3 rounded-[8px] px-4 py-3 text-[12px]"
+        className="mb-3 flex items-center justify-between gap-3 rounded-[5px] px-4 py-3 text-[12px]"
         style={{
           backgroundColor: hexWithAlpha(palette.accent, 0.08),
           border: `1px solid ${hexWithAlpha(palette.accent, 0.28)}`,
@@ -117,7 +117,7 @@ export const SettingExclusions: React.FC<SettingExclusionsProps> = ({
                 type="button"
                 onClick={() => onTogglePattern(preset.pattern)}
                 title={preset.description}
-                className="flex cursor-pointer items-center gap-1.5 rounded-[5px] px-2.5 py-1.5 font-mono text-[11.5px] font-semibold transition-colors hover:bg-white/[0.08]"
+                className="flex cursor-pointer items-center gap-1.5 rounded-[5px] px-2.5 py-1.5 text-[11.5px] font-medium transition-colors hover:bg-[var(--mf-hover-strong)]"
                 style={{
                   backgroundColor: active
                     ? hexWithAlpha(palette.accent, 0.2)
@@ -261,7 +261,7 @@ export const SettingExclusions: React.FC<SettingExclusionsProps> = ({
                     onToggleWorkspacePath(item.relPath, item.excluded);
                   }}
                   title="Click button or right-click row to hide/show"
-                  className="flex items-center justify-between gap-3 px-4 py-2 transition-colors hover:bg-white/[0.035]"
+                  className="flex items-center justify-between gap-3 px-4 py-2 transition-colors hover:bg-[var(--mf-hover)]"
                   style={{ opacity: item.excluded ? 0.56 : 1 }}
                 >
                   <div className="flex min-w-0 items-center gap-2.5">
@@ -283,7 +283,7 @@ export const SettingExclusions: React.FC<SettingExclusionsProps> = ({
                   <button
                     type="button"
                     onClick={() => onToggleWorkspacePath(item.relPath, item.excluded)}
-                    className="flex shrink-0 cursor-pointer items-center gap-1 rounded-[5px] px-2 py-1 text-[11px] font-medium transition-colors hover:bg-white/[0.08]"
+                    className="flex shrink-0 cursor-pointer items-center gap-1 rounded-[5px] px-2 py-1 text-[11px] font-medium transition-colors hover:bg-[var(--mf-hover-strong)]"
                     style={{
                       backgroundColor: item.excluded
                         ? hexWithAlpha(palette.accent, 0.14)

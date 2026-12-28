@@ -351,7 +351,7 @@ export const DocsHubView: React.FC<DocsHubViewProps> = ({
           <button
             type="button"
             onClick={onOpenInitLua}
-            className="flex h-6 cursor-pointer items-center gap-1 rounded px-2 text-[10.5px] opacity-75 transition-opacity hover:bg-white/6 hover:opacity-100"
+            className="flex h-6 cursor-pointer items-center gap-1 rounded px-2 text-[10.5px] opacity-75 transition-opacity hover:bg-[var(--mf-hover)] hover:opacity-100"
             style={{ color: palette.text }}
           >
             <FileCode2 className="h-3 w-3" style={{ color: palette.highlight }} />
@@ -402,7 +402,7 @@ export const DocsHubView: React.FC<DocsHubViewProps> = ({
                     key={ns.id}
                     type="button"
                     onClick={() => setSelection({ kind: 'official', docId: ns.id })}
-                    className="flex w-full cursor-pointer items-center gap-2.5 px-3 py-1.5 text-left transition-colors hover:bg-white/5"
+                    className="flex w-full cursor-pointer items-center gap-2.5 px-3 py-1.5 text-left transition-colors hover:bg-[var(--mf-hover)]"
                     style={{
                       backgroundColor: active ? hexWithAlpha(palette.accent, 0.14) : 'transparent',
                     }}
@@ -456,7 +456,7 @@ export const DocsHubView: React.FC<DocsHubViewProps> = ({
                     key={doc.id}
                     type="button"
                     onClick={() => setSelection({ kind: 'brain', id: doc.id })}
-                    className="flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-1.5 text-left text-[11.5px] transition-colors hover:bg-white/5"
+                    className="flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-1.5 text-left text-[11.5px] transition-colors hover:bg-[var(--mf-hover)]"
                     style={{
                       backgroundColor: active ? hexWithAlpha(palette.accent, 0.14) : 'transparent',
                       color: active ? palette.accent : palette.text,
@@ -496,7 +496,7 @@ export const DocsHubView: React.FC<DocsHubViewProps> = ({
                   key={ref.id}
                   type="button"
                   onClick={() => setSelection({ kind: 'ref', id: ref.id })}
-                  className="flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-left text-[11.5px] transition-colors hover:bg-white/5"
+                  className="flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-left text-[11.5px] transition-colors hover:bg-[var(--mf-hover)]"
                   style={{
                     backgroundColor: active ? hexWithAlpha(palette.accent, 0.14) : 'transparent',
                     color: active ? palette.accent : palette.text,
@@ -588,7 +588,7 @@ export const DocsHubView: React.FC<DocsHubViewProps> = ({
                 type="button"
                 onClick={() => handleCopy(`starter_${activeLessonMeta.id}`, activeLessonMeta.practiceStarterCode)}
                 data-tooltip="Copy runnable example to clipboard (never clutters your Explorer)"
-                className="flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[11px] font-medium transition-colors hover:bg-white/8"
+                className="flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[11px] font-medium transition-colors hover:bg-[var(--mf-hover-strong)]"
                 style={{
                   backgroundColor: hexWithAlpha(palette.surface, 0.65),
                   color: palette.text,
@@ -614,7 +614,7 @@ export const DocsHubView: React.FC<DocsHubViewProps> = ({
                     disabled={lessonLoading}
                     onClick={() => void fetchLesson(activeLessonMeta.id, true)}
                     data-tooltip="Refresh live from official GitHub source"
-                    className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md opacity-75 transition-opacity hover:bg-white/6 hover:opacity-100 disabled:opacity-40"
+                    className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md opacity-75 transition-opacity hover:bg-[var(--mf-hover)] hover:opacity-100 disabled:opacity-40"
                     style={{ color: palette.muted }}
                   >
                     <RefreshCw className={`h-3.5 w-3.5 ${lessonLoading ? 'animate-spin' : ''}`} />
@@ -624,7 +624,7 @@ export const DocsHubView: React.FC<DocsHubViewProps> = ({
                     target="_blank"
                     rel="noopener noreferrer"
                     data-tooltip="Open raw upstream source"
-                    className="flex h-7 w-7 items-center justify-center rounded-md opacity-75 transition-opacity hover:bg-white/6 hover:opacity-100"
+                    className="flex h-7 w-7 items-center justify-center rounded-md opacity-75 transition-opacity hover:bg-[var(--mf-hover)] hover:opacity-100"
                     style={{ color: palette.muted }}
                   >
                     <ExternalLink className="h-3.5 w-3.5" />
@@ -758,7 +758,7 @@ export const DocsHubView: React.FC<DocsHubViewProps> = ({
             <button
               type="button"
               onClick={() => handleCopy(activeBrainDoc.id, activeBrainDoc.content)}
-              className="flex cursor-pointer items-center gap-1 rounded-md px-2.5 py-1 text-[11px] opacity-75 transition-opacity hover:bg-white/6 hover:opacity-100"
+              className="flex cursor-pointer items-center gap-1 rounded-md px-2.5 py-1 text-[11px] opacity-75 transition-opacity hover:bg-[var(--mf-hover)] hover:opacity-100"
               style={{ color: palette.muted }}
             >
               {copiedId === activeBrainDoc.id ? (
@@ -906,7 +906,7 @@ export const DocsHubView: React.FC<DocsHubViewProps> = ({
                   <button
                     type="button"
                     onClick={() => onExecuteCommand(c.cmd)}
-                    className="shrink-0 cursor-pointer rounded px-2 py-1 text-[10.5px] font-medium hover:bg-white/8"
+                    className="shrink-0 cursor-pointer rounded px-2 py-1 text-[10.5px] font-medium hover:bg-[var(--mf-hover-strong)]"
                     style={{ color: palette.text }}
                   >
                     Run

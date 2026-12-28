@@ -62,7 +62,7 @@ export const GitCommitComposer: React.FC<GitCommitComposerProps> = React.memo(
                       : `${prefix} ${prev.replace(/^(feat|fix|refactor|chore):\s*/i, '')}`
                   )
                 }
-                className="cursor-pointer rounded px-1.5 py-0.5 font-mono text-[10px] transition-colors hover:bg-white/[0.06]"
+                className="cursor-pointer rounded px-1.5 py-0.5 font-mono text-[10px] transition-colors hover:bg-[var(--mf-hover)]"
                 style={{ color: palette.muted }}
               >
                 {prefix}
@@ -74,7 +74,7 @@ export const GitCommitComposer: React.FC<GitCommitComposerProps> = React.memo(
               type="button"
               onClick={() => onStash()}
               data-tooltip="Stash working changes"
-              className="flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium transition-colors hover:bg-white/[0.06]"
+              className="flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium transition-colors hover:bg-[var(--mf-hover)]"
               style={{ color: palette.muted }}
             >
               <Archive className="h-3 w-3" />

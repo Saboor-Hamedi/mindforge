@@ -323,17 +323,25 @@ export function useAppFocusAndWindow({
   useEffect(() => {
     try {
       const root = document.documentElement;
+      const isLight = Boolean(palette.isLight);
+      root.style.colorScheme = isLight ? 'light' : 'dark';
       root.style.setProperty('--mf-boot-bg', palette.bg);
       root.style.setProperty('--mf-boot-fg', palette.text);
       root.style.setProperty('--mf-boot-accent', palette.accent);
-      root.classList.toggle('mf-boot-light', Boolean(palette.isLight));
+      root.style.setProperty('--mf-hover', isLight ? 'rgba(15, 23, 42, 0.055)' : 'rgba(255, 255, 255, 0.06)');
+      root.style.setProperty('--mf-hover-strong', isLight ? 'rgba(15, 23, 42, 0.1)' : 'rgba(255, 255, 255, 0.1)');
+      root.style.setProperty('--mf-border-subtle', isLight ? 'rgba(15, 23, 42, 0.12)' : 'rgba(255, 255, 255, 0.09)');
+      root.style.setProperty('--mf-scrollbar', isLight ? 'rgba(15, 23, 42, 0.22)' : 'rgba(148, 163, 184, 0.25)');
+      root.style.setProperty('--mf-scrollbar-hover', isLight ? 'rgba(15, 23, 42, 0.38)' : 'rgba(148, 163, 184, 0.45)');
+      root.style.setProperty('--mf-focus-ring', palette.accent);
+      root.classList.toggle('mf-boot-light', isLight);
       localStorage.setItem(
         'mf_boot_theme_v1',
         JSON.stringify({
           bg: palette.bg,
           text: palette.text,
           accent: palette.accent,
-          isLight: Boolean(palette.isLight),
+          isLight,
         })
       );
     } catch {

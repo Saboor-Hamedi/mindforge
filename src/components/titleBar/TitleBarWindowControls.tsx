@@ -5,7 +5,7 @@
  */
 import React from 'react';
 import { Download, Minimize2, Minus, Radio, Square, X } from 'lucide-react';
-import { AppMode, AppSettings, FileWithPath, ThemePalette } from '../../types';
+import { AppSettings, FileWithPath, ThemePalette } from '../../types';
 import { hexWithAlpha } from '../../data/themes';
 import { isTauriRuntime, tauriCloseWindow, tauriMinimizeWindow } from '../../utils/tauriBridge';
 import { resolveDynamicTitleMenuItems } from '../../features/menus/dynamicMenuRegistry';
@@ -97,84 +97,65 @@ export function buildDynamicTitleMenuItems({
 
 interface TitleBarWindowControlsProps {
   palette: ThemePalette;
-  appMode: AppMode;
-  activeFileId: string | null;
   isWindowMaximized: boolean;
-  setAppMode: (m: AppMode) => void;
-  updateSettings: (patch: Partial<AppSettings>) => void;
-  closeTab: (fileId: string) => void;
   handleToggleMaximizeWindow: () => Promise<void>;
-  showToast: (msg: string) => void;
 }
 
 export const TitleBarWindowControls: React.FC<TitleBarWindowControlsProps> = ({
   palette,
-  appMode,
-  activeFileId,
   isWindowMaximized,
-  setAppMode,
-  updateSettings,
-  closeTab,
   handleToggleMaximizeWindow,
-  showToast,
-}) => (
-  <>
-    <span
-      aria-hidden="true"
-      className="mx-1 h-3.5 w-px"
-      style={{ backgroundColor: hexWithAlpha(palette.border, 0.45) }}
-    />
-    <div className="flex shrink-0 items-center gap-0.5 pl-0.5">
-      <button
-        type="button"
-        aria-label="Minimize window"
-        data-tooltip="Minimize"
-        onClick={(e) => {
-          e.currentTarget.blur();
-          if (isTauriRuntime()) {
+}) => {
+  // OS Minimize/Maximize/Close controls only apply to the frameless native desktop window.
+  if (!isTauriRuntime()) return null;
+
+  return (
+    <>
+      <span
+        aria-hidden="true"
+        className="mx-1 h-3.5 w-px"
+        style={{ backgroundColor: hexWithAlpha(palette.border, 0.45) }}
+      />
+      <div className="flex shrink-0 items-center gap-0.5 pl-0.5">
+        <button
+          type="button"
+          aria-label="Minimize window"
+          data-tooltip="Minimize"
+          onClick={(e) => {
+            e.currentTarget.blur();
             void tauriMinimizeWindow();
-          } else {
-            updateSettings({ sidebarOpen: false });
-          }
-        }}
-        className="flex h-7 w-8 cursor-pointer items-center justify-center rounded-md opacity-70 transition-colors hover:bg-white/10 hover:opacity-100"
-        style={{ color: palette.text }}
-      >
-        <Minus className="h-3.5 w-3.5" />
-      </button>
-      <button
-        type="button"
-        aria-label={isWindowMaximized ? 'Restore window' : 'Maximize window'}
-        data-tooltip={isWindowMaximized ? 'Restore' : 'Maximize'}
-        onClick={(e) => {
-          e.currentTarget.blur();
-          void handleToggleMaximizeWindow();
-        }}
-        className="flex h-7 w-8 cursor-pointer items-center justify-center rounded-md opacity-70 transition-colors hover:bg-white/10 hover:opacity-100"
-        style={{ color: palette.text }}
-      >
-        {isWindowMaximized ? <Minimize2 className="h-3 w-3" /> : <Square className="h-3 w-3" />}
-      </button>
-      <button
-        type="button"
-        aria-label="Close window"
-        data-tooltip="Close"
-        onClick={() => {
-          if (isTauriRuntime()) {
+          }}
+          className="flex h-7 w-8 cursor-pointer items-center justify-center rounded-[5px] opacity-70 transition-colors hover:bg-[var(--mf-hover-strong)] hover:opacity-100"
+          style={{ color: palette.text }}
+        >
+          <Minus className="h-3.5 w-3.5" />
+        </button>
+        <button
+          type="button"
+          aria-label={isWindowMaximized ? 'Restore window' : 'Maximize window'}
+          data-tooltip={isWindowMaximized ? 'Restore' : 'Maximize'}
+          onClick={(e) => {
+            e.currentTarget.blur();
+            void handleToggleMaximizeWindow();
+          }}
+          className="flex h-7 w-8 cursor-pointer items-center justify-center rounded-[5px] opacity-70 transition-colors hover:bg-[var(--mf-hover-strong)] hover:opacity-100"
+          style={{ color: palette.text }}
+        >
+          {isWindowMaximized ? <Minimize2 className="h-3 w-3" /> : <Square className="h-3 w-3" />}
+        </button>
+        <button
+          type="button"
+          aria-label="Close window"
+          data-tooltip="Close"
+          onClick={() => {
             void tauriCloseWindow();
-          } else if (appMode !== 'normal') {
-            setAppMode('normal');
-          } else if (activeFileId) {
-            closeTab(activeFileId);
-          } else {
-            showToast('Running in browser preview — close tab or run native desktop app');
-          }
-        }}
-        className="flex h-7 w-8 cursor-pointer items-center justify-center rounded-md opacity-75 transition-colors hover:bg-rose-500/85 hover:text-white hover:opacity-100"
-        style={{ color: palette.text }}
-      >
-        <X className="h-3.5 w-3.5" />
-      </button>
-    </div>
-  </>
-);
+          }}
+          className="flex h-7 w-8 cursor-pointer items-center justify-center rounded-[5px] opacity-75 transition-colors hover:bg-rose-500/85 hover:text-white hover:opacity-100"
+          style={{ color: palette.text }}
+        >
+          <X className="h-3.5 w-3.5" />
+        </button>
+      </div>
+    </>
+  );
+};

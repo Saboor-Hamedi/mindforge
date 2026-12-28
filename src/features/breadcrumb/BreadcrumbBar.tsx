@@ -184,7 +184,7 @@ export const BreadcrumbBar: React.FC<BreadcrumbBarProps> = ({
                 type="button"
                 onClick={() => toggleFolder(dirForSeg, idx)}
                 data-tooltip={isLast ? 'Browse files' : `Browse ${dirForSeg || 'root'}`}
-                className="inline-flex cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-0.5 transition-colors hover:bg-white/5"
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-0.5 transition-colors hover:bg-[var(--mf-hover)]"
                 style={{
                   backgroundColor: isOpen ? hexWithAlpha(palette.accent, 0.14) : 'transparent',
                   color: isOpen ? palette.accent : isLast ? palette.text : hexWithAlpha(palette.muted, 0.82),
@@ -215,7 +215,7 @@ export const BreadcrumbBar: React.FC<BreadcrumbBarProps> = ({
               <button
                 type="button"
                 onClick={() => toggleSymbols(pathSegments.length + sIdx)}
-                className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 font-mono text-[10.5px] transition-colors hover:bg-white/5"
+                className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 font-mono text-[10.5px] transition-colors hover:bg-[var(--mf-hover)]"
                 style={{
                   backgroundColor: dropdown?.kind === 'symbol' ? hexWithAlpha(palette.accent, 0.14) : 'transparent',
                   color: palette.accent,
@@ -239,7 +239,7 @@ export const BreadcrumbBar: React.FC<BreadcrumbBarProps> = ({
             <button
               type="button"
               onClick={() => toggleSymbols(pathSegments.length)}
-              className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] transition-colors hover:bg-white/5"
+              className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] transition-colors hover:bg-[var(--mf-hover)]"
               style={{
                 backgroundColor: dropdown?.kind === 'symbol' ? hexWithAlpha(palette.accent, 0.14) : 'transparent',
                 color: dropdown?.kind === 'symbol' ? palette.accent : palette.muted,
@@ -324,7 +324,7 @@ export const BreadcrumbBar: React.FC<BreadcrumbBarProps> = ({
                   setFilterQuery('');
                   setHighlightIdx(0);
                 }}
-                className="flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded hover:bg-white/10"
+                className="flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded hover:bg-[var(--mf-hover-strong)]"
                 style={{ color: palette.muted }}
               >
                 <ChevronLeft className="h-3.5 w-3.5" />

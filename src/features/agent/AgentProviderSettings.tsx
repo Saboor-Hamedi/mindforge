@@ -129,7 +129,7 @@ export const AgentProviderSettings: React.FC<AgentProviderSettingsProps> = ({
                   setSelectedId(p.id);
                   setShowKey(false);
                 }}
-                className="relative flex w-full cursor-pointer items-center justify-between gap-2 rounded-[5px] px-3 py-2 text-left transition-colors hover:bg-white/[0.04]"
+                className="relative flex w-full cursor-pointer items-center justify-between gap-2 rounded-[5px] px-3 py-2 text-left transition-colors hover:bg-[var(--mf-hover)]"
                 style={{
                   backgroundColor: selected ? hexWithAlpha(palette.surface, 0.72) : 'transparent',
                 }}
@@ -186,7 +186,7 @@ export const AgentProviderSettings: React.FC<AgentProviderSettingsProps> = ({
               <button
                 type="button"
                 onClick={() => void handleSave(true)}
-                className="cursor-pointer rounded-[5px] px-2.5 py-1 text-[11px] font-medium transition-colors hover:bg-white/8"
+                className="cursor-pointer rounded-[5px] px-2.5 py-1 text-[11px] font-medium transition-colors hover:bg-[var(--mf-hover-strong)]"
                 style={pillBtnStyle}
               >
                 Use Provider
@@ -252,7 +252,7 @@ export const AgentProviderSettings: React.FC<AgentProviderSettingsProps> = ({
                     key={m}
                     type="button"
                     onClick={() => updateSelected({ model: m })}
-                    className="cursor-pointer rounded-[4px] px-2 py-0.5 font-mono text-[10px] transition-colors hover:bg-white/6"
+                    className="cursor-pointer rounded-[4px] px-2 py-0.5 font-mono text-[10px] transition-colors hover:bg-[var(--mf-hover)]"
                     style={{
                       backgroundColor: active
                         ? hexWithAlpha(palette.accent, 0.16)

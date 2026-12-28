@@ -159,7 +159,7 @@ export const TabBarItem: React.FC<TabBarItemProps> = React.memo(
             e.stopPropagation();
             onClose(tab.fileId);
           }}
-          className={`flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded transition-all hover:bg-white/10 hover:opacity-100 ${
+          className={`flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded transition-all hover:bg-[var(--mf-hover-strong)] hover:opacity-100 ${
             active ? 'opacity-55 group-hover:opacity-90' : 'opacity-0 group-hover:opacity-65'
           }`}
           style={{ color: active ? palette.text : palette.muted }}

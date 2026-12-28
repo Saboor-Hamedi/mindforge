@@ -150,7 +150,7 @@ export const KeybindingRecorderModal: React.FC<KeybindingRecorderModalProps> = (
             type="button"
             onClick={onClose}
             title="Cancel (Esc)"
-            className="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md transition-colors hover:bg-white/5"
+            className="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md transition-colors hover:bg-[var(--mf-hover)]"
             style={{ color: palette.muted }}
           >
             <X className="h-3.5 w-3.5" />
@@ -248,7 +248,7 @@ export const KeybindingRecorderModal: React.FC<KeybindingRecorderModalProps> = (
                 <button
                   type="button"
                   onClick={onResetDefault}
-                  className="flex h-6 cursor-pointer items-center gap-1 rounded-[5px] px-2 text-[10.5px] font-medium transition-colors hover:bg-white/[0.06]"
+                  className="flex h-6 cursor-pointer items-center gap-1 rounded-[5px] px-2 text-[10.5px] font-medium transition-colors hover:bg-[var(--mf-hover)]"
                   style={{
                     color: hexWithAlpha(palette.muted, 0.95),
                     border: `1px solid ${hexWithAlpha(palette.border, 0.34)}`,
@@ -288,7 +288,7 @@ export const KeybindingRecorderModal: React.FC<KeybindingRecorderModalProps> = (
             <button
               type="button"
               onClick={onClose}
-              className="h-7 cursor-pointer rounded-md px-2.5 text-[11px] font-medium transition-colors hover:bg-white/5"
+              className="h-7 cursor-pointer rounded-md px-2.5 text-[11px] font-medium transition-colors hover:bg-[var(--mf-hover)]"
               style={{ color: palette.muted }}
             >
               Cancel
@@ -297,7 +297,7 @@ export const KeybindingRecorderModal: React.FC<KeybindingRecorderModalProps> = (
               <button
                 type="button"
                 onClick={() => onCommit('swap')}
-                className="flex h-7 cursor-pointer items-center gap-1 rounded-md px-2.5 text-[11px] font-semibold transition-colors hover:bg-white/10"
+                className="flex h-7 cursor-pointer items-center gap-1 rounded-md px-2.5 text-[11px] font-semibold transition-colors hover:bg-[var(--mf-hover-strong)]"
                 style={{
                   backgroundColor: hexWithAlpha(palette.surface, 0.72),
                   border: `1px solid ${hexWithAlpha(palette.border, 0.48)}`,

@@ -101,7 +101,7 @@ export const MarketplaceBrowseTab: React.FC<MarketplaceBrowseTabProps> = React.m
         <button
           type="button"
           onClick={onToggleLspOpen}
-          className="flex w-full cursor-pointer items-center justify-between px-2.5 py-1.5 text-[10.5px] font-medium transition-colors hover:bg-white/[0.03]"
+          className="flex w-full cursor-pointer items-center justify-between px-2.5 py-1.5 text-[10.5px] font-medium transition-colors hover:bg-[var(--mf-hover)]"
           style={{ color: hexWithAlpha(palette.muted, 0.9) }}
         >
           <span className="flex items-center gap-1">
@@ -123,7 +123,7 @@ export const MarketplaceBrowseTab: React.FC<MarketplaceBrowseTabProps> = React.m
                 <div
                   key={srv.id}
                   onClick={() => onSelect({ kind: 'lsp', id: srv.id })}
-                  className="group mx-1 flex cursor-pointer items-center gap-2 rounded-[3px] px-2 py-1.5 transition-colors hover:bg-white/[0.04]"
+                  className="group mx-1 flex cursor-pointer items-center gap-2 rounded-[3px] px-2 py-1.5 transition-colors hover:bg-[var(--mf-hover)]"
                   style={{ backgroundColor: isSel ? hexWithAlpha(palette.text, 0.07) : 'transparent' }}
                 >
                   <ExtensionIcon label={srv.monogram} color={srv.color} size="sm" />
@@ -146,7 +146,7 @@ export const MarketplaceBrowseTab: React.FC<MarketplaceBrowseTabProps> = React.m
                             onSelect({ kind: 'lsp', id: srv.id });
                             onInstallLsp(srv.id);
                           }}
-                          className="shrink-0 cursor-pointer rounded-[3px] px-1.5 py-[1px] text-[9.5px] font-medium opacity-0 transition-opacity hover:bg-white/10 group-hover:opacity-100 disabled:opacity-40"
+                          className="shrink-0 cursor-pointer rounded-[3px] px-1.5 py-[1px] text-[9.5px] font-medium opacity-0 transition-opacity hover:bg-[var(--mf-hover-strong)] group-hover:opacity-100 disabled:opacity-40"
                           style={{ border: `1px solid ${hexWithAlpha(palette.border, 0.5)}`, color: palette.text }}
                         >
                           {isBusy ? '…' : 'Install'}
@@ -168,7 +168,7 @@ export const MarketplaceBrowseTab: React.FC<MarketplaceBrowseTabProps> = React.m
     <button
       type="button"
       onClick={onToggleInstalledOpen}
-      className="flex w-full cursor-pointer items-center justify-between px-2.5 py-1.5 text-[10.5px] font-medium transition-colors hover:bg-white/[0.03]"
+      className="flex w-full cursor-pointer items-center justify-between px-2.5 py-1.5 text-[10.5px] font-medium transition-colors hover:bg-[var(--mf-hover)]"
       style={{
         color: hexWithAlpha(palette.muted, 0.9),
         borderTop: `1px solid ${hexWithAlpha(palette.border, 0.2)}`,
@@ -191,7 +191,7 @@ export const MarketplaceBrowseTab: React.FC<MarketplaceBrowseTabProps> = React.m
             <div
               key={`inst_theme_${ext.id}`}
               onClick={() => onSelect({ kind: 'theme', ext })}
-              className="mx-1 flex cursor-pointer items-center gap-2 rounded-[3px] px-2 py-1.5 transition-colors hover:bg-white/[0.04]"
+              className="mx-1 flex cursor-pointer items-center gap-2 rounded-[3px] px-2 py-1.5 transition-colors hover:bg-[var(--mf-hover)]"
               style={{ backgroundColor: isSel ? hexWithAlpha(palette.text, 0.07) : 'transparent' }}
             >
               <ExtensionIcon
@@ -227,7 +227,7 @@ export const MarketplaceBrowseTab: React.FC<MarketplaceBrowseTabProps> = React.m
             <div
               key={plugin.id}
               onClick={() => onSelect({ kind: 'plugin', id: plugin.id })}
-              className="group mx-1 flex cursor-pointer items-center gap-2 rounded-[3px] px-2 py-1.5 transition-colors hover:bg-white/[0.04]"
+              className="group mx-1 flex cursor-pointer items-center gap-2 rounded-[3px] px-2 py-1.5 transition-colors hover:bg-[var(--mf-hover)]"
               style={{
                 backgroundColor: isSel ? hexWithAlpha(palette.text, 0.07) : 'transparent',
                 opacity: disabled ? 0.56 : 1,
@@ -252,7 +252,7 @@ export const MarketplaceBrowseTab: React.FC<MarketplaceBrowseTabProps> = React.m
                   onTogglePluginEnabled(plugin);
                 }}
                 data-tooltip={disabled ? `Enable ${plugin.name}` : `Disable ${plugin.name}`}
-                className="flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-[3px] opacity-0 transition-opacity hover:bg-white/10 group-hover:opacity-85"
+                className="flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-[3px] opacity-0 transition-opacity hover:bg-[var(--mf-hover-strong)] group-hover:opacity-85"
                 style={{ color: disabled ? palette.accent : palette.muted }}
               >
                 <Power className="h-3 w-3" />
@@ -268,7 +268,7 @@ export const MarketplaceBrowseTab: React.FC<MarketplaceBrowseTabProps> = React.m
         <button
           type="button"
           onClick={onToggleMarketplaceOpen}
-          className="flex w-full cursor-pointer items-center justify-between px-2.5 py-1.5 text-[10.5px] font-medium transition-colors hover:bg-white/[0.03]"
+          className="flex w-full cursor-pointer items-center justify-between px-2.5 py-1.5 text-[10.5px] font-medium transition-colors hover:bg-[var(--mf-hover)]"
           style={{
             color: hexWithAlpha(palette.muted, 0.9),
             borderTop: `1px solid ${hexWithAlpha(palette.border, 0.2)}`,
@@ -294,7 +294,7 @@ export const MarketplaceBrowseTab: React.FC<MarketplaceBrowseTabProps> = React.m
                 <div
                   key={plugin.id}
                   onClick={() => onSelect({ kind: 'plugin', id: plugin.id })}
-                  className="group mx-1 flex cursor-pointer items-center gap-2 rounded-[3px] px-2 py-1.5 transition-colors hover:bg-white/[0.04]"
+                  className="group mx-1 flex cursor-pointer items-center gap-2 rounded-[3px] px-2 py-1.5 transition-colors hover:bg-[var(--mf-hover)]"
                   style={{ backgroundColor: isSel ? hexWithAlpha(palette.text, 0.07) : 'transparent' }}
                 >
                   <ExtensionIcon label={mono.text} color={mono.color} size="sm" />
@@ -315,7 +315,7 @@ export const MarketplaceBrowseTab: React.FC<MarketplaceBrowseTabProps> = React.m
                           e.stopPropagation();
                           onInstallPlugin(plugin);
                         }}
-                        className="shrink-0 cursor-pointer rounded-[3px] px-1.5 py-[1px] text-[9.5px] font-medium opacity-0 transition-opacity hover:bg-white/10 group-hover:opacity-100"
+                        className="shrink-0 cursor-pointer rounded-[3px] px-1.5 py-[1px] text-[9.5px] font-medium opacity-0 transition-opacity hover:bg-[var(--mf-hover-strong)] group-hover:opacity-100"
                         style={{ border: `1px solid ${hexWithAlpha(palette.border, 0.5)}`, color: palette.text }}
                       >
                         Install
@@ -349,7 +349,7 @@ export const MarketplaceBrowseTab: React.FC<MarketplaceBrowseTabProps> = React.m
                       <div
                         key={ext.id}
                         onClick={() => onSelect({ kind: 'theme', ext })}
-                        className="group mx-1 flex cursor-pointer items-center gap-2 rounded-[3px] px-2 py-1.5 transition-colors hover:bg-white/[0.04]"
+                        className="group mx-1 flex cursor-pointer items-center gap-2 rounded-[3px] px-2 py-1.5 transition-colors hover:bg-[var(--mf-hover)]"
                         style={{ backgroundColor: isSel ? hexWithAlpha(palette.text, 0.07) : 'transparent' }}
                       >
                         <ExtensionIcon
@@ -382,7 +382,7 @@ export const MarketplaceBrowseTab: React.FC<MarketplaceBrowseTabProps> = React.m
                                   onSelect({ kind: 'theme', ext });
                                   onInstallVsx(ext);
                                 }}
-                                className="shrink-0 cursor-pointer rounded-[3px] px-1.5 py-[1px] text-[9.5px] font-medium opacity-0 transition-opacity hover:bg-white/10 group-hover:opacity-100 disabled:opacity-40"
+                                className="shrink-0 cursor-pointer rounded-[3px] px-1.5 py-[1px] text-[9.5px] font-medium opacity-0 transition-opacity hover:bg-[var(--mf-hover-strong)] group-hover:opacity-100 disabled:opacity-40"
                                 style={{ border: `1px solid ${hexWithAlpha(palette.border, 0.5)}`, color: palette.text }}
                               >
                                 {isBusy ? '…' : 'Install'}
@@ -405,7 +405,7 @@ export const MarketplaceBrowseTab: React.FC<MarketplaceBrowseTabProps> = React.m
                     <button
                       type="button"
                       onClick={onLoadMoreVsx}
-                      className="cursor-pointer rounded px-2 py-0.5 hover:bg-white/5"
+                      className="cursor-pointer rounded px-2 py-0.5 hover:bg-[var(--mf-hover)]"
                       style={{ color: palette.accent }}
                     >
                       Load more ({vsxResults.length} / {vsxTotal.toLocaleString()})

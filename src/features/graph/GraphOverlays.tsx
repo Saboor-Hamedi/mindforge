@@ -97,7 +97,7 @@ export const GraphOverlays: React.FC<GraphOverlaysProps> = React.memo(({
           onClick={onClose}
           data-tooltip="Back to editor"
           data-shortcut="Esc"
-          className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg transition-colors hover:bg-white/5"
+          className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg transition-colors hover:bg-[var(--mf-hover)]"
           style={{ color: palette.muted }}
         >
           <ArrowLeft className="h-3.5 w-3.5" />
@@ -286,7 +286,7 @@ export const GraphOverlays: React.FC<GraphOverlaysProps> = React.memo(({
             type="button"
             onClick={onFocusActiveFile}
             data-tooltip="Focus active editor file"
-            className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg transition-colors hover:bg-white/5"
+            className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg transition-colors hover:bg-[var(--mf-hover)]"
             style={{ color: palette.accent }}
           >
             <Crosshair className="h-3.5 w-3.5" />
@@ -296,7 +296,7 @@ export const GraphOverlays: React.FC<GraphOverlaysProps> = React.memo(({
           type="button"
           onClick={onZoomIn}
           data-tooltip="Zoom in"
-          className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg transition-colors hover:bg-white/5"
+          className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg transition-colors hover:bg-[var(--mf-hover)]"
           style={{ color: palette.muted }}
         >
           <ZoomIn className="h-3.5 w-3.5" />
@@ -305,7 +305,7 @@ export const GraphOverlays: React.FC<GraphOverlaysProps> = React.memo(({
           type="button"
           onClick={onZoomOut}
           data-tooltip="Zoom out"
-          className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg transition-colors hover:bg-white/5"
+          className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg transition-colors hover:bg-[var(--mf-hover)]"
           style={{ color: palette.muted }}
         >
           <ZoomOut className="h-3.5 w-3.5" />
@@ -315,7 +315,7 @@ export const GraphOverlays: React.FC<GraphOverlaysProps> = React.memo(({
           onClick={onFitCamera}
           data-tooltip="Fit graph"
           data-shortcut="F"
-          className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg transition-colors hover:bg-white/5"
+          className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg transition-colors hover:bg-[var(--mf-hover)]"
           style={{ color: palette.muted }}
         >
           <Maximize2 className="h-3.5 w-3.5" />
@@ -324,7 +324,7 @@ export const GraphOverlays: React.FC<GraphOverlaysProps> = React.memo(({
           type="button"
           onClick={onResetLayout}
           data-tooltip="Reset layout & pins"
-          className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg transition-colors hover:bg-white/5"
+          className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg transition-colors hover:bg-[var(--mf-hover)]"
           style={{ color: palette.muted }}
         >
           <RotateCcw className="h-3.5 w-3.5" />

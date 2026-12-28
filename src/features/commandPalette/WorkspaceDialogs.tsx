@@ -99,7 +99,7 @@ const DialogMenuShell: React.FC<DialogMenuShellProps> = ({
             type="button"
             onClick={onClose}
             title="Close (Esc)"
-            className="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md transition-colors hover:bg-white/5"
+            className="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md transition-colors hover:bg-[var(--mf-hover)]"
             style={{ color: palette.muted }}
           >
             <X className="h-3.5 w-3.5" />
@@ -187,7 +187,7 @@ export const CreateNodeModal: React.FC<{
             <button
               type="button"
               onClick={onClose}
-              className="h-7 cursor-pointer rounded-md px-2.5 text-[11px] font-medium transition-colors hover:bg-white/5"
+              className="h-7 cursor-pointer rounded-md px-2.5 text-[11px] font-medium transition-colors hover:bg-[var(--mf-hover)]"
               style={{ color: palette.muted }}
             >
               Cancel
@@ -281,7 +281,7 @@ export const RenameModal: React.FC<{
             <button
               type="button"
               onClick={onClose}
-              className="h-7 cursor-pointer rounded-md px-2.5 text-[11px] font-medium transition-colors hover:bg-white/5"
+              className="h-7 cursor-pointer rounded-md px-2.5 text-[11px] font-medium transition-colors hover:bg-[var(--mf-hover)]"
               style={{ color: palette.muted }}
             >
               Cancel
@@ -413,7 +413,7 @@ export const DeleteConfirmModal: React.FC<{
           <button
             type="button"
             onClick={onClose}
-            className="h-7 cursor-pointer rounded-md px-2.5 text-[11px] font-medium transition-colors hover:bg-white/5"
+            className="h-7 cursor-pointer rounded-md px-2.5 text-[11px] font-medium transition-colors hover:bg-[var(--mf-hover)]"
             style={{ color: palette.muted }}
           >
             Cancel

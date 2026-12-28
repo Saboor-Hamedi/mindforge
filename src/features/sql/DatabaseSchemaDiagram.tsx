@@ -365,7 +365,7 @@ export const DatabaseSchemaDiagram: React.FC<DatabaseSchemaDiagramProps> = ({
             type="button"
             onClick={handleExportSvg}
             data-tooltip="Export ER diagram as SVG"
-            className="flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 hover:bg-white/5"
+            className="flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 hover:bg-[var(--mf-hover)]"
             style={{
               color: palette.text,
               border: `1px solid ${hexWithAlpha(palette.border, 0.4)}`,
@@ -397,7 +397,7 @@ export const DatabaseSchemaDiagram: React.FC<DatabaseSchemaDiagramProps> = ({
               setZoom(1);
             }}
             data-tooltip="Reset layout & zoom"
-            className="flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 hover:bg-white/5"
+            className="flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 hover:bg-[var(--mf-hover)]"
             style={{
               color: palette.text,
               border: `1px solid ${hexWithAlpha(palette.border, 0.4)}`,
@@ -414,7 +414,7 @@ export const DatabaseSchemaDiagram: React.FC<DatabaseSchemaDiagramProps> = ({
             <button
               type="button"
               onClick={() => setZoom((z) => Math.max(0.45, Number((z - 0.1).toFixed(2))))}
-              className="cursor-pointer px-1.5 py-1 hover:bg-white/5"
+              className="cursor-pointer px-1.5 py-1 hover:bg-[var(--mf-hover)]"
               style={{ color: palette.muted }}
             >
               <Minus className="h-3 w-3" />
@@ -425,7 +425,7 @@ export const DatabaseSchemaDiagram: React.FC<DatabaseSchemaDiagramProps> = ({
             <button
               type="button"
               onClick={() => setZoom((z) => Math.min(1.85, Number((z + 0.1).toFixed(2))))}
-              className="cursor-pointer px-1.5 py-1 hover:bg-white/5"
+              className="cursor-pointer px-1.5 py-1 hover:bg-[var(--mf-hover)]"
               style={{ color: palette.muted }}
             >
               <Plus className="h-3 w-3" />
@@ -437,7 +437,7 @@ export const DatabaseSchemaDiagram: React.FC<DatabaseSchemaDiagramProps> = ({
                 setPan({ x: 0, y: 0 });
               }}
               data-tooltip="Fit 100%"
-              className="cursor-pointer px-1.5 py-1 hover:bg-white/5"
+              className="cursor-pointer px-1.5 py-1 hover:bg-[var(--mf-hover)]"
               style={{ color: palette.muted }}
             >
               <Maximize2 className="h-3 w-3" />
@@ -447,7 +447,7 @@ export const DatabaseSchemaDiagram: React.FC<DatabaseSchemaDiagramProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="ml-1 flex h-7 w-7 cursor-pointer items-center justify-center rounded-md hover:bg-white/10"
+            className="ml-1 flex h-7 w-7 cursor-pointer items-center justify-center rounded-md hover:bg-[var(--mf-hover-strong)]"
             style={{ color: palette.muted }}
           >
             <X className="h-4 w-4" />

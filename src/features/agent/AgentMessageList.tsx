@@ -59,7 +59,7 @@ const AgentMessageRow: React.FC<AgentMessageRowProps> = React.memo(
             data-tooltip={copied ? 'Copied' : 'Copy response'}
             data-tooltip-pos="top"
             aria-label="Copy response"
-            className="flex h-6 items-center gap-1 rounded-md px-1.5 text-[10.5px] font-medium opacity-0 transition-all group-hover:opacity-80 hover:bg-white/8 hover:!opacity-100"
+            className="flex h-6 items-center gap-1 rounded-md px-1.5 text-[10.5px] font-medium opacity-0 transition-all group-hover:opacity-80 hover:bg-[var(--mf-hover-strong)] hover:!opacity-100"
             style={{ color: copied ? '#10B981' : palette.muted }}
           >
             {copied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}

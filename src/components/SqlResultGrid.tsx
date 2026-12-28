@@ -256,7 +256,7 @@ export const SqlResultGrid: React.FC<SqlResultGridProps> = ({
                   .map((item) => (
                     <div
                       key={item.id}
-                      className="group mb-1 rounded-md p-1.5 transition-colors hover:bg-white/5"
+                      className="group mb-1 rounded-md p-1.5 transition-colors hover:bg-[var(--mf-hover)]"
                       style={{ border: `1px solid ${hexWithAlpha(palette.border, 0.25)}` }}
                     >
                       <div className="flex items-start justify-between gap-1">
@@ -291,7 +291,7 @@ export const SqlResultGrid: React.FC<SqlResultGridProps> = ({
                   type="button"
                   onClick={() => onRunQuickQuery(`SELECT * FROM ${tbl.name} LIMIT 50;`)}
                   title={`Click to query ${tbl.name}`}
-                  className="flex w-full cursor-pointer items-center justify-between rounded px-2 py-1 text-left font-mono text-[11px] font-medium transition-colors hover:bg-white/5"
+                  className="flex w-full cursor-pointer items-center justify-between rounded px-2 py-1 text-left font-mono text-[11px] font-medium transition-colors hover:bg-[var(--mf-hover)]"
                   style={{ color: palette.text }}
                 >
                   <span className="flex min-w-0 items-center gap-1.5 truncate">
@@ -386,7 +386,7 @@ export const SqlResultGrid: React.FC<SqlResultGridProps> = ({
               <button
                 type="button"
                 onClick={handleCopyCsv}
-                className="flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] transition-colors hover:bg-white/5"
+                className="flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] transition-colors hover:bg-[var(--mf-hover)]"
                 style={{ color: copiedKind === 'csv' ? '#10B981' : palette.muted }}
               >
                 {copiedKind === 'csv' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
@@ -396,7 +396,7 @@ export const SqlResultGrid: React.FC<SqlResultGridProps> = ({
               <button
                 type="button"
                 onClick={handleCopyJson}
-                className="flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] transition-colors hover:bg-white/5"
+                className="flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] transition-colors hover:bg-[var(--mf-hover)]"
                 style={{ color: copiedKind === 'json' ? '#10B981' : palette.muted }}
               >
                 {copiedKind === 'json' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
@@ -406,7 +406,7 @@ export const SqlResultGrid: React.FC<SqlResultGridProps> = ({
               <button
                 type="button"
                 onClick={handleCopyMarkdown}
-                className="flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] transition-colors hover:bg-white/5"
+                className="flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] transition-colors hover:bg-[var(--mf-hover)]"
                 style={{ color: copiedKind === 'md' ? '#10B981' : palette.muted }}
               >
                 {copiedKind === 'md' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
@@ -422,7 +422,7 @@ export const SqlResultGrid: React.FC<SqlResultGridProps> = ({
                     )
                   }
                   title="Run EXPLAIN query plan"
-                  className="flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] transition-colors hover:bg-white/5"
+                  className="flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] transition-colors hover:bg-[var(--mf-hover)]"
                   style={{ color: palette.accent }}
                 >
                   <Gauge className="h-3 w-3" />
@@ -434,7 +434,7 @@ export const SqlResultGrid: React.FC<SqlResultGridProps> = ({
                 type="button"
                 onClick={handleDownloadCsv}
                 title="Download CSV"
-                className="flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] transition-colors hover:bg-white/5"
+                className="flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] transition-colors hover:bg-[var(--mf-hover)]"
                 style={{ color: palette.muted }}
               >
                 <Download className="h-3 w-3" />
@@ -444,7 +444,7 @@ export const SqlResultGrid: React.FC<SqlResultGridProps> = ({
                 type="button"
                 onClick={handleDownloadJson}
                 title="Download JSON"
-                className="flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] transition-colors hover:bg-white/5"
+                className="flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] transition-colors hover:bg-[var(--mf-hover)]"
                 style={{ color: palette.muted }}
               >
                 <span className="font-mono text-[9.5px]">.json</span>
@@ -486,7 +486,7 @@ export const SqlResultGrid: React.FC<SqlResultGridProps> = ({
                       <th
                         key={col}
                         onClick={() => handleSort(col)}
-                        className="cursor-pointer px-3 py-1.5 font-semibold whitespace-nowrap select-none transition-colors hover:bg-white/5"
+                        className="cursor-pointer px-3 py-1.5 font-semibold whitespace-nowrap select-none transition-colors hover:bg-[var(--mf-hover)]"
                         style={{
                           color: isSorted ? palette.accent : palette.text,
                           borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.7)}`,
@@ -511,7 +511,7 @@ export const SqlResultGrid: React.FC<SqlResultGridProps> = ({
                 {filteredAndSortedRows.map((row, rIdx) => (
                   <tr
                     key={rIdx}
-                    className="transition-colors hover:bg-white/[0.03]"
+                    className="transition-colors hover:bg-[var(--mf-hover)]"
                     style={{
                       borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.3)}`,
                     }}
@@ -536,7 +536,7 @@ export const SqlResultGrid: React.FC<SqlResultGridProps> = ({
                         <td
                           key={col}
                           onClick={() => setSelectedCell({ col, value: formatCellValue(raw) })}
-                          className={`max-w-[320px] cursor-pointer truncate px-3 py-1 hover:bg-white/[0.04] ${isNum ? 'text-right' : ''}`}
+                          className={`max-w-[320px] cursor-pointer truncate px-3 py-1 hover:bg-[var(--mf-hover)] ${isNum ? 'text-right' : ''}`}
                           title="Click to inspect full cell value"
                           style={{
                             color: isNull
@@ -585,7 +585,7 @@ export const SqlResultGrid: React.FC<SqlResultGridProps> = ({
                   void navigator.clipboard?.writeText(selectedCell.value);
                   onToast(`Copied ${selectedCell.col} value`);
                 }}
-                className="flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[10px] hover:bg-white/5"
+                className="flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[10px] hover:bg-[var(--mf-hover)]"
                 style={{ color: palette.muted }}
               >
                 <Copy className="h-3 w-3" />

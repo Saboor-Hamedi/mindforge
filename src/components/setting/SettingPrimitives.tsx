@@ -53,7 +53,7 @@ export const SettingRow: React.FC<{
   children: React.ReactNode;
 }> = ({ label, hint, palette, last, children }) => (
   <div
-    className="flex flex-wrap items-center justify-between gap-4 px-4 py-3.5 transition-colors hover:bg-white/[0.025]"
+    className="flex flex-wrap items-center justify-between gap-4 px-4 py-3.5 transition-colors hover:bg-[var(--mf-hover)]"
     style={{
       borderBottom: last
         ? undefined
@@ -177,7 +177,7 @@ export const SettingStepper: React.FC<{
       aria-label="Decrease"
       disabled={decDisabled}
       onClick={onDec}
-      className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-l-[6px] opacity-80 transition-colors hover:bg-white/10 hover:opacity-100 disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent"
+      className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-l-[6px] opacity-80 transition-colors hover:bg-[var(--mf-hover-strong)] hover:opacity-100 disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent"
       style={{ color: palette.text }}
     >
       <Minus className="h-3 w-3" />
@@ -199,7 +199,7 @@ export const SettingStepper: React.FC<{
       aria-label="Increase"
       disabled={incDisabled}
       onClick={onInc}
-      className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-r-[6px] opacity-80 transition-colors hover:bg-white/10 hover:opacity-100 disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent"
+      className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-r-[6px] opacity-80 transition-colors hover:bg-[var(--mf-hover-strong)] hover:opacity-100 disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent"
       style={{ color: palette.text }}
     >
       <Plus className="h-3 w-3" />

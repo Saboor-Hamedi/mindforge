@@ -233,7 +233,7 @@ export const ThemePickerPalette: React.FC<ThemePickerPaletteProps> = ({
           type="button"
           onClick={revertAndBack}
           title="Back to Command Palette"
-          className="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded transition-colors hover:bg-white/8"
+          className="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded transition-colors hover:bg-[var(--mf-hover-strong)]"
           style={{ color: palette.muted }}
         >
           <ArrowLeft className="h-3.5 w-3.5" />

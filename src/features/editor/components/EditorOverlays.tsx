@@ -608,7 +608,7 @@ export const EditorOverlays: React.FC<EditorOverlaysProps> = ({
                   onJumpToSymbolLocation?.(item);
                   onCloseReferencesPeek?.();
                 }}
-                className="flex w-full cursor-pointer items-center justify-between gap-3 px-3.5 py-1.5 text-left transition-colors hover:bg-white/5"
+                className="flex w-full cursor-pointer items-center justify-between gap-3 px-3.5 py-1.5 text-left transition-colors hover:bg-[var(--mf-hover)]"
               >
                 <div className="flex min-w-0 items-center gap-2">
                   {item.isDefinition && (

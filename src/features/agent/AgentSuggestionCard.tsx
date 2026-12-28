@@ -154,7 +154,7 @@ export const AgentSuggestionCard: React.FC<AgentSuggestionCardProps> = React.mem
                   `Explain the trade-offs and edge cases of your suggested change "${suggestion.title || 'update'}"${suggestion.file ? ` in ${suggestion.file}` : ''}.`
                 )
               }
-              className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors hover:bg-white/8"
+              className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors hover:bg-[var(--mf-hover-strong)]"
               style={{ color: palette.muted }}
             >
               <MessageSquareText className="h-3 w-3" />
@@ -172,7 +172,7 @@ export const AgentSuggestionCard: React.FC<AgentSuggestionCardProps> = React.mem
               setInserted(true);
               window.setTimeout(() => setInserted(false), 1400);
             }}
-            className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors hover:bg-white/8"
+            className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors hover:bg-[var(--mf-hover-strong)]"
             style={{ color: inserted ? palette.accent : palette.text }}
           >
             {inserted ? <Check className="h-3 w-3" /> : <CornerDownLeft className="h-3 w-3" />}

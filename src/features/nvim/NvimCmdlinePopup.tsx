@@ -243,7 +243,7 @@ export const NvimCmdlinePopup: React.FC<NvimCmdlinePopupProps> = ({
                     e.preventDefault();
                     submit(activeDoc.examples[0]);
                   }}
-                  className="shrink-0 cursor-pointer rounded px-1.5 py-0.5 font-mono text-[10px] hover:bg-white/5"
+                  className="shrink-0 cursor-pointer rounded px-1.5 py-0.5 font-mono text-[10px] hover:bg-[var(--mf-hover)]"
                   style={{ color: palette.accent }}
                 >
                   {activeDoc.examples[0]}

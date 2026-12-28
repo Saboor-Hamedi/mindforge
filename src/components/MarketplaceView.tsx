@@ -533,7 +533,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
             setRefreshTick((n) => n + 1);
           }}
           data-tooltip="Refresh Marketplace"
-          className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md opacity-65 transition-opacity hover:bg-white/5 hover:opacity-100"
+          className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md opacity-65 transition-opacity hover:bg-[var(--mf-hover)] hover:opacity-100"
           style={{ color: palette.muted }}
         >
           <RefreshCw className={`h-3 w-3 ${vsxLoading ? 'animate-spin' : ''}`} />
@@ -547,7 +547,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
               onApplyCustomTheme?.(null);
               onStatusToast?.('Restored built-in theme');
             }}
-            className="flex h-6 cursor-pointer items-center gap-1 rounded px-2 text-[10.5px] opacity-75 transition-opacity hover:bg-white/5 hover:opacity-100"
+            className="flex h-6 cursor-pointer items-center gap-1 rounded px-2 text-[10.5px] opacity-75 transition-opacity hover:bg-[var(--mf-hover)] hover:opacity-100"
             style={{ color: palette.muted }}
           >
             <span>Use Built-in Theme</span>

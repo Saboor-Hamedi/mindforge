@@ -23,7 +23,7 @@ export const FormatButton: React.FC<FormatButtonProps> = ({ palette, onFormat })
     data-shortcut-action="formatDocument"
     data-shortcut="Alt+Shift+F"
     aria-label="Format file"
-    className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[5px] opacity-65 transition-all hover:bg-white/8 hover:opacity-100"
+    className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[5px] opacity-65 transition-all hover:bg-[var(--mf-hover-strong)] hover:opacity-100"
     style={{ color: palette.muted }}
   >
     <RefreshCw className="h-3.5 w-3.5" />

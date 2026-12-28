@@ -85,7 +85,7 @@ export const AgentSessionHeader: React.FC<AgentSessionHeaderProps> = React.memo(
           type="button"
           onClick={() => onSetSessionDropdownOpen((v) => !v)}
           data-tooltip="Switch or search saved sessions"
-          className="flex max-w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-left transition-colors hover:bg-white/6"
+          className="flex max-w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-left transition-colors hover:bg-[var(--mf-hover)]"
           style={{
             backgroundColor: sessionDropdownOpen ? hexWithAlpha(palette.accent, 0.12) : 'transparent',
             color: palette.text,
@@ -226,7 +226,7 @@ export const AgentSessionHeader: React.FC<AgentSessionHeaderProps> = React.memo(
             onClick={onCycleLearnerLevel}
             data-tooltip="Mentor level (click to cycle)"
             data-tooltip-sub={`Currently: ${learnerLevel}`}
-            className="cursor-pointer rounded px-1 py-0.5 text-[11px] font-medium capitalize transition-colors hover:bg-white/6"
+            className="cursor-pointer rounded px-1 py-0.5 text-[11px] font-medium capitalize transition-colors hover:bg-[var(--mf-hover)]"
             style={{ color: hexWithAlpha(palette.accent, 0.92) }}
           >
             {learnerLevel}
@@ -253,7 +253,7 @@ export const AgentSessionHeader: React.FC<AgentSessionHeaderProps> = React.memo(
           onClick={onNewSession}
           data-tooltip="New session"
           aria-label="New session"
-          className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md opacity-75 transition-all hover:bg-white/8 hover:opacity-100"
+          className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md opacity-75 transition-all hover:bg-[var(--mf-hover-strong)] hover:opacity-100"
           style={{ color: palette.text }}
         >
           <Plus className="h-3.5 w-3.5" />
@@ -265,7 +265,7 @@ export const AgentSessionHeader: React.FC<AgentSessionHeaderProps> = React.memo(
           onClick={() => setAgentMenuOpen((v) => !v)}
           data-tooltip="Agent settings & session"
           aria-label="Agent settings"
-          className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md opacity-75 transition-all hover:bg-white/8 hover:opacity-100"
+          className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md opacity-75 transition-all hover:bg-[var(--mf-hover-strong)] hover:opacity-100"
           style={{
             color: agentMenuOpen ? palette.accent : hasAgentKey ? palette.text : palette.muted,
             backgroundColor: agentMenuOpen ? hexWithAlpha(palette.accent, 0.14) : 'transparent',

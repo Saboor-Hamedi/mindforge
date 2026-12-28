@@ -91,7 +91,7 @@ export const AgentCodeWrapper: React.FC<AgentCodeWrapperProps> = React.memo(
               data-tooltip={wrapped ? 'Disable line wrap' : 'Wrap long lines'}
               data-tooltip-pos="top"
               aria-label="Toggle line wrap"
-              className="flex h-6 w-6 cursor-pointer items-center justify-center rounded transition-colors hover:bg-white/8"
+              className="flex h-6 w-6 cursor-pointer items-center justify-center rounded transition-colors hover:bg-[var(--mf-hover-strong)]"
               style={{
                 color: wrapped ? palette.accent : palette.muted,
                 backgroundColor: wrapped ? hexWithAlpha(palette.accent, 0.12) : 'transparent',
@@ -105,7 +105,7 @@ export const AgentCodeWrapper: React.FC<AgentCodeWrapperProps> = React.memo(
               data-tooltip={showLines ? 'Hide line numbers' : 'Show line numbers'}
               data-tooltip-pos="top"
               aria-label="Toggle line numbers"
-              className="flex h-6 w-6 cursor-pointer items-center justify-center rounded transition-colors hover:bg-white/8"
+              className="flex h-6 w-6 cursor-pointer items-center justify-center rounded transition-colors hover:bg-[var(--mf-hover-strong)]"
               style={{
                 color: showLines ? palette.accent : palette.muted,
                 backgroundColor: showLines ? hexWithAlpha(palette.accent, 0.12) : 'transparent',
@@ -124,7 +124,7 @@ export const AgentCodeWrapper: React.FC<AgentCodeWrapperProps> = React.memo(
               }}
               data-tooltip={inserted ? 'Inserted' : 'Insert at cursor'}
               data-tooltip-pos="top"
-              className="flex h-6 cursor-pointer items-center gap-1 rounded px-1.5 text-[10.5px] font-medium transition-colors hover:bg-white/8"
+              className="flex h-6 cursor-pointer items-center gap-1 rounded px-1.5 text-[10.5px] font-medium transition-colors hover:bg-[var(--mf-hover-strong)]"
               style={{
                 color: inserted ? palette.accent : palette.muted,
                 fontFamily: "'Plus Jakarta Sans', system-ui, sans-serif",
@@ -142,7 +142,7 @@ export const AgentCodeWrapper: React.FC<AgentCodeWrapperProps> = React.memo(
               }}
               data-tooltip={copied ? 'Copied' : 'Copy snippet'}
               data-tooltip-pos="top"
-              className="flex h-6 cursor-pointer items-center gap-1 rounded px-1.5 text-[10.5px] font-medium transition-colors hover:bg-white/8"
+              className="flex h-6 cursor-pointer items-center gap-1 rounded px-1.5 text-[10.5px] font-medium transition-colors hover:bg-[var(--mf-hover-strong)]"
               style={{
                 color: copied ? palette.accent : palette.muted,
                 fontFamily: "'Plus Jakarta Sans', system-ui, sans-serif",

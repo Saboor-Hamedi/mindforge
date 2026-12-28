@@ -255,7 +255,7 @@ export const EditorFindBar: React.FC<EditorFindBarProps> = ({
           disabled={matchCount === 0}
           onClick={() => onJumpMatch(-1)}
           data-tooltip={`Previous (${shortcuts.prevLabel} / Shift+Enter)`}
-          className="flex h-6 w-5 cursor-pointer items-center justify-center rounded hover:bg-white/5 disabled:opacity-30"
+          className="flex h-6 w-5 cursor-pointer items-center justify-center rounded hover:bg-[var(--mf-hover)] disabled:opacity-30"
           style={{ color: palette.muted }}
         >
           <ChevronUp className="h-3.5 w-3.5" />
@@ -265,7 +265,7 @@ export const EditorFindBar: React.FC<EditorFindBarProps> = ({
           disabled={matchCount === 0}
           onClick={() => onJumpMatch(1)}
           data-tooltip={`Next (${shortcuts.nextLabel} / Enter)`}
-          className="flex h-6 w-5 cursor-pointer items-center justify-center rounded hover:bg-white/5 disabled:opacity-30"
+          className="flex h-6 w-5 cursor-pointer items-center justify-center rounded hover:bg-[var(--mf-hover)] disabled:opacity-30"
           style={{ color: palette.muted }}
         >
           <ChevronDown className="h-3.5 w-3.5" />
@@ -274,7 +274,7 @@ export const EditorFindBar: React.FC<EditorFindBarProps> = ({
           type="button"
           onClick={onClose}
           data-tooltip={`Close (${shortcuts.closeLabel})`}
-          className="flex h-6 w-5 cursor-pointer items-center justify-center rounded hover:bg-white/5"
+          className="flex h-6 w-5 cursor-pointer items-center justify-center rounded hover:bg-[var(--mf-hover)]"
           style={{ color: palette.muted }}
         >
           <X className="h-3.5 w-3.5" />

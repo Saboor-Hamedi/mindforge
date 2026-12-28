@@ -72,7 +72,7 @@ export const GitDiffModal: React.FC<GitDiffModalProps> = React.memo(
                     if (activeDiffFile.fileId) onOpenFileById(activeDiffFile.fileId);
                     onClose();
                   }}
-                  className="cursor-pointer rounded px-2 py-1 text-[11px] font-medium transition-colors hover:bg-white/10"
+                  className="cursor-pointer rounded px-2 py-1 text-[11px] font-medium transition-colors hover:bg-[var(--mf-hover-strong)]"
                   style={{ color: palette.text }}
                 >
                   Open File

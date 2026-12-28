@@ -137,7 +137,7 @@ export const PythonEnvPickerModal: React.FC<PythonEnvPickerModalProps> = ({
                     onSelectEnv(env);
                     onClose();
                   }}
-                  className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-lg px-3 py-2 text-left transition-colors hover:bg-white/5"
+                  className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-lg px-3 py-2 text-left transition-colors hover:bg-[var(--mf-hover)]"
                   style={{
                     backgroundColor: selected ? hexWithAlpha(palette.accent, 0.14) : 'transparent',
                   }}
@@ -193,7 +193,7 @@ export const PythonEnvPickerModal: React.FC<PythonEnvPickerModalProps> = ({
                     onRunTerminalCommand('python -m venv .venv');
                     onClose();
                   }}
-                  className="cursor-pointer rounded px-2 py-0.5 font-medium hover:bg-white/5"
+                  className="cursor-pointer rounded px-2 py-0.5 font-medium hover:bg-[var(--mf-hover)]"
                   style={{ color: palette.text }}
                 >
                   + Create .venv
@@ -204,7 +204,7 @@ export const PythonEnvPickerModal: React.FC<PythonEnvPickerModalProps> = ({
                     onRunTerminalCommand('pip install -r requirements.txt');
                     onClose();
                   }}
-                  className="cursor-pointer rounded px-2 py-0.5 font-medium hover:bg-white/5"
+                  className="cursor-pointer rounded px-2 py-0.5 font-medium hover:bg-[var(--mf-hover)]"
                   style={{ color: palette.text }}
                 >
                   Install requirements.txt
@@ -218,7 +218,7 @@ export const PythonEnvPickerModal: React.FC<PythonEnvPickerModalProps> = ({
                   onSelectEnv(null);
                   onClose();
                 }}
-                className="cursor-pointer rounded px-2 py-0.5 hover:bg-white/5"
+                className="cursor-pointer rounded px-2 py-0.5 hover:bg-[var(--mf-hover)]"
                 style={{ color: palette.accent }}
               >
                 Reset

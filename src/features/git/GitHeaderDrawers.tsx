@@ -151,7 +151,7 @@ export const GitHeaderDrawers: React.FC<GitHeaderDrawersProps> = (props) => {
               setRemoteEditorOpen(false);
             }}
             data-tooltip="Init / Create Repository"
-            className="flex h-6 cursor-pointer items-center gap-1 rounded-[5px] px-1.5 text-[10.5px] font-medium transition-colors hover:bg-white/[0.06]"
+            className="flex h-6 cursor-pointer items-center gap-1 rounded-[5px] px-1.5 text-[10.5px] font-medium transition-colors hover:bg-[var(--mf-hover)]"
             style={{
               color: createRepoOpen ? palette.accent : palette.muted,
               backgroundColor: createRepoOpen ? hexWithAlpha(palette.accent, 0.14) : 'transparent',
@@ -167,7 +167,7 @@ export const GitHeaderDrawers: React.FC<GitHeaderDrawersProps> = (props) => {
               setCreateRepoOpen(false);
             }}
             data-tooltip={gitState.remoteUrl ? `Remote: ${gitState.remoteUrl}` : 'Connect Git Remote'}
-            className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[5px] transition-colors hover:bg-white/[0.06]"
+            className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[5px] transition-colors hover:bg-[var(--mf-hover)]"
             style={{
               color: remoteEditorOpen || gitState.remoteUrl ? palette.accent : palette.muted,
               backgroundColor: remoteEditorOpen ? hexWithAlpha(palette.accent, 0.14) : 'transparent',
@@ -180,7 +180,7 @@ export const GitHeaderDrawers: React.FC<GitHeaderDrawersProps> = (props) => {
             disabled={gitBusy}
             onClick={() => void onFetch()}
             data-tooltip="Fetch all remotes (--prune)"
-            className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[5px] transition-colors hover:bg-white/[0.06] disabled:opacity-40"
+            className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[5px] transition-colors hover:bg-[var(--mf-hover)] disabled:opacity-40"
             style={{ color: palette.muted }}
           >
             <RefreshCw className={`h-3 w-3 ${gitBusy ? 'animate-spin' : ''}`} />
@@ -276,7 +276,7 @@ export const GitHeaderDrawers: React.FC<GitHeaderDrawersProps> = (props) => {
                           setBranchMenuOpen(false);
                         }}
                         title={`Merge '${b}' into '${gitState.branch}'`}
-                        className="cursor-pointer rounded-[3px] p-0.5 hover:bg-white/10"
+                        className="cursor-pointer rounded-[3px] p-0.5 hover:bg-[var(--mf-hover-strong)]"
                         style={{ color: palette.accent }}
                       >
                         <GitMerge className="h-3 w-3" />
@@ -323,7 +323,7 @@ export const GitHeaderDrawers: React.FC<GitHeaderDrawersProps> = (props) => {
             disabled={gitBusy}
             onClick={() => void onPull()}
             data-tooltip={isNativeDesktop ? `git pull ${gitState.remoteName} ${gitState.branch}` : 'Pull from remote'}
-            className="flex cursor-pointer items-center gap-1 rounded-[4px] px-1.5 py-0.5 text-[10.5px] font-medium transition-colors hover:bg-white/[0.06] disabled:opacity-40"
+            className="flex cursor-pointer items-center gap-1 rounded-[4px] px-1.5 py-0.5 text-[10.5px] font-medium transition-colors hover:bg-[var(--mf-hover)] disabled:opacity-40"
             style={{ color: palette.text }}
           >
             <ArrowDownToLine className="h-3 w-3" style={{ color: palette.muted }} />
@@ -447,7 +447,7 @@ export const GitHeaderDrawers: React.FC<GitHeaderDrawersProps> = (props) => {
             <button
               type="button"
               onClick={() => onCopyText(`gh repo create ${gitState.repoName} --${gitState.visibility} --source=. --remote=origin --push`, 'Copied gh CLI command')}
-              className="flex shrink-0 cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 hover:bg-white/5"
+              className="flex shrink-0 cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 hover:bg-[var(--mf-hover)]"
               style={{ color: palette.accent }}
             >
               <Copy className="h-2.5 w-2.5" />

@@ -6,13 +6,6 @@
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Copy,
-  Edit3,
-  RotateCcw,
-  Trash2,
-  X,
-} from 'lucide-react';
-import {
   DatabaseConnection,
   FileWithPath,
   SqlDialect,
@@ -46,6 +39,10 @@ import {
   renderClickableTerminalLine,
 } from '../features/terminal/terminalHelpers';
 import { TerminalSessionsSidebar } from '../features/terminal/TerminalSessionsSidebar';
+import {
+  buildTerminalSessionMenuItems,
+  resolveAndOpenWorkspaceFromTerminal,
+} from '../features/terminal/terminalSessionMenu';
 
 export type { TerminalEntry };
 
@@ -591,45 +588,22 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
         }),
       }));
       autoScrollRef.current = true;
-      void (async () => {
-        try {
-          const resp = await fetch('/api/terminal/resolve-path', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ sessionId: sid, target: rawArg, cwd: fallbackCwd }),
-          });
-          const data = (await resp.json().catch(() => null)) as { ok?: boolean; path?: string; error?: string } | null;
-          if (!resp.ok || !data?.ok || !data.path) {
-            updateRuntime(sid, (prev) => ({
-              ...prev,
-              entries: appendScrollback(prev.entries, {
-                id: `err_${Date.now()}`,
-                kind: 'error',
-                text: `mind: ${data?.error || 'Could not resolve directory'}`,
-              }),
-            }));
-            return;
-          }
-          await onOpenWorkspacePath(data.path);
-          updateRuntime(sid, (prev) => ({
-            ...prev,
-            entries: appendScrollback(prev.entries, {
-              id: `ok_${Date.now()}`,
-              kind: 'info',
-              text: `Opened workspace: ${data.path}`,
-            }),
-          }));
-        } catch (err) {
-          updateRuntime(sid, (prev) => ({
-            ...prev,
-            entries: appendScrollback(prev.entries, {
-              id: `err_${Date.now()}`,
-              kind: 'error',
-              text: `mind: ${err instanceof Error ? err.message : 'Failed to open workspace'}`,
-            }),
-          }));
-        }
-      })();
+      void resolveAndOpenWorkspaceFromTerminal({
+        sessionId: sid,
+        target: rawArg,
+        cwd: fallbackCwd,
+        onOpenWorkspacePath,
+      }).then((result) => {
+        updateRuntime(sid, (prev) => ({
+          ...prev,
+          entries: appendScrollback(
+            prev.entries,
+            result.ok
+              ? { id: `ok_${Date.now()}`, kind: 'info', text: `Opened workspace: ${result.path}` }
+              : { id: `err_${Date.now()}`, kind: 'error', text: `mind: ${result.error}` }
+          ),
+        }));
+      });
       return;
     }
 
@@ -725,62 +699,26 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
       : `Shell: ${terminalProfile?.shellLabel ?? 'bash'}`;
 
   const menuSession = sessionMenu ? sessions.find((s) => s.id === sessionMenu.id) ?? null : null;
-  const sessionMenuItems: MenuEntry[] = menuSession
-    ? [
-        {
-          id: 'rename',
-          label: 'Rename Session',
-          icon: <Edit3 className="h-3.5 w-3.5" />,
-          onSelect: () => {
-            setRenameDraft(menuSession.name);
-            setRenamingId(menuSession.id);
-          },
-        },
-        {
-          id: 'color',
-          label: 'Change Color…',
-          icon: <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: menuSession.color }} />,
-          onSelect: () => {
-            setColorPickerPos({ x: sessionMenu?.x ?? 200, y: sessionMenu?.y ?? 200 });
-            setColorPickerId(menuSession.id);
-          },
-        },
-        {
-          id: 'duplicate',
-          label: 'Duplicate Session',
-          icon: <Copy className="h-3.5 w-3.5" />,
-          onSelect: () => handleDuplicateSession(menuSession.id),
-        },
-        { kind: 'separator', id: 'sep1' },
-        {
-          id: 'clear',
-          label: 'Clear Output',
-          icon: <Trash2 className="h-3.5 w-3.5" />,
-          onSelect: () => handleClearSession(menuSession.id),
-        },
-        {
-          id: 'restart',
-          label: 'Restart Shell',
-          icon: <RotateCcw className="h-3.5 w-3.5" />,
-          onSelect: () => {
-            void handleInterruptSession(menuSession.id);
-            onToast(`Restarted ${menuSession.name}`);
-          },
-        },
-        ...(sessions.length > 1
-          ? [
-              { kind: 'separator' as const, id: 'sep2' },
-              {
-                id: 'close',
-                label: 'Kill & Close',
-                icon: <X className="h-3.5 w-3.5" />,
-                danger: true,
-                onSelect: () => handleCloseSession(menuSession.id),
-              },
-            ]
-          : []),
-      ]
-    : [];
+  const sessionMenuItems: MenuEntry[] = buildTerminalSessionMenuItems({
+    menuSession,
+    menuPoint: sessionMenu,
+    totalSessions: sessions.length,
+    onStartRename: (sess) => {
+      setRenameDraft(sess.name);
+      setRenamingId(sess.id);
+    },
+    onOpenColorPicker: (id, pos) => {
+      setColorPickerPos(pos);
+      setColorPickerId(id);
+    },
+    onDuplicate: handleDuplicateSession,
+    onClear: handleClearSession,
+    onRestart: (sess) => {
+      void handleInterruptSession(sess.id);
+      onToast(`Restarted ${sess.name}`);
+    },
+    onClose: handleCloseSession,
+  });
 
   return (
     <div
@@ -798,7 +736,7 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
           setPanelHeight(272);
         }}
         data-tooltip="Drag to resize (double-click to reset)"
-        className="absolute inset-x-0 -top-[2px] z-10 h-[5px] cursor-ns-resize transition-colors hover:bg-white/10"
+        className="absolute inset-x-0 -top-[2px] z-10 h-[5px] cursor-ns-resize transition-colors hover:bg-[var(--mf-hover-strong)]"
         style={{ backgroundColor: isResizingHeight ? hexWithAlpha(palette.accent, 0.55) : undefined }}
       />
 

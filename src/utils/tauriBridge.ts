@@ -248,6 +248,23 @@ export function openNewIdeWindow(url: string): boolean {
   }
 }
 
+export async function openExternalUrl(url: string): Promise<boolean> {
+  if (!/^https?:\/\//i.test(url)) return false;
+  if (isTauriRuntime()) {
+    try {
+      await invoke<void>('open_in_browser', { target: url });
+      return true;
+    } catch {
+      // fall through to window.open fallback
+    }
+  }
+  try {
+    return Boolean(window.open(url, '_blank', 'noopener,noreferrer'));
+  } catch {
+    return false;
+  }
+}
+
 export async function tauriGetSystemInfo(): Promise<NativeSystemInfo | null> {
   if (!isTauriRuntime()) return null;
   try {

@@ -587,7 +587,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
                       if (first) jumpToLine(first.line - 1);
                     }}
                     data-tooltip={diagnostics[0]?.message || 'Jump to first diagnostic'}
-                    className="flex cursor-pointer items-center gap-1.5 rounded-[5px] px-1.5 py-0.5 whitespace-nowrap hover:bg-white/6"
+                    className="flex cursor-pointer items-center gap-1.5 rounded-[5px] px-1.5 py-0.5 whitespace-nowrap hover:bg-[var(--mf-hover)]"
                   >
                     {errorCount > 0 && (
                       <span className="flex items-center gap-0.5 text-rose-400 tabular-nums">

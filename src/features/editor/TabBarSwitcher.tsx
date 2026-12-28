@@ -246,7 +246,7 @@ export const TabBarSwitcher: React.FC<TabBarSwitcherProps> = React.memo(
                         e.stopPropagation();
                         onCloseTab(tab.fileId);
                       }}
-                      className="flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded opacity-55 transition-opacity hover:bg-white/10 hover:opacity-100"
+                      className="flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded opacity-55 transition-opacity hover:bg-[var(--mf-hover-strong)] hover:opacity-100"
                       style={{ color: palette.muted }}
                       title={`Close ${tab.title}`}
                     >

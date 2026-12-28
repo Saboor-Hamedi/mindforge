@@ -42,7 +42,7 @@ export const AgentFollowUpBar: React.FC<AgentFollowUpBarProps> = React.memo(
             key={item.label}
             type="button"
             onClick={() => onSelectPrompt(item.prompt)}
-            className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-[11.5px] font-medium transition-colors hover:bg-white/6"
+            className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-[11.5px] font-medium transition-colors hover:bg-[var(--mf-hover)]"
             style={{
               color: hexWithAlpha(palette.muted, 0.92),
               border: `1px solid ${hexWithAlpha(palette.border, 0.48)}`,

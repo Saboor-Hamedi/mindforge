@@ -3,8 +3,6 @@ import {
   BarChart3,
   BookOpen,
   Bot,
-  Braces,
-  Check,
   Command,
   Download,
   EyeOff,
@@ -29,7 +27,6 @@ import {
   AppSettings,
   FileWithPath,
   KeybindingActionId,
-  OpenTab,
   RightPaneTab,
   ThemePalette,
 } from '../types';
@@ -41,7 +38,7 @@ import {
   buildDynamicTitleMenuItems,
   TitleBarWindowControls,
 } from './titleBar/TitleBarWindowControls';
-import { isTauriRuntime, tauriStartDragging } from '../utils/tauriBridge';
+import { isTauriRuntime, openExternalUrl, tauriStartDragging } from '../utils/tauriBridge';
 import {
   detectHostPlatform,
   downloadUpdateAsset,
@@ -50,16 +47,15 @@ import {
   LiveReleaseInfo,
 } from '../features/updater/releaseClient';
 
+const TITLEBAR_INTERACTIVE_SELECTOR =
+  'button, input, textarea, a, [role="button"], [role="tab"], [role="listbox"], [role="option"], [data-tab-item], [data-dropdown], [data-no-drag], [draggable="true"]';
+
 interface AppTitleBarProps {
   settings: AppSettings;
   palette: ThemePalette;
   appMode: AppMode;
-  tabs: OpenTab[];
   files: FileWithPath[];
   activeFileId: string | null;
-  splitFile: FileWithPath | null;
-  savedBaselines: Record<string, string>;
-  closedTabsCount: number;
   rightPaneOpen: boolean;
   rightPaneTab: RightPaneTab;
   terminalOpen: boolean;
@@ -78,21 +74,7 @@ interface AppTitleBarProps {
   setStudioMenuOpen: React.Dispatch<React.SetStateAction<boolean>>;
   setSettingsInitialSection: React.Dispatch<React.SetStateAction<SettingsSection>>;
   setDocsInitialPageId: React.Dispatch<React.SetStateAction<string | undefined>>;
-  setUpdateWizardOpen: React.Dispatch<React.SetStateAction<boolean>>;
-  setCreateRequest: React.Dispatch<
-    React.SetStateAction<{ kind: 'file' | 'folder'; parentId: string | null; parentPath: string } | null>
-  >;
   openFileById: (fileId: string) => void;
-  closeTab: (fileId: string) => void;
-  closeOtherTabs: (keepFileId: string) => void;
-  closeTabsToRight: (anchorFileId: string) => void;
-  closeSavedTabs: () => void;
-  closeAllTabs: () => void;
-  reopenClosedTab: () => void;
-  reorderTabs: (fromIndex: number, toIndex: number) => void;
-  openInSplitPane: (fileId: string) => void;
-  toggleSplitEditor: () => void;
-  copyPathToClipboard: (path: string) => void;
   handleOpenInitLua: () => void;
   handleToggleMaximizeWindow: () => Promise<void>;
   activePlugins?: Set<string>;
@@ -108,12 +90,8 @@ const AppTitleBarInner: React.FC<AppTitleBarProps> = ({
   settings,
   palette,
   appMode,
-  tabs,
   files,
   activeFileId,
-  splitFile,
-  savedBaselines,
-  closedTabsCount,
   rightPaneOpen,
   rightPaneTab,
   terminalOpen,
@@ -130,19 +108,7 @@ const AppTitleBarInner: React.FC<AppTitleBarProps> = ({
   setStudioMenuOpen,
   setSettingsInitialSection,
   setDocsInitialPageId,
-  setUpdateWizardOpen,
-  setCreateRequest,
   openFileById,
-  closeTab,
-  closeOtherTabs,
-  closeTabsToRight,
-  closeSavedTabs,
-  closeAllTabs,
-  reopenClosedTab,
-  reorderTabs,
-  openInSplitPane,
-  toggleSplitEditor,
-  copyPathToClipboard,
   handleOpenInitLua,
   handleToggleMaximizeWindow,
   showToast,
@@ -152,8 +118,6 @@ const AppTitleBarInner: React.FC<AppTitleBarProps> = ({
   const [updateStage, setUpdateStage] = useState<'idle' | 'downloading' | 'ready'>('idle');
   const [downloadPct, setDownloadPct] = useState<number | null>(null);
   const [downloadedInstallerPath, setDownloadedInstallerPath] = useState<string | null>(null);
-
-  void setUpdateWizardOpen;
 
   // Silently check for a newer release in the background; show header update pill ONLY when an update exists
   useEffect(() => {
@@ -185,7 +149,7 @@ const AppTitleBarInner: React.FC<AppTitleBarProps> = ({
       availableUpdate.assets[0] ??
       null;
     if (!asset) {
-      window.open(availableUpdate.releaseUrl, '_blank', 'noopener,noreferrer');
+      await openExternalUrl(availableUpdate.releaseUrl);
       showToast(`Opened GitHub Releases for v${availableUpdate.version}`);
       return;
     }
@@ -213,11 +177,7 @@ const AppTitleBarInner: React.FC<AppTitleBarProps> = ({
       data-tauri-drag-region
       onDoubleClick={(e) => {
         const target = e.target as HTMLElement | null;
-        if (
-          target?.closest(
-            'button, input, textarea, a, [role="button"], [role="tab"], [role="listbox"], [role="option"], [data-tab-item], [data-dropdown], [data-no-drag], [draggable="true"]'
-          )
-        ) {
+        if (target?.closest(TITLEBAR_INTERACTIVE_SELECTOR)) {
           return;
         }
         e.preventDefault();
@@ -226,11 +186,7 @@ const AppTitleBarInner: React.FC<AppTitleBarProps> = ({
       onMouseDown={(e) => {
         if (!isTauriRuntime() || e.button !== 0 || e.detail !== 1) return;
         const target = e.target as HTMLElement | null;
-        if (
-          target?.closest(
-            'button, input, textarea, a, [role="button"], [role="tab"], [role="listbox"], [role="option"], [data-tab-item], [data-dropdown], [data-no-drag], [draggable="true"]'
-          )
-        ) {
+        if (target?.closest(TITLEBAR_INTERACTIVE_SELECTOR)) {
           return;
         }
         const startX = e.clientX;
@@ -254,7 +210,7 @@ const AppTitleBarInner: React.FC<AppTitleBarProps> = ({
         window.addEventListener('mousemove', onMove);
         window.addEventListener('mouseup', cleanup);
       }}
-      className="mf-no-scrollbar relative z-30 grid h-9 shrink-0 grid-cols-[1fr_minmax(180px,420px)_1fr] items-center gap-2 pl-2.5 pr-1 text-xs select-none"
+      className="mf-no-scrollbar relative z-30 grid h-9 shrink-0 grid-cols-[auto_minmax(120px,420px)_auto] items-center justify-between gap-2 pl-2.5 pr-1.5 text-xs select-none sm:grid-cols-[1fr_minmax(180px,420px)_1fr]"
       style={{
         backgroundColor: palette.sidebarBg,
         borderBottom: `1px solid ${hexWithAlpha(palette.border, palette.isLight ? 0.35 : 0.22)}`,
@@ -305,7 +261,7 @@ const AppTitleBarInner: React.FC<AppTitleBarProps> = ({
           data-tooltip="Search files & commands"
           data-shortcut-action="commandPalette"
           data-shortcut={getShortcutLabel('commandPalette') ?? 'Ctrl+Shift+P'}
-          className="group flex h-[24px] w-full max-w-[400px] cursor-pointer items-center justify-between gap-2 rounded-[6px] px-2.5 text-[11.5px] transition-all"
+          className="group flex h-[24px] w-full max-w-[400px] cursor-pointer items-center justify-between gap-2 rounded-[5px] px-2.5 text-[11.5px] transition-all hover:bg-[var(--mf-hover)]"
           style={{
             backgroundColor: hexWithAlpha(palette.bg, palette.isLight ? 0.72 : 0.46),
             border: `1px solid ${hexWithAlpha(palette.border, palette.isLight ? 0.48 : 0.34)}`,
@@ -597,14 +553,8 @@ const AppTitleBarInner: React.FC<AppTitleBarProps> = ({
 
         <TitleBarWindowControls
           palette={palette}
-          appMode={appMode}
-          activeFileId={activeFileId}
           isWindowMaximized={isWindowMaximized}
-          setAppMode={setAppMode}
-          updateSettings={updateSettings}
-          closeTab={closeTab}
           handleToggleMaximizeWindow={handleToggleMaximizeWindow}
-          showToast={showToast}
         />
       </div>
     </header>

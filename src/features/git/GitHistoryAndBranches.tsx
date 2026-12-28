@@ -94,7 +94,7 @@ export const GitHistoryTab: React.FC<GitHistoryTabProps> = React.memo(
                       }}
                     />
                     <div
-                      className="rounded-[5px] px-2 py-1.5 transition-colors hover:bg-white/[0.03]"
+                      className="rounded-[5px] px-2 py-1.5 transition-colors hover:bg-[var(--mf-hover)]"
                       style={{
                         backgroundColor: isExpanded ? hexWithAlpha(palette.surface, 0.65) : 'transparent',
                         border: `1px solid ${hexWithAlpha(palette.border, isExpanded ? 0.45 : 0.25)}`,
@@ -274,7 +274,7 @@ export const GitBranchesTab: React.FC<GitBranchesTabProps> = React.memo(
                         disabled={gitBusy}
                         onClick={() => void onMergeBranch(b)}
                         title={`Merge '${b}' into '${gitState.branch}'`}
-                        className="flex cursor-pointer items-center gap-1 rounded-[4px] px-1.5 py-1 text-[10px] font-medium transition-colors hover:bg-white/[0.08] disabled:opacity-40"
+                        className="flex cursor-pointer items-center gap-1 rounded-[4px] px-1.5 py-1 text-[10px] font-medium transition-colors hover:bg-[var(--mf-hover-strong)] disabled:opacity-40"
                         style={{ color: palette.accent, border: `1px solid ${hexWithAlpha(palette.accent, 0.25)}` }}
                       >
                         <GitMerge className="h-3 w-3" />
@@ -285,7 +285,7 @@ export const GitBranchesTab: React.FC<GitBranchesTabProps> = React.memo(
                       type="button"
                       onClick={() => onDeleteBranch(b)}
                       title={`Delete '${b}'`}
-                      className="cursor-pointer rounded-[4px] p-1 opacity-65 transition-opacity hover:bg-white/[0.08] hover:opacity-100"
+                      className="cursor-pointer rounded-[4px] p-1 opacity-65 transition-opacity hover:bg-[var(--mf-hover-strong)] hover:opacity-100"
                       style={{ color: '#FB7185' }}
                     >
                       <Trash2 className="h-3 w-3" />

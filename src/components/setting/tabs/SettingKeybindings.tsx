@@ -145,7 +145,7 @@ export const SettingKeybindings: React.FC<SettingKeybindingsProps> = ({
             key={chip.id}
             type="button"
             onClick={() => setScopeFilter(chip.id)}
-            className="cursor-pointer rounded-[5px] px-2.5 py-1 text-[11px] font-semibold transition-colors hover:bg-white/[0.06]"
+            className="cursor-pointer rounded-[5px] px-2.5 py-1 text-[11px] font-semibold transition-colors hover:bg-[var(--mf-hover)]"
             style={{
               backgroundColor: active ? hexWithAlpha(palette.accent, 0.16) : hexWithAlpha(palette.bg, 0.65),
               border: `1px solid ${
@@ -184,7 +184,7 @@ export const SettingKeybindings: React.FC<SettingKeybindingsProps> = ({
             <div
               key={kb.id}
               onClick={() => onStartRecording(kb.id)}
-              className="group flex cursor-pointer items-center justify-between gap-3 px-4 py-2.5 transition-colors hover:bg-white/[0.04]"
+              className="group flex cursor-pointer items-center justify-between gap-3 px-4 py-2.5 transition-colors hover:bg-[var(--mf-hover)]"
               style={{
                 backgroundColor: isEditing
                   ? hexWithAlpha(palette.accent, 0.12)
@@ -225,7 +225,7 @@ export const SettingKeybindings: React.FC<SettingKeybindingsProps> = ({
                       onResetSingle(kb.id);
                     }}
                     title={`Reset to default (${defaultKey ? formatKeyComboDisplay(defaultKey) : 'Unbound'})`}
-                    className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[5px] opacity-0 transition-opacity hover:bg-white/[0.08] group-hover:opacity-80"
+                    className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[5px] opacity-0 transition-opacity hover:bg-[var(--mf-hover-strong)] group-hover:opacity-80"
                     style={{ color: palette.muted }}
                   >
                     <RotateCcw className="h-3 w-3" />
@@ -238,7 +238,7 @@ export const SettingKeybindings: React.FC<SettingKeybindingsProps> = ({
                     e.stopPropagation();
                     onStartRecording(kb.id);
                   }}
-                  className="inline-flex cursor-pointer items-center gap-1 rounded-[5px] px-2 py-1 transition-colors hover:bg-white/[0.06]"
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-[5px] px-2 py-1 transition-colors hover:bg-[var(--mf-hover)]"
                   style={{
                     border: `1px solid ${
                       isEditing

@@ -122,7 +122,7 @@ export const TestRunnerPanel: React.FC<TestRunnerPanelProps> = ({
                     type="button"
                     onClick={() => onRunFileTests(group.fileId)}
                     title={`Run all tests in ${group.fileName}`}
-                    className="flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[10px] opacity-75 transition-opacity hover:bg-white/5 hover:opacity-100"
+                    className="flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[10px] opacity-75 transition-opacity hover:bg-[var(--mf-hover)] hover:opacity-100"
                     style={{ color: palette.accent }}
                   >
                     <Play className="h-2.5 w-2.5" />
@@ -179,7 +179,7 @@ export const TestRunnerPanel: React.FC<TestRunnerPanelProps> = ({
                               type="button"
                               onClick={() => onRunSingleTest(test.id)}
                               title={`Run ${test.name}`}
-                              className="cursor-pointer rounded p-0.5 opacity-70 transition-opacity hover:bg-white/10 hover:opacity-100"
+                              className="cursor-pointer rounded p-0.5 opacity-70 transition-opacity hover:bg-[var(--mf-hover-strong)] hover:opacity-100"
                               style={{ color: palette.accent }}
                             >
                               <Play className="h-3 w-3" />

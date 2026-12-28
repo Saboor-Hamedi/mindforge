@@ -9,33 +9,50 @@
   --radius-xl: 5px;
   --radius-2xl: 5px;
   --radius-3xl: 5px;
+  /* Theme-aware interactive surface tokens (updated live on theme change) */
+  --mf-hover: rgba(255, 255, 255, 0.06);
+  --mf-hover-strong: rgba(255, 255, 255, 0.1);
+  --mf-border-subtle: rgba(255, 255, 255, 0.09);
+  --mf-scrollbar: rgba(148, 163, 184, 0.25);
+  --mf-scrollbar-hover: rgba(148, 163, 184, 0.45);
+  --mf-focus-ring: #38bdf8;
+}
+
+:root.mf-boot-light {
+  color-scheme: light;
 }
 
 * {
   box-sizing: border-box;
 }
 
-button,
-button:focus,
-button:focus-visible,
-[role="button"]:focus,
-[role="button"]:focus-visible,
-[role="tab"]:focus,
-[role="tab"]:focus-visible,
-[role="menuitem"]:focus,
-[role="menuitem"]:focus-visible,
-[role="option"]:focus,
-[role="option"]:focus-visible,
-a:focus,
-a:focus-visible,
-input:focus,
-input:focus-visible,
-textarea:focus,
-textarea:focus-visible,
-select:focus,
-select:focus-visible {
+button:focus:not(:focus-visible),
+[role="button"]:focus:not(:focus-visible),
+[role="tab"]:focus:not(:focus-visible),
+[role="menuitem"]:focus:not(:focus-visible),
+[role="option"]:focus:not(:focus-visible),
+a:focus:not(:focus-visible),
+input:focus:not(:focus-visible),
+textarea:focus:not(:focus-visible),
+select:focus:not(:focus-visible) {
   outline: none;
   box-shadow: none;
+}
+
+button:focus-visible,
+[role="button"]:focus-visible,
+[role="tab"]:focus-visible,
+[role="menuitem"]:focus-visible,
+[role="option"]:focus-visible,
+a:focus-visible,
+select:focus-visible {
+  outline: 1.5px solid color-mix(in srgb, var(--mf-focus-ring) 72%, transparent);
+  outline-offset: 1px;
+}
+
+input:focus-visible,
+textarea:focus-visible {
+  outline: none;
 }
 
 html,
@@ -75,12 +92,12 @@ body,
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(130, 145, 165, 0.25);
+  background: var(--mf-scrollbar);
   border-radius: 3px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(130, 145, 165, 0.45);
+  background: var(--mf-scrollbar-hover);
 }
 
 @keyframes mf-blink {
@@ -135,5 +152,22 @@ body,
 
 .mf-tooltip-pop {
   animation: mf-tooltip-in 115ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mf-caret-blink,
+  .mf-caret-rainbow,
+  .mf-caret-pulse,
+  .mf-tooltip-pop {
+    animation: none !important;
+  }
+
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+  }
 }
 

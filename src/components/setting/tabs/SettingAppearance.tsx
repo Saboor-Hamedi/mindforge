@@ -55,7 +55,7 @@ export const SettingAppearance: React.FC<SettingAppearanceProps> = ({
                 key={c.id}
                 type="button"
                 onClick={() => onUpdateSettings({ caretKind: c.id })}
-                className="flex cursor-pointer flex-col items-center gap-1 rounded-[6px] py-2.5 text-[10.5px] font-semibold transition-all hover:bg-white/[0.06]"
+                className="flex cursor-pointer flex-col items-center gap-1 rounded-[6px] py-2.5 text-[10.5px] font-semibold transition-all hover:bg-[var(--mf-hover)]"
                 style={{
                   backgroundColor: active
                     ? hexWithAlpha(palette.accent, 0.18)
@@ -141,7 +141,7 @@ export const SettingAppearance: React.FC<SettingAppearanceProps> = ({
                   onUpdateSettings({ soundProfile: sp.id });
                   if (sp.id !== 'off') soundEngine.play(sp.id, { kind: 'type' });
                 }}
-                className="cursor-pointer rounded-[5px] px-2.5 py-1 text-[11px] font-semibold capitalize transition-colors hover:bg-white/[0.08]"
+                className="cursor-pointer rounded-[5px] px-2.5 py-1 text-[11px] font-semibold capitalize transition-colors hover:bg-[var(--mf-hover-strong)]"
                 style={{
                   backgroundColor: active
                     ? hexWithAlpha(palette.accent, 0.2)
@@ -230,7 +230,7 @@ export const SettingAppearance: React.FC<SettingAppearanceProps> = ({
                         lunaline: { ...settings.lunaline, [seg.key]: !on },
                       })
                     }
-                    className="flex cursor-pointer items-center gap-1 rounded-[5px] px-2.5 py-1 text-[11px] font-semibold transition-colors hover:bg-white/[0.08]"
+                    className="flex cursor-pointer items-center gap-1 rounded-[5px] px-2.5 py-1 text-[11px] font-semibold transition-colors hover:bg-[var(--mf-hover-strong)]"
                     style={{
                       backgroundColor: on
                         ? hexWithAlpha(palette.accent, 0.2)

@@ -77,7 +77,7 @@ export const SettingTabs: React.FC<SettingTabsProps> = ({
                     type="button"
                     aria-current={active ? 'page' : undefined}
                     onClick={() => onSelectTab(item.id)}
-                    className="flex w-full cursor-pointer items-center gap-2.5 rounded-[5px] px-2.5 py-2 text-left transition-colors hover:bg-white/[0.06]"
+                    className="flex w-full cursor-pointer items-center gap-2.5 rounded-[5px] px-2.5 py-2 text-left transition-colors hover:bg-[var(--mf-hover)]"
                     style={{
                       backgroundColor: active
                         ? hexWithAlpha(palette.accent, palette.isLight ? 0.14 : 0.16)

@@ -226,7 +226,7 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
             onClick={() => setConsoleOpen((v) => !v)}
             title="Toggle Live Console"
             aria-label="Toggle Live Console"
-            className="flex h-6 cursor-pointer items-center gap-1 rounded-[4px] px-1.5 text-[10px] transition-colors hover:bg-white/8"
+            className="flex h-6 cursor-pointer items-center gap-1 rounded-[4px] px-1.5 text-[10px] transition-colors hover:bg-[var(--mf-hover-strong)]"
             style={{
               color: errorCount > 0 ? '#F87171' : consoleOpen ? palette.accent : palette.muted,
               backgroundColor: consoleOpen ? hexWithAlpha(palette.accent, 0.14) : 'transparent',
@@ -240,7 +240,7 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
             onClick={() => setViewport('desktop')}
             title="Desktop width"
             aria-label="Desktop width"
-            className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[4px] transition-colors hover:bg-white/8"
+            className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[4px] transition-colors hover:bg-[var(--mf-hover-strong)]"
             style={{
               color: viewport === 'desktop' ? palette.accent : palette.muted,
               backgroundColor: viewport === 'desktop' ? hexWithAlpha(palette.accent, 0.14) : 'transparent',
@@ -253,7 +253,7 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
             onClick={() => setViewport('mobile')}
             title="Mobile width (390px)"
             aria-label="Mobile width"
-            className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[4px] transition-colors hover:bg-white/8"
+            className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[4px] transition-colors hover:bg-[var(--mf-hover-strong)]"
             style={{
               color: viewport === 'mobile' ? palette.accent : palette.muted,
               backgroundColor: viewport === 'mobile' ? hexWithAlpha(palette.accent, 0.14) : 'transparent',
@@ -269,7 +269,7 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
             }}
             title="Reload preview"
             aria-label="Reload preview"
-            className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[4px] transition-colors hover:bg-white/8"
+            className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[4px] transition-colors hover:bg-[var(--mf-hover-strong)]"
             style={{ color: palette.muted }}
           >
             <RefreshCw className="h-3 w-3" />
@@ -279,7 +279,7 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
             onClick={onClose}
             title="Stop Live Preview"
             aria-label="Stop Live Preview"
-            className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[4px] transition-colors hover:bg-white/8"
+            className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[4px] transition-colors hover:bg-[var(--mf-hover-strong)]"
             style={{ color: palette.muted }}
           >
             <X className="h-3.5 w-3.5" />
@@ -328,7 +328,7 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
                 type="button"
                 onClick={() => setLogs([])}
                 title="Clear console"
-                className="flex cursor-pointer items-center gap-1 rounded px-1 py-0.5 hover:bg-white/8"
+                className="flex cursor-pointer items-center gap-1 rounded px-1 py-0.5 hover:bg-[var(--mf-hover-strong)]"
               >
                 <Trash2 className="h-2.5 w-2.5" />
                 <span>Clear</span>
@@ -337,7 +337,7 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
                 type="button"
                 onClick={() => setConsoleOpen(false)}
                 title="Hide console"
-                className="cursor-pointer rounded p-0.5 hover:bg-white/8"
+                className="cursor-pointer rounded p-0.5 hover:bg-[var(--mf-hover-strong)]"
               >
                 <X className="h-2.5 w-2.5" />
               </button>
@@ -352,7 +352,7 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
               logs.map((entry) => (
                 <div
                   key={entry.id}
-                  className="flex gap-2 border-b border-white/5 py-0.5 last:border-b-0"
+                  className="flex gap-2 border-b border-[var(--mf-border-subtle)] py-0.5 last:border-b-0"
                   style={{
                     color:
                       entry.level === 'error'

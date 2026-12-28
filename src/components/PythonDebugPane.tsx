@@ -153,7 +153,7 @@ export const PythonDebugPane: React.FC<PythonDebugPaneProps> = ({
             onClick={onContinue}
             disabled={atEnd}
             title="Continue to next breakpoint (F5)"
-            className="cursor-pointer p-1.5 rounded hover:bg-white/[0.06] disabled:cursor-default disabled:opacity-35 transition-colors text-emerald-400"
+            className="cursor-pointer p-1.5 rounded hover:bg-[var(--mf-hover)] disabled:cursor-default disabled:opacity-35 transition-colors text-emerald-400"
           >
             <Play className="w-3.5 h-3.5 fill-current" />
           </button>
@@ -162,7 +162,7 @@ export const PythonDebugPane: React.FC<PythonDebugPaneProps> = ({
             onClick={onStepOver}
             disabled={atEnd}
             title="Step Over (F10)"
-            className="cursor-pointer p-1.5 rounded hover:bg-white/[0.06] disabled:cursor-default disabled:opacity-35 transition-colors"
+            className="cursor-pointer p-1.5 rounded hover:bg-[var(--mf-hover)] disabled:cursor-default disabled:opacity-35 transition-colors"
           >
             <StepForward className="w-3.5 h-3.5" />
           </button>
@@ -171,7 +171,7 @@ export const PythonDebugPane: React.FC<PythonDebugPaneProps> = ({
             onClick={onStepInto}
             disabled={atEnd}
             title="Step Into (F11)"
-            className="cursor-pointer p-1.5 rounded hover:bg-white/[0.06] disabled:cursor-default disabled:opacity-35 transition-colors"
+            className="cursor-pointer p-1.5 rounded hover:bg-[var(--mf-hover)] disabled:cursor-default disabled:opacity-35 transition-colors"
           >
             <ArrowDownToLine className="w-3.5 h-3.5" />
           </button>
@@ -180,7 +180,7 @@ export const PythonDebugPane: React.FC<PythonDebugPaneProps> = ({
             onClick={onStepOut}
             disabled={atEnd}
             title="Step Out (Shift+F11)"
-            className="cursor-pointer p-1.5 rounded hover:bg-white/[0.06] disabled:cursor-default disabled:opacity-35 transition-colors"
+            className="cursor-pointer p-1.5 rounded hover:bg-[var(--mf-hover)] disabled:cursor-default disabled:opacity-35 transition-colors"
           >
             <ArrowUpFromLine className="w-3.5 h-3.5" />
           </button>
@@ -189,7 +189,7 @@ export const PythonDebugPane: React.FC<PythonDebugPaneProps> = ({
             onClick={onStepBack}
             disabled={atStart}
             title="Step Back"
-            className="cursor-pointer p-1.5 rounded hover:bg-white/[0.06] disabled:cursor-default disabled:opacity-35 transition-colors"
+            className="cursor-pointer p-1.5 rounded hover:bg-[var(--mf-hover)] disabled:cursor-default disabled:opacity-35 transition-colors"
           >
             <StepBack className="w-3.5 h-3.5" />
           </button>
@@ -200,7 +200,7 @@ export const PythonDebugPane: React.FC<PythonDebugPaneProps> = ({
             type="button"
             onClick={onRestart}
             title="Restart Debug Session"
-            className="cursor-pointer p-1.5 rounded hover:bg-white/[0.06] transition-colors"
+            className="cursor-pointer p-1.5 rounded hover:bg-[var(--mf-hover)] transition-colors"
             style={{ color: palette.muted }}
           >
             <RotateCcw className="w-3.5 h-3.5" />
@@ -209,7 +209,7 @@ export const PythonDebugPane: React.FC<PythonDebugPaneProps> = ({
             type="button"
             onClick={onStop}
             title="Stop Debugging"
-            className="cursor-pointer p-1.5 rounded hover:bg-white/[0.06] transition-colors text-rose-400"
+            className="cursor-pointer p-1.5 rounded hover:bg-[var(--mf-hover)] transition-colors text-rose-400"
           >
             <Square className="w-3 h-3 fill-current" />
           </button>

@@ -182,7 +182,7 @@ export const TerminalOutputEntry: React.FC<TerminalOutputEntryProps> = ({
               onClick={handleCopy}
               data-tooltip={copied ? 'Copied' : 'Copy output'}
               aria-label="Copy output"
-              className="flex h-5 w-5 cursor-pointer items-center justify-center rounded-[5px] opacity-0 transition-opacity group-hover:opacity-80 hover:!opacity-100 hover:bg-white/6"
+              className="flex h-5 w-5 cursor-pointer items-center justify-center rounded-[5px] opacity-0 transition-opacity group-hover:opacity-80 hover:!opacity-100 hover:bg-[var(--mf-hover)]"
               style={{ color: copied ? '#34D399' : palette.muted }}
             >
               {copied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
@@ -194,7 +194,7 @@ export const TerminalOutputEntry: React.FC<TerminalOutputEntryProps> = ({
                   e.stopPropagation();
                   onAskMentorAboutError(stripAnsiCodes(entry.text));
                 }}
-                className="inline-flex cursor-pointer items-center gap-1 rounded-[5px] px-1.5 py-0.5 font-sans text-[10px] font-medium transition-opacity hover:bg-white/6"
+                className="inline-flex cursor-pointer items-center gap-1 rounded-[5px] px-1.5 py-0.5 font-sans text-[10px] font-medium transition-opacity hover:bg-[var(--mf-hover)]"
                 style={{ color: palette.accent }}
                 title="Ask Engineering Mentor to diagnose this error"
               >

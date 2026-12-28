@@ -9,9 +9,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Columns2,
-  Copy,
   Plus,
-  RotateCcw,
   X,
 } from 'lucide-react';
 import { AppMode, FileWithPath, OpenTab, ThemePalette } from '../types';
@@ -27,6 +25,7 @@ import {
 } from '../utils/dragBus';
 import { TabBarItem, getViewTabMeta } from '../features/editor/TabBarItem';
 import { TabBarSwitcher } from '../features/editor/TabBarSwitcher';
+import { buildTabBarContextMenuItems } from '../features/editor/tabBarContextMenu';
 
 interface EditorTabBarProps {
   tabs: OpenTab[];
@@ -479,31 +478,21 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = ({
     );
   }
 
-  const ctxMenuItems: MenuEntry[] = ctxMenu
-    ? ctxMenu.kind === 'view'
-      ? [{ id: 'close_view', label: `Close ${viewMeta?.label ?? 'View'}`, shortcut: 'Esc', onSelect: onCloseAppMode }]
-      : ctxMenu.fileId
-        ? (() => {
-            const targetId = ctxMenu.fileId!;
-            const list: MenuEntry[] = [
-              { id: 'tab_close', label: 'Close', shortcut: 'Ctrl+W', onSelect: () => onCloseTab(targetId) },
-              { id: 'tab_close_others', label: 'Close Others', disabled: tabs.length <= 1, onSelect: () => onCloseOtherTabs(targetId) },
-              { id: 'tab_close_right', label: 'Close to the Right', disabled: ctxMenu.index === undefined || ctxMenu.index >= tabs.length - 1, onSelect: () => onCloseTabsToRight(targetId) },
-              { id: 'tab_close_saved', label: 'Close Saved', onSelect: () => onCloseSavedTabs() },
-              { id: 'tab_close_all', label: 'Close All', onSelect: () => onCloseAllTabs() },
-              { kind: 'separator', id: 'tab_sep_1' },
-              { id: 'tab_split', label: 'Open in Split View', icon: <Columns2 className="h-3.5 w-3.5" />, onSelect: () => onSplitTab(targetId) },
-            ];
-            if (ctxMenu.path) {
-              list.push({ id: 'tab_copy_path', label: 'Copy Path', icon: <Copy className="h-3.5 w-3.5" />, onSelect: () => onCopyPath(ctxMenu.path!) });
-            }
-            if (closedTabsCount > 0) {
-              list.push({ id: 'tab_reopen', label: 'Reopen Closed', icon: <RotateCcw className="h-3.5 w-3.5" />, shortcut: 'Ctrl+Shift+T', onSelect: () => onReopenClosedTab() });
-            }
-            return list;
-          })()
-        : []
-    : [];
+  const ctxMenuItems: MenuEntry[] = buildTabBarContextMenuItems({
+    ctxMenu,
+    viewLabel: viewMeta?.label,
+    tabCount: tabs.length,
+    closedTabsCount,
+    onCloseAppMode,
+    onCloseTab,
+    onCloseOtherTabs,
+    onCloseTabsToRight,
+    onCloseSavedTabs,
+    onCloseAllTabs,
+    onSplitTab,
+    onCopyPath,
+    onReopenClosedTab,
+  });
 
   return (
     <div
@@ -564,7 +553,7 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = ({
           onDoubleClick={() => scrollByAmount(-1, true)}
           data-tooltip="Scroll tabs left"
           data-tooltip-sub="Double-click to jump to start"
-          className="z-20 flex h-7 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md transition-colors hover:bg-white/6 hover:opacity-100"
+          className="z-20 flex h-7 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md transition-colors hover:bg-[var(--mf-hover)] hover:opacity-100"
           style={{ backgroundColor: hexWithAlpha(palette.bg, 0.78), color: palette.text }}
         >
           <ChevronLeft className="h-3.5 w-3.5" />
@@ -670,7 +659,7 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = ({
           onDoubleClick={() => scrollByAmount(1, true)}
           data-tooltip="Scroll tabs right"
           data-tooltip-sub="Double-click to jump to end"
-          className="z-20 flex h-7 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md transition-colors hover:bg-white/6 hover:opacity-100"
+          className="z-20 flex h-7 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md transition-colors hover:bg-[var(--mf-hover)] hover:opacity-100"
           style={{ backgroundColor: hexWithAlpha(palette.bg, 0.78), color: palette.text }}
         >
           <ChevronRight className="h-3.5 w-3.5" />

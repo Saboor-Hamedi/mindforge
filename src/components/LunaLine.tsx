@@ -176,7 +176,7 @@ export const LunaLine: React.FC<LunaLineProps> = React.memo(
                     ? 'h-full px-3'
                     : isRounded
                       ? 'rounded-full px-2.5 py-0.5'
-                      : 'rounded-md px-1.5 py-0.5 hover:bg-white/6'
+                      : 'rounded-md px-1.5 py-0.5 hover:bg-[var(--mf-hover)]'
                 }`}
                 style={
                   isPowerline
@@ -221,7 +221,7 @@ export const LunaLine: React.FC<LunaLineProps> = React.memo(
                 data-tooltip="Open command dock"
                 data-shortcut=":"
                 data-tooltip-pos="top"
-                className={`flex max-w-[260px] cursor-pointer items-center gap-1.5 truncate transition-colors hover:bg-white/6 hover:opacity-100 ${
+                className={`flex max-w-[260px] cursor-pointer items-center gap-1.5 truncate transition-colors hover:bg-[var(--mf-hover)] hover:opacity-100 ${
                   isPowerline ? 'h-full px-3' : chipClass
                 }`}
                 style={{
@@ -305,7 +305,7 @@ export const LunaLine: React.FC<LunaLineProps> = React.memo(
               onClick={onCycleSqlDialect}
               data-tooltip="Switch SQL dialect (PostgreSQL / MariaDB / SQLite)"
               data-tooltip-pos="top"
-              className={`cursor-pointer font-medium transition-colors hover:bg-white/6 ${
+              className={`cursor-pointer font-medium transition-colors hover:bg-[var(--mf-hover)] ${
                 isPowerline ? 'h-full px-3' : chipClass
               }`}
               style={{
@@ -330,7 +330,7 @@ export const LunaLine: React.FC<LunaLineProps> = React.memo(
                 }}
                 data-tooltip="Select Python environment"
                 data-tooltip-pos="top"
-                className={`flex cursor-pointer items-center gap-1 font-medium transition-colors hover:bg-white/6 ${
+                className={`flex cursor-pointer items-center gap-1 font-medium transition-colors hover:bg-[var(--mf-hover)] ${
                   isPowerline ? 'h-full px-3' : chipClass
                 }`}
                 style={{
@@ -379,7 +379,7 @@ export const LunaLine: React.FC<LunaLineProps> = React.memo(
                   }
                   data-tooltip="Toggle Live Server preview"
                   data-tooltip-pos="top"
-                  className={`flex cursor-pointer items-center gap-1 font-medium transition-colors hover:bg-white/6 ${
+                  className={`flex cursor-pointer items-center gap-1 font-medium transition-colors hover:bg-[var(--mf-hover)] ${
                     isPowerline ? 'h-full px-3' : chipClass
                   }`}
                   style={{
@@ -415,7 +415,7 @@ export const LunaLine: React.FC<LunaLineProps> = React.memo(
                 className={`cursor-pointer transition-colors hover:opacity-100 ${
                   isPowerline
                     ? 'h-full px-3 font-semibold'
-                    : `${chipClass} hover:bg-white/6`
+                    : `${chipClass} hover:bg-[var(--mf-hover)]`
                 }`}
                 style={
                   isPowerline

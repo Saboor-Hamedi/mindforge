@@ -119,7 +119,7 @@ export const WorkbenchSplitView: React.FC<WorkbenchSplitViewProps> = ({
               type="button"
               onClick={onClose}
               data-tooltip="Back to Editor (Esc)"
-              className="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-[4px] opacity-65 transition-all hover:bg-white/[0.06] hover:opacity-100"
+              className="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-[4px] opacity-65 transition-all hover:bg-[var(--mf-hover)] hover:opacity-100"
               style={{ color: palette.text }}
             >
               <ArrowLeft className="h-3.5 w-3.5" />
@@ -212,7 +212,7 @@ export const WorkbenchSplitView: React.FC<WorkbenchSplitViewProps> = ({
               onClick={onClose}
               aria-label={`Close ${sidebarTitle}`}
               data-tooltip="Back to Editor (Esc)"
-              className="ml-0.5 flex h-4 w-4 cursor-pointer items-center justify-center rounded opacity-55 transition-all hover:bg-white/10 hover:opacity-100"
+              className="ml-0.5 flex h-4 w-4 cursor-pointer items-center justify-center rounded opacity-55 transition-all hover:bg-[var(--mf-hover-strong)] hover:opacity-100"
               style={{ color: palette.text }}
             >
               <X className="h-3 w-3" />

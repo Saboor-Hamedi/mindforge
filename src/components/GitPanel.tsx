@@ -299,9 +299,9 @@ export const GitPanel: React.FC<GitPanelProps> = ({
                   </button>
                   {onResolveConflict && (
                     <div className="flex shrink-0 items-center gap-1 text-[10px]">
-                      <button type="button" onClick={() => onResolveConflict(cp, 'ours')} className="cursor-pointer rounded px-1.5 py-0.5 hover:bg-white/10" style={{ color: palette.accent }}>Ours</button>
-                      <button type="button" onClick={() => onResolveConflict(cp, 'theirs')} className="cursor-pointer rounded px-1.5 py-0.5 text-amber-300 hover:bg-white/10">Theirs</button>
-                      <button type="button" onClick={() => onResolveConflict(cp, 'both')} className="cursor-pointer rounded px-1.5 py-0.5 hover:bg-white/10" style={{ color: palette.muted }}>Both</button>
+                      <button type="button" onClick={() => onResolveConflict(cp, 'ours')} className="cursor-pointer rounded px-1.5 py-0.5 hover:bg-[var(--mf-hover-strong)]" style={{ color: palette.accent }}>Ours</button>
+                      <button type="button" onClick={() => onResolveConflict(cp, 'theirs')} className="cursor-pointer rounded px-1.5 py-0.5 text-amber-300 hover:bg-[var(--mf-hover-strong)]">Theirs</button>
+                      <button type="button" onClick={() => onResolveConflict(cp, 'both')} className="cursor-pointer rounded px-1.5 py-0.5 hover:bg-[var(--mf-hover-strong)]" style={{ color: palette.muted }}>Both</button>
                     </div>
                   )}
                 </div>
@@ -358,15 +358,15 @@ export const GitPanel: React.FC<GitPanelProps> = ({
               </div>
               <div className="space-y-0.5">
                 {staged.map((item) => (
-                  <div key={`st_${item.path}`} className="group flex items-center justify-between gap-1.5 rounded-[4px] px-1.5 py-1 transition-colors hover:bg-white/[0.045]">
+                  <div key={`st_${item.path}`} className="group flex items-center justify-between gap-1.5 rounded-[4px] px-1.5 py-1 transition-colors hover:bg-[var(--mf-hover)]">
                     <button type="button" onClick={() => setDiffPath(item.path)} className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left">
                       <span className="w-3 shrink-0 font-mono text-[10px] font-bold" style={{ color: gitStatusColor(item.status) }}>{item.status}</span>
                       <span className="truncate text-[11.5px]" style={{ color: palette.text }}>{item.name}</span>
                       <span className="shrink-0 font-mono text-[10px] tabular-nums" style={{ color: palette.muted }}>+{item.additions} -{item.deletions}</span>
                     </button>
                     <div className="flex shrink-0 items-center gap-0.5 opacity-70 group-hover:opacity-100">
-                      <button type="button" onClick={() => setDiffPath(item.path)} title="View diff" className="cursor-pointer rounded p-0.5 hover:bg-white/10" style={{ color: palette.muted }}><FileDiff className="h-3 w-3" /></button>
-                      <button type="button" onClick={() => onUnstagePath(item.path)} title="Unstage file" className="cursor-pointer rounded p-0.5 hover:bg-white/10" style={{ color: palette.muted }}><Minus className="h-3 w-3" /></button>
+                      <button type="button" onClick={() => setDiffPath(item.path)} title="View diff" className="cursor-pointer rounded p-0.5 hover:bg-[var(--mf-hover-strong)]" style={{ color: palette.muted }}><FileDiff className="h-3 w-3" /></button>
+                      <button type="button" onClick={() => onUnstagePath(item.path)} title="Unstage file" className="cursor-pointer rounded p-0.5 hover:bg-[var(--mf-hover-strong)]" style={{ color: palette.muted }}><Minus className="h-3 w-3" /></button>
                     </div>
                   </div>
                 ))}
@@ -390,16 +390,16 @@ export const GitPanel: React.FC<GitPanelProps> = ({
             ) : (
               <div className="space-y-0.5">
                 {unstaged.map((item) => (
-                  <div key={`ch_${item.path}`} className="group flex items-center justify-between gap-1.5 rounded-[4px] px-1.5 py-1 transition-colors hover:bg-white/[0.045]">
+                  <div key={`ch_${item.path}`} className="group flex items-center justify-between gap-1.5 rounded-[4px] px-1.5 py-1 transition-colors hover:bg-[var(--mf-hover)]">
                     <button type="button" onClick={() => setDiffPath(item.path)} className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left" title={item.path}>
                       <span className="w-3 shrink-0 font-mono text-[10px] font-bold" style={{ color: gitStatusColor(item.status) }}>{item.status}</span>
                       <span className="truncate text-[11.5px]" style={{ color: palette.text }}>{item.name}</span>
                       <span className="shrink-0 font-mono text-[10px] tabular-nums" style={{ color: palette.muted }}>+{item.additions} -{item.deletions}</span>
                     </button>
                     <div className="flex shrink-0 items-center gap-0.5 opacity-70 group-hover:opacity-100">
-                      <button type="button" onClick={() => setDiffPath(item.path)} title="Inspect diff & hunks" className="cursor-pointer rounded p-0.5 hover:bg-white/10" style={{ color: palette.muted }}><FileDiff className="h-3 w-3" /></button>
-                      <button type="button" onClick={() => onRevertFile(item)} title="Discard file changes" className="cursor-pointer rounded p-0.5 hover:bg-white/10" style={{ color: '#FB7185' }}><RotateCcw className="h-3 w-3" /></button>
-                      <button type="button" onClick={() => onStagePath(item.path)} title="Stage file" className="cursor-pointer rounded p-0.5 hover:bg-white/10" style={{ color: '#10B981' }}><Plus className="h-3 w-3" /></button>
+                      <button type="button" onClick={() => setDiffPath(item.path)} title="Inspect diff & hunks" className="cursor-pointer rounded p-0.5 hover:bg-[var(--mf-hover-strong)]" style={{ color: palette.muted }}><FileDiff className="h-3 w-3" /></button>
+                      <button type="button" onClick={() => onRevertFile(item)} title="Discard file changes" className="cursor-pointer rounded p-0.5 hover:bg-[var(--mf-hover-strong)]" style={{ color: '#FB7185' }}><RotateCcw className="h-3 w-3" /></button>
+                      <button type="button" onClick={() => onStagePath(item.path)} title="Stage file" className="cursor-pointer rounded p-0.5 hover:bg-[var(--mf-hover-strong)]" style={{ color: '#10B981' }}><Plus className="h-3 w-3" /></button>
                     </div>
                   </div>
                 ))}
@@ -424,8 +424,8 @@ export const GitPanel: React.FC<GitPanelProps> = ({
                         <div className="font-mono text-[9.5px] tabular-nums" style={{ color: palette.muted }}>{st.branch} · {st.changedPaths.length} file{st.changedPaths.length === 1 ? '' : 's'}</div>
                       </div>
                       <div className="flex shrink-0 items-center gap-1">
-                        <button type="button" onClick={() => onPopStash(st.id)} title="Pop stash" className="cursor-pointer rounded p-1 hover:bg-white/10" style={{ color: palette.accent }}><ArchiveRestore className="h-3 w-3" /></button>
-                        <button type="button" onClick={() => onDropStash(st.id)} title="Drop stash" className="cursor-pointer rounded p-1 hover:bg-white/10" style={{ color: '#FB7185' }}><Trash2 className="h-3 w-3" /></button>
+                        <button type="button" onClick={() => onPopStash(st.id)} title="Pop stash" className="cursor-pointer rounded p-1 hover:bg-[var(--mf-hover-strong)]" style={{ color: palette.accent }}><ArchiveRestore className="h-3 w-3" /></button>
+                        <button type="button" onClick={() => onDropStash(st.id)} title="Drop stash" className="cursor-pointer rounded p-1 hover:bg-[var(--mf-hover-strong)]" style={{ color: '#FB7185' }}><Trash2 className="h-3 w-3" /></button>
                       </div>
                     </div>
                   ))}

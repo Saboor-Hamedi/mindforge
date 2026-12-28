@@ -174,7 +174,7 @@ export const SqlRowInspectorModal: React.FC<SqlRowInspectorModalProps> = ({
               <button
                 type="button"
                 onClick={handleCopy}
-                className="flex cursor-pointer items-center gap-1 rounded px-2 py-0.5 font-medium hover:bg-white/5"
+                className="flex cursor-pointer items-center gap-1 rounded px-2 py-0.5 font-medium hover:bg-[var(--mf-hover)]"
                 style={{ color: copied ? '#34D399' : palette.text }}
               >
                 {copied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}

@@ -105,7 +105,7 @@ export const ConfirmDialogHost: React.FC<ConfirmDialogHostProps> = ({ palette })
           <button
             type="button"
             onClick={() => resolveActiveConfirmDialog(false)}
-            className="cursor-pointer rounded-lg px-3 py-1.5 text-[12px] font-medium transition-colors hover:bg-white/8"
+            className="cursor-pointer rounded-lg px-3 py-1.5 text-[12px] font-medium transition-colors hover:bg-[var(--mf-hover-strong)]"
             style={{ color: palette.muted }}
           >
             {req.cancelLabel || 'Cancel'}

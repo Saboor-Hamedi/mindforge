@@ -65,7 +65,7 @@ export const AgentToolActivity: React.FC<AgentToolActivityProps> = React.memo(
         <button
           type="button"
           onClick={() => setExpanded((v) => !v)}
-          className="flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-2 text-left text-[11.5px] transition-colors hover:bg-white/5"
+          className="flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-2 text-left text-[11.5px] transition-colors hover:bg-[var(--mf-hover)]"
           style={{ color: palette.muted }}
         >
           <span className="flex min-w-0 items-center gap-2">

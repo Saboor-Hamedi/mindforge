@@ -110,7 +110,7 @@ const HighlightedCodeBlock: React.FC<{
         <button
           type="button"
           onClick={handleCopy}
-          className="flex cursor-pointer items-center gap-1 rounded px-2 py-0.5 text-[10.5px] transition-colors hover:bg-white/8"
+          className="flex cursor-pointer items-center gap-1 rounded px-2 py-0.5 text-[10.5px] transition-colors hover:bg-[var(--mf-hover-strong)]"
           style={{ color: copied ? '#34D399' : palette.muted }}
         >
           {copied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
@@ -395,7 +395,7 @@ export const CurriculumLessonView: React.FC<CurriculumLessonViewProps> = ({
                   key={idx}
                   type="button"
                   onClick={() => setSelectedAnswer(idx)}
-                  className="flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-3 py-2 text-left text-[12px] transition-colors hover:bg-white/5"
+                  className="flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-3 py-2 text-left text-[12px] transition-colors hover:bg-[var(--mf-hover)]"
                   style={{ backgroundColor: bg, border: `1px solid ${border}`, color: textCol }}
                 >
                   <span className="font-mono text-[10.5px] opacity-70">{String.fromCharCode(65 + idx)}.</span>

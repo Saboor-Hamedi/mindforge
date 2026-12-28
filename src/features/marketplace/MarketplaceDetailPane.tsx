@@ -157,7 +157,7 @@ export const MarketplaceDetailPane: React.FC<MarketplaceDetailPaneProps> = React
                   <button
                     type="button"
                     onClick={() => onRestartLsp(selectedLsp.id)}
-                    className="flex h-[26px] cursor-pointer items-center gap-1.5 rounded-[4px] px-2.5 text-[11.5px] font-medium hover:bg-white/5"
+                    className="flex h-[26px] cursor-pointer items-center gap-1.5 rounded-[4px] px-2.5 text-[11.5px] font-medium hover:bg-[var(--mf-hover)]"
                     style={{ border: `1px solid ${hexWithAlpha(palette.border, 0.38)}`, color: palette.text }}
                   >
                     <RefreshCw className="h-3 w-3" />
@@ -168,7 +168,7 @@ export const MarketplaceDetailPane: React.FC<MarketplaceDetailPaneProps> = React
                       type="button"
                       disabled={isBusy}
                       onClick={() => onUninstallLsp(selectedLsp.id)}
-                      className="flex h-[26px] cursor-pointer items-center gap-1.5 rounded-[4px] px-2.5 text-[11.5px] font-medium hover:bg-white/5 disabled:opacity-50"
+                      className="flex h-[26px] cursor-pointer items-center gap-1.5 rounded-[4px] px-2.5 text-[11.5px] font-medium hover:bg-[var(--mf-hover)] disabled:opacity-50"
                       style={{ color: '#D47B84', border: `1px solid ${hexWithAlpha('#D47B84', 0.3)}` }}
                     >
                       <Trash2 className="h-3 w-3" />
@@ -316,7 +316,7 @@ export const MarketplaceDetailPane: React.FC<MarketplaceDetailPaneProps> = React
                         onApplyCustomTheme?.(null);
                         onStatusToast?.('Restored built-in theme');
                       }}
-                      className="h-[26px] cursor-pointer rounded-[4px] px-2.5 text-[11.5px] font-medium hover:bg-white/5"
+                      className="h-[26px] cursor-pointer rounded-[4px] px-2.5 text-[11.5px] font-medium hover:bg-[var(--mf-hover)]"
                       style={{ border: `1px solid ${hexWithAlpha(palette.border, 0.38)}`, color: palette.text }}
                     >
                       Use Built-in Theme
@@ -349,7 +349,7 @@ export const MarketplaceDetailPane: React.FC<MarketplaceDetailPaneProps> = React
                   <button
                     type="button"
                     onClick={() => onUninstallVsx(selectedThemeExt.id, selectedThemeExt.displayName)}
-                    className="flex h-[26px] cursor-pointer items-center gap-1.5 rounded-[4px] px-2.5 text-[11.5px] font-medium hover:bg-white/5"
+                    className="flex h-[26px] cursor-pointer items-center gap-1.5 rounded-[4px] px-2.5 text-[11.5px] font-medium hover:bg-[var(--mf-hover)]"
                     style={{ color: '#D47B84', border: `1px solid ${hexWithAlpha('#D47B84', 0.3)}` }}
                   >
                     <Trash2 className="h-3 w-3" />
@@ -512,7 +512,7 @@ export const MarketplaceDetailPane: React.FC<MarketplaceDetailPaneProps> = React
                   <button
                     type="button"
                     onClick={() => onTogglePluginEnabled(selectedPlugin)}
-                    className="flex h-[26px] cursor-pointer items-center gap-1.5 rounded-[4px] px-2.5 text-[11.5px] font-medium hover:bg-white/5"
+                    className="flex h-[26px] cursor-pointer items-center gap-1.5 rounded-[4px] px-2.5 text-[11.5px] font-medium hover:bg-[var(--mf-hover)]"
                     style={{ border: `1px solid ${hexWithAlpha(palette.border, 0.38)}`, color: palette.text }}
                   >
                     <Power className="h-3 w-3" />
@@ -521,7 +521,7 @@ export const MarketplaceDetailPane: React.FC<MarketplaceDetailPaneProps> = React
                   <button
                     type="button"
                     onClick={() => onUninstallPlugin(selectedPlugin)}
-                    className="flex h-[26px] cursor-pointer items-center gap-1.5 rounded-[4px] px-2.5 text-[11.5px] font-medium hover:bg-white/5"
+                    className="flex h-[26px] cursor-pointer items-center gap-1.5 rounded-[4px] px-2.5 text-[11.5px] font-medium hover:bg-[var(--mf-hover)]"
                     style={{ color: '#D47B84', border: `1px solid ${hexWithAlpha('#D47B84', 0.3)}` }}
                   >
                     <Trash2 className="h-3 w-3" />
@@ -549,7 +549,7 @@ export const MarketplaceDetailPane: React.FC<MarketplaceDetailPaneProps> = React
               <button
                 type="button"
                 onClick={() => onCopyLuaSnippet(selectedPlugin.luaSnippet)}
-                className="flex cursor-pointer items-center gap-1 rounded-[3px] px-2 py-0.5 text-[11px] hover:bg-white/5"
+                className="flex cursor-pointer items-center gap-1 rounded-[3px] px-2 py-0.5 text-[11px] hover:bg-[var(--mf-hover)]"
                 style={{ color: palette.muted }}
               >
                 {copiedLua ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}

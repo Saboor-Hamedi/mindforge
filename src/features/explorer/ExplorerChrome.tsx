@@ -60,7 +60,7 @@ export const ExplorerViewSwitcher: React.FC<ExplorerViewSwitcherProps> = React.m
                 type="button"
                 onClick={() => onChangeView?.(item.id)}
                 data-tooltip={item.label}
-                className="relative flex h-6 cursor-pointer items-center justify-center gap-1 rounded-[3px] px-1 text-[10.5px] font-medium whitespace-nowrap transition-colors hover:bg-white/[0.04]"
+                className="relative flex h-6 cursor-pointer items-center justify-center gap-1 rounded-[3px] px-1 text-[10.5px] font-medium whitespace-nowrap transition-colors hover:bg-[var(--mf-hover)]"
                 style={{
                   backgroundColor: active ? hexWithAlpha(palette.surface, 0.85) : 'transparent',
                   color: active ? palette.text : hexWithAlpha(palette.muted, 0.72),
@@ -157,7 +157,7 @@ export const ExplorerSubHeader: React.FC<ExplorerSubHeaderProps> = React.memo(
             type="button"
             data-tooltip={focusedFolderName ? `New file in /${focusedFolderName}` : 'New file'}
             onClick={onNewFile}
-            className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md opacity-65 transition-all hover:bg-white/5 hover:opacity-100"
+            className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md opacity-65 transition-all hover:bg-[var(--mf-hover)] hover:opacity-100"
             style={{ color: palette.text }}
           >
             <FilePlus2 className="h-3.5 w-3.5" />

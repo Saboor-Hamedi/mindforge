@@ -213,7 +213,7 @@ export const ExplorerTree: React.FC<ExplorerTreeProps> = ({
                 }}
                 onClick={(e) => onRowClick(e, node)}
                 onContextMenu={(e) => onRowContextMenu(e, node)}
-                className="group relative flex cursor-pointer items-center justify-between rounded-[3px] py-[2.5px] pr-1.5 transition-colors duration-100 hover:bg-white/[0.04]"
+                className="group relative flex cursor-pointer items-center justify-between rounded-[3px] py-[2.5px] pr-1.5 transition-colors duration-100 hover:bg-[var(--mf-hover)]"
                 title={isExcludedNode ? `${nodePath} (Hidden from search & AI)` : undefined}
                 style={{
                   fontSize: `${effectiveSidebarFontSize}px`,
@@ -371,7 +371,7 @@ export const ExplorerTree: React.FC<ExplorerTreeProps> = ({
                               e.stopPropagation();
                               onStartInlineCreate('file', node.id);
                             }}
-                            className="cursor-pointer rounded p-0.5 opacity-60 transition-opacity hover:bg-white/5 hover:opacity-100"
+                            className="cursor-pointer rounded p-0.5 opacity-60 transition-opacity hover:bg-[var(--mf-hover)] hover:opacity-100"
                             style={{ color: palette.muted }}
                           >
                             <FilePlus2 className="h-3 w-3" />
@@ -384,7 +384,7 @@ export const ExplorerTree: React.FC<ExplorerTreeProps> = ({
                               e.stopPropagation();
                               onStartInlineCreate('folder', node.id);
                             }}
-                            className="cursor-pointer rounded p-0.5 opacity-60 transition-opacity hover:bg-white/5 hover:opacity-100"
+                            className="cursor-pointer rounded p-0.5 opacity-60 transition-opacity hover:bg-[var(--mf-hover)] hover:opacity-100"
                             style={{ color: palette.muted }}
                           >
                             <FolderPlus className="h-3 w-3" />
@@ -400,7 +400,7 @@ export const ExplorerTree: React.FC<ExplorerTreeProps> = ({
                           e.stopPropagation();
                           onStartInlineRename(node);
                         }}
-                        className="cursor-pointer rounded p-0.5 opacity-60 transition-opacity hover:bg-white/5 hover:opacity-100"
+                        className="cursor-pointer rounded p-0.5 opacity-60 transition-opacity hover:bg-[var(--mf-hover)] hover:opacity-100"
                         style={{ color: palette.muted }}
                       >
                         <Edit3 className="h-3 w-3" />
@@ -413,7 +413,7 @@ export const ExplorerTree: React.FC<ExplorerTreeProps> = ({
                           e.stopPropagation();
                           onRequestDeleteNode(node);
                         }}
-                        className="cursor-pointer rounded p-0.5 opacity-60 transition-opacity hover:bg-white/5 hover:opacity-100"
+                        className="cursor-pointer rounded p-0.5 opacity-60 transition-opacity hover:bg-[var(--mf-hover)] hover:opacity-100"
                         style={{ color: palette.muted }}
                       >
                         <Trash2 className="h-3 w-3" />
@@ -513,7 +513,7 @@ export const ExplorerEmptyState: React.FC<ExplorerEmptyStateProps> = ({
       <button
         type="button"
         onClick={() => onStartInlineCreate('file', null)}
-        className="flex cursor-pointer items-center gap-2 rounded-[4px] px-1.5 py-1.5 text-left text-[11.5px] transition-colors hover:bg-white/[0.045]"
+        className="flex cursor-pointer items-center gap-2 rounded-[4px] px-1.5 py-1.5 text-left text-[11.5px] transition-colors hover:bg-[var(--mf-hover)]"
         style={{ color: hexWithAlpha(palette.text, 0.84) }}
       >
         <FilePlus2 className="h-3.5 w-3.5 shrink-0 opacity-75" style={{ color: palette.muted }} />
@@ -522,7 +522,7 @@ export const ExplorerEmptyState: React.FC<ExplorerEmptyStateProps> = ({
       <button
         type="button"
         onClick={() => onStartInlineCreate('folder', null)}
-        className="flex cursor-pointer items-center gap-2 rounded-[4px] px-1.5 py-1.5 text-left text-[11.5px] transition-colors hover:bg-white/[0.045]"
+        className="flex cursor-pointer items-center gap-2 rounded-[4px] px-1.5 py-1.5 text-left text-[11.5px] transition-colors hover:bg-[var(--mf-hover)]"
         style={{ color: hexWithAlpha(palette.text, 0.84) }}
       >
         <FolderPlus className="h-3.5 w-3.5 shrink-0 opacity-75" style={{ color: palette.muted }} />
@@ -531,7 +531,7 @@ export const ExplorerEmptyState: React.FC<ExplorerEmptyStateProps> = ({
       <button
         type="button"
         onClick={onOpenInitLua}
-        className="flex cursor-pointer items-center gap-2 rounded-[4px] px-1.5 py-1.5 text-left text-[11.5px] transition-colors hover:bg-white/[0.045]"
+        className="flex cursor-pointer items-center gap-2 rounded-[4px] px-1.5 py-1.5 text-left text-[11.5px] transition-colors hover:bg-[var(--mf-hover)]"
         style={{ color: palette.muted }}
       >
         <FileCode2 className="h-3.5 w-3.5 shrink-0 opacity-70" />

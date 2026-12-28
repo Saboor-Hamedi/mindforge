@@ -456,7 +456,7 @@ export const Setting: React.FC<SettingProps> = ({
           <button
             type="button"
             onClick={onOpenInitLua}
-            className="flex h-6 cursor-pointer items-center gap-1 rounded-[5px] px-2 font-mono text-[10.5px] opacity-80 transition-opacity hover:bg-white/5 hover:opacity-100"
+            className="flex h-6 cursor-pointer items-center gap-1 rounded-[5px] px-2 font-mono text-[10.5px] opacity-80 transition-opacity hover:bg-[var(--mf-hover)] hover:opacity-100"
             style={{ color: palette.text }}
           >
             <FileCode2 className="h-3 w-3" style={{ color: palette.highlight }} />
@@ -507,7 +507,7 @@ export const Setting: React.FC<SettingProps> = ({
             <button
               type="button"
               onClick={onOpenSettingsDocs}
-              className="flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-[5px] py-1.5 text-[11px] font-medium opacity-75 transition-opacity hover:bg-white/5 hover:opacity-100"
+              className="flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-[5px] py-1.5 text-[11px] font-medium opacity-75 transition-opacity hover:bg-[var(--mf-hover)] hover:opacity-100"
               style={{ color: palette.muted }}
             >
               <BookOpen className="h-3 w-3" />

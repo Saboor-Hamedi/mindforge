@@ -182,7 +182,7 @@ export const ImageViewer: React.FC<ImageViewerProps> = ({
               type="button"
               onClick={() => stepZoom(-1)}
               title="Zoom out"
-              className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-l-[5px] hover:bg-white/10"
+              className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-l-[5px] hover:bg-[var(--mf-hover-strong)]"
               style={{ color: palette.text }}
             >
               <Minus className="h-3 w-3" />
@@ -200,7 +200,7 @@ export const ImageViewer: React.FC<ImageViewerProps> = ({
               type="button"
               onClick={() => stepZoom(1)}
               title="Zoom in"
-              className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-r-[5px] hover:bg-white/10"
+              className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-r-[5px] hover:bg-[var(--mf-hover-strong)]"
               style={{ color: palette.text }}
             >
               <Plus className="h-3 w-3" />
@@ -211,7 +211,7 @@ export const ImageViewer: React.FC<ImageViewerProps> = ({
             type="button"
             onClick={() => setZoom(1)}
             title="Actual size (100%)"
-            className="flex h-6 cursor-pointer items-center gap-1 rounded-[5px] px-2 text-[10.5px] font-medium hover:bg-white/10"
+            className="flex h-6 cursor-pointer items-center gap-1 rounded-[5px] px-2 text-[10.5px] font-medium hover:bg-[var(--mf-hover-strong)]"
             style={{
               color: palette.muted,
               border: `1px solid ${hexWithAlpha(palette.border, 0.28)}`,
@@ -225,7 +225,7 @@ export const ImageViewer: React.FC<ImageViewerProps> = ({
             type="button"
             onClick={() => setZoom('fit')}
             title="Fit to viewport"
-            className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[5px] hover:bg-white/10"
+            className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[5px] hover:bg-[var(--mf-hover-strong)]"
             style={{
               color: palette.muted,
               border: `1px solid ${hexWithAlpha(palette.border, 0.28)}`,

@@ -404,7 +404,7 @@ export const DiffHistoryPanel: React.FC<DiffHistoryPanelProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="cursor-pointer rounded p-1 opacity-70 transition-opacity hover:bg-white/6 hover:opacity-100"
+            className="cursor-pointer rounded p-1 opacity-70 transition-opacity hover:bg-[var(--mf-hover)] hover:opacity-100"
             style={{ color: palette.muted }}
             title="Close History (Esc)"
           >
@@ -466,7 +466,7 @@ export const DiffHistoryPanel: React.FC<DiffHistoryPanelProps> = ({
                   type="button"
                   onClick={() => setShowLabelInput(true)}
                   data-tooltip="Save manual checkpoint"
-                  className="flex cursor-pointer items-center gap-1 rounded px-2 py-1 text-[10.5px] font-medium transition-colors hover:bg-white/6"
+                  className="flex cursor-pointer items-center gap-1 rounded px-2 py-1 text-[10.5px] font-medium transition-colors hover:bg-[var(--mf-hover)]"
                   style={{ color: palette.accent }}
                 >
                   <Plus className="h-3 w-3" />
@@ -490,7 +490,7 @@ export const DiffHistoryPanel: React.FC<DiffHistoryPanelProps> = ({
                     }}
                     type="button"
                     onClick={() => setSelectedId(entry.id)}
-                    className="flex w-full cursor-pointer flex-col gap-0.5 px-3 py-2.5 text-left transition-colors hover:bg-white/5"
+                    className="flex w-full cursor-pointer flex-col gap-0.5 px-3 py-2.5 text-left transition-colors hover:bg-[var(--mf-hover)]"
                     style={{
                       backgroundColor: active ? hexWithAlpha(palette.accent, 0.14) : 'transparent',
                       borderLeft: active ? `2px solid ${palette.accent}` : '2px solid transparent',
@@ -536,7 +536,7 @@ export const DiffHistoryPanel: React.FC<DiffHistoryPanelProps> = ({
                   }}
                   type="button"
                   onClick={() => setSelectedId(snap.id)}
-                  className="flex w-full cursor-pointer flex-col gap-0.5 px-3 py-2 text-left transition-colors hover:bg-white/5"
+                  className="flex w-full cursor-pointer flex-col gap-0.5 px-3 py-2 text-left transition-colors hover:bg-[var(--mf-hover)]"
                   style={{
                     backgroundColor: active ? hexWithAlpha(palette.accent, 0.14) : 'transparent',
                     borderLeft: active ? `2px solid ${palette.accent}` : '2px solid transparent',
@@ -599,7 +599,7 @@ export const DiffHistoryPanel: React.FC<DiffHistoryPanelProps> = ({
               style={{ fontFamily: `"${fontFamily}", monospace` }}
             >
               {previewCodeLines.map((line, idx) => (
-                <div key={idx} className="flex items-stretch px-2 whitespace-pre hover:bg-white/[0.02]">
+                <div key={idx} className="flex items-stretch px-2 whitespace-pre hover:bg-[var(--mf-hover)]">
                   <span
                     className="w-11 shrink-0 select-none pr-3 text-right text-[11px] tabular-nums"
                     style={{ color: hexWithAlpha(palette.muted, 0.5) }}

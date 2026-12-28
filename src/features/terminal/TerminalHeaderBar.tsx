@@ -93,7 +93,7 @@ export const TerminalHeaderBar: React.FC<TerminalHeaderBarProps> = ({
           type="button"
           onClick={onToggleSessions}
           data-tooltip={sessionsOpen ? 'Hide sessions' : 'Show sessions'}
-          className="mr-1 flex h-6 w-6 cursor-pointer items-center justify-center rounded-[4px] transition-colors hover:bg-white/[0.06]"
+          className="mr-1 flex h-6 w-6 cursor-pointer items-center justify-center rounded-[4px] transition-colors hover:bg-[var(--mf-hover)]"
           style={{
             backgroundColor: sessionsOpen ? hexWithAlpha(palette.text, 0.06) : 'transparent',
             color: sessionsOpen ? palette.text : palette.muted,
@@ -196,7 +196,7 @@ export const TerminalHeaderBar: React.FC<TerminalHeaderBarProps> = ({
             type="button"
             onClick={onToggleSplitTerminal}
             data-tooltip={splitSessionId ? 'Close split terminal' : 'Split terminal'}
-            className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[4px] transition-colors hover:bg-white/[0.06]"
+            className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[4px] transition-colors hover:bg-[var(--mf-hover)]"
             style={{ color: splitSessionId ? palette.accent : palette.muted, opacity: splitSessionId ? 1 : 0.7 }}
           >
             <Columns2 className="h-3.5 w-3.5" />
@@ -206,7 +206,7 @@ export const TerminalHeaderBar: React.FC<TerminalHeaderBarProps> = ({
           type="button"
           onClick={onAddSession}
           data-tooltip="New shell session"
-          className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[4px] opacity-70 transition-colors hover:bg-white/[0.06] hover:opacity-100"
+          className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[4px] opacity-70 transition-colors hover:bg-[var(--mf-hover)] hover:opacity-100"
           style={{ color: palette.muted }}
         >
           <Plus className="h-3.5 w-3.5" />
@@ -216,7 +216,7 @@ export const TerminalHeaderBar: React.FC<TerminalHeaderBarProps> = ({
             type="button"
             onClick={onClearSession}
             data-tooltip="Clear output (Ctrl+L)"
-            className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[4px] opacity-70 transition-colors hover:bg-white/[0.06] hover:opacity-100"
+            className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[4px] opacity-70 transition-colors hover:bg-[var(--mf-hover)] hover:opacity-100"
             style={{ color: palette.muted }}
           >
             <Trash2 className="h-3 w-3" />
@@ -226,7 +226,7 @@ export const TerminalHeaderBar: React.FC<TerminalHeaderBarProps> = ({
           type="button"
           onClick={onToggleMaximized}
           data-tooltip={isMaximized ? 'Restore height' : 'Maximize terminal'}
-          className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[4px] opacity-70 transition-colors hover:bg-white/[0.06] hover:opacity-100"
+          className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[4px] opacity-70 transition-colors hover:bg-[var(--mf-hover)] hover:opacity-100"
           style={{ color: palette.muted }}
         >
           {isMaximized ? <Minimize2 className="h-3 w-3" /> : <Maximize2 className="h-3 w-3" />}
@@ -235,7 +235,7 @@ export const TerminalHeaderBar: React.FC<TerminalHeaderBarProps> = ({
           type="button"
           onClick={onClose}
           data-tooltip="Close terminal (Ctrl+J)"
-          className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[4px] opacity-70 transition-colors hover:bg-white/[0.06] hover:opacity-100"
+          className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[4px] opacity-70 transition-colors hover:bg-[var(--mf-hover)] hover:opacity-100"
           style={{ color: palette.muted }}
         >
           <X className="h-3.5 w-3.5" />

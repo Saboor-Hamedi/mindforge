@@ -28,7 +28,7 @@ export const HistoryButton: React.FC<HistoryButtonProps> = ({
     data-tooltip="Code History & Inline Diff"
     data-shortcut="Alt+J / K"
     aria-label="File History"
-    className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[5px] transition-all hover:bg-white/8 hover:opacity-100"
+    className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[5px] transition-all hover:bg-[var(--mf-hover-strong)] hover:opacity-100"
     style={{
       backgroundColor: active ? hexWithAlpha(palette.accent, 0.16) : 'transparent',
       color: active ? palette.accent : palette.muted,

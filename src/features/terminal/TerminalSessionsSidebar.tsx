@@ -122,7 +122,7 @@ export const TerminalSessionsSidebar: React.FC<TerminalSessionsSidebarProps> = R
                         e.stopPropagation();
                         onOpenSessionMenu({ id: sess.id, x: e.clientX, y: e.clientY });
                       }}
-                      className="group flex cursor-pointer items-center justify-between gap-1 rounded-[5px] px-2 py-1 text-[11px] transition-colors hover:bg-white/[0.04]"
+                      className="group flex cursor-pointer items-center justify-between gap-1 rounded-[5px] px-2 py-1 text-[11px] transition-colors hover:bg-[var(--mf-hover)]"
                       style={{
                         backgroundColor: isActive ? hexWithAlpha(sess.color, 0.14) : 'transparent',
                         color: isActive ? palette.text : palette.muted,
@@ -188,7 +188,7 @@ export const TerminalSessionsSidebar: React.FC<TerminalSessionsSidebarProps> = R
                                 y: Math.min(rect.bottom + 4, window.innerHeight - 220),
                               });
                             }}
-                            className="flex h-4 w-4 cursor-pointer items-center justify-center rounded hover:bg-white/10"
+                            className="flex h-4 w-4 cursor-pointer items-center justify-center rounded hover:bg-[var(--mf-hover-strong)]"
                             style={{ color: palette.muted }}
                             title="Session options"
                           >
@@ -201,7 +201,7 @@ export const TerminalSessionsSidebar: React.FC<TerminalSessionsSidebarProps> = R
                                 e.stopPropagation();
                                 onCloseSession(sess.id);
                               }}
-                              className="flex h-4 w-4 cursor-pointer items-center justify-center rounded hover:bg-white/10"
+                              className="flex h-4 w-4 cursor-pointer items-center justify-center rounded hover:bg-[var(--mf-hover-strong)]"
                               style={{ color: palette.muted }}
                               title={`Close ${sess.name}`}
                             >

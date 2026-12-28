@@ -264,7 +264,7 @@ export const DatabaseSettingsPanel: React.FC<DatabaseSettingsPanelProps> = ({
                 key={d}
                 type="button"
                 onClick={() => handleCreateConnection(d)}
-                className="flex h-7 cursor-pointer items-center gap-1.5 rounded-[5px] px-2.5 text-[11px] font-medium transition-colors hover:bg-white/[0.06]"
+                className="flex h-7 cursor-pointer items-center gap-1.5 rounded-[5px] px-2.5 text-[11px] font-medium transition-colors hover:bg-[var(--mf-hover)]"
                 style={neutralBtnStyle}
               >
                 <Plus className="h-3 w-3 opacity-75" style={{ color: meta.color }} />
@@ -318,7 +318,7 @@ export const DatabaseSettingsPanel: React.FC<DatabaseSettingsPanelProps> = ({
                     setTestBanner(null);
                     setTableFilter('');
                   }}
-                  className="relative mb-1 flex w-full cursor-pointer items-start justify-between gap-2 rounded-[6px] px-3 py-2.5 text-left transition-colors last:mb-0 hover:bg-white/[0.04]"
+                  className="relative mb-1 flex w-full cursor-pointer items-start justify-between gap-2 rounded-[6px] px-3 py-2.5 text-left transition-colors last:mb-0 hover:bg-[var(--mf-hover)]"
                   style={{
                     backgroundColor: isSelected
                       ? palette.isLight
@@ -430,7 +430,7 @@ export const DatabaseSettingsPanel: React.FC<DatabaseSettingsPanelProps> = ({
                   <button
                     type="button"
                     onClick={() => handleOpenQueryEditor(selected)}
-                    className="flex h-7 cursor-pointer items-center gap-1.5 rounded-[5px] px-2.5 text-[11px] font-semibold transition-colors hover:bg-white/[0.08]"
+                    className="flex h-7 cursor-pointer items-center gap-1.5 rounded-[5px] px-2.5 text-[11px] font-semibold transition-colors hover:bg-[var(--mf-hover-strong)]"
                     style={primaryOutlineBtnStyle}
                   >
                     <FilePlus2 className="h-3.5 w-3.5" style={{ color: SQL_DIALECT_META[selected.dialect].color }} />
@@ -440,7 +440,7 @@ export const DatabaseSettingsPanel: React.FC<DatabaseSettingsPanelProps> = ({
                     type="button"
                     disabled={testingConnId === selected.id}
                     onClick={() => void handleTestConnection(selected)}
-                    className="flex h-7 cursor-pointer items-center gap-1.5 rounded-[5px] px-2.5 text-[11px] font-medium transition-colors hover:bg-white/[0.06] disabled:opacity-55"
+                    className="flex h-7 cursor-pointer items-center gap-1.5 rounded-[5px] px-2.5 text-[11px] font-medium transition-colors hover:bg-[var(--mf-hover)] disabled:opacity-55"
                     style={neutralBtnStyle}
                   >
                     {testingConnId === selected.id ? (
@@ -454,7 +454,7 @@ export const DatabaseSettingsPanel: React.FC<DatabaseSettingsPanelProps> = ({
                     <button
                       type="button"
                       onClick={() => handleSetActive(selected)}
-                      className="flex h-7 cursor-pointer items-center gap-1 rounded-[5px] px-2.5 text-[11px] font-medium transition-colors hover:bg-white/[0.06]"
+                      className="flex h-7 cursor-pointer items-center gap-1 rounded-[5px] px-2.5 text-[11px] font-medium transition-colors hover:bg-[var(--mf-hover)]"
                       style={neutralBtnStyle}
                     >
                       <Check className="h-3 w-3" style={{ color: '#10B981' }} />
@@ -690,7 +690,7 @@ export const DatabaseSettingsPanel: React.FC<DatabaseSettingsPanelProps> = ({
                             type="button"
                             onClick={() => setShowPassword((v) => !v)}
                             title={showPassword ? 'Hide password' : 'Show password'}
-                            className="absolute right-2 flex h-6 w-6 cursor-pointer items-center justify-center rounded transition-colors hover:bg-white/[0.06]"
+                            className="absolute right-2 flex h-6 w-6 cursor-pointer items-center justify-center rounded transition-colors hover:bg-[var(--mf-hover)]"
                             style={{ color: subTextColor }}
                           >
                             {showPassword ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
@@ -852,7 +852,7 @@ export const DatabaseSettingsPanel: React.FC<DatabaseSettingsPanelProps> = ({
                       type="button"
                       disabled={testingConnId === selected.id}
                       onClick={() => void handleTestConnection(selected)}
-                      className="flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-[4px] px-2 text-[11px] font-medium transition-colors hover:bg-white/[0.06]"
+                      className="flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-[4px] px-2 text-[11px] font-medium transition-colors hover:bg-[var(--mf-hover)]"
                       style={neutralBtnStyle}
                     >
                       <Play className="h-2.5 w-2.5" />
@@ -870,7 +870,7 @@ export const DatabaseSettingsPanel: React.FC<DatabaseSettingsPanelProps> = ({
                         key={tbl.name}
                         type="button"
                         onClick={() => handleOpenQueryEditor(selected, tbl.name)}
-                        className="group flex cursor-pointer items-center justify-between gap-2 rounded-[6px] px-3 py-2 text-left transition-colors hover:bg-white/[0.05]"
+                        className="group flex cursor-pointer items-center justify-between gap-2 rounded-[6px] px-3 py-2 text-left transition-colors hover:bg-[var(--mf-hover)]"
                         style={{
                           backgroundColor: palette.isLight ? '#F8FAFC' : palette.bg,
                           border: `1px solid ${hexWithAlpha(palette.border, palette.isLight ? 0.72 : 0.56)}`,

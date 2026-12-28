@@ -121,7 +121,7 @@ export const MarketplaceInstalledTab: React.FC<MarketplaceInstalledTabProps> = R
                 <div
                   key={`inst_tab_lsp_${srv.id}`}
                   onClick={() => onSelect({ kind: 'lsp', id: srv.id })}
-                  className="group mx-1 flex cursor-pointer items-center gap-2 rounded-[3px] px-2 py-1.5 transition-colors hover:bg-white/[0.04]"
+                  className="group mx-1 flex cursor-pointer items-center gap-2 rounded-[3px] px-2 py-1.5 transition-colors hover:bg-[var(--mf-hover)]"
                   style={{ backgroundColor: isSel ? hexWithAlpha(palette.text, 0.07) : 'transparent' }}
                 >
                   <ExtensionIcon label={srv.monogram} color={srv.color} size="sm" />
@@ -175,7 +175,7 @@ export const MarketplaceInstalledTab: React.FC<MarketplaceInstalledTabProps> = R
                 <div
                   key={`inst_tab_theme_${ext.id}`}
                   onClick={() => onSelect({ kind: 'theme', ext })}
-                  className="group mx-1 flex cursor-pointer items-center gap-2 rounded-[3px] px-2 py-1.5 transition-colors hover:bg-white/[0.04]"
+                  className="group mx-1 flex cursor-pointer items-center gap-2 rounded-[3px] px-2 py-1.5 transition-colors hover:bg-[var(--mf-hover)]"
                   style={{ backgroundColor: isSel ? hexWithAlpha(palette.text, 0.07) : 'transparent' }}
                 >
                   <ExtensionIcon
@@ -236,7 +236,7 @@ export const MarketplaceInstalledTab: React.FC<MarketplaceInstalledTabProps> = R
                 <div
                   key={`inst_tab_plugin_${plugin.id}`}
                   onClick={() => onSelect({ kind: 'plugin', id: plugin.id })}
-                  className="group mx-1 flex cursor-pointer items-center gap-2 rounded-[3px] px-2 py-1.5 transition-colors hover:bg-white/[0.04]"
+                  className="group mx-1 flex cursor-pointer items-center gap-2 rounded-[3px] px-2 py-1.5 transition-colors hover:bg-[var(--mf-hover)]"
                   style={{
                     backgroundColor: isSel ? hexWithAlpha(palette.text, 0.07) : 'transparent',
                     opacity: disabled ? 0.58 : 1,
@@ -258,7 +258,7 @@ export const MarketplaceInstalledTab: React.FC<MarketplaceInstalledTabProps> = R
                       onTogglePluginEnabled(plugin);
                     }}
                     data-tooltip={disabled ? `Enable ${plugin.name}` : `Disable ${plugin.name}`}
-                    className="flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-[3px] opacity-0 transition-opacity hover:bg-white/10 group-hover:opacity-85"
+                    className="flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-[3px] opacity-0 transition-opacity hover:bg-[var(--mf-hover-strong)] group-hover:opacity-85"
                     style={{ color: disabled ? palette.accent : palette.muted }}
                   >
                     <Power className="h-3 w-3" />

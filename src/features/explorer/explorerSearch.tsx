@@ -327,7 +327,7 @@ export const ExplorerSearchPane: React.FC<ExplorerSearchPaneProps> = ({
             const isCollapsed = Boolean(collapsedSearchFiles[group.file.id]);
             return (
               <div key={group.file.id} className="space-y-0.5">
-                <div className="group/file flex items-center justify-between gap-1 rounded px-1 py-0.5 text-[11px] transition-colors hover:bg-white/5">
+                <div className="group/file flex items-center justify-between gap-1 rounded px-1 py-0.5 text-[11px] transition-colors hover:bg-[var(--mf-hover)]">
                   <button
                     type="button"
                     onClick={() =>
@@ -371,7 +371,7 @@ export const ExplorerSearchPane: React.FC<ExplorerSearchPaneProps> = ({
                       key={`${hit.file.id}_${hit.lineNumber}_${idx}`}
                       type="button"
                       onClick={() => onSelectFile(hit.file.id, hit.offset)}
-                      className="flex w-full cursor-pointer items-baseline gap-2 rounded-md py-1 pr-2 pl-4 text-left transition-colors hover:bg-white/5"
+                      className="flex w-full cursor-pointer items-baseline gap-2 rounded-md py-1 pr-2 pl-4 text-left transition-colors hover:bg-[var(--mf-hover)]"
                     >
                       <span
                         className="w-5 shrink-0 text-right text-[10px] tabular-nums opacity-45"

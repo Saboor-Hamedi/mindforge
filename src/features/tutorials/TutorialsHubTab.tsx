@@ -130,7 +130,7 @@ export const TutorialsHubTab: React.FC<TutorialsHubTabProps> = ({
               key={lesson.id}
               type="button"
               onClick={() => setSelectedId(lesson.id)}
-              className="flex cursor-pointer items-start gap-2.5 rounded-lg px-3 py-2.5 text-left transition-colors hover:bg-white/5"
+              className="flex cursor-pointer items-start gap-2.5 rounded-lg px-3 py-2.5 text-left transition-colors hover:bg-[var(--mf-hover)]"
               style={{
                 backgroundColor: isSel
                   ? hexWithAlpha(palette.accent, 0.13)
@@ -227,7 +227,7 @@ export const TutorialsHubTab: React.FC<TutorialsHubTabProps> = ({
                 disabled={loading}
                 onClick={() => void fetchLesson(activeMeta.id, true)}
                 data-tooltip="Refresh live from GitHub"
-                className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md opacity-75 transition-opacity hover:bg-white/6 hover:opacity-100 disabled:opacity-40"
+                className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md opacity-75 transition-opacity hover:bg-[var(--mf-hover)] hover:opacity-100 disabled:opacity-40"
                 style={{ color: palette.muted }}
               >
                 <RefreshCw className={`h-3 w-3 ${loading ? 'animate-spin' : ''}`} />
@@ -237,7 +237,7 @@ export const TutorialsHubTab: React.FC<TutorialsHubTabProps> = ({
                 target="_blank"
                 rel="noopener noreferrer"
                 data-tooltip="View raw official source"
-                className="flex h-6 w-6 items-center justify-center rounded-md opacity-75 transition-opacity hover:bg-white/6 hover:opacity-100"
+                className="flex h-6 w-6 items-center justify-center rounded-md opacity-75 transition-opacity hover:bg-[var(--mf-hover)] hover:opacity-100"
                 style={{ color: palette.muted }}
               >
                 <ExternalLink className="h-3 w-3" />
