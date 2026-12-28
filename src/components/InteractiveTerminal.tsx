@@ -6,19 +6,9 @@
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Columns2,
   Copy,
-  Database,
   Edit3,
-  Loader2,
-  Maximize2,
-  Minimize2,
-  PanelLeft,
-  Plus,
   RotateCcw,
-  Square,
-  Table2,
-  Terminal as TerminalIcon,
   Trash2,
   X,
 } from 'lucide-react';
@@ -35,6 +25,8 @@ import { setAppConfig } from '../utils/appConfigStore';
 import { isTauriRuntime } from '../utils/tauriBridge';
 import { SqlResultGrid } from './SqlResultGrid';
 import { TerminalOutputEntry } from '../features/terminal/TerminalOutputEntry';
+import { TerminalHeaderBar } from '../features/terminal/TerminalHeaderBar';
+import { TerminalPromptBar } from '../features/terminal/TerminalPromptBar';
 import { XtermPtyPane } from '../features/terminal/XtermPtyPane';
 import { MenuEntry } from './ui';
 import {
@@ -811,115 +803,37 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
       />
 
       {/* Header bar */}
-      <div
-        className="flex h-8 shrink-0 items-center justify-between gap-2 px-2.5 text-[11px] select-none"
-        style={{ backgroundColor: palette.sidebarBg, borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.28)}` }}
-      >
-        <div className="flex min-w-0 items-center gap-0.5">
-          <button
-            type="button"
-            onClick={() => setSessionsOpen((v) => !v)}
-            data-tooltip={sessionsOpen ? 'Hide sessions' : 'Show sessions'}
-            className="mr-1 flex h-6 w-6 cursor-pointer items-center justify-center rounded-[4px] transition-colors hover:bg-white/[0.06]"
-            style={{
-              backgroundColor: sessionsOpen ? hexWithAlpha(palette.text, 0.06) : 'transparent',
-              color: sessionsOpen ? palette.text : palette.muted,
-            }}
-          >
-            <PanelLeft className="h-3.5 w-3.5" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => onTabChange('console')}
-            className="relative flex h-8 cursor-pointer items-center gap-1.5 px-2.5 font-medium transition-colors"
-            style={{ color: activeTab === 'console' ? palette.text : palette.muted }}
-          >
-            <TerminalIcon className="h-3 w-3 opacity-80" style={{ color: activeTab === 'console' ? activeSession.color : palette.muted }} />
-            <span className="truncate">{activeSession.name}</span>
-            {activeTab === 'console' && (
-              <span className="absolute right-2 bottom-0 left-2 h-[1.5px] rounded-full" style={{ backgroundColor: activeSession.color }} />
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => onTabChange('sql')}
-            className="relative flex h-8 cursor-pointer items-center gap-1.5 px-2.5 font-medium transition-colors"
-            style={{ color: activeTab === 'sql' ? palette.text : palette.muted }}
-          >
-            <Table2 className="h-3 w-3 opacity-80" style={{ color: activeTab === 'sql' ? palette.accent : palette.muted }} />
-            <span>SQL</span>
-            {sqlResultSets.length > 0 && <span className="font-mono text-[10px] tabular-nums opacity-70">{totalSqlRows}</span>}
-            {activeTab === 'sql' && (
-              <span className="absolute right-2 bottom-0 left-2 h-[1.5px] rounded-full" style={{ backgroundColor: palette.accent }} />
-            )}
-          </button>
-
-          <span className="mx-2 hidden h-3 w-px sm:inline" style={{ backgroundColor: hexWithAlpha(palette.border, 0.35) }} />
-          <span className="hidden items-center gap-1.5 truncate font-mono text-[10.5px] sm:flex" style={{ color: hexWithAlpha(palette.muted, 0.85) }} title={profileSummary}>
-            <span>{displayCwd}</span>
-            {displayBranch && <span style={{ color: palette.accent, opacity: 0.85 }}>({displayBranch})</span>}
-          </span>
-          <span className="hidden items-center gap-1 pl-2 font-mono text-[10px] opacity-65 lg:flex" style={{ color: palette.muted }}>
-            <Database className="h-2.5 w-2.5" style={{ color: dialectMeta.color }} />
-            <span>{activeDatabase ? dialectMeta.shortLabel : dialectMeta.label}</span>
-          </span>
-        </div>
-
-        <div className="flex shrink-0 items-center gap-1">
-          {!activeRuntime.running && activeRuntime.lastElapsedMs !== undefined && activeTab === 'console' && (
-            <span
-              className="mr-1 font-mono text-[10px] tabular-nums"
-              style={{ color: activeRuntime.lastExitCode ? '#FB7185' : hexWithAlpha(palette.muted, 0.72) }}
-            >
-              {activeRuntime.lastExitCode ? `exit ${activeRuntime.lastExitCode} · ` : ''}
-              {activeRuntime.lastElapsedMs < 1000 ? `${activeRuntime.lastElapsedMs}ms` : `${(activeRuntime.lastElapsedMs / 1000).toFixed(1)}s`}
-            </span>
-          )}
-          {(activeRuntime.running || isRunningPython) && (
-            <button
-              type="button"
-              onClick={() => {
-                if (activeRuntime.running) void handleInterruptSession(activeSession.id);
-                if (isRunningPython) onStopPython();
-              }}
-              className="flex cursor-pointer items-center gap-1 rounded-[4px] px-2 py-0.5 text-[10.5px] font-medium text-rose-300 transition-colors hover:bg-rose-500/20"
-              style={{ backgroundColor: 'rgba(244, 63, 94, 0.14)' }}
-              title="Stop running command (Ctrl+C)"
-            >
-              <Loader2 className="h-2.5 w-2.5 animate-spin" />
-              <Square className="h-2 w-2 fill-current" />
-              <span>Stop</span>
-            </button>
-          )}
-          {activeTab === 'console' && nativePtyMode && (
-            <button
-              type="button"
-              onClick={handleToggleSplitTerminal}
-              data-tooltip={splitSessionId ? 'Close split terminal' : 'Split terminal'}
-              className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[4px] transition-colors hover:bg-white/[0.06]"
-              style={{ color: splitSessionId ? palette.accent : palette.muted, opacity: splitSessionId ? 1 : 0.7 }}
-            >
-              <Columns2 className="h-3.5 w-3.5" />
-            </button>
-          )}
-          <button type="button" onClick={() => handleAddSession('bash')} data-tooltip="New shell session" className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[4px] opacity-70 transition-colors hover:bg-white/[0.06] hover:opacity-100" style={{ color: palette.muted }}>
-            <Plus className="h-3.5 w-3.5" />
-          </button>
-          {activeTab === 'console' && (
-            <button type="button" onClick={() => handleClearSession(activeSession.id)} data-tooltip="Clear output (Ctrl+L)" className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[4px] opacity-70 transition-colors hover:bg-white/[0.06] hover:opacity-100" style={{ color: palette.muted }}>
-              <Trash2 className="h-3 w-3" />
-            </button>
-          )}
-          <button type="button" onClick={() => setIsMaximized((m) => !m)} data-tooltip={isMaximized ? 'Restore height' : 'Maximize terminal'} className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[4px] opacity-70 transition-colors hover:bg-white/[0.06] hover:opacity-100" style={{ color: palette.muted }}>
-            {isMaximized ? <Minimize2 className="h-3 w-3" /> : <Maximize2 className="h-3 w-3" />}
-          </button>
-          <button type="button" onClick={onClose} data-tooltip="Close terminal (Ctrl+J)" className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[4px] opacity-70 transition-colors hover:bg-white/[0.06] hover:opacity-100" style={{ color: palette.muted }}>
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      </div>
+      <TerminalHeaderBar
+        palette={palette}
+        sessionsOpen={sessionsOpen}
+        onToggleSessions={() => setSessionsOpen((v) => !v)}
+        activeTab={activeTab}
+        onTabChange={onTabChange}
+        activeSession={activeSession}
+        activeRuntime={activeRuntime}
+        sqlResultCount={sqlResultSets.length}
+        totalSqlRows={totalSqlRows}
+        displayCwd={displayCwd}
+        displayBranch={displayBranch}
+        profileSummary={profileSummary}
+        activeDatabase={activeDatabase}
+        dialectColor={dialectMeta.color}
+        dialectLabel={dialectMeta.label}
+        dialectShortLabel={dialectMeta.shortLabel}
+        isRunningPython={isRunningPython}
+        onStopActive={() => {
+          if (activeRuntime.running) void handleInterruptSession(activeSession.id);
+          if (isRunningPython) onStopPython();
+        }}
+        nativePtyMode={nativePtyMode}
+        splitSessionId={splitSessionId}
+        onToggleSplitTerminal={handleToggleSplitTerminal}
+        onAddSession={() => handleAddSession('bash')}
+        onClearSession={() => handleClearSession(activeSession.id)}
+        isMaximized={isMaximized}
+        onToggleMaximized={() => setIsMaximized((m) => !m)}
+        onClose={onClose}
+      />
 
       {/* Main body */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
@@ -1054,64 +968,31 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
               )}
             </div>
 
-            {completions.length > 0 && (
-              <div
-                className="flex shrink-0 flex-wrap gap-x-3 gap-y-0.5 px-3.5 py-1.5 font-mono text-[11px]"
-                style={{ backgroundColor: palette.sidebarBg, borderTop: `1px solid ${hexWithAlpha(palette.border, 0.25)}`, color: palette.text }}
-              >
-                {completions.slice(0, 12).map((c) => (
-                  <button
-                    key={c}
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      const parts = input.split(/(\s+)/);
-                      parts[parts.length - 1] = c;
-                      setInput(parts.join(''));
-                      setCompletions([]);
-                      inputRef.current?.focus();
-                    }}
-                    className="cursor-pointer hover:underline"
-                    style={{ color: c.endsWith('/') ? palette.accent : palette.text }}
-                  >
-                    {c}
-                  </button>
-                ))}
-              </div>
-            )}
-
-            <div
-              className="flex shrink-0 items-center gap-2 px-3.5 py-2 text-[12px]"
-              style={{ backgroundColor: hexWithAlpha(palette.sidebarBg, 0.52), borderTop: `1px solid ${hexWithAlpha(palette.border, 0.22)}`, fontFamily: `"${fontFamily}", monospace` }}
-            >
-              <span className="flex shrink-0 items-center gap-1.5 select-none text-[11.5px]" title={profileSummary}>
-                {activePythonEnvName && <span style={{ color: palette.muted }}>({activePythonEnvName})</span>}
-                <span className="max-w-[160px] truncate" style={{ color: hexWithAlpha(palette.muted, 0.9) }}>{displayCwd}</span>
-                {displayBranch && <span className="hidden text-[11px] sm:inline" style={{ color: hexWithAlpha(palette.accent, 0.85) }}>{displayBranch}</span>}
-                <span className="font-semibold" style={{ color: activeRuntime.running ? palette.muted : activeSession.color }}>
-                  {activeRuntime.running ? '⋯' : '❯'}
-                </span>
-              </span>
-              <input
-                ref={inputRef}
-                value={input}
-                onChange={(e) => {
-                  setInput(e.target.value);
-                  if (completions.length > 0) setCompletions([]);
-                }}
-                onKeyDown={handleKeyDown}
-                placeholder={activeRuntime.running ? 'Running… (Ctrl+C to stop)' : 'Run a command…'}
-                className="min-w-0 flex-1 bg-transparent text-[12px] outline-none placeholder:opacity-35"
-                style={{ color: palette.text }}
-                spellCheck={false}
-                autoComplete="off"
-                autoCapitalize="off"
-                autoCorrect="off"
-              />
-              <span className="hidden shrink-0 font-mono text-[10px] opacity-40 md:inline" style={{ color: palette.muted }}>
-                Tab · ↑↓ · ^L
-              </span>
-            </div>
+            <TerminalPromptBar
+              palette={palette}
+              fontFamily={fontFamily}
+              completions={completions}
+              input={input}
+              onInputChange={(val) => {
+                setInput(val);
+                if (completions.length > 0) setCompletions([]);
+              }}
+              onSelectCompletion={(c) => {
+                const parts = input.split(/(\s+)/);
+                parts[parts.length - 1] = c;
+                setInput(parts.join(''));
+                setCompletions([]);
+                inputRef.current?.focus();
+              }}
+              onKeyDown={handleKeyDown}
+              inputRef={inputRef}
+              activePythonEnvName={activePythonEnvName ?? undefined}
+              displayCwd={displayCwd}
+              displayBranch={displayBranch}
+              profileSummary={profileSummary}
+              running={activeRuntime.running}
+              sessionColor={activeSession.color}
+            />
           </div>
         )}
       </div>

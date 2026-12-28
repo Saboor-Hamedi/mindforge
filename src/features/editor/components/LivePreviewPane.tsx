@@ -53,7 +53,9 @@ const LIVE_SHIM_SCRIPT = `<script data-mf-live-shim="1">(function(){
         else { try { parts.push(JSON.stringify(v)); } catch(_e) { parts.push(String(v)); } }
       }
       parent.postMessage({ source: 'mf-live-preview', type: 'console', level: level, text: parts.join(' ').slice(0, 800) }, '*');
-    } catch(_e){}
+    } catch(err){
+      if (typeof console !== 'undefined' && console.debug) console.debug('Live preview bridge skipped message:', err);
+    }
   };
   ['log','warn','error'].forEach(function(lvl){
     var orig = console[lvl];

@@ -14,6 +14,7 @@
  * @calledBy src/App.tsx
  */
 import React, { useCallback, useDeferredValue, useMemo, useRef, useState } from 'react';
+import { ConfirmDialogHost } from '../components/ui/ConfirmDialogHost';
 import {
   AiMessage,
   AppDataIndexSnapshot,
@@ -701,5 +702,10 @@ export function AppContainer() {
     getShortcutLabel, recordKeystroke, showToast,
   });
 
-  return <AppWorkbenchLayout {...layoutProps} />;
+  return (
+    <>
+      <AppWorkbenchLayout {...layoutProps} />
+      <ConfirmDialogHost palette={palette} />
+    </>
+  );
 }

@@ -56,7 +56,7 @@ export const StatsView: React.FC<{
   return (
     <div
       className="flex-1 overflow-y-auto px-6 py-6"
-      style={{ backgroundColor: palette.bg, fontFamily: `"${fontFamily}", monospace` }}
+      style={{ backgroundColor: palette.bg, fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif" }}
     >
       <div className="mx-auto max-w-4xl space-y-6">
         <div className="flex items-center justify-between">
@@ -185,7 +185,7 @@ export const DocsView: React.FC<{
   return (
     <div
       className="flex min-h-0 flex-1 overflow-hidden"
-      style={{ backgroundColor: palette.bg, fontFamily: `"${fontFamily}", monospace` }}
+      style={{ backgroundColor: palette.bg, fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif" }}
     >
       <div
         className="w-52 shrink-0 overflow-y-auto p-3"
@@ -261,7 +261,7 @@ export const HelpView: React.FC<{
   return (
     <div
       className="flex-1 overflow-y-auto px-6 py-6"
-      style={{ backgroundColor: palette.bg, fontFamily: `"${fontFamily}", monospace` }}
+      style={{ backgroundColor: palette.bg, fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif" }}
     >
       <div className="mx-auto max-w-4xl space-y-6">
         <div className="flex items-center justify-between">
@@ -363,7 +363,7 @@ export const WebScanView: React.FC<{
   return (
     <div
       className="flex-1 overflow-y-auto px-6 py-6"
-      style={{ backgroundColor: palette.bg, fontFamily: `"${fontFamily}", monospace` }}
+      style={{ backgroundColor: palette.bg, fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif" }}
     >
       <div className="mx-auto max-w-4xl space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3">

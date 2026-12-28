@@ -58,7 +58,7 @@ export const WikilinkPopover: React.FC<WikilinkPopoverProps> = ({
         boxShadow: palette.isLight
           ? '0 20px 50px rgba(15, 23, 42, 0.18), 0 4px 14px rgba(15, 23, 42, 0.08)'
           : '0 22px 56px rgba(0, 0, 0, 0.58), 0 6px 18px rgba(0, 0, 0, 0.32)',
-        fontFamily: `"${fontFamily}", monospace`,
+        fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
       }}
     >
       {/* Minimal Inline Title Row — No Bordered Header or Footer Chrome */}

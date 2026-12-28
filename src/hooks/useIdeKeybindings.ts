@@ -15,6 +15,7 @@ import { saveWorkspace } from '../utils/storage';
 import { fsWriteTextFile, joinDiskPath } from '../utils/tauriBridge';
 import { PythonDebugSession } from './usePythonDebugger';
 import { extractStatementAtCursor, isDestructiveSql } from '../features/sql/sqlStatement';
+import { requestConfirmDialog } from '../utils/confirmDialog';
 
 interface UseIdeKeybindingsOptions {
   nodes: WorkspaceNode[];
@@ -628,8 +629,21 @@ export function useIdeKeybindings({
           return;
         }
         const warning = isDestructiveSql(stmt);
-        if (warning && !window.confirm(`${warning}\n\nRun this statement anyway?\n\n${stmt.slice(0, 240)}`)) {
-          showToast('Cancelled destructive SQL statement');
+        if (warning) {
+          void requestConfirmDialog({
+            title: 'Confirm SQL statement',
+            message: warning,
+            detail: stmt.slice(0, 320),
+            confirmLabel: 'Run statement',
+            cancelLabel: 'Cancel',
+            destructive: true,
+          }).then((ok) => {
+            if (!ok) {
+              showToast('Cancelled destructive SQL statement');
+              return;
+            }
+            void runQuickSql(stmt, `${activeFile.name} (query)`);
+          });
           return;
         }
         void runQuickSql(stmt, `${activeFile.name} (query)`);

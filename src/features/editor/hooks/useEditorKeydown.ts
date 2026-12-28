@@ -22,6 +22,7 @@ import { eventToKeyCombo, normalizeKeyCombo } from '../../../utils/vscodeImport'
 import { handleVimKey, VimState } from '../../../utils/vimEngine';
 import { getVisualSelection } from '../../nvim/utils/vimTypesAndMotions';
 import { setVisualLinesEffect } from '../cm6/cmExtensions';
+import { computeFastNavTarget, keyToFastNavDirection } from './editorKeydownMotion';
 import {
   computeMinimalChange,
   expandLineRangeForFolds,
@@ -161,61 +162,37 @@ export function useEditorKeydown({
         fastVim.subMode === 'normal' ||
         fastVim.subMode === 'visual' ||
         fastVim.subMode === 'visual_line';
-      if (
+      const fastNavDir =
         isFastNavMode &&
         !fastVim.pending &&
         !mod &&
         !e.altKey &&
         !e.shiftKey &&
         (fastVim.subMode === 'normal' || !autocomplete) &&
-        !quickFixMenu &&
-        (e.key === 'j' || e.key === 'k' || e.key === 'h' || e.key === 'l' ||
-          e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'ArrowLeft' || e.key === 'ArrowRight')
-      ) {
+        !quickFixMenu
+          ? keyToFastNavDirection(e.key)
+          : null;
+      if (fastNavDir) {
         e.preventDefault();
         e.stopPropagation();
         if (autocomplete) setAutocomplete(null);
         const isFastVisualChar = fastVim.subMode === 'visual';
         const isFastVisualLine = fastVim.subMode === 'visual_line';
-        const curPos = isFastVisualChar
-          ? Math.max(0, Math.min(cursorRef.current, view.state.doc.length))
-          : view.state.selection.main.head;
         const doc = view.state.doc;
+        const curPos = isFastVisualChar
+          ? Math.max(0, Math.min(cursorRef.current, doc.length))
+          : view.state.selection.main.head;
         const curLine = doc.lineAt(curPos);
-        const curCol = curPos - curLine.from;
-        let nextCur = curPos;
-        let nextWant = fastVim.desiredCol ?? null;
-
-        if (e.key === 'j' || e.key === 'ArrowDown') {
-          const want = nextWant ?? curCol;
-          nextWant = want;
-          const fold = getFoldedBlockAtLine(view.state, curLine.number);
-          let nextNum = (fold ? fold.endLine : curLine.number) + 1;
-          if (nextNum <= curLine.number) nextNum = curLine.number + 1;
-          if (nextNum <= doc.lines) {
-            const targetLine = doc.line(nextNum);
-            const maxCol = Math.max(0, targetLine.length - 1);
-            nextCur = targetLine.from + Math.min(want, targetLine.length > 0 ? maxCol : 0);
-          }
-        } else if (e.key === 'k' || e.key === 'ArrowUp') {
-          const want = nextWant ?? curCol;
-          nextWant = want;
-          if (curLine.number > 1) {
-            const prevFold = getFoldedBlockAtLine(view.state, curLine.number - 1);
-            let prevNum = prevFold ? prevFold.startLine : curLine.number - 1;
-            if (prevNum >= curLine.number) prevNum = curLine.number - 1;
-            const targetLine = doc.line(Math.max(1, prevNum));
-            const maxCol = Math.max(0, targetLine.length - 1);
-            nextCur = targetLine.from + Math.min(want, targetLine.length > 0 ? maxCol : 0);
-          }
-        } else if (e.key === 'h' || e.key === 'ArrowLeft') {
-          nextCur = Math.max(curLine.from, curPos - 1);
-          nextWant = nextCur - curLine.from;
-        } else if (e.key === 'l' || e.key === 'ArrowRight') {
-          const maxPos = isFastVisualChar ? curLine.to : (curLine.length > 0 ? curLine.to - 1 : curLine.from);
-          nextCur = Math.min(maxPos, curPos + 1);
-          nextWant = nextCur - curLine.from;
-        }
+        const { nextCursor: nextCur, nextDesiredCol: nextWant } = computeFastNavTarget({
+          direction: fastNavDir,
+          curPos,
+          curLine,
+          lineCount: doc.lines,
+          desiredCol: fastVim.desiredCol ?? null,
+          isVisualChar: isFastVisualChar,
+          getLine: (lineNumber) => doc.line(lineNumber),
+          getFoldedBlockAtLine: (lineNumber) => getFoldedBlockAtLine(view.state, lineNumber),
+        });
 
         vimRef.current = { ...fastVim, desiredCol: nextWant };
         if (nextCur !== curPos) {

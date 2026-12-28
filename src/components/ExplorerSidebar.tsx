@@ -513,7 +513,11 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
         }
       }}
       className="relative flex h-full shrink-0 flex-col outline-none select-none"
-      style={{ width: `${width}px`, backgroundColor: 'transparent', fontFamily: `"${fontFamily}", monospace` }}
+      style={{
+        width: `${width}px`,
+        backgroundColor: 'transparent',
+        fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
+      }}
     >
       <ExplorerViewSwitcher
         view={view}

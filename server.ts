@@ -20,8 +20,11 @@ import {
 } from './src/features/agent/inlineToolCalls.ts';
 import {
   EXTRA_OPEN_AI_TOOL_DEFS,
+  extractCompactOutline,
   runExtraWorkspaceTool,
+  runLightweightDiagnostics,
 } from './src/features/agent/sharedAgentTools.ts';
+import { runNonStreamingOpenAiWithTools } from './src/server/aiToolLoop.ts';
 import { createAgentSessionRouter } from './src/server/agentSessionRoutes.ts';
 import { createLspRouter } from './src/server/lspRoutes.ts';
 import { createProductionStaticRouter } from './src/server/staticHandler.ts';
@@ -544,106 +547,6 @@ function withLineNumbers(content: string): string {
     .split('\n')
     .map((line, idx) => `${String(idx + 1).padStart(3, ' ')} | ${line}`)
     .join('\n');
-}
-
-function extractCompactOutline(content: string, language: string): string[] {
-  const lines = content.split('\n');
-  const lang = (language || '').toLowerCase();
-  const out: string[] = [];
-  let inFence = false;
-  for (let i = 0; i < lines.length && out.length < 80; i++) {
-    const line = lines[i];
-    const t = line.trim();
-    if (!t) continue;
-    if (lang === 'markdown' || lang === 'md') {
-      if (t.startsWith('```')) inFence = !inFence;
-      else if (!inFence && /^#{1,4}\s+/.test(t)) out.push(`L${i + 1}: ${t.slice(0, 72)}`);
-    } else if (lang === 'python' || lang === 'py') {
-      const m = line.match(/^(\s*)(class\s+[A-Za-z_]\w*|(?:async\s+)?def\s+[A-Za-z_]\w*\s*\([^)]*\))/);
-      if (m) out.push(`L${i + 1}: ${m[1].length > 0 ? '  ' : ''}${m[2].slice(0, 76)}`);
-    } else if (lang === 'sql') {
-      const m = t.match(/^(CREATE\s+(?:OR\s+REPLACE\s+)?(?:TABLE|VIEW|INDEX|FUNCTION)\s+(?:IF\s+NOT\s+EXISTS\s+)?[A-Za-z0-9_."`]+|WITH\s+[A-Za-z0-9_]+\s+AS\s*\(|ALTER\s+TABLE\s+[A-Za-z0-9_."`]+)/i);
-      if (m) out.push(`L${i + 1}: ${m[1].slice(0, 76)}`);
-    } else if (lang === 'rust' || lang === 'rs') {
-      const m = t.match(/^((?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:fn|struct|enum|trait|impl)\s+[A-Za-z0-9_<>:]+)/);
-      if (m) out.push(`L${i + 1}: ${m[1].slice(0, 76)}`);
-    } else if (lang === 'lua') {
-      const m = t.match(/^((?:local\s+)?function\s+[A-Za-z0-9_.:]+|vim\.keymap\.set\([^,]+,\s*["'][^"']+["'])/);
-      if (m) out.push(`L${i + 1}: ${m[1].slice(0, 76)}`);
-    } else {
-      const m = t.match(/^(?:export\s+)?(?:default\s+)?((?:async\s+)?function\s+[A-Za-z_$][\w$]*|class\s+[A-Za-z_$][\w$]*|(?:interface|type|enum)\s+[A-Za-z_$][\w$]*|const\s+[A-Za-z_$][\w$]*\s*(?::[^=]+)?=\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>)/);
-      if (m) out.push(`L${i + 1}: ${m[1].slice(0, 76)}`);
-    }
-  }
-  return out;
-}
-
-function runLightweightDiagnostics(content: string, language: string): string[] {
-  const lines = content.split('\n');
-  const lang = (language || '').toLowerCase();
-  const issues: string[] = [];
-  const stack: Array<{ ch: string; line: number }> = [];
-  const pairs: Record<string, string> = { '(': ')', '[': ']', '{': '}' };
-  const closers: Record<string, string> = { ')': '(', ']': '[', '}': '{' };
-
-  for (let i = 0; i < lines.length && issues.length < 25; i++) {
-    const ln = lines[i];
-    const trimmed = ln.trim();
-    if (/\b(TODO|FIXME|HACK|BUG)\b/.test(ln)) {
-      issues.push(`L${i + 1} [note]: ${trimmed.slice(0, 90)}`);
-    }
-    if (lang === 'python' || lang === 'py') {
-      if (/^\s*except\s*:\s*$/.test(ln)) issues.push(`L${i + 1} [warn]: bare except clause catches SystemExit/KeyboardInterrupt`);
-      if (/def\s+\w+\([^)]*=\s*(\[\]|\{\})/.test(ln)) issues.push(`L${i + 1} [warn]: mutable default argument in function signature`);
-      if (/^\t+ +|^ +\t+/.test(ln)) issues.push(`L${i + 1} [warn]: mixed tabs and spaces in indentation`);
-      if (/^(?:if|elif|else|for|while|def|class|try|except|finally|with)\b.*[^:\s\\#]\s*$/.test(trimmed) && !trimmed.includes('#') && !trimmed.includes('(') && !trimmed.includes('[') && !trimmed.includes('{')) {
-        issues.push(`L${i + 1} [syntax]: statement may be missing trailing ':'`);
-      }
-      if (/\beval\(|\bexec\(|\bpickle\.loads?\(/.test(ln)) issues.push(`L${i + 1} [warn]: dynamic execution or unsafe deserialization call`);
-    } else if (lang === 'sql') {
-      if (/^\s*(DELETE\s+FROM|UPDATE)\s+\S+(?![\s\S]*\bWHERE\b)/i.test(trimmed) && !/WHERE/i.test(content.slice(0, 4000))) {
-        issues.push(`L${i + 1} [warn]: ${trimmed.split(/\s+/)[0].toUpperCase()} without visible WHERE clause`);
-      }
-      if (/SELECT\s+\*/i.test(trimmed)) issues.push(`L${i + 1} [note]: SELECT * — consider explicit columns`);
-    } else if (lang === 'typescript' || lang === 'javascript' || lang === 'ts' || lang === 'js') {
-      if (/\beval\(|new\s+Function\(|dangerouslySetInnerHTML/.test(ln)) {
-        issues.push(`L${i + 1} [warn]: potentially unsafe dynamic code or HTML sink`);
-      }
-      if (/catch\s*\([^)]*\)\s*\{\s*\}/.test(trimmed)) {
-        issues.push(`L${i + 1} [note]: empty catch block swallows errors silently`);
-      }
-    }
-
-    // Track basic delimiter balance outside comments/strings
-    if (lang !== 'markdown' && lang !== 'md' && lang !== 'text') {
-      let inStr: string | null = null;
-      for (let c = 0; c < ln.length; c++) {
-        const ch = ln[c];
-        const prev = c > 0 ? ln[c - 1] : '';
-        if (inStr) {
-          if (ch === inStr && prev !== '\\') inStr = null;
-          continue;
-        }
-        if ((lang === 'python' || lang === 'bash') && ch === '#') break;
-        if ((lang === 'sql' || lang === 'lua') && ch === '-' && ln[c + 1] === '-') break;
-        if (ch === '/' && ln[c + 1] === '/' && (lang === 'typescript' || lang === 'javascript' || lang === 'rust')) break;
-        if (ch === '"' || ch === "'" || ch === '`') {
-          inStr = ch;
-          continue;
-        }
-        if (pairs[ch]) stack.push({ ch, line: i + 1 });
-        else if (closers[ch]) {
-          const top = stack[stack.length - 1];
-          if (top && top.ch === closers[ch]) stack.pop();
-          else if (issues.length < 25) issues.push(`L${i + 1} [syntax]: unmatched '${ch}'`);
-        }
-      }
-    }
-  }
-  for (const rem of stack.slice(0, 3)) {
-    if (issues.length < 25) issues.push(`L${rem.line} [syntax]: unclosed '${rem.ch}'`);
-  }
-  return issues;
 }
 
 function isIdeWorkflowQuestion(prompt: string): boolean {
@@ -3680,30 +3583,17 @@ async function startServer() {
         });
         reply = result.text?.trim() ?? '';
       } else {
-        const endpoint = `${prepared.creds.baseUrl}/chat/completions`;
-        const upstream = await fetchUpstreamWithRetry(endpoint, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${prepared.creds.apiKey}`,
-          },
-          body: JSON.stringify({
-            model: prepared.creds.model,
-            stream: false,
-            messages: [
-              { role: 'system', content: prepared.systemInstruction },
-              ...prepared.modelMessages,
-            ],
-          }),
+        reply = await runNonStreamingOpenAiWithTools({
+          endpoint: `${prepared.creds.baseUrl}/chat/completions`,
+          apiKey: prepared.creds.apiKey,
+          provider: prepared.creds.provider,
+          model: prepared.creds.model,
+          systemInstruction: prepared.systemInstruction,
+          modelMessages: prepared.modelMessages,
+          toolExecutor: prepared.toolExecutor,
+          fetchWithRetry: (url, init) => fetchUpstreamWithRetry(url, init),
+          maxSteps: 4,
         });
-        if (!upstream.ok) {
-          const errText = await upstream.text().catch(() => '');
-          throw new Error(`${prepared.creds.provider} returned HTTP ${upstream.status}: ${errText.slice(0, 240)}`);
-        }
-        const json = (await upstream.json()) as {
-          choices?: Array<{ message?: { content?: string } }>;
-        };
-        reply = json.choices?.[0]?.message?.content?.trim() ?? '';
       }
 
       if (reply) {

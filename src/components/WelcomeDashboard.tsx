@@ -70,9 +70,12 @@ export const WelcomeDashboard: React.FC<WelcomeDashboardProps> = ({
   return (
     <div
       className="flex flex-1 flex-col items-center justify-center overflow-y-auto px-6 py-10 select-none"
-      style={{ backgroundColor: palette.bg, fontFamily: `"${fontFamily}", monospace` }}
+      style={{ backgroundColor: palette.bg, fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif" }}
     >
-      <pre className="mb-4 text-[10px] leading-tight sm:text-xs" style={{ color: palette.accent }}>
+      <pre
+        className="mb-4 text-[10px] leading-tight sm:text-xs"
+        style={{ color: palette.accent, fontFamily: `"${fontFamily}", monospace` }}
+      >
         {ASCII_BANNER}
       </pre>
 

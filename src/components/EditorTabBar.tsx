@@ -510,7 +510,7 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = ({
       ref={tabBarRootRef}
       className="relative flex h-9 shrink-0 items-center gap-0.5 px-1.5"
       style={{
-        fontFamily: `"${fontFamily}", monospace`,
+        fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
         backgroundColor: fileDropOver ? hexWithAlpha(palette.accent, 0.1) : hexWithAlpha(palette.sidebarBg, 0.38),
         transition: 'background-color 120ms ease',
       }}
