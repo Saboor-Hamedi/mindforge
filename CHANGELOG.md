@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.3.9 (2026-12-28)
+
+### Highlights
+- fix(agent): execute tool calls emitted as inline DSML/XML text
+
 ## v1.3.8 (2026-12-28)
 
 ### Highlights
