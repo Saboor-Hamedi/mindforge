@@ -2,36 +2,11 @@
  * @file src/components/ExplorerSidebar.tsx
  * @description Main Explorer sidebar component for MindForge IDE.
  * Orchestrates view switching (Files / Search / DB / Git / Tests), keyboard navigation,
- * Tauri-safe pointer drag-and-drop file/folder moving, and composes the 4 partitioned
- * `explorer*` sub-modules:
- *  - src/features/explorer/explorerTypes.ts
- *  - src/features/explorer/explorerTree.tsx
- *  - src/features/explorer/explorerMenus.tsx
- *  - src/features/explorer/explorerSearch.tsx
- * @calledBy src/appContainer/WorkbenchSidebarSlot.tsx
+ * Tauri-safe pointer drag-and-drop, and composes memoized explorer sub-modules.
  */
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { FolderOpen, Search, X } from 'lucide-react';
 import { getAppConfig, setAppConfig } from '../utils/appConfigStore';
-import {
-  Copy,
-  Database,
-  EyeOff,
-  FileCode2,
-  FilePlus2,
-  Filter,
-  FlaskConical,
-  Folder,
-  FolderOpen,
-  FolderPlus,
-  FolderUp,
-  GitBranch,
-  HardDrive,
-  MoreHorizontal,
-  RefreshCw,
-  Search,
-  Trash2,
-  X,
-} from 'lucide-react';
 import { WorkspaceNode } from '../types';
 import { hexWithAlpha } from '../data/themes';
 import { filterVisibleFiles, filterWorkspaceUserFiles } from '../utils/excludeFilter';
@@ -50,6 +25,12 @@ import {
 import { ExplorerEmptyState, ExplorerTree } from '../features/explorer/explorerTree';
 import { ExplorerMenus } from '../features/explorer/explorerMenus';
 import { ExplorerSearchPane } from '../features/explorer/explorerSearch';
+import {
+  ExplorerMetadataFooter,
+  ExplorerSelectionBar,
+  ExplorerSubHeader,
+  ExplorerViewSwitcher,
+} from '../features/explorer/ExplorerChrome';
 
 export { MINDFORGE_DRAG_MIME };
 
@@ -145,16 +126,8 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
   const treeCacheRef = useRef<ExplorerTreeCache | null>(null);
 
   const { pointerDrag, dropTargetId, suppressNextClickRef, handleRowPointerDown } =
-    useExplorerPointerDrag({
-      nodes,
-      expanded,
-      setExpanded,
-      selectedIds,
-      renamingId,
-      onMoveNodes,
-    });
+    useExplorerPointerDrag({ nodes, expanded, setExpanded, selectedIds, renamingId, onMoveNodes });
 
-  // Ensure newly created folders default to expanded
   useEffect(() => {
     setExpanded((prev) => {
       let changed = false;
@@ -169,7 +142,6 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
     });
   }, [nodes]);
 
-  // External reveal requests (e.g. clicking a node in Knowledge Graph)
   useEffect(() => {
     const onRevealNode = (ev: Event) => {
       const nodeId = (ev as CustomEvent<{ nodeId?: string }>).detail?.nodeId;
@@ -202,7 +174,6 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
     return () => window.removeEventListener('mindforge:reveal-node', onRevealNode);
   }, [nodes]);
 
-  // Prune deleted nodes from selection & focused folder
   useEffect(() => {
     const idSet = new Set(nodes.map((n) => n.id));
     if (focusedFolderId && !idSet.has(focusedFolderId)) setFocusedFolderId(null);
@@ -281,10 +252,7 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
   const sidebarChevronSize = Math.max(10, Math.min(15, Math.round(effectiveSidebarFontSize * 0.85)));
 
   const userFiles = useMemo(() => filterWorkspaceUserFiles(files), [files]);
-  const visibleFiles = useMemo(
-    () => filterVisibleFiles(userFiles, excludePatterns),
-    [userFiles, excludePatterns]
-  );
+  const visibleFiles = useMemo(() => filterVisibleFiles(userFiles, excludePatterns), [userFiles, excludePatterns]);
   const hiddenCount = excludedSummary.hiddenFiles + excludedSummary.hiddenFolders;
 
   const childrenByParent = useMemo(() => {
@@ -333,22 +301,31 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
     () => visibleNodes.some((n) => n.kind === 'folder' && (expanded[n.id] ?? true)),
     [visibleNodes, expanded]
   );
+  const draggingIdSet = useMemo(() => (pointerDrag?.active ? new Set(pointerDrag.ids) : new Set<string>()), [pointerDrag]);
 
-  const draggingIdSet = useMemo(
-    () => (pointerDrag?.active ? new Set(pointerDrag.ids) : new Set<string>()),
-    [pointerDrag]
-  );
+  const startInlineCreate = useCallback((kind: 'file' | 'folder', parentId: string | null) => {
+    if (parentId) setExpanded((p) => ({ ...p, [parentId]: true }));
+    setRenamingId(null);
+    setCreateDraft('');
+    setInlineCreate({ kind, parentId });
+    setContextMenu(null);
+  }, []);
 
-  if (!open) return null;
-
-  const toggleAllFolders = () => {
+  const toggleAllFolders = useCallback(() => {
     const targetOpen = !anyFolderExpanded;
     setExpanded((prev) => {
       const next = { ...prev };
       for (const n of visibleNodes) if (n.kind === 'folder') next[n.id] = targetOpen;
       return next;
     });
-  };
+  }, [anyFolderExpanded, visibleNodes]);
+
+  const handleBulkDelete = useCallback(() => {
+    const targets = nodes.filter((n) => selectedIds.has(n.id));
+    if (targets.length > 0) onRequestDeleteNodes(targets);
+  }, [nodes, selectedIds, onRequestDeleteNodes]);
+
+  if (!open) return null;
 
   const revealActiveFile = () => {
     if (!activeFileId) return onStatusToast('No active file open');
@@ -378,14 +355,6 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
   };
 
   const toggleFolder = (id: string) => setExpanded((prev) => ({ ...prev, [id]: !(prev[id] ?? true) }));
-
-  const startInlineCreate = (kind: 'file' | 'folder', parentId: string | null) => {
-    if (parentId) setExpanded((p) => ({ ...p, [parentId]: true }));
-    setRenamingId(null);
-    setCreateDraft('');
-    setInlineCreate({ kind, parentId });
-    setContextMenu(null);
-  };
 
   const commitInlineCreate = () => {
     if (!inlineCreate) return;
@@ -453,11 +422,6 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
     }
   };
 
-  const handleBulkDelete = () => {
-    const targets = nodes.filter((n) => selectedIds.has(n.id));
-    if (targets.length > 0) onRequestDeleteNodes(targets);
-  };
-
   const startResize = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!onResizeWidth) return;
     e.preventDefault();
@@ -481,8 +445,7 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
     window.addEventListener('blur', onUp);
   };
 
-  const selectedCount = selectedIds.size;
-  const focusedFolderName = focusedFolderId ? nodesById.get(focusedFolderId)?.name : null;
+  const focusedFolderName = focusedFolderId ? nodesById.get(focusedFolderId)?.name ?? null : null;
 
   return (
     <aside
@@ -491,28 +454,19 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
         if (renamingId || inlineCreate) return;
         const target = e.target as HTMLElement | null;
         if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
-
         if (view === 'explorer' && visibleFlatNodes.length > 0) {
           const curIdx = visibleFlatNodes.findIndex((n) => n.id === (lastClickedId ?? activeFileId));
-          if (e.key === 'ArrowDown') {
+          const curNode = curIdx !== -1 ? visibleFlatNodes[curIdx] : null;
+          if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
             e.preventDefault();
-            const nextNode = visibleFlatNodes[Math.min(visibleFlatNodes.length - 1, curIdx + 1)];
+            const nextIdx = e.key === 'ArrowDown' ? Math.min(visibleFlatNodes.length - 1, curIdx + 1) : Math.max(0, curIdx === -1 ? 0 : curIdx - 1);
+            const nextNode = visibleFlatNodes[nextIdx];
             if (nextNode) {
               setLastClickedId(nextNode.id);
               rowElMapRef.current.get(nextNode.id)?.scrollIntoView({ block: 'nearest' });
             }
             return;
           }
-          if (e.key === 'ArrowUp') {
-            e.preventDefault();
-            const prevNode = visibleFlatNodes[Math.max(0, curIdx === -1 ? 0 : curIdx - 1)];
-            if (prevNode) {
-              setLastClickedId(prevNode.id);
-              rowElMapRef.current.get(prevNode.id)?.scrollIntoView({ block: 'nearest' });
-            }
-            return;
-          }
-          const curNode = curIdx !== -1 ? visibleFlatNodes[curIdx] : null;
           if (e.key === 'ArrowRight' && curNode?.kind === 'folder') {
             e.preventDefault();
             if (!(expanded[curNode.id] ?? true)) setExpanded((p) => ({ ...p, [curNode.id]: true }));
@@ -524,9 +478,8 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
           }
           if (e.key === 'ArrowLeft' && curNode) {
             e.preventDefault();
-            if (curNode.kind === 'folder' && (expanded[curNode.id] ?? true)) {
-              setExpanded((p) => ({ ...p, [curNode.id]: false }));
-            } else if (curNode.parentId) {
+            if (curNode.kind === 'folder' && (expanded[curNode.id] ?? true)) setExpanded((p) => ({ ...p, [curNode.id]: false }));
+            else if (curNode.parentId) {
               setLastClickedId(curNode.parentId);
               rowElMapRef.current.get(curNode.parentId)?.scrollIntoView({ block: 'nearest' });
             }
@@ -544,7 +497,6 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
             return;
           }
         }
-
         if ((e.key === 'Delete' || e.key === 'Backspace') && selectedIds.size > 0) {
           e.preventDefault();
           handleBulkDelete();
@@ -563,136 +515,37 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
       className="relative flex h-full shrink-0 flex-col outline-none select-none"
       style={{ width: `${width}px`, backgroundColor: 'transparent', fontFamily: `"${fontFamily}", monospace` }}
     >
-      {/* Segmented View Switcher */}
-      <div className="flex h-9 shrink-0 items-center px-2">
-        <div className="grid w-full grid-cols-5 gap-0.5 rounded-[4px] p-0.5" style={{ backgroundColor: hexWithAlpha(palette.bg, 0.35) }}>
-          {(
-            [
-              { id: 'explorer' as const, label: 'Files', icon: Folder, badge: 0, badgeTone: palette.accent },
-              { id: 'search' as const, label: 'Search', icon: Search, badge: 0, badgeTone: palette.accent },
-              { id: 'db' as const, label: 'DB', icon: Database, badge: 0, badgeTone: '#6BA8C9' },
-              { id: 'git' as const, label: 'Git', icon: GitBranch, badge: gitChangedCount, badgeTone: palette.muted },
-              { id: 'tests' as const, label: 'Tests', icon: FlaskConical, badge: testsFailedCount, badgeTone: '#C97B84' },
-            ]
-          ).map((item) => {
-            const active = view === item.id;
-            const Icon = item.icon;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => onChangeView?.(item.id)}
-                data-tooltip={item.label}
-                className="relative flex h-6 cursor-pointer items-center justify-center gap-1 rounded-[3px] px-1 text-[10.5px] font-medium whitespace-nowrap transition-colors hover:bg-white/[0.04]"
-                style={{
-                  backgroundColor: active ? hexWithAlpha(palette.surface, 0.85) : 'transparent',
-                  color: active ? palette.text : hexWithAlpha(palette.muted, 0.72),
-                }}
-              >
-                <Icon className="h-[11.5px] w-[11.5px] shrink-0" style={{ color: active ? palette.text : 'currentColor', opacity: active ? 0.9 : 0.75 }} />
-                {width >= 245 && <span className="truncate">{item.label}</span>}
-                {item.badge > 0 && (
-                  <span className="font-mono text-[9.5px] tabular-nums opacity-85" style={{ color: item.badgeTone }}>
-                    {item.badge}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </div>
-      </div>
+      <ExplorerViewSwitcher
+        view={view}
+        width={width}
+        gitChangedCount={gitChangedCount}
+        testsFailedCount={testsFailedCount}
+        palette={palette}
+        onChangeView={onChangeView}
+      />
 
-      {/* Sub-header */}
-      {view === 'explorer' ? (
-        <div
-          className="relative flex h-7 shrink-0 items-center justify-between gap-2 px-2.5"
-          style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.22)}` }}
-        >
-          <div className="flex min-w-0 items-center gap-1.5">
-            {focusedFolderName ? (
-              <button
-                type="button"
-                onClick={() => setFocusedFolderId(null)}
-                data-tooltip={`Target folder: /${focusedFolderName} (click to reset)`}
-                className="truncate text-[10.5px] font-medium transition-opacity hover:opacity-100"
-                style={{ color: palette.accent }}
-              >
-                /{focusedFolderName}
-              </button>
-            ) : (
-              <span className="truncate text-[10.5px] font-medium tracking-wide" style={{ color: hexWithAlpha(palette.muted, 0.85) }}>
-                Workspace
-              </span>
-            )}
-          </div>
-          <div className="flex shrink-0 items-center gap-0.5">
-            <button
-              type="button"
-              data-tooltip={focusedFolderName ? `New file in /${focusedFolderName}` : 'New file'}
-              onClick={() => startInlineCreate('file', focusedFolderId)}
-              className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md opacity-65 transition-all hover:bg-white/5 hover:opacity-100"
-              style={{ color: palette.text }}
-            >
-              <FilePlus2 className="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
-              data-tooltip={focusedFolderName ? `New folder in /${focusedFolderName}` : 'New folder'}
-              onClick={() => startInlineCreate('folder', focusedFolderId)}
-              className="mf-menu-row flex h-[22px] w-[22px] cursor-pointer items-center justify-center rounded-[4px] opacity-65 hover:opacity-100"
-              style={{ color: palette.text }}
-            >
-              <FolderPlus className="h-[13px] w-[13px]" />
-            </button>
-            <button
-              type="button"
-              data-tooltip="Filter tree"
-              onClick={() => {
-                setShowFilter((v) => !v);
-                if (showFilter) setTreeFilter('');
-              }}
-              className="mf-menu-row flex h-[22px] w-[22px] cursor-pointer items-center justify-center rounded-[4px]"
-              style={{
-                color: showFilter ? palette.accent : hexWithAlpha(palette.muted, 0.78),
-                backgroundColor: showFilter ? hexWithAlpha(palette.accent, 0.12) : 'transparent',
-              }}
-            >
-              <Filter className="h-[13px] w-[13px]" />
-            </button>
-            <button
-              ref={moreActionsBtnRef}
-              type="button"
-              data-tooltip="More tree actions"
-              onClick={() => setMoreActionsOpen((v) => !v)}
-              className="mf-menu-row flex h-[22px] w-[22px] cursor-pointer items-center justify-center rounded-[4px] opacity-65 hover:opacity-100"
-              style={{
-                color: palette.text,
-                backgroundColor: moreActionsOpen ? hexWithAlpha(palette.text, 0.08) : 'transparent',
-              }}
-            >
-              <MoreHorizontal className="h-[13px] w-[13px]" />
-            </button>
-          </div>
-        </div>
-      ) : (
-        <div
-          className="flex h-7 shrink-0 items-center justify-between px-2.5 text-[10.5px] font-medium tracking-wide"
-          style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.22)}`, color: hexWithAlpha(palette.muted, 0.85) }}
-        >
-          <span className="truncate">
-            {view === 'search' ? 'Search & Replace' : view === 'db' ? 'Databases' : view === 'git' ? 'Source Control' : 'Test Runner'}
-          </span>
-        </div>
-      )}
+      <ExplorerSubHeader
+        view={view}
+        focusedFolderName={focusedFolderName}
+        showFilter={showFilter}
+        moreActionsOpen={moreActionsOpen}
+        moreActionsBtnRef={moreActionsBtnRef}
+        palette={palette}
+        onResetFocusedFolder={() => setFocusedFolderId(null)}
+        onNewFile={() => startInlineCreate('file', focusedFolderId)}
+        onNewFolder={() => startInlineCreate('folder', focusedFolderId)}
+        onToggleFilter={() => {
+          setShowFilter((v) => !v);
+          if (showFilter) setTreeFilter('');
+        }}
+        onToggleMoreActions={() => setMoreActionsOpen((v) => !v)}
+      />
 
       {view === 'explorer' ? (
         <>
           {showFilter && (
             <div className="px-2 pt-1 pb-1.5">
-              <div
-                className="flex items-center gap-1.5 rounded-md px-2 py-1"
-                style={{ backgroundColor: hexWithAlpha(palette.bg, 0.6), border: `1px solid ${hexWithAlpha(palette.border, 0.4)}` }}
-              >
+              <div className="flex items-center gap-1.5 rounded-md px-2 py-1" style={{ backgroundColor: hexWithAlpha(palette.bg, 0.6), border: `1px solid ${hexWithAlpha(palette.border, 0.4)}` }}>
                 <Search className="h-3 w-3 shrink-0 opacity-60" style={{ color: palette.muted }} />
                 <input
                   autoFocus
@@ -717,68 +570,24 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
             </div>
           )}
 
-          {selectedCount > 0 && (
-            <div
-              className="flex items-center justify-between gap-1 px-2.5 py-1.5 text-[11px]"
-              style={{ backgroundColor: hexWithAlpha(palette.accent, 0.12), borderBottom: `1px solid ${hexWithAlpha(palette.accent, 0.35)}` }}
-            >
-              <span className="font-semibold tabular-nums" style={{ color: palette.accent }}>
-                {selectedCount} selected
-              </span>
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  data-tooltip="Move selected items to root"
-                  onClick={() => {
-                    onMoveNodes(Array.from(selectedIds), null);
-                    setSelectedIds(new Set());
-                  }}
-                  className="cursor-pointer rounded p-1 hover:opacity-100"
-                  style={{ color: palette.text }}
-                >
-                  <FolderUp className="h-3.5 w-3.5" />
-                </button>
-                <button
-                  type="button"
-                  data-tooltip="Duplicate selected items"
-                  onClick={() => {
-                    onDuplicateNodes(Array.from(selectedIds));
-                    setSelectedIds(new Set());
-                  }}
-                  className="cursor-pointer rounded p-1 hover:opacity-100"
-                  style={{ color: palette.text }}
-                >
-                  <Copy className="h-3.5 w-3.5" />
-                </button>
-                <button
-                  type="button"
-                  data-tooltip="Delete selected items"
-                  data-shortcut="Del"
-                  onClick={handleBulkDelete}
-                  className="flex cursor-pointer items-center gap-1 rounded px-2 py-0.5 text-[10.5px] font-semibold text-white whitespace-nowrap"
-                  style={{ backgroundColor: '#E11D48' }}
-                >
-                  <Trash2 className="h-3 w-3" />
-                  Delete
-                </button>
-                <button
-                  type="button"
-                  data-tooltip="Clear selection"
-                  data-shortcut="Esc"
-                  onClick={() => {
-                    setSelectedIds(new Set());
-                    setSelectMode(false);
-                  }}
-                  className="cursor-pointer rounded p-0.5 opacity-75 hover:opacity-100"
-                  style={{ color: palette.muted }}
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            </div>
-          )}
+          <ExplorerSelectionBar
+            selectedCount={selectedIds.size}
+            palette={palette}
+            onMoveToRoot={() => {
+              onMoveNodes(Array.from(selectedIds), null);
+              setSelectedIds(new Set());
+            }}
+            onDuplicate={() => {
+              onDuplicateNodes(Array.from(selectedIds));
+              setSelectedIds(new Set());
+            }}
+            onBulkDelete={handleBulkDelete}
+            onClear={() => {
+              setSelectedIds(new Set());
+              setSelectMode(false);
+            }}
+          />
 
-          {/* Nested Tree + Root Drop Zone */}
           <div
             data-explorer-drop-id="__root__"
             className="group/tree mf-no-scrollbar flex-1 overflow-y-auto px-1 py-1 transition-colors"
@@ -869,58 +678,24 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
               <div
                 data-explorer-drop-id="__root__"
                 className="mt-3 rounded-md border border-dashed px-2.5 py-2 text-center text-[10.5px]"
-                style={{
-                  borderColor: dropTargetId === '__root__' ? palette.accent : hexWithAlpha(palette.border, 0.7),
-                  color: dropTargetId === '__root__' ? palette.accent : palette.muted,
-                }}
+                style={{ borderColor: dropTargetId === '__root__' ? palette.accent : hexWithAlpha(palette.border, 0.7), color: dropTargetId === '__root__' ? palette.accent : palette.muted }}
               >
                 Drop here to move {pointerDrag.ids.length > 1 ? `${pointerDrag.ids.length} items` : 'item'} to root
               </div>
             )}
           </div>
 
-          {/* Quiet Explorer Metadata Strip */}
-          <div
-            className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-[10.5px] tabular-nums"
-            style={{ color: hexWithAlpha(palette.muted, 0.72), borderTop: `1px solid ${hexWithAlpha(palette.border, 0.22)}` }}
-          >
-            <button
-              type="button"
-              onClick={onChooseProjectFolder}
-              data-tooltip={workspaceRootPath || 'Not saved to disk yet'}
-              data-tooltip-sub="Click to choose or change project folder"
-              className="flex min-w-0 cursor-pointer items-center gap-1.5 truncate text-left transition-opacity hover:opacity-100"
-              style={{ color: workspaceRootPath ? palette.text : palette.muted }}
-            >
-              <HardDrive className="h-3 w-3 shrink-0" style={{ color: workspaceRootPath ? palette.accent : palette.muted }} />
-              <span className="truncate">
-                {workspaceRootPath ? workspaceRootPath.split(/[\\/]/).filter(Boolean).pop() : `${visibleFiles.length} files`}
-              </span>
-            </button>
-            <div className="flex shrink-0 items-center gap-2">
-              {workspaceRootPath && onRefreshFromDisk && (
-                <button type="button" onClick={onRefreshFromDisk} data-tooltip="Refresh files from disk" className="cursor-pointer opacity-65 transition-opacity hover:opacity-100" style={{ color: palette.muted }}>
-                  <RefreshCw className="h-3 w-3" />
-                </button>
-              )}
-              {hiddenCount > 0 && onOpenExcludeSettings && (
-                <button
-                  type="button"
-                  onClick={onOpenExcludeSettings}
-                  data-tooltip={`${hiddenCount} item${hiddenCount === 1 ? '' : 's'} hidden by exclusion rules`}
-                  data-tooltip-sub={`Excluded: ${excludedSummary.hiddenPaths.slice(0, 4).join(', ')}`}
-                  className="flex cursor-pointer items-center gap-1 opacity-75 transition-opacity hover:opacity-100"
-                  style={{ color: palette.muted }}
-                >
-                  <EyeOff className="h-3 w-3" />
-                  <span>{hiddenCount}</span>
-                </button>
-              )}
-              <button type="button" onClick={onOpenInitLua} data-tooltip="Open .mindforge/init.lua" className="cursor-pointer opacity-60 transition-opacity hover:opacity-100" style={{ color: palette.muted }}>
-                <FileCode2 className="h-3 w-3" />
-              </button>
-            </div>
-          </div>
+          <ExplorerMetadataFooter
+            workspaceRootPath={workspaceRootPath ?? undefined}
+            visibleFileCount={visibleFiles.length}
+            hiddenCount={hiddenCount}
+            hiddenPathsSample={excludedSummary.hiddenPaths}
+            palette={palette}
+            onChooseProjectFolder={onChooseProjectFolder}
+            onRefreshFromDisk={onRefreshFromDisk}
+            onOpenExcludeSettings={onOpenExcludeSettings}
+            onOpenInitLua={onOpenInitLua}
+          />
 
           <ExplorerMenus
             palette={palette}
@@ -972,24 +747,16 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
         />
       )}
 
-      {/* Floating Ghost Pill during Pointer Drag */}
       {pointerDrag?.active && (
         <div
           className="pointer-events-none fixed z-[1000] flex items-center gap-1.5 rounded-[6px] px-2.5 py-1 text-[11px] font-medium shadow-lg"
-          style={{
-            left: `${pointerDrag.x + 12}px`,
-            top: `${pointerDrag.y + 10}px`,
-            backgroundColor: palette.sidebarBg,
-            color: palette.text,
-            border: `1px solid ${hexWithAlpha(palette.accent, 0.55)}`,
-          }}
+          style={{ left: `${pointerDrag.x + 12}px`, top: `${pointerDrag.y + 10}px`, backgroundColor: palette.sidebarBg, color: palette.text, border: `1px solid ${hexWithAlpha(palette.accent, 0.55)}` }}
         >
           <FolderOpen className="h-3.5 w-3.5 shrink-0" style={{ color: palette.accent }} />
           <span className="max-w-[180px] truncate">{pointerDrag.label}</span>
         </div>
       )}
 
-      {/* Quiet hairline right-edge splitter */}
       {onResizeWidth && (
         <div
           onPointerDown={startResize}

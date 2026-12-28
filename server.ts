@@ -18,27 +18,10 @@ import {
   extractInlineToolCalls,
   parseInlineToolCalls,
 } from './src/features/agent/inlineToolCalls.ts';
-import {
-  getAllLspStatus,
-  getLspRootDir,
-  installServer,
-  restartServers,
-  syncDocumentWithLsp,
-  uninstallServer,
-} from './scripts/lspManager.ts';
-import {
-  appendAgentMessage,
-  createAgentSession,
-  deleteAgentSession,
-  getAgentDbPath,
-  getAgentSessionWithMessages,
-  listAgentSessions,
-  searchBrainFts,
-  syncBrainFolderToFts,
-  updateAgentSession,
-} from './scripts/agentDb.ts';
-import type { LspServerId } from './src/features/lsp/lspRegistry.ts';
-import type { CodeLanguage } from './src/types.ts';
+import { createAgentSessionRouter } from './src/server/agentSessionRoutes.ts';
+import { createLspRouter } from './src/server/lspRoutes.ts';
+import { createProductionStaticRouter } from './src/server/staticHandler.ts';
+import { searchBrainFts } from './scripts/agentDb.ts';
 import {
   createApiRateLimiter,
   jsonBodyErrorHandler,
@@ -3814,155 +3797,9 @@ async function startServer() {
     }
   });
 
-  // ── SQLite FTS5 AI Agent Sessions & `/brain` Knowledge Base ──────────────────────────────
-  void syncBrainFolderToFts(path.join(__dirname, 'brain'));
-
-  app.get('/api/brain/search', async (req, res) => {
-    const q = typeof req.query.q === 'string' ? req.query.q : '';
-    await syncBrainFolderToFts(path.join(__dirname, 'brain'));
-    const hits = searchBrainFts(q, 8);
-    res.json({ ok: true, dbPath: getAgentDbPath(), hits });
-  });
-
-  app.get('/api/agent/sessions', (req, res) => {
-    try {
-      const q = typeof req.query.q === 'string' ? req.query.q : '';
-      const sessions = listAgentSessions(q, 60);
-      res.json({ ok: true, dbPath: getAgentDbPath(), sessions });
-    } catch (err) {
-      res.status(500).json({ ok: false, sessions: [], error: String(err) });
-    }
-  });
-
-  app.post('/api/agent/sessions', (req, res) => {
-    try {
-      const { id, title, provider, model } = req.body ?? {};
-      const session = createAgentSession({
-        id: typeof id === 'string' ? id : undefined,
-        title: typeof title === 'string' ? title : undefined,
-        provider: typeof provider === 'string' ? provider : undefined,
-        model: typeof model === 'string' ? model : undefined,
-      });
-      res.json({ ok: true, session });
-    } catch (err) {
-      res.status(500).json({ ok: false, error: String(err) });
-    }
-  });
-
-  app.get('/api/agent/sessions/:id', (req, res) => {
-    try {
-      const data = getAgentSessionWithMessages(req.params.id);
-      if (!data) {
-        res.status(404).json({ ok: false, error: 'Session not found' });
-        return;
-      }
-      res.json({ ok: true, ...data });
-    } catch (err) {
-      res.status(500).json({ ok: false, error: String(err) });
-    }
-  });
-
-  app.patch('/api/agent/sessions/:id', (req, res) => {
-    try {
-      const { title, pinned, provider, model } = req.body ?? {};
-      const updated = updateAgentSession(req.params.id, {
-        title: typeof title === 'string' ? title : undefined,
-        pinned: typeof pinned === 'boolean' ? pinned : undefined,
-        provider: typeof provider === 'string' ? provider : undefined,
-        model: typeof model === 'string' ? model : undefined,
-      });
-      if (!updated) {
-        res.status(404).json({ ok: false, error: 'Session not found' });
-        return;
-      }
-      res.json({ ok: true, session: updated });
-    } catch (err) {
-      res.status(500).json({ ok: false, error: String(err) });
-    }
-  });
-
-  app.delete('/api/agent/sessions/:id', (req, res) => {
-    try {
-      const deleted = deleteAgentSession(req.params.id);
-      res.json({ ok: deleted });
-    } catch (err) {
-      res.status(500).json({ ok: false, error: String(err) });
-    }
-  });
-
-  app.post('/api/agent/sessions/:id/messages', (req, res) => {
-    try {
-      const { id, role, content, createdAt } = req.body ?? {};
-      if (typeof content !== 'string') {
-        res.status(400).json({ ok: false, error: 'Message content required' });
-        return;
-      }
-      const msg = appendAgentMessage({
-        sessionId: req.params.id,
-        id: typeof id === 'string' ? id : undefined,
-        role: role === 'user' ? 'user' : 'assistant',
-        content,
-        createdAt: typeof createdAt === 'string' ? createdAt : undefined,
-      });
-      res.json({ ok: true, message: msg });
-    } catch (err) {
-      res.status(500).json({ ok: false, error: String(err) });
-    }
-  });
-
-  // ── Mason-style LSP Manager & Live JSON-RPC 2.0 Stdio Bridge ─────────────────────────────
-  app.get('/api/lsp/status', async (_req, res) => {
-    try {
-      const servers = await getAllLspStatus();
-      res.json({ ok: true, lspRoot: getLspRootDir(), servers });
-    } catch (err) {
-      res.status(500).json({ ok: false, lspRoot: getLspRootDir(), servers: [], error: String(err) });
-    }
-  });
-
-  app.post('/api/lsp/install', async (req, res) => {
-    const serverId = req.body?.serverId as LspServerId | undefined;
-    if (!serverId) {
-      res.status(400).json({ ok: false, message: 'Missing serverId' });
-      return;
-    }
-    const result = await installServer(serverId);
-    res.json(result);
-  });
-
-  app.post('/api/lsp/uninstall', async (req, res) => {
-    const serverId = req.body?.serverId as LspServerId | undefined;
-    if (!serverId) {
-      res.status(400).json({ ok: false, message: 'Missing serverId' });
-      return;
-    }
-    const result = await uninstallServer(serverId);
-    res.json(result);
-  });
-
-  app.post('/api/lsp/restart', (req, res) => {
-    const serverId = (req.body?.serverId as LspServerId | null) ?? null;
-    res.json(restartServers(serverId));
-  });
-
-  app.post('/api/lsp/sync', async (req, res) => {
-    const { language, filePath, content, workspaceRoot } = req.body ?? {};
-    if (typeof language !== 'string' || typeof filePath !== 'string' || typeof content !== 'string') {
-      res.json({ ok: false, diagnostics: [] });
-      return;
-    }
-    try {
-      const result = await syncDocumentWithLsp({
-        language: language as CodeLanguage,
-        filePath,
-        content,
-        workspaceRoot: typeof workspaceRoot === 'string' ? workspaceRoot : null,
-      });
-      res.json(result);
-    } catch {
-      res.json({ ok: false, diagnostics: [] });
-    }
-  });
+  // ── Modular routers: SQLite FTS5 Agent Sessions, `/brain` search & Mason LSP Bridge ───────
+  app.use(createAgentSessionRouter(path.join(__dirname, 'brain')));
+  app.use(createLspRouter());
 
   const isProd = process.env.NODE_ENV === 'production';
   if (!isProd) {
@@ -3973,20 +3810,7 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(__dirname, 'dist');
-    const cachedIndexHtml = await fs.readFile(path.join(distDir, 'index.html'), 'utf-8').catch(() => '');
-    app.use(express.static(distDir));
-    app.use((req, res) => {
-      // Never swallow unknown API routes with the SPA HTML shell in production.
-      if (req.path.startsWith('/api/')) {
-        res.status(404).json({ error: `API route not found: ${req.path}` });
-        return;
-      }
-      if (!cachedIndexHtml) {
-        res.status(503).send('Production build missing. Run `npm run build` first.');
-        return;
-      }
-      res.setHeader('Content-Type', 'text/html').send(cachedIndexHtml);
-    });
+    app.use(await createProductionStaticRouter(distDir));
   }
 
   const server = app.listen(PORT, HOST, () => {

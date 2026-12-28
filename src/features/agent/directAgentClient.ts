@@ -25,8 +25,102 @@ export interface DirectAgentOptions {
   model: string;
   baseUrl?: string;
   signal?: AbortSignal;
+  timeoutMs?: number;
+  maxRetries?: number;
   onDelta: (text: string) => void;
   onTool?: (detail: string) => void;
+}
+
+const DEFAULT_TIMEOUT_MS = 45_000;
+const DEFAULT_MAX_RETRIES = 2;
+const RETRYABLE_STATUSES = new Set([408, 429, 502, 503, 504]);
+
+export function friendlyProviderError(provider: string, status: number, rawBody: string): string {
+  const snippet = rawBody.trim().slice(0, 200);
+  if (status === 401 || status === 403) {
+    return `${provider} rejected your API key (HTTP ${status}). Check Settings → AI Agent and verify the key has access to this model.`;
+  }
+  if (status === 429) {
+    return `${provider} rate-limited the request (HTTP 429). Wait a moment and retry.${snippet ? ` (${snippet})` : ''}`;
+  }
+  if (status >= 500) {
+    return `${provider} is temporarily unavailable (HTTP ${status}).${snippet ? ` ${snippet}` : ''}`;
+  }
+  return `${provider} returned HTTP ${status}${snippet ? `: ${snippet}` : ''}`;
+}
+
+function waitWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.reject(new DOMException('Aborted', 'AbortError'));
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new DOMException('Aborted', 'AbortError'));
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+/**
+ * Resilient fetch wrapper for packaged desktop / browser direct mode:
+ * applies a per-attempt timeout and jittered exponential backoff on 429/5xx.
+ */
+export async function fetchWithRetry(
+  url: string,
+  init: RequestInit,
+  opts?: { provider?: string; timeoutMs?: number; maxRetries?: number }
+): Promise<Response> {
+  const provider = opts?.provider || 'Provider';
+  const timeoutMs = opts?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const maxRetries = opts?.maxRetries ?? DEFAULT_MAX_RETRIES;
+  const callerSignal = init.signal ?? undefined;
+
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    if (callerSignal?.aborted) throw new DOMException('Aborted', 'AbortError');
+    const attemptController = new AbortController();
+    let timedOut = false;
+    const onCallerAbort = () => attemptController.abort();
+    callerSignal?.addEventListener('abort', onCallerAbort, { once: true });
+    const timer = setTimeout(() => {
+      timedOut = true;
+      attemptController.abort();
+    }, timeoutMs);
+
+    try {
+      const resp = await fetch(url, { ...init, signal: attemptController.signal });
+      if (resp.ok || !RETRYABLE_STATUSES.has(resp.status) || attempt === maxRetries) {
+        return resp;
+      }
+      const retryAfter = Number(resp.headers.get('retry-after') || '');
+      const baseDelay = Number.isFinite(retryAfter) && retryAfter > 0
+        ? Math.min(8000, retryAfter * 1000)
+        : 450 * 2 ** attempt;
+      await waitWithAbort(baseDelay + Math.round(Math.random() * 180), callerSignal);
+    } catch (err) {
+      if (callerSignal?.aborted) throw err;
+      if (attempt < maxRetries) {
+        await waitWithAbort(450 * 2 ** attempt + Math.round(Math.random() * 180), callerSignal);
+        continue;
+      }
+      if (timedOut) {
+        throw new Error(`${provider} timed out after ${Math.round(timeoutMs / 1000)}s. Try a shorter prompt or retry.`);
+      }
+      const rawMsg = err instanceof Error ? err.message : 'Network error';
+      if (/failed to fetch|networkerror|load failed/i.test(rawMsg)) {
+        throw new Error(
+          `Could not reach ${provider} directly (network or CORS blocked). Check your connection or run the local server.`
+        );
+      }
+      throw err;
+    } finally {
+      clearTimeout(timer);
+      callerSignal?.removeEventListener('abort', onCallerAbort);
+    }
+  }
+  throw new Error(`${provider} request failed after retries.`);
 }
 
 function isIdeWorkflowQuestion(prompt: string): boolean {
@@ -119,24 +213,28 @@ async function runOpenAiCompatible(
   for (let step = 0; step < maxSteps; step++) {
     if (signal?.aborted) break;
     const isFinalStep = step === maxSteps - 1;
-    const upstream = await fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${opts.apiKey}`,
+    const upstream = await fetchWithRetry(
+      endpoint,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${opts.apiKey}`,
+        },
+        body: JSON.stringify({
+          model,
+          stream: true,
+          messages: convMessages,
+          ...(isFinalStep ? {} : { tools: toolExecutor.openAiToolDefs }),
+        }),
+        signal,
       },
-      body: JSON.stringify({
-        model,
-        stream: true,
-        messages: convMessages,
-        ...(isFinalStep ? {} : { tools: toolExecutor.openAiToolDefs }),
-      }),
-      signal,
-    });
+      { provider: opts.provider, timeoutMs: opts.timeoutMs, maxRetries: opts.maxRetries }
+    );
 
     if (!upstream.ok || !upstream.body) {
       const errText = await upstream.text().catch(() => '');
-      throw new Error(`${opts.provider} returned HTTP ${upstream.status}${errText ? `: ${errText.slice(0, 240)}` : ''}`);
+      throw new Error(friendlyProviderError(opts.provider, upstream.status, errText));
     }
 
     const reader = upstream.body.getReader();
@@ -317,7 +415,7 @@ async function runGemini(
 
   for (let step = 0; step < maxSteps; step++) {
     if (signal?.aborted) break;
-    const upstream = await fetch(
+    const upstream = await fetchWithRetry(
       `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`,
       {
         method: 'POST',
@@ -331,12 +429,13 @@ async function runGemini(
           ...(step < maxSteps - 1 ? { tools: [{ functionDeclarations }] } : {}),
         }),
         signal,
-      }
+      },
+      { provider: 'Google Gemini', timeoutMs: opts.timeoutMs, maxRetries: opts.maxRetries }
     );
 
     if (!upstream.ok || !upstream.body) {
       const errText = await upstream.text().catch(() => '');
-      throw new Error(`Google Gemini returned HTTP ${upstream.status}${errText ? `: ${errText.slice(0, 240)}` : ''}`);
+      throw new Error(friendlyProviderError('Google Gemini', upstream.status, errText));
     }
 
     const reader = upstream.body.getReader();

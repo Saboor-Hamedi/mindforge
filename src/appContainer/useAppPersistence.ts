@@ -101,6 +101,7 @@ export function useAppPersistence({
   const latestScansRef = useRef(scans);
   const latestCmdHistoryRef = useRef(cmdHistory);
   const latestAiMessagesRef = useRef(aiMessages);
+  const lastSyncedIndexRef = useRef<Map<string, string>>(new Map());
   latestSettingsRef.current = settings;
   latestTabsRef.current = tabs;
   latestActiveFileIdRef.current = activeFileId;
@@ -109,15 +110,31 @@ export function useAppPersistence({
   latestAiMessagesRef.current = aiMessages;
 
   // Persist workspace nodes off the hot typing path + mirror asynchronously to IndexedDB
+  // Only transmit changed or newly added files to the search indexer.
   useDebouncedIdleEffect(
     () => {
       saveWorkspace(nodes);
       void idbSet('workspace_nodes', nodes);
-      syncWorkspaceIndex(
-        nodes
-          .filter((n) => n.kind === 'file')
-          .map((n) => ({ id: n.id, path: n.name, name: n.name, content: n.content ?? '' }))
-      );
+      const prevMap = lastSyncedIndexRef.current;
+      const changed: Array<{ id: string; path: string; name: string; content: string }> = [];
+      const seenIds = new Set<string>();
+      for (let i = 0; i < nodes.length; i++) {
+        const n = nodes[i];
+        if (n.kind !== 'file') continue;
+        seenIds.add(n.id);
+        const content = n.content ?? '';
+        const sig = `${n.name}\0${content.length}\0${content}`;
+        if (prevMap.get(n.id) !== sig) {
+          prevMap.set(n.id, sig);
+          changed.push({ id: n.id, path: n.name, name: n.name, content });
+        }
+      }
+      for (const id of Array.from(prevMap.keys())) {
+        if (!seenIds.has(id)) prevMap.delete(id);
+      }
+      if (changed.length > 0) {
+        syncWorkspaceIndex(changed);
+      }
     },
     [nodes],
     700

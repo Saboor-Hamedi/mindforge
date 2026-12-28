@@ -1,36 +1,32 @@
+/**
+ * @file src/components/EditorTabBar.tsx
+ * @description Scrollable editor tab bar with pointer drag-to-reorder, drag-out-to-split,
+ * Explorer drop insertion, memoized TabBarItem rows, and TabBarSwitcher dropdown.
+ */
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  BarChart3,
-  BookOpen,
-  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Columns2,
   Copy,
-  HelpCircle,
-  Network,
-  Package,
   Plus,
   RotateCcw,
-  Settings,
-  Shield,
   X,
 } from 'lucide-react';
 import { AppMode, FileWithPath, OpenTab, ThemePalette } from '../types';
 import { hexWithAlpha } from '../data/themes';
 import { getLanguageBadge, inferLanguageFromName } from '../utils/workspace';
-import { UnifiedDropdown } from '../features/breadcrumb';
-import { FileTypeIcon } from '../features/explorer/FileTypeIcon';
 import { FileIconThemeId, getActiveIconTheme } from '../features/explorer/iconThemeStore';
 import { MenuContainer, MenuEntry } from './ui';
-
 import {
   MINDFORGE_DRAG_MIME,
   emitSplitDrag,
   getActiveMindforgeDrag,
   setActiveMindforgeDrag,
 } from '../utils/dragBus';
+import { TabBarItem, getViewTabMeta } from '../features/editor/TabBarItem';
+import { TabBarSwitcher } from '../features/editor/TabBarSwitcher';
 
 interface EditorTabBarProps {
   tabs: OpenTab[];
@@ -57,38 +53,6 @@ interface EditorTabBarProps {
   onCloseAppMode: () => void;
   onNewFile: () => void;
   onCopyPath: (path: string) => void;
-}
-
-interface ViewTabMeta {
-  label: string;
-  subtitle: string;
-  icon: React.ReactNode;
-}
-
-function getViewTabMeta(mode: AppMode): ViewTabMeta | null {
-  switch (mode) {
-    case 'settings':
-      return { label: 'Settings', subtitle: 'Preferences & Config', icon: <Settings className="h-3 w-3" /> };
-    case 'marketplace':
-      return { label: 'Extensions', subtitle: 'Plugin Marketplace', icon: <Package className="h-3 w-3" /> };
-    case 'doc':
-      return { label: 'Docs', subtitle: 'Reference & Guides', icon: <BookOpen className="h-3 w-3" /> };
-    case 'changelog':
-      return { label: 'Release Notes', subtitle: 'brain/changelog.md', icon: <BookOpen className="h-3 w-3" /> };
-    case 'graph':
-      return { label: 'Project Graph', subtitle: 'Interactive Architecture', icon: <Network className="h-3 w-3" /> };
-    case 'schema':
-      return { label: 'Schema Graph', subtitle: 'Database ER Diagram', icon: <Network className="h-3 w-3" /> };
-    case 'scan_report':
-    case 'scan_history':
-      return { label: 'Security Scan', subtitle: 'WebScan Audit', icon: <Shield className="h-3 w-3" /> };
-    case 'stats':
-      return { label: 'Statistics', subtitle: 'Workspace Metrics', icon: <BarChart3 className="h-3 w-3" /> };
-    case 'help':
-      return { label: 'Help', subtitle: 'Shortcuts & Commands', icon: <HelpCircle className="h-3 w-3" /> };
-    default:
-      return null;
-  }
 }
 
 export const EditorTabBar: React.FC<EditorTabBarProps> = ({
@@ -124,9 +88,6 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = ({
 
   const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(false);
-  const [switcherOpen, setSwitcherOpen] = useState(false);
-  const [switcherQuery, setSwitcherQuery] = useState('');
-  const [switcherIdx, setSwitcherIdx] = useState(0);
   const [fileDropOver, setFileDropOver] = useState(false);
   const [dropInsertIdx, setDropInsertIdx] = useState<number | null>(null);
   const [dropGhostLabel, setDropGhostLabel] = useState<string>('');
@@ -140,9 +101,8 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = ({
     window.addEventListener('mindforge:icon-theme-changed', onIconTheme);
     return () => window.removeEventListener('mindforge:icon-theme-changed', onIconTheme);
   }, []);
-  const switcherRef = useRef<HTMLDivElement | null>(null);
 
-  // Smooth pointer-based drag-to-reorder AND drag-out-to-split state with guaranteed release cleanup
+  // Pointer-based drag-to-reorder AND drag-out-to-split state
   const [draggingFileId, setDraggingFileId] = useState<string | null>(null);
   const [dragTranslateX, setDragTranslateX] = useState<number>(0);
   const [splitDragGhost, setSplitDragGhost] = useState<{
@@ -175,13 +135,16 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = ({
     };
   }, []);
 
+  const registerTabEl = useCallback((fileId: string, node: HTMLDivElement | null) => {
+    if (node) tabElMapRef.current.set(fileId, node);
+    else tabElMapRef.current.delete(fileId);
+  }, []);
+
   const startTabPointerDrag = useCallback(
     (e: React.PointerEvent<HTMLDivElement>, fileId: string, index: number) => {
       if (e.button !== 0) return;
-      // Do not initiate drag when clicking buttons inside the tab (e.g. close ×)
       if ((e.target as HTMLElement).closest('button')) return;
 
-      // Always clean up any previous lingering drag session before starting a new one
       dragCleanupRef.current?.();
 
       const tabMeta = tabsRef.current[index];
@@ -236,29 +199,21 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = ({
 
       const onPointerMove = (ev: PointerEvent) => {
         const st = dragStateRef.current;
-        if (!st) {
+        if (!st || (ev.buttons & 1) === 0) {
           finishDrag();
           return;
         }
-        // If left mouse button is no longer pressed, stop dragging immediately (prevents sticking)
-        if ((ev.buttons & 1) === 0) {
-          finishDrag();
-          return;
-        }
-
         st.lastX = ev.clientX;
         st.lastY = ev.clientY;
         const dx = ev.clientX - st.startX;
         const dy = ev.clientY - st.startY;
 
         if (!st.active) {
-          // Activate on deliberate horizontal OR vertical drag (>= 8px)
           if (Math.hypot(dx, dy) < 8) return;
           st.active = true;
           setDraggingFileId(st.fileId);
         }
 
-        // Detect when pointer leaves the tab bar vertically -> switch seamlessly to Split-Drag mode!
         const barRect = tabBarRootRef.current?.getBoundingClientRect();
         const outsideBarVertically = barRect
           ? ev.clientY > barRect.bottom + 6 || ev.clientY < barRect.top - 14
@@ -292,7 +247,6 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = ({
 
         setDragTranslateX(dx);
 
-        // Auto-scroll rail when dragging near left/right edges
         const rail = scrollRailRef.current;
         if (rail) {
           const railRect = rail.getBoundingClientRect();
@@ -300,13 +254,10 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = ({
           else if (ev.clientX < railRect.left + 28) rail.scrollLeft -= 10;
         }
 
-        // Live-swap with neighbor tab when pointer crosses its horizontal midpoint
         const currentTabs = tabsRef.current;
         const curIdx = st.index;
-
         if (dx > 0 && curIdx < currentTabs.length - 1) {
-          const nextTab = currentTabs[curIdx + 1];
-          const nextEl = tabElMapRef.current.get(nextTab.fileId);
+          const nextEl = tabElMapRef.current.get(currentTabs[curIdx + 1].fileId);
           if (nextEl) {
             const rect = nextEl.getBoundingClientRect();
             if (ev.clientX > rect.left + rect.width * 0.5) {
@@ -317,8 +268,7 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = ({
             }
           }
         } else if (dx < 0 && curIdx > 0) {
-          const prevTab = currentTabs[curIdx - 1];
-          const prevEl = tabElMapRef.current.get(prevTab.fileId);
+          const prevEl = tabElMapRef.current.get(currentTabs[curIdx - 1].fileId);
           if (prevEl) {
             const rect = prevEl.getBoundingClientRect();
             if (ev.clientX < rect.right - rect.width * 0.5) {
@@ -341,7 +291,6 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = ({
     [onReorderTabs]
   );
 
-  // Context menu state
   const [ctxMenu, setCtxMenu] = useState<{
     x: number;
     y: number;
@@ -351,10 +300,33 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = ({
     index?: number;
   } | null>(null);
 
+  const handleSelectTabSafe = useCallback(
+    (fileId: string) => {
+      if (justDraggedRef.current) return;
+      onSelectTab(fileId);
+    },
+    [onSelectTab]
+  );
+
+  const handleTabContextMenu = useCallback(
+    (e: React.MouseEvent, fileId: string, path: string, index: number) => {
+      e.preventDefault();
+      e.stopPropagation();
+      setCtxMenu({
+        x: Math.min(e.clientX, window.innerWidth - 210),
+        y: Math.min(e.clientY + 4, window.innerHeight - 250),
+        kind: 'file',
+        fileId,
+        path,
+        index,
+      });
+    },
+    []
+  );
+
   const viewMeta = useMemo(() => getViewTabMeta(appMode), [appMode]);
   const isOverflowing = canScrollLeft || canScrollRight;
 
-  // Measure horizontal scroll boundaries cleanly
   const updateScrollFlags = useCallback(() => {
     const el = scrollRailRef.current;
     if (!el) return;
@@ -363,44 +335,36 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = ({
     setCanScrollRight(maxScroll - el.scrollLeft > 2);
   }, []);
 
-  // Native non-passive wheel listener: vertical wheel smoothly scrolls tab strip horizontally
   useEffect(() => {
     const el = scrollRailRef.current;
     if (!el) return;
-
     const handleWheel = (e: WheelEvent) => {
-      const hasOverflow = el.scrollWidth > el.clientWidth + 1;
-      if (!hasOverflow) return;
+      if (el.scrollWidth <= el.clientWidth + 1) return;
       const dominantDelta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
       if (dominantDelta === 0) return;
       e.preventDefault();
       el.scrollLeft += dominantDelta * 1.15;
       updateScrollFlags();
     };
-
     el.addEventListener('wheel', handleWheel, { passive: false });
     const ro = new ResizeObserver(updateScrollFlags);
     ro.observe(el);
     updateScrollFlags();
-
     return () => {
       el.removeEventListener('wheel', handleWheel);
       ro.disconnect();
     };
   }, [updateScrollFlags, tabs.length, appMode, showTabs]);
 
-  // Auto-scroll active file tab or active studio view tab cleanly into full view (never clips the × button)
   useLayoutEffect(() => {
     const rail = scrollRailRef.current;
     if (!rail) return;
-
     const targetEl =
       appMode !== 'normal'
         ? viewTabElRef.current
         : activeFileId
           ? tabElMapRef.current.get(activeFileId) ?? null
           : null;
-
     if (targetEl) {
       const railRect = rail.getBoundingClientRect();
       const tabRect = targetEl.getBoundingClientRect();
@@ -411,13 +375,10 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = ({
         rail.scrollBy({ left: tabRect.left - railRect.left - pad, behavior: 'smooth' });
       }
     }
-
     const timer = window.setTimeout(updateScrollFlags, 220);
     updateScrollFlags();
     return () => window.clearTimeout(timer);
   }, [activeFileId, appMode, tabs.length, updateScrollFlags]);
-
-  // Context menu dismissal & keyboard navigation are managed by MenuContainer.
 
   const scrollByAmount = (dir: -1 | 1, jumpToEnd = false) => {
     const rail = scrollRailRef.current;
@@ -429,20 +390,6 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = ({
       rail.scrollBy({ left: dir * step, behavior: 'smooth' });
     }
   };
-
-  const filteredSwitcherTabs = useMemo(() => {
-    const q = switcherQuery.trim().toLowerCase();
-    if (!q) return tabs;
-    return tabs.filter(
-      (t) => t.title.toLowerCase().includes(q) || t.path.toLowerCase().includes(q)
-    );
-  }, [tabs, switcherQuery]);
-
-  // Keep switcher highlight index clamped cleanly as tabs are filtered/closed
-  useEffect(() => {
-    if (!switcherOpen) return;
-    setSwitcherIdx((prev) => Math.max(0, Math.min(prev, Math.max(0, filteredSwitcherTabs.length - 1))));
-  }, [switcherOpen, filteredSwitcherTabs.length]);
 
   const fileMap = useMemo(() => {
     const m = new Map<string, FileWithPath>();
@@ -482,15 +429,9 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = ({
         <span
           aria-hidden="true"
           className="absolute top-0.5 bottom-0.5 -left-[3px] w-[2px] rounded-full"
-          style={{
-            backgroundColor: palette.accent,
-            boxShadow: `0 0 8px ${palette.accent}`,
-          }}
+          style={{ backgroundColor: palette.accent, boxShadow: `0 0 8px ${palette.accent}` }}
         />
-        <span
-          className="h-1.5 w-1.5 shrink-0 rounded-full"
-          style={{ backgroundColor: ghostColor }}
-        />
+        <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ backgroundColor: ghostColor }} />
         <span className="truncate">{label}</span>
       </div>
     );
@@ -526,9 +467,7 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = ({
             const raw = e.dataTransfer.getData(MINDFORGE_DRAG_MIME);
             const ids = raw ? (JSON.parse(raw) as string[]) : fallbackIds;
             if (Array.isArray(ids)) {
-              for (const id of ids) {
-                if (fileMap.has(id)) onSelectTab(id);
-              }
+              for (const id of ids) if (fileMap.has(id)) onSelectTab(id);
             }
           } catch {
             // ignore malformed drag payload
@@ -540,15 +479,39 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = ({
     );
   }
 
+  const ctxMenuItems: MenuEntry[] = ctxMenu
+    ? ctxMenu.kind === 'view'
+      ? [{ id: 'close_view', label: `Close ${viewMeta?.label ?? 'View'}`, shortcut: 'Esc', onSelect: onCloseAppMode }]
+      : ctxMenu.fileId
+        ? (() => {
+            const targetId = ctxMenu.fileId!;
+            const list: MenuEntry[] = [
+              { id: 'tab_close', label: 'Close', shortcut: 'Ctrl+W', onSelect: () => onCloseTab(targetId) },
+              { id: 'tab_close_others', label: 'Close Others', disabled: tabs.length <= 1, onSelect: () => onCloseOtherTabs(targetId) },
+              { id: 'tab_close_right', label: 'Close to the Right', disabled: ctxMenu.index === undefined || ctxMenu.index >= tabs.length - 1, onSelect: () => onCloseTabsToRight(targetId) },
+              { id: 'tab_close_saved', label: 'Close Saved', onSelect: () => onCloseSavedTabs() },
+              { id: 'tab_close_all', label: 'Close All', onSelect: () => onCloseAllTabs() },
+              { kind: 'separator', id: 'tab_sep_1' },
+              { id: 'tab_split', label: 'Open in Split View', icon: <Columns2 className="h-3.5 w-3.5" />, onSelect: () => onSplitTab(targetId) },
+            ];
+            if (ctxMenu.path) {
+              list.push({ id: 'tab_copy_path', label: 'Copy Path', icon: <Copy className="h-3.5 w-3.5" />, onSelect: () => onCopyPath(ctxMenu.path!) });
+            }
+            if (closedTabsCount > 0) {
+              list.push({ id: 'tab_reopen', label: 'Reopen Closed', icon: <RotateCcw className="h-3.5 w-3.5" />, shortcut: 'Ctrl+Shift+T', onSelect: () => onReopenClosedTab() });
+            }
+            return list;
+          })()
+        : []
+    : [];
+
   return (
     <div
       ref={tabBarRootRef}
       className="relative flex h-9 shrink-0 items-center gap-0.5 px-1.5"
       style={{
         fontFamily: `"${fontFamily}", monospace`,
-        backgroundColor: fileDropOver
-          ? hexWithAlpha(palette.accent, 0.1)
-          : hexWithAlpha(palette.sidebarBg, 0.38),
+        backgroundColor: fileDropOver ? hexWithAlpha(palette.accent, 0.1) : hexWithAlpha(palette.sidebarBg, 0.38),
         transition: 'background-color 120ms ease',
       }}
       onDragOver={(e) => {
@@ -594,7 +557,6 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = ({
         }
       }}
     >
-      {/* Left Scroll Chevron (appears seamlessly when scrolled right) */}
       {canScrollLeft && (
         <button
           type="button"
@@ -603,160 +565,49 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = ({
           data-tooltip="Scroll tabs left"
           data-tooltip-sub="Double-click to jump to start"
           className="z-20 flex h-7 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md transition-colors hover:bg-white/6 hover:opacity-100"
-          style={{
-            backgroundColor: hexWithAlpha(palette.bg, 0.78),
-            color: palette.text,
-          }}
+          style={{ backgroundColor: hexWithAlpha(palette.bg, 0.78), color: palette.text }}
         >
           <ChevronLeft className="h-3.5 w-3.5" />
         </button>
       )}
 
-      {/* Horizontal Scrollable Tab Rail with Subtle Edge Masks */}
       <div className="relative flex h-full min-w-0 flex-1 items-center overflow-hidden">
         {canScrollLeft && (
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute top-0 bottom-0 left-0 z-10 w-5"
-            style={{
-              background: `linear-gradient(to right, ${palette.sidebarBg}, transparent)`,
-            }}
-          />
+          <div aria-hidden="true" className="pointer-events-none absolute top-0 bottom-0 left-0 z-10 w-5" style={{ background: `linear-gradient(to right, ${palette.sidebarBg}, transparent)` }} />
         )}
 
-        <div
-          ref={scrollRailRef}
-          onScroll={updateScrollFlags}
-          className="mf-no-scrollbar flex h-full min-w-0 flex-1 items-center gap-1 overflow-x-auto px-1"
-        >
+        <div ref={scrollRailRef} onScroll={updateScrollFlags} className="mf-no-scrollbar flex h-full min-w-0 flex-1 items-center gap-1 overflow-x-auto px-1">
           {showTabs &&
             tabs.map((tab, index) => {
-              const active = appMode === 'normal' && tab.fileId === activeFileId;
-              const tabLang = inferLanguageFromName(tab.title);
               const tabFile = fileMap.get(tab.fileId);
-              const isTabDirty =
+              const isDirty =
                 tabFile !== undefined &&
                 savedBaselines[tab.fileId] !== undefined &&
                 savedBaselines[tab.fileId] !== tabFile.content;
-
               const isBeingDragged = draggingFileId === tab.fileId;
-
               return (
                 <React.Fragment key={tab.fileId}>
-                {fileDropOver && dropInsertIdx === index && renderGhostTabPlaceholder(`ghost-${index}`)}
-                <div
-                  role="tab"
-                  aria-selected={active}
-                  data-tab-item="true"
-                  data-no-drag="true"
-                  ref={(node) => {
-                    if (node) tabElMapRef.current.set(tab.fileId, node);
-                    else tabElMapRef.current.delete(tab.fileId);
-                  }}
-                  onPointerDown={(e) => {
-                    e.stopPropagation();
-                    startTabPointerDrag(e, tab.fileId, index);
-                  }}
-                  onClick={() => {
-                    if (justDraggedRef.current) return;
-                    onSelectTab(tab.fileId);
-                  }}
-                  onMouseDown={(e) => {
-                    e.stopPropagation();
-                    // Prevent browser autoscroll icon on middle-click
-                    if (e.button === 1) e.preventDefault();
-                  }}
-                  onAuxClick={(e) => {
-                    if (e.button === 1) {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      onCloseTab(tab.fileId);
-                    }
-                  }}
-                  onContextMenu={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    setCtxMenu({
-                      x: Math.min(e.clientX, window.innerWidth - 210),
-                      y: Math.min(e.clientY + 4, window.innerHeight - 250),
-                      kind: 'file',
-                      fileId: tab.fileId,
-                      path: tab.path,
-                      index,
-                    });
-                  }}
-                  data-tooltip={draggingFileId ? undefined : tab.path}
-                  data-tooltip-sub={
-                    draggingFileId
-                      ? undefined
-                      : isTabDirty
-                        ? 'Unsaved · Drag to reorder · Middle-click to close'
-                        : `${tabLang.toUpperCase()} · Drag to reorder · Middle-click to close`
-                  }
-                  className="group relative flex h-7 max-w-[184px] shrink-0 items-center gap-1.5 rounded-[5px] px-2.5 text-[11.5px] select-none"
-                  style={{
-                    color: active || isBeingDragged ? palette.text : hexWithAlpha(palette.muted, 0.72),
-                    backgroundColor: isBeingDragged
-                      ? palette.surface
-                      : active
-                        ? palette.bg
-                        : 'transparent',
-                    cursor: isBeingDragged ? 'grabbing' : 'pointer',
-                    zIndex: isBeingDragged ? 30 : 1,
-                    transform: isBeingDragged ? `translate3d(${dragTranslateX}px, 0, 0)` : 'translate3d(0, 0, 0)',
-                    transition: isBeingDragged
-                      ? 'background-color 120ms ease, box-shadow 120ms ease'
-                      : 'transform 160ms cubic-bezier(0.2, 0, 0, 1), background-color 120ms ease',
-                    boxShadow: isBeingDragged
-                      ? `0 6px 18px rgba(0, 0, 0, 0.35), inset 0 0 0 1px ${hexWithAlpha(palette.accent, 0.5)}`
-                      : active
-                        ? `0 1px 4px rgba(0, 0, 0, 0.28)`
-                        : 'none',
-                  }}
-                >
-
-                  <span className={active ? 'inline-flex shrink-0' : 'inline-flex shrink-0 opacity-75'}>
-                    <FileTypeIcon name={tab.title} theme={iconTheme} mutedColor={palette.muted} />
-                  </span>
-                  <span className="truncate">{tab.title}</span>
-
-                  {isTabDirty && (
-                    <span
-                      className="h-1.5 w-1.5 shrink-0 rounded-full"
-                      style={{ backgroundColor: palette.accent }}
-                    />
-                  )}
-
-                  <button
-                    type="button"
-                    aria-label={`Close ${tab.title}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onCloseTab(tab.fileId);
-                    }}
-                    className={`flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded transition-all hover:bg-white/10 hover:opacity-100 ${
-                      active ? 'opacity-55 group-hover:opacity-90' : 'opacity-0 group-hover:opacity-65'
-                    }`}
-                    style={{
-                      color: active ? palette.text : palette.muted,
-                    }}
-                  >
-                    <X className="h-3 w-3" />
-                  </button>
-
-                  {active && (
-                    <span
-                      aria-hidden="true"
-                      className="absolute right-2 bottom-0 left-2 h-[1.5px] rounded-full"
-                      style={{ backgroundColor: palette.accent }}
-                    />
-                  )}
-                </div>
+                  {fileDropOver && dropInsertIdx === index && renderGhostTabPlaceholder(`ghost-${index}`)}
+                  <TabBarItem
+                    tab={tab}
+                    index={index}
+                    active={appMode === 'normal' && tab.fileId === activeFileId}
+                    isDirty={isDirty}
+                    isBeingDragged={isBeingDragged}
+                    anyDragging={Boolean(draggingFileId)}
+                    dragTranslateX={isBeingDragged ? dragTranslateX : 0}
+                    iconTheme={iconTheme}
+                    palette={palette}
+                    registerEl={registerTabEl}
+                    onPointerDown={startTabPointerDrag}
+                    onSelect={handleSelectTabSafe}
+                    onClose={onCloseTab}
+                    onContextMenu={handleTabContextMenu}
+                  />
                 </React.Fragment>
               );
             })}
 
-          {/* Closable Active Studio View Tab (Settings / Extensions / Docs / Graph / Scan / Stats / Help) */}
           {viewMeta && (
             <div
               ref={viewTabElRef}
@@ -778,24 +629,14 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = ({
               onContextMenu={(e) => {
                 e.preventDefault();
                 e.stopPropagation();
-                setCtxMenu({
-                  x: Math.min(e.clientX, window.innerWidth - 190),
-                  y: Math.min(e.clientY + 4, window.innerHeight - 120),
-                  kind: 'view',
-                });
+                setCtxMenu({ x: Math.min(e.clientX, window.innerWidth - 190), y: Math.min(e.clientY + 4, window.innerHeight - 120), kind: 'view' });
               }}
               data-tooltip={viewMeta.subtitle}
               data-tooltip-sub="Click × or press Esc / Ctrl+W to close"
               className="relative flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-[11.5px] font-medium transition-colors"
-              style={{
-                color: palette.text,
-                backgroundColor: hexWithAlpha(palette.bg, 0.82),
-                fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
-              }}
+              style={{ color: palette.text, backgroundColor: hexWithAlpha(palette.bg, 0.82), fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif" }}
             >
-              <span className="shrink-0" style={{ color: palette.accent }}>
-                {viewMeta.icon}
-              </span>
+              <span className="shrink-0" style={{ color: palette.accent }}>{viewMeta.icon}</span>
               <span className="whitespace-nowrap">{viewMeta.label}</span>
               <button
                 type="button"
@@ -809,31 +650,19 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = ({
               >
                 <X className="h-3 w-3" />
               </button>
-              <span
-                aria-hidden="true"
-                className="absolute right-2 bottom-0 left-2 h-[1.5px] rounded-full"
-                style={{ backgroundColor: palette.accent }}
-              />
+              <span aria-hidden="true" className="absolute right-2 bottom-0 left-2 h-[1.5px] rounded-full" style={{ backgroundColor: palette.accent }} />
             </div>
           )}
 
-          {fileDropOver && (dropInsertIdx === null || dropInsertIdx >= tabs.length) &&
-            renderGhostTabPlaceholder('ghost-end')}
+          {fileDropOver && (dropInsertIdx === null || dropInsertIdx >= tabs.length) && renderGhostTabPlaceholder('ghost-end')}
           <div data-tauri-drag-region className="h-full min-w-[28px] flex-1" />
         </div>
 
         {canScrollRight && (
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute top-0 right-0 bottom-0 z-10 w-5"
-            style={{
-              background: `linear-gradient(to left, ${palette.sidebarBg}, transparent)`,
-            }}
-          />
+          <div aria-hidden="true" className="pointer-events-none absolute top-0 right-0 bottom-0 z-10 w-5" style={{ background: `linear-gradient(to left, ${palette.sidebarBg}, transparent)` }} />
         )}
       </div>
 
-      {/* Right Scroll Chevron (appears seamlessly when tabs extend to the right) */}
       {canScrollRight && (
         <button
           type="button"
@@ -842,16 +671,12 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = ({
           data-tooltip="Scroll tabs right"
           data-tooltip-sub="Double-click to jump to end"
           className="z-20 flex h-7 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md transition-colors hover:bg-white/6 hover:opacity-100"
-          style={{
-            backgroundColor: hexWithAlpha(palette.bg, 0.78),
-            color: palette.text,
-          }}
+          style={{ backgroundColor: hexWithAlpha(palette.bg, 0.78), color: palette.text }}
         >
           <ChevronRight className="h-3.5 w-3.5" />
         </button>
       )}
 
-      {/* Always-Reachable Pinned Tail Controls: Split Editor + New File + Open Tabs Switcher */}
       <div className="flex shrink-0 items-center gap-0.5 pl-0.5">
         {onToggleSplit && activeFileId && appMode === 'normal' && (
           <button
@@ -861,16 +686,11 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = ({
             data-shortcut-action="splitEditor"
             data-shortcut="Ctrl+\"
             className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md transition-colors"
-            style={{
-              backgroundColor: splitOpen ? hexWithAlpha(palette.accent, 0.16) : 'transparent',
-              color: splitOpen ? palette.accent : palette.muted,
-              opacity: splitOpen ? 1 : 0.65,
-            }}
+            style={{ backgroundColor: splitOpen ? hexWithAlpha(palette.accent, 0.16) : 'transparent', color: splitOpen ? palette.accent : palette.muted, opacity: splitOpen ? 1 : 0.65 }}
           >
             <Columns2 className="h-3.5 w-3.5" />
           </button>
         )}
-
         <button
           type="button"
           onClick={onNewFile}
@@ -882,281 +702,26 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = ({
         >
           <Plus className="h-3.5 w-3.5" />
         </button>
-
-        {(tabs.length > 0 || viewMeta) && (
-          <div ref={switcherRef} className="relative">
-            <button
-              type="button"
-              onClick={() => {
-                setSwitcherOpen((v) => !v);
-                setSwitcherQuery('');
-              }}
-              data-tooltip="All open tabs"
-              data-tooltip-sub={`${tabs.length + (viewMeta ? 1 : 0)} open · Quick jump & close`}
-              className="flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 text-[10.5px] font-medium tabular-nums transition-colors"
-              style={{
-                backgroundColor:
-                  switcherOpen || isOverflowing
-                    ? hexWithAlpha(palette.bg, 0.75)
-                    : 'transparent',
-                color: switcherOpen || isOverflowing ? palette.text : palette.muted,
-                fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
-              }}
-            >
-              {(isOverflowing || tabs.length >= 4) && (
-                <span>{tabs.length + (viewMeta ? 1 : 0)}</span>
-              )}
-              <ChevronDown className="h-3 w-3" />
-            </button>
-
-            {switcherOpen && (
-              <UnifiedDropdown
-                anchorRef={switcherRef}
-                palette={palette}
-                query={switcherQuery}
-                onQueryChange={setSwitcherQuery}
-                placeholder="Filter open tabs..."
-                itemCount={filteredSwitcherTabs.length}
-                highlightIdx={switcherIdx}
-                onHighlightChange={setSwitcherIdx}
-                onActivateHighlighted={() => {
-                  const target = filteredSwitcherTabs[switcherIdx];
-                  if (target) onSelectTab(target.fileId);
-                }}
-                onClose={() => {
-                  setSwitcherOpen(false);
-                  setSwitcherQuery('');
-                }}
-                emptyLabel="No matching open tabs"
-                widthPx={300}
-                align="right"
-                focusKey="tab-switcher"
-                topSlot={
-                  viewMeta && !switcherQuery.trim() ? (
-                    <div
-                      className="group flex items-center justify-between gap-2 px-3 py-1.5 text-xs transition-colors"
-                      style={{ backgroundColor: hexWithAlpha(palette.accent, 0.12) }}
-                    >
-                      <div className="flex min-w-0 items-center gap-2">
-                        <span style={{ color: palette.accent }}>{viewMeta.icon}</span>
-                        <div className="min-w-0">
-                          <div className="truncate font-medium" style={{ color: palette.text }}>
-                            {viewMeta.label}
-                          </div>
-                          <div className="truncate text-[10px]" style={{ color: palette.muted }}>
-                            {viewMeta.subtitle}
-                          </div>
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onMouseDown={(e) => e.preventDefault()}
-                        onClick={() => onCloseAppMode()}
-                        className="flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded opacity-75 hover:opacity-100"
-                        style={{ color: palette.text }}
-                        title={`Close ${viewMeta.label}`}
-                      >
-                        <X className="h-3 w-3" />
-                      </button>
-                    </div>
-                  ) : undefined
-                }
-                footerLeft={
-                  <button
-                    type="button"
-                    disabled={closedTabsCount === 0}
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => onReopenClosedTab()}
-                    className="flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 transition-opacity disabled:cursor-default disabled:opacity-35"
-                    style={{ color: palette.text }}
-                  >
-                    <RotateCcw className="h-3 w-3" />
-                    <span>Reopen</span>
-                  </button>
-                }
-                footerRight={
-                  tabs.length > 0 ? (
-                    <button
-                      type="button"
-                      onMouseDown={(e) => e.preventDefault()}
-                      onClick={() => {
-                        onCloseAllTabs();
-                        setSwitcherOpen(false);
-                      }}
-                      className="cursor-pointer rounded px-1.5 py-0.5 transition-opacity hover:opacity-100"
-                      style={{ color: palette.muted }}
-                    >
-                      Close all
-                    </button>
-                  ) : undefined
-                }
-              >
-                {(registerRef) =>
-                  filteredSwitcherTabs.map((tab, idx) => {
-                    const active = appMode === 'normal' && tab.fileId === activeFileId;
-                    const highlighted = idx === switcherIdx;
-                    const tabFile = fileMap.get(tab.fileId);
-                    const isTabDirty =
-                      tabFile !== undefined &&
-                      savedBaselines[tab.fileId] !== undefined &&
-                      savedBaselines[tab.fileId] !== tabFile.content;
-                    const folderPath = tab.path.includes('/')
-                      ? tab.path.slice(0, tab.path.lastIndexOf('/'))
-                      : '';
-
-                    return (
-                      <div
-                        key={tab.fileId}
-                        role="option"
-                        aria-selected={active}
-                        ref={(node) => registerRef(idx, node)}
-                        onMouseEnter={() => setSwitcherIdx(idx)}
-                        className="group flex items-center justify-between gap-1 px-2 py-0.5 text-xs transition-colors"
-                        style={{
-                          backgroundColor: highlighted
-                            ? hexWithAlpha(palette.accent, 0.18)
-                            : active
-                              ? hexWithAlpha(palette.accent, 0.09)
-                              : 'transparent',
-                          color: highlighted || active ? palette.text : palette.muted,
-                        }}
-                      >
-                        <button
-                          type="button"
-                          onMouseDown={(e) => e.preventDefault()}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setSwitcherIdx(idx);
-                            onSelectTab(tab.fileId);
-                          }}
-                          className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-left"
-                        >
-                          <FileTypeIcon name={tab.title} theme={iconTheme} mutedColor={palette.muted} />
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-1.5">
-                              <span
-                                className={`truncate ${active ? 'font-semibold' : 'font-medium'}`}
-                                style={{ color: palette.text }}
-                              >
-                                {tab.title}
-                              </span>
-                              {isTabDirty && (
-                                <span
-                                  className="h-1.5 w-1.5 shrink-0 rounded-full"
-                                  style={{ backgroundColor: palette.accent }}
-                                />
-                              )}
-                            </div>
-                            {folderPath && (
-                              <div className="truncate text-[10px] opacity-65">{folderPath}</div>
-                            )}
-                          </div>
-                        </button>
-
-                        <button
-                          type="button"
-                          onMouseDown={(e) => e.preventDefault()}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onCloseTab(tab.fileId);
-                          }}
-                          className="flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded opacity-55 transition-opacity hover:bg-white/10 hover:opacity-100"
-                          style={{ color: palette.muted }}
-                          title={`Close ${tab.title}`}
-                        >
-                          <X className="h-3 w-3" />
-                        </button>
-                      </div>
-                    );
-                  })
-                }
-              </UnifiedDropdown>
-            )}
-          </div>
-        )}
+        <TabBarSwitcher
+          tabs={tabs}
+          fileMap={fileMap}
+          activeFileId={activeFileId}
+          appMode={appMode}
+          viewMeta={viewMeta}
+          savedBaselines={savedBaselines}
+          closedTabsCount={closedTabsCount}
+          isOverflowing={isOverflowing}
+          iconTheme={iconTheme}
+          palette={palette}
+          onSelectTab={onSelectTab}
+          onCloseTab={onCloseTab}
+          onCloseAllTabs={onCloseAllTabs}
+          onReopenClosedTab={onReopenClosedTab}
+          onCloseAppMode={onCloseAppMode}
+        />
       </div>
 
-      {/* Right-Click Tab Context Menu — Unified MenuContainer */}
-      <MenuContainer
-        open={Boolean(ctxMenu)}
-        point={ctxMenu ? { x: ctxMenu.x, y: ctxMenu.y } : null}
-        palette={palette}
-        width={216}
-        onClose={() => setCtxMenu(null)}
-        items={
-          ctxMenu
-            ? ctxMenu.kind === 'view'
-              ? [
-                  {
-                    id: 'close_view',
-                    label: `Close ${viewMeta?.label ?? 'View'}`,
-                    shortcut: 'Esc',
-                    onSelect: onCloseAppMode,
-                  },
-                ]
-              : ctxMenu.fileId
-                ? (() => {
-                    const targetId = ctxMenu.fileId!;
-                    const list: MenuEntry[] = [
-                      {
-                        id: 'tab_close',
-                        label: 'Close',
-                        shortcut: 'Ctrl+W',
-                        onSelect: () => onCloseTab(targetId),
-                      },
-                      {
-                        id: 'tab_close_others',
-                        label: 'Close Others',
-                        disabled: tabs.length <= 1,
-                        onSelect: () => onCloseOtherTabs(targetId),
-                      },
-                      {
-                        id: 'tab_close_right',
-                        label: 'Close to the Right',
-                        disabled: ctxMenu.index === undefined || ctxMenu.index >= tabs.length - 1,
-                        onSelect: () => onCloseTabsToRight(targetId),
-                      },
-                      {
-                        id: 'tab_close_saved',
-                        label: 'Close Saved',
-                        onSelect: () => onCloseSavedTabs(),
-                      },
-                      {
-                        id: 'tab_close_all',
-                        label: 'Close All',
-                        onSelect: () => onCloseAllTabs(),
-                      },
-                      { kind: 'separator', id: 'tab_sep_1' },
-                      {
-                        id: 'tab_split',
-                        label: 'Open in Split View',
-                        icon: <Columns2 className="h-3.5 w-3.5" />,
-                        onSelect: () => onSplitTab(targetId),
-                      },
-                    ];
-                    if (ctxMenu.path) {
-                      list.push({
-                        id: 'tab_copy_path',
-                        label: 'Copy Path',
-                        icon: <Copy className="h-3.5 w-3.5" />,
-                        onSelect: () => onCopyPath(ctxMenu.path!),
-                      });
-                    }
-                    if (closedTabsCount > 0) {
-                      list.push({
-                        id: 'tab_reopen',
-                        label: 'Reopen Closed',
-                        icon: <RotateCcw className="h-3.5 w-3.5" />,
-                        shortcut: 'Ctrl+Shift+T',
-                        onSelect: () => onReopenClosedTab(),
-                      });
-                    }
-                    return list;
-                  })()
-                : []
-            : []
-        }
-      />
+      <MenuContainer open={Boolean(ctxMenu)} point={ctxMenu ? { x: ctxMenu.x, y: ctxMenu.y } : null} palette={palette} width={216} onClose={() => setCtxMenu(null)} items={ctxMenuItems} />
 
       {splitDragGhost &&
         createPortal(
@@ -1173,10 +738,7 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = ({
               fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
             }}
           >
-            <span
-              className="h-2 w-2 shrink-0 rounded-full"
-              style={{ backgroundColor: splitDragGhost.color }}
-            />
+            <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: splitDragGhost.color }} />
             <span className="max-w-[180px] truncate">{splitDragGhost.label}</span>
           </div>,
           document.body

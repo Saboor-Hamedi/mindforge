@@ -8,12 +8,13 @@
     "mindforge": "./scripts/mind.sh"
   },
   "scripts": {
-    "dev": "tauri dev",
+    "dev": "tsx server.ts",
     "dev:web": "tsx server.ts",
     "build": "vite build",
     "start": "tsx server.ts",
     "lint": "tsc --noEmit",
     "test": "tsx --test tests/*.test.ts",
+    "check:lines": "tsx scripts/check-line-limits.ts",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
     "tauri:build": "tauri build",

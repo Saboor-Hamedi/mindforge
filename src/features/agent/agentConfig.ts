@@ -137,33 +137,92 @@ export function normalizeAgentConfig(raw: unknown): AgentConfigState {
   return { activeProvider, providers };
 }
 
+/** Safely masks an API key for display or diagnostics without revealing the secret. */
+export function redactApiKey(apiKey: string): string {
+  const k = apiKey.trim();
+  if (!k) return '';
+  if (k.length <= 8) return '••••';
+  return `${k.slice(0, 4)}…${k.slice(-4)}`;
+}
+
+type TauriInvokeFn = <T = unknown>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
+
+function getTauriInvoke(): TauriInvokeFn | null {
+  if (typeof window === 'undefined') return null;
+  const w = window as unknown as { __TAURI__?: { core?: { invoke?: TauriInvokeFn } } };
+  return typeof w.__TAURI__?.core?.invoke === 'function' ? w.__TAURI__.core.invoke : null;
+}
+
+const KEYCHAIN_SERVICE = 'dev.mindforge.ide.agent';
+
+async function saveKeyToOsKeychain(provider: AgentProviderId, apiKey: string): Promise<boolean> {
+  const invoke = getTauriInvoke();
+  if (!invoke) return false;
+  try {
+    await invoke('secret_set', { service: KEYCHAIN_SERVICE, key: provider, value: apiKey });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function readKeyFromOsKeychain(provider: AgentProviderId): Promise<string | null> {
+  const invoke = getTauriInvoke();
+  if (!invoke) return null;
+  try {
+    const val = await invoke<string | null>('secret_get', { service: KEYCHAIN_SERVICE, key: provider });
+    return typeof val === 'string' && val.trim() ? val.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+async function hydrateConfigWithKeychain(cfg: AgentConfigState): Promise<AgentConfigState> {
+  if (!getTauriInvoke()) return cfg;
+  const ids: AgentProviderId[] = ['gemini', 'ai_studio', 'openai', 'deepseek', 'opencode'];
+  const entries = await Promise.all(ids.map(async (id) => [id, await readKeyFromOsKeychain(id)] as const));
+  const providers = { ...cfg.providers };
+  for (const [id, secret] of entries) {
+    if (secret) providers[id] = { ...providers[id], apiKey: secret };
+  }
+  return { ...cfg, providers };
+}
+
 export function loadCachedAgentConfig(): AgentConfigState {
   const cached = getAppConfig<unknown>(LOCAL_CACHE_KEY, null);
   if (!cached) return createDefaultAgentConfig();
   return normalizeAgentConfig(cached);
 }
 
-export function cacheAgentConfigLocally(cfg: AgentConfigState): void {
-  setAppConfig(LOCAL_CACHE_KEY, cfg);
+export function cacheAgentConfigLocally(cfg: AgentConfigState, stripKeys = false): void {
+  if (!stripKeys) {
+    setAppConfig(LOCAL_CACHE_KEY, cfg);
+    return;
+  }
+  const providers = { ...cfg.providers };
+  (Object.keys(providers) as AgentProviderId[]).forEach((id) => {
+    providers[id] = { ...providers[id], apiKey: '' };
+  });
+  setAppConfig(LOCAL_CACHE_KEY, { ...cfg, providers });
 }
 
 export async function fetchAgentConfigFromAppData(): Promise<{
   config: AgentConfigState;
   appJsonPath: string;
 }> {
-  const fallback = loadCachedAgentConfig();
+  const fallback = await hydrateConfigWithKeychain(loadCachedAgentConfig());
   if (agentApiAvailable === false) {
-    return { config: fallback, appJsonPath: 'Local App Cache' };
+    return { config: fallback, appJsonPath: getTauriInvoke() ? 'OS Keychain' : 'Local App Cache' };
   }
   try {
     const res = await fetch('/api/appdata/agent');
     if (!res.ok || !isJsonResponse(res)) {
       agentApiAvailable = false;
-      return { config: fallback, appJsonPath: 'Local App Cache' };
+      return { config: fallback, appJsonPath: getTauriInvoke() ? 'OS Keychain' : 'Local App Cache' };
     }
     agentApiAvailable = true;
     const data = (await res.json()) as { agent?: unknown; path?: string };
-    const normalized = normalizeAgentConfig(data.agent);
+    const normalized = await hydrateConfigWithKeychain(normalizeAgentConfig(data.agent));
     cacheAgentConfigLocally(normalized);
     return {
       config: normalized,
@@ -171,7 +230,7 @@ export async function fetchAgentConfigFromAppData(): Promise<{
     };
   } catch {
     agentApiAvailable = false;
-    return { config: fallback, appJsonPath: 'Local App Cache' };
+    return { config: fallback, appJsonPath: getTauriInvoke() ? 'OS Keychain' : 'Local App Cache' };
   }
 }
 
@@ -179,9 +238,17 @@ export async function saveAgentConfigToAppData(
   cfg: AgentConfigState
 ): Promise<{ ok: boolean; appJsonPath: string; error?: string }> {
   const normalized = normalizeAgentConfig(cfg);
-  cacheAgentConfigLocally(normalized);
+  const ids: AgentProviderId[] = ['gemini', 'ai_studio', 'openai', 'deepseek', 'opencode'];
+  const keychainResults = await Promise.all(
+    ids
+      .filter((id) => Boolean(normalized.providers[id].apiKey))
+      .map((id) => saveKeyToOsKeychain(id, normalized.providers[id].apiKey))
+  );
+  const storedInKeychain = keychainResults.length > 0 && keychainResults.every(Boolean);
+  cacheAgentConfigLocally(normalized, storedInKeychain);
+  const fallbackLabel = storedInKeychain ? 'OS Keychain' : 'Local App Cache';
   if (agentApiAvailable === false) {
-    return { ok: true, appJsonPath: 'Local App Cache' };
+    return { ok: true, appJsonPath: fallbackLabel };
   }
   try {
     const res = await fetch('/api/appdata/agent', {
@@ -191,7 +258,7 @@ export async function saveAgentConfigToAppData(
     });
     if (!isJsonResponse(res)) {
       agentApiAvailable = false;
-      return { ok: true, appJsonPath: 'Local App Cache' };
+      return { ok: true, appJsonPath: fallbackLabel };
     }
     const data = (await res.json().catch(() => ({}))) as { path?: string; error?: string };
     if (!res.ok) {
@@ -207,7 +274,7 @@ export async function saveAgentConfigToAppData(
     agentApiAvailable = false;
     return {
       ok: true,
-      appJsonPath: 'Local App Cache',
+      appJsonPath: fallbackLabel,
       error: err instanceof Error ? err.message : undefined,
     };
   }
