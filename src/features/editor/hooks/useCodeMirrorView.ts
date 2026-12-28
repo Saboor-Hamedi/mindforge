@@ -527,20 +527,9 @@ export function useCodeMirrorView({
     const cursorPropChanged = cursor !== previousCursorPropRef.current;
     previousCursorPropRef.current = cursor;
     if (!cursorPropChanged) return;
-    const recentTs = recentEmittedCursorsRef.current.get(cursor);
-    if (recentTs !== undefined) {
-      recentEmittedCursorsRef.current.delete(cursor);
-      if (performance.now() - recentTs < 1200) {
-        return;
-      }
-    }
-    if (
-      vimRef.current.subMode === 'visual' ||
-      vimRef.current.subMode === 'visual_line' ||
-      cursorSyncRafRef.current !== null ||
-      cursor === lastReportedCursorRef.current
-    ) {
-      return;
+    if (cursorSyncRafRef.current !== null) {
+      window.clearTimeout(cursorSyncRafRef.current);
+      cursorSyncRafRef.current = null;
     }
     const currentHead = view.state.selection.main.head;
     const target = Math.max(0, Math.min(cursor, view.state.doc.length));
@@ -554,7 +543,11 @@ export function useCodeMirrorView({
       cursorRef.current = target;
       lastReportedCursorRef.current = target;
     }
-  }, [cursor, viewRef, vimRef, cursorRef, cursorSyncRafRef, lastReportedCursorRef, recentEmittedCursorsRef, isApplyingExternalRef]);
+    if (target === currentHead) {
+      cursorRef.current = target;
+      lastReportedCursorRef.current = target;
+    }
+  }, [cursor, viewRef, cursorRef, cursorSyncRafRef, lastReportedCursorRef, isApplyingExternalRef]);
 
   // Sync breakpoints, debug line, gutter tests, and diagnostics into CM6
   useEffect(() => {

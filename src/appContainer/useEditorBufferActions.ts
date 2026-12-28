@@ -5,7 +5,7 @@
  * SQL dialect cycling, and one-click Mentor prompt triggers.
  * @calledBy src/appContainer/AppContainer.tsx
  */
-import { useCallback } from 'react';
+import { startTransition, useCallback } from 'react';
 import type {
   AppMode,
   AppSettings,
@@ -114,13 +114,18 @@ export function useEditorBufferActions({
         setFileHistory((prevHist) => appendFileSnapshot(prevHist, targetFileId, prevContent, 'Before clear'));
       }
       const nowIso = new Date().toISOString();
-      setNodes((prev) =>
-        prev.map((n) => (n.id === targetFileId ? { ...n, content: nextContent, updatedAt: nowIso } : n))
-      );
-      if (nextCursor !== undefined) {
-        if (pane === 'split') setSplitCursor(nextCursor);
-        else setCursor(nextCursor);
-      }
+      // CodeMirror has already applied the edit synchronously. Keep workspace,
+      // status-bar, and other React consumers on a transition so their broad
+      // render work cannot block the next editor key event.
+      startTransition(() => {
+        setNodes((prev) =>
+          prev.map((n) => (n.id === targetFileId ? { ...n, content: nextContent, updatedAt: nowIso } : n))
+        );
+        if (nextCursor !== undefined) {
+          if (pane === 'split') setSplitCursor(nextCursor);
+          else setCursor(nextCursor);
+        }
+      });
     },
     [latestNodesRef, cursorRef, vimByFileRef, setFileHistory, setNodes, setCursor, setSplitCursor]
   );
