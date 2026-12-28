@@ -1,8 +1,9 @@
 /**
  * @file src/features/agent/AgentMessageList.tsx
- * @description Memoized transcript list for the Engineering Mentor. Every completed message
- * bubble is individually memoized so streaming deltas only re-render the single active live
- * bubble without re-parsing prior Markdown messages or lagging editor typing.
+ * @description Airy, readable transcript list for the Engineering Mentor.
+ * Renders prose in `Plus Jakarta Sans` at comfortable measure and line-height while
+ * reserving monospace strictly for inline code, fenced blocks, and diff cards.
+ * Every completed message is memoized so streaming deltas never re-parse prior turns.
  */
 import React, { useState } from 'react';
 import { Check, Copy } from 'lucide-react';
@@ -15,19 +16,21 @@ interface AgentMessageRowProps {
   palette: ThemePalette;
   files: FileWithPath[];
   onOpenWikilink: (target: string) => void;
+  onAskFollowUp?: (prompt: string) => void;
 }
 
 const AgentMessageRow: React.FC<AgentMessageRowProps> = React.memo(
-  ({ msg, palette, files, onOpenWikilink }) => {
+  ({ msg, palette, files, onOpenWikilink, onAskFollowUp }) => {
     const [copied, setCopied] = useState(false);
 
     if (msg.role === 'user') {
       return (
-        <div className="flex justify-end">
+        <div className="flex justify-end pt-1">
           <div
-            className="max-w-[88%] rounded-xl px-3.5 py-2.5 text-[12px] leading-relaxed whitespace-pre-wrap"
+            className="max-w-[86%] rounded-2xl px-4 py-2.5 text-[13px] leading-[1.6] whitespace-pre-wrap"
             style={{
-              backgroundColor: hexWithAlpha(palette.surface, 0.9),
+              backgroundColor: hexWithAlpha(palette.surface, 0.92),
+              border: `1px solid ${hexWithAlpha(palette.border, 0.5)}`,
               color: palette.text,
             }}
           >
@@ -38,37 +41,41 @@ const AgentMessageRow: React.FC<AgentMessageRowProps> = React.memo(
     }
 
     return (
-      <div className="group space-y-1.5">
-        <div className="space-y-1">
-          <div className="text-[11px] font-semibold" style={{ color: palette.accent }}>
+      <div className="group space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <span
+            className="text-[11px] font-semibold tracking-wide"
+            style={{ color: hexWithAlpha(palette.accent, 0.92) }}
+          >
             Mentor
-          </div>
-          <div className="text-[12px] leading-relaxed" style={{ color: palette.text }}>
-            <MarkdownRenderer
-              content={msg.content}
-              palette={palette}
-              files={files}
-              onOpenWikilink={onOpenWikilink}
-              fontSize={12}
-            />
-          </div>
-          <div className="flex items-center pt-0.5">
-            <button
-              type="button"
-              onClick={() => {
-                void navigator.clipboard?.writeText(msg.content);
-                setCopied(true);
-                window.setTimeout(() => setCopied(false), 1500);
-              }}
-              data-tooltip={copied ? 'Copied' : 'Copy response'}
-              data-tooltip-pos="top"
-              aria-label="Copy response"
-              className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md opacity-45 transition-all hover:bg-white/8 hover:opacity-100"
-              style={{ color: copied ? '#10B981' : palette.muted }}
-            >
-              {copied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-            </button>
-          </div>
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              void navigator.clipboard?.writeText(msg.content);
+              setCopied(true);
+              window.setTimeout(() => setCopied(false), 1500);
+            }}
+            data-tooltip={copied ? 'Copied' : 'Copy response'}
+            data-tooltip-pos="top"
+            aria-label="Copy response"
+            className="flex h-6 items-center gap-1 rounded-md px-1.5 text-[10.5px] font-medium opacity-0 transition-all group-hover:opacity-80 hover:bg-white/8 hover:!opacity-100"
+            style={{ color: copied ? '#10B981' : palette.muted }}
+          >
+            {copied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+            <span>{copied ? 'Copied' : 'Copy'}</span>
+          </button>
+        </div>
+
+        <div className="text-[13.5px] leading-[1.7]" style={{ color: hexWithAlpha(palette.text, 0.94) }}>
+          <MarkdownRenderer
+            content={msg.content}
+            palette={palette}
+            files={files}
+            onOpenWikilink={onOpenWikilink}
+            onAskFollowUp={onAskFollowUp}
+            fontSize={13.5}
+          />
         </div>
       </div>
     );
@@ -82,10 +89,11 @@ export interface AgentMessageListProps {
   palette: ThemePalette;
   files: FileWithPath[];
   onOpenWikilink: (target: string) => void;
+  onAskFollowUp?: (prompt: string) => void;
 }
 
 export const AgentMessageList: React.FC<AgentMessageListProps> = React.memo(
-  ({ messages, palette, files, onOpenWikilink }) => (
+  ({ messages, palette, files, onOpenWikilink, onAskFollowUp }) => (
     <>
       {messages.map((msg) => (
         <AgentMessageRow
@@ -94,6 +102,7 @@ export const AgentMessageList: React.FC<AgentMessageListProps> = React.memo(
           palette={palette}
           files={files}
           onOpenWikilink={onOpenWikilink}
+          onAskFollowUp={onAskFollowUp}
         />
       ))}
     </>

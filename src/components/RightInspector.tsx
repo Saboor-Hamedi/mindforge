@@ -11,7 +11,7 @@
  * freezes or re-renders the Agent transcript.
  */
 import React, { useDeferredValue, useEffect, useMemo, useRef } from 'react';
-import { AlertTriangle, Bot, Code2, Eye, Link2, ListTree, Loader2, RotateCcw, Square, X } from 'lucide-react';
+import { AlertTriangle, Bot, Eye, Link2, ListTree, Loader2, RotateCcw, Square, X } from 'lucide-react';
 import {
   AiMessage,
   AppDataIndexSnapshot,
@@ -27,8 +27,10 @@ import { MarkdownRenderer } from '../utils/markdown';
 import { extractFileSymbols, extractFileWikilinks, findWorkspaceBacklinks } from '../utils/workspace';
 import { filterVisibleFiles, filterWorkspaceUserFiles, isPathExcluded } from '../utils/excludeFilter';
 import { AgentComposer } from '../features/agent/AgentComposer';
+import { AgentFollowUpBar } from '../features/agent/AgentFollowUpBar';
 import { AgentMessageList } from '../features/agent/AgentMessageList';
 import { AgentSessionHeader } from '../features/agent/AgentSessionHeader';
+import { AgentToolActivity } from '../features/agent/AgentToolActivity';
 import { useAgentChatController } from '../features/agent/useAgentChatController';
 import { SplitFileViewer } from '../features/inspector/SplitFileViewer';
 import { InspectorPreviewTab } from '../features/inspector/InspectorPreviewTab';
@@ -331,7 +333,10 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
       )}
 
       {activeTab === 'ai' && (
-        <div className="flex min-h-0 flex-1 flex-col" style={{ fontFamily: `"${fontFamily}", monospace` }}>
+        <div
+          className="flex min-h-0 flex-1 flex-col"
+          style={{ fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif" }}
+        >
           <AgentSessionHeader
             palette={palette}
             sessions={agent.sessions}
@@ -431,27 +436,25 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
                 </div>
               </div>
             ) : (
-              <div className="space-y-5">
+              <div className="space-y-7 pb-2">
                 <AgentMessageList
                   messages={aiMessages}
                   palette={palette}
                   files={accessibleFiles}
                   onOpenWikilink={onOpenWikilink}
+                  onAskFollowUp={(p) => void agent.sendAiPrompt(p)}
                 />
 
-                {agent.loading && agent.activeTools.length > 0 && (
-                  <div className="flex flex-wrap gap-x-2.5 gap-y-1 text-[10.5px]" style={{ color: palette.muted }}>
-                    {agent.activeTools.map((t, idx) => (
-                      <span key={`${t}_${idx}`} className="inline-flex items-center gap-1 font-mono">
-                        <Code2 className="h-2.5 w-2.5 shrink-0 opacity-80" style={{ color: palette.accent }} />
-                        <span>{t}</span>
-                      </span>
-                    ))}
-                  </div>
+                {agent.toolEvents.length > 0 && (
+                  <AgentToolActivity
+                    events={agent.toolEvents}
+                    loading={agent.loading}
+                    palette={palette}
+                  />
                 )}
 
                 {agent.loading && streamingChunks ? (
-                  <div className="space-y-1.5">
+                  <div className="space-y-2">
                     <div className="flex items-center justify-between text-[11px]">
                       <span className="flex items-center gap-1.5 font-semibold" style={{ color: palette.accent }}>
                         <Loader2 className="h-3 w-3 animate-spin" />
@@ -466,23 +469,24 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
                         <span>Stop</span>
                       </button>
                     </div>
-                    <div className="text-[12.5px] leading-relaxed" style={{ color: palette.text }}>
+                    <div className="text-[13.5px] leading-[1.7]" style={{ color: hexWithAlpha(palette.text, 0.94) }}>
                       {streamingChunks.settled && (
                         <MarkdownRenderer
                           content={streamingChunks.settled}
                           palette={palette}
                           files={accessibleFiles}
                           onOpenWikilink={onOpenWikilink}
-                          fontSize={12.5}
+                          onAskFollowUp={(p) => void agent.sendAiPrompt(p)}
+                          fontSize={13.5}
                         />
                       )}
                       {streamingChunks.live && (
-                        <div className="whitespace-pre-wrap break-words">{streamingChunks.live}</div>
+                        <div className="mt-2 whitespace-pre-wrap break-words">{streamingChunks.live}</div>
                       )}
                     </div>
                   </div>
                 ) : agent.loading ? (
-                  <div className="flex items-center justify-between gap-2 py-1 text-xs" style={{ color: palette.muted }}>
+                  <div className="flex items-center justify-between gap-2 py-1 text-[12.5px]" style={{ color: palette.muted }}>
                     <div className="flex items-center gap-2">
                       <Loader2 className="h-3.5 w-3.5 animate-spin" style={{ color: palette.accent }} />
                       <span>
@@ -492,11 +496,17 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
                     <button
                       type="button"
                       onClick={agent.stopStreaming}
-                      className="cursor-pointer rounded px-1.5 py-0.5 text-[10.5px] text-rose-300 hover:bg-rose-500/15"
+                      className="cursor-pointer rounded px-1.5 py-0.5 text-[11px] text-rose-300 hover:bg-rose-500/15"
                     >
                       Stop
                     </button>
                   </div>
+                ) : aiMessages.length > 0 && aiMessages[aiMessages.length - 1]?.role === 'assistant' ? (
+                  <AgentFollowUpBar
+                    palette={palette}
+                    activeFileName={activeFileAccessible?.path ?? null}
+                    onSelectPrompt={(p) => void agent.sendAiPrompt(p)}
+                  />
                 ) : null}
 
                 {agent.error && (

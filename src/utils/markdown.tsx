@@ -1,9 +1,10 @@
-import React, { useMemo, useState } from 'react';
-import { Check, Copy, CornerDownLeft } from 'lucide-react';
+import React, { useMemo } from 'react';
+import { Check } from 'lucide-react';
 import { FileWithPath, ThemePalette } from '../types';
 import { hexWithAlpha } from '../data/themes';
 import { resolveFileWikilink } from './workspace';
-import { getTokenColor, tokenizeDocument } from './syntaxHighlighter';
+import { AgentCodeWrapper } from '../features/agent/AgentCodeWrapper';
+import { AgentSuggestionCard, parseSuggestEditBlock } from '../features/agent/AgentSuggestionCard';
 
 interface InlineRenderOptions {
   palette: ThemePalette;
@@ -94,9 +95,11 @@ export function renderInlineTokens(
       nodes.push(
         <code
           key={`c_${keyIdx++}`}
-          className="font-mono text-[0.94em]"
+          className="rounded-[4px] px-1.5 py-[1px] font-mono text-[0.86em]"
           style={{
             color: palette.highlight,
+            backgroundColor: hexWithAlpha(palette.surface, 0.85),
+            border: `1px solid ${hexWithAlpha(palette.border, 0.45)}`,
           }}
         >
           {token.slice(1, -1)}
@@ -104,7 +107,7 @@ export function renderInlineTokens(
       );
     } else if ((token.startsWith('**') && token.endsWith('**')) || (token.startsWith('__') && token.endsWith('__'))) {
       nodes.push(
-        <strong key={`b_${keyIdx++}`} className="font-semibold" style={{ color: palette.accent }}>
+        <strong key={`b_${keyIdx++}`} className="font-semibold" style={{ color: palette.text }}>
           {token.slice(2, -2)}
         </strong>
       );
@@ -153,122 +156,6 @@ export function renderInlineTokens(
   return nodes;
 }
 
-function mapFenceLang(lang: string) {
-  const l = lang.toLowerCase();
-  if (l === 'ts' || l === 'tsx' || l === 'typescript') return 'typescript' as const;
-  if (l === 'js' || l === 'jsx' || l === 'javascript') return 'javascript' as const;
-  if (l === 'py' || l === 'python') return 'python' as const;
-  if (l === 'css' || l === 'tailwind') return 'css' as const;
-  if (l === 'lua') return 'lua' as const;
-  if (l === 'sql') return 'sql' as const;
-  if (l === 'rs' || l === 'rust') return 'rust' as const;
-  if (l === 'html') return 'html' as const;
-  if (l === 'json') return 'json' as const;
-  if (l === 'sh' || l === 'bash') return 'bash' as const;
-  return 'text' as const;
-}
-
-const CodeBlockCard: React.FC<{
-  lang: string;
-  code: string;
-  palette: ThemePalette;
-  files: FileWithPath[];
-  wikilinkSet: Set<string>;
-  onOpenWikilink?: (target: string) => void;
-  /** True while the closing ``` fence has not yet arrived during streaming. */
-  isStreamingOpen?: boolean;
-}> = React.memo(({ lang, code, palette, files, wikilinkSet, onOpenWikilink, isStreamingOpen }) => {
-  const [copied, setCopied] = useState(false);
-  const [inserted, setInserted] = useState(false);
-  // Skip expensive full-document tokenization while a fenced block is still actively streaming.
-  const tokenized = useMemo(() => {
-    if (isStreamingOpen) return null;
-    return tokenizeDocument(code, mapFenceLang(lang), true);
-  }, [code, lang, isStreamingOpen]);
-
-  return (
-    <div
-      className="my-3 overflow-hidden rounded-lg"
-      style={{
-        backgroundColor: hexWithAlpha(palette.surface, 0.78),
-      }}
-    >
-      <div
-        className="flex items-center justify-between px-3 py-1.5 text-[11px] tracking-wide"
-        style={{
-          backgroundColor: hexWithAlpha(palette.bg, 0.35),
-          color: palette.muted,
-        }}
-      >
-        <span>{lang || 'code'}</span>
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            title="Insert snippet at cursor"
-            onClick={() => {
-              window.dispatchEvent(
-                new CustomEvent('mindforge:insert-snippet', { detail: { code, lang } })
-              );
-              setInserted(true);
-              setTimeout(() => setInserted(false), 1400);
-            }}
-            className="flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[11px] transition-opacity hover:opacity-100"
-            style={{ color: inserted ? palette.accent : palette.muted }}
-          >
-            {inserted ? <Check className="h-3 w-3" /> : <CornerDownLeft className="h-3 w-3" />}
-            {inserted ? 'Inserted' : 'Insert'}
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              void navigator.clipboard?.writeText(code);
-              setCopied(true);
-              setTimeout(() => setCopied(false), 1400);
-            }}
-            className="flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[11px] transition-opacity hover:opacity-100"
-            style={{ color: copied ? palette.accent : palette.muted }}
-          >
-            {copied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-            {copied ? 'Copied' : 'Copy'}
-          </button>
-        </div>
-      </div>
-      <pre className="mf-ligatures m-0 overflow-x-auto px-3.5 py-3 text-[12.5px] leading-relaxed" style={{ color: palette.text }}>
-        {tokenized
-          ? tokenized.map((lineTokens, idx) => (
-              <div key={idx} className="min-h-[1.35em]">
-                {lineTokens.map((tok, ti) =>
-                  tok.kind === 'comment-wikilink' && tok.wikiTarget ? (
-                    <button
-                      key={ti}
-                      type="button"
-                      onClick={() => onOpenWikilink?.(tok.wikiTarget!)}
-                      className="inline cursor-pointer underline underline-offset-2"
-                      style={{
-                        color: hasWikilink(tok.wikiTarget, files, wikilinkSet) ? palette.accent : palette.muted,
-                      }}
-                    >
-                      {tok.value}
-                    </button>
-                  ) : (
-                    <span
-                      key={ti}
-                      className={tok.kind === 'comment' ? 'italic' : undefined}
-                      style={{ color: getTokenColor(tok.kind, palette) }}
-                    >
-                      {tok.value}
-                    </span>
-                  )
-                )}
-              </div>
-            ))
-          : code}
-      </pre>
-    </div>
-  );
-});
-CodeBlockCard.displayName = 'CodeBlockCard';
-
 interface MarkdownRendererProps {
   content: string;
   palette: ThemePalette;
@@ -276,6 +163,7 @@ interface MarkdownRendererProps {
   onOpenWikilink?: (target: string) => void;
   onHoverWikilink?: (target: string | null, rect?: DOMRect, inComment?: boolean) => void;
   onToggleCheckbox?: (lineIndex: number) => void;
+  onAskFollowUp?: (prompt: string) => void;
   fontSize?: number;
 }
 
@@ -286,6 +174,7 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = React.memo(({
   onOpenWikilink,
   onHoverWikilink,
   onToggleCheckbox,
+  onAskFollowUp,
   fontSize = 14,
 }) => {
   const wikilinkSet = useMemo(() => getWikilinkSet(files), [files]);
@@ -316,14 +205,30 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = React.memo(({
       }
       const isClosed = i < lines.length;
       if (isClosed) i++;
+      const body = codeLines.join('\n');
+      if (isClosed && (lang.toLowerCase() === 'suggest-edit' || lang.toLowerCase() === 'suggestion')) {
+        const parsedSuggestion = parseSuggestEditBlock(body);
+        if (parsedSuggestion) {
+          renderedBlocks.push(
+            <AgentSuggestionCard
+              key={`sug_${startIdx}`}
+              suggestion={parsedSuggestion}
+              palette={palette}
+              onOpenWikilink={onOpenWikilink}
+              onAskFollowUp={onAskFollowUp}
+            />
+          );
+          continue;
+        }
+      }
       renderedBlocks.push(
-        <CodeBlockCard
+        <AgentCodeWrapper
           key={`code_${startIdx}`}
           lang={lang}
-          code={codeLines.join('\n')}
+          code={body}
           palette={palette}
           files={files}
-          wikilinkSet={wikilinkSet}
+          hasWikilink={(target) => hasWikilink(target, files, wikilinkSet)}
           onOpenWikilink={onOpenWikilink}
           isStreamingOpen={!isClosed}
         />
@@ -346,18 +251,18 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = React.memo(({
     const headingMatch = trimmed.match(/^(#{1,6})\s+(.+)$/);
     if (headingMatch) {
       const level = headingMatch[1].length;
-      const scale = level === 1 ? 1.45 : level === 2 ? 1.2 : level === 3 ? 1.08 : 1.02;
+      const scale = level === 1 ? 1.32 : level === 2 ? 1.15 : level === 3 ? 1.04 : 1;
       renderedBlocks.push(
         <div
           key={`h_${i}`}
-          className="font-semibold tracking-tight"
+          className="font-semibold tracking-tight leading-snug"
           style={{
-            fontSize: `${Math.round(fontSize * scale)}px`,
-            marginTop: level === 1 ? '0.2rem' : '1.15rem',
-            marginBottom: '0.45rem',
-            color: level <= 2 ? palette.text : palette.accent,
-            borderBottom: level === 1 ? `1px solid ${hexWithAlpha(palette.border, 0.45)}` : undefined,
-            paddingBottom: level === 1 ? '0.35rem' : undefined,
+            fontSize: `${Math.round(fontSize * scale * 10) / 10}px`,
+            marginTop: level === 1 ? '0.25rem' : level === 2 ? '1.35rem' : '1.05rem',
+            marginBottom: '0.5rem',
+            color: palette.text,
+            borderBottom: level === 1 ? `1px solid ${hexWithAlpha(palette.border, 0.4)}` : undefined,
+            paddingBottom: level === 1 ? '0.4rem' : undefined,
           }}
         >
           {renderInlineTokens(headingMatch[2], inlineOpts)}
@@ -453,9 +358,9 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = React.memo(({
         i++;
       }
       renderedBlocks.push(
-        <ul key={`list_${startIdx}`} className="my-2 space-y-1.5 pl-1">
+        <ul key={`list_${startIdx}`} className="my-2.5 space-y-2 pl-0.5">
           {listItems.map((item) => (
-            <li key={item.lineIndex} className="flex items-start gap-2.5 leading-relaxed">
+            <li key={item.lineIndex} className="flex items-start gap-2.5 leading-[1.68]">
               {item.task !== null ? (
                 <button
                   type="button"
@@ -498,16 +403,16 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = React.memo(({
       i++;
     }
       renderedBlocks.push(
-        <p key={`p_${startIdx}`} className="my-2 leading-relaxed" style={{ color: palette.text }}>
+        <p key={`p_${startIdx}`} className="my-2.5 leading-[1.7]" style={{ color: hexWithAlpha(palette.text, 0.94) }}>
           {renderInlineTokens(paraLines.join(' '), inlineOpts)}
         </p>
       );
     }
     return renderedBlocks;
-  }, [content, palette, files, wikilinkSet, onOpenWikilink, onHoverWikilink, onToggleCheckbox, fontSize]);
+  }, [content, palette, files, wikilinkSet, onOpenWikilink, onHoverWikilink, onToggleCheckbox, onAskFollowUp, fontSize]);
 
   return (
-    <div className="mf-ligatures" style={{ fontSize: `${fontSize}px` }}>
+    <div className="mf-ligatures space-y-0.5" style={{ fontSize: `${fontSize}px` }}>
       {blocks}
     </div>
   );

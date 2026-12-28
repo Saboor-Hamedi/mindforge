@@ -241,7 +241,7 @@ export const AgentComposer: React.FC<AgentComposerProps> = React.memo(
             ))}
           </div>
 
-          <div className="px-3 pt-2.5 pb-1.5">
+          <div className="px-3.5 pt-3 pb-2">
             <textarea
               ref={composerRef}
               rows={2}
@@ -264,9 +264,9 @@ export const AgentComposer: React.FC<AgentComposerProps> = React.memo(
               placeholder={
                 activeFileAccessible
                   ? `Ask Mentor about ${activeFileAccessible.name}...`
-                  : 'Ask Mentor about your code, bugs, or IDE shortcuts...'
+                  : 'Ask Mentor about your code, bugs, or architecture...'
               }
-              className="max-h-36 w-full resize-none bg-transparent text-[12.5px] leading-relaxed outline-none placeholder:opacity-55"
+              className="max-h-36 w-full resize-none bg-transparent text-[13px] leading-[1.58] outline-none placeholder:opacity-50"
               style={{ color: palette.text }}
             />
           </div>

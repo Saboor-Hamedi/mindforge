@@ -4,6 +4,7 @@
  * and tool runner for the browser/Tauri-native AI Agent fallback (`directAgentClient.ts`).
  * Mirrors the server-side Mentor toolset so packaged desktop builds have full parity.
  */
+import { EXTRA_OPEN_AI_TOOL_DEFS, runExtraWorkspaceTool } from './sharedAgentTools';
 
 export interface DirectAgentPayload {
   prompt?: string;
@@ -300,6 +301,7 @@ export const OPEN_AI_TOOL_DEFS = [
       },
     },
   },
+  ...EXTRA_OPEN_AI_TOOL_DEFS,
 ];
 
 export function createDirectToolExecutor(payload: DirectAgentPayload, prenormalizedFiles?: AgentFile[]) {
@@ -519,6 +521,9 @@ export function createDirectToolExecutor(payload: DirectAgentPayload, prenormali
           : `DIAGNOSTICS: ${found.path} — no quick static issues detected.`,
       };
     }
+
+    const extra = runExtraWorkspaceTool(files, name, args);
+    if (extra) return extra;
 
     return { detail: name, result: `Unknown tool: ${name}` };
   };

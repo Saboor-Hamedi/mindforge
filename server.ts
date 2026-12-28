@@ -18,6 +18,10 @@ import {
   extractInlineToolCalls,
   parseInlineToolCalls,
 } from './src/features/agent/inlineToolCalls.ts';
+import {
+  EXTRA_OPEN_AI_TOOL_DEFS,
+  runExtraWorkspaceTool,
+} from './src/features/agent/sharedAgentTools.ts';
 import { createAgentSessionRouter } from './src/server/agentSessionRoutes.ts';
 import { createLspRouter } from './src/server/lspRoutes.ts';
 import { createProductionStaticRouter } from './src/server/staticHandler.ts';
@@ -904,6 +908,9 @@ function createWorkspaceToolExecutor(params: {
       };
     }
 
+    const extra = runExtraWorkspaceTool(files, name, args);
+    if (extra) return extra;
+
     return { detail: name, result: `Unknown tool: ${name}` };
   };
 
@@ -1031,6 +1038,7 @@ function createWorkspaceToolExecutor(params: {
         },
       },
     },
+    ...EXTRA_OPEN_AI_TOOL_DEFS,
   ];
 
   const makeVercelTools = (onToolCall?: (name: string, detail: string) => void) => ({
@@ -1161,9 +1169,117 @@ function createWorkspaceToolExecutor(params: {
         required: ['query'],
       }),
       execute: async (args) => {
-        const out = runTool('search_brain', args as Record<string, unknown>);
-        onToolCall?.('search_brain', out.detail);
-        return out.result;
+        try {
+          const out = runTool('search_brain', args as Record<string, unknown>);
+          onToolCall?.('search_brain', out.detail);
+          return out.result;
+        } catch (err) {
+          return `Tool error: ${err instanceof Error ? err.message : String(err)}`;
+        }
+      },
+    }),
+    get_file_imports: tool({
+      description: 'List imports, requires, exports, and reverse dependents for a file across the workspace.',
+      inputSchema: jsonSchema<{ path: string }>({
+        type: 'object',
+        properties: { path: { type: 'string' } },
+        required: ['path'],
+      }),
+      execute: async (args) => {
+        try {
+          const out = runTool('get_file_imports', args as Record<string, unknown>);
+          onToolCall?.('get_file_imports', out.detail);
+          return out.result;
+        } catch (err) {
+          return `Tool error: ${err instanceof Error ? err.message : String(err)}`;
+        }
+      },
+    }),
+    find_todos_and_hotspots: tool({
+      description: 'Scan workspace files for TODO/FIXME/HACK/BUG notes, large files, empty catches, bare except clauses, SELECT *, and unsafe dynamic sinks.',
+      inputSchema: jsonSchema<{ pathFilter?: string }>({
+        type: 'object',
+        properties: { pathFilter: { type: 'string' } },
+      }),
+      execute: async (args) => {
+        try {
+          const out = runTool('find_todos_and_hotspots', args as Record<string, unknown>);
+          onToolCall?.('find_todos_and_hotspots', out.detail);
+          return out.result;
+        } catch (err) {
+          return `Tool error: ${err instanceof Error ? err.message : String(err)}`;
+        }
+      },
+    }),
+    get_sql_schema_summary: tool({
+      description: 'Summarize SQL CREATE TABLE / VIEW / INDEX definitions across workspace SQL files.',
+      inputSchema: jsonSchema<{ pathFilter?: string }>({
+        type: 'object',
+        properties: { pathFilter: { type: 'string' } },
+      }),
+      execute: async (args) => {
+        try {
+          const out = runTool('get_sql_schema_summary', args as Record<string, unknown>);
+          onToolCall?.('get_sql_schema_summary', out.detail);
+          return out.result;
+        } catch (err) {
+          return `Tool error: ${err instanceof Error ? err.message : String(err)}`;
+        }
+      },
+    }),
+    compare_files: tool({
+      description: 'Compare two workspace files line-by-line and return compact added/removed hunks.',
+      inputSchema: jsonSchema<{ pathA: string; pathB: string }>({
+        type: 'object',
+        properties: {
+          pathA: { type: 'string' },
+          pathB: { type: 'string' },
+        },
+        required: ['pathA', 'pathB'],
+      }),
+      execute: async (args) => {
+        try {
+          const out = runTool('compare_files', args as Record<string, unknown>);
+          onToolCall?.('compare_files', out.detail);
+          return out.result;
+        } catch (err) {
+          return `Tool error: ${err instanceof Error ? err.message : String(err)}`;
+        }
+      },
+    }),
+    suggest_code_change: tool({
+      description: 'Format a structured, non-destructive code suggestion block (with file, line range, rationale, before, after) rendered as an interactive diff card.',
+      inputSchema: jsonSchema<{
+        file: string;
+        startLine?: number;
+        endLine?: number;
+        title: string;
+        rationale: string;
+        before?: string;
+        after: string;
+        language?: string;
+      }>({
+        type: 'object',
+        properties: {
+          file: { type: 'string' },
+          startLine: { type: 'number' },
+          endLine: { type: 'number' },
+          title: { type: 'string' },
+          rationale: { type: 'string' },
+          before: { type: 'string' },
+          after: { type: 'string' },
+          language: { type: 'string' },
+        },
+        required: ['file', 'title', 'rationale', 'after'],
+      }),
+      execute: async (args) => {
+        try {
+          const out = runTool('suggest_code_change', args as Record<string, unknown>);
+          onToolCall?.('suggest_code_change', out.detail);
+          return out.result;
+        } catch (err) {
+          return `Tool error: ${err instanceof Error ? err.message : String(err)}`;
+        }
       },
     }),
   });
@@ -2083,8 +2199,8 @@ async function startServer() {
       }, 120_000),
     };
 
-    req.on('close', () => {
-      if (session.active === task) {
+    res.on('close', () => {
+      if (!res.writableEnded && session.active === task) {
         clearTimeout(task.timer);
       }
     });
@@ -2467,8 +2583,8 @@ async function startServer() {
       finish(code);
     });
 
-    req.on('close', () => {
-      if (!ended) {
+    res.on('close', () => {
+      if (!res.writableEnded && !ended) {
         stoppedByUser = true;
         killProcessTree(proc);
       }
@@ -3079,14 +3195,19 @@ async function startServer() {
 
       if (prepared.google) {
         let googleErr: Error | null = null;
+        let googleSawTools = false;
+        let googleLastStepHadText = false;
+        const toolResultsSummary: string[] = [];
+
         const streamResult = streamText({
           model: prepared.google(prepared.creds.model),
           system: prepared.systemInstruction,
           messages: prepared.modelMessages,
           tools: prepared.toolExecutor.makeVercelTools((name, detail) => {
+            googleSawTools = true;
             sendEvent({ type: 'tool', name, detail });
           }),
-          stopWhen: stepCountIs(5),
+          stopWhen: stepCountIs(6),
           maxRetries: 2,
           abortSignal: abortController.signal,
           onError({ error }) {
@@ -3096,28 +3217,56 @@ async function startServer() {
 
         const googleInlineFilter = createInlineToolCallFilter();
         let googleVisible = '';
-        for await (const delta of streamResult.textStream) {
+        let stepText = '';
+        for await (const part of streamResult.fullStream) {
           if (abortController.signal.aborted) break;
-          if (delta) {
-            const visible = googleInlineFilter.push(delta);
+          if (part.type === 'start-step') {
+            stepText = '';
+          } else if (part.type === 'text-delta' && part.text) {
+            const visible = googleInlineFilter.push(part.text);
             if (visible) {
+              if (googleVisible && !/\s$/.test(googleVisible) && !/^\s/.test(visible) && stepText.length === 0) {
+                googleVisible += '\n\n';
+                emittedChars += 2;
+                sendEvent({ type: 'delta', text: '\n\n' });
+              }
+              stepText += visible;
               googleVisible += visible;
               emittedChars += visible.length;
               sendEvent({ type: 'delta', text: visible });
             }
+          } else if (part.type === 'tool-result') {
+            googleSawTools = true;
+            const outStr = typeof part.output === 'string' ? part.output : JSON.stringify(part.output ?? '');
+            toolResultsSummary.push(`[${part.toolName} result]\n${outStr.slice(0, 1400)}`);
+          } else if (part.type === 'tool-error') {
+            googleSawTools = true;
+            const errStr = part.error instanceof Error ? part.error.message : String(part.error);
+            toolResultsSummary.push(`[${part.toolName} error]\n${errStr}`);
+          } else if (part.type === 'error') {
+            googleErr = part.error instanceof Error ? part.error : new Error(String(part.error));
+          } else if (part.type === 'finish-step') {
+            googleLastStepHadText = stepText.trim().length > 0;
           }
         }
         const googleTail = googleInlineFilter.finish();
         if (googleTail) {
+          stepText += googleTail;
           googleVisible += googleTail;
           emittedChars += googleTail.length;
           sendEvent({ type: 'delta', text: googleTail });
+          googleLastStepHadText = true;
         }
 
         // If Gemini emitted inline DSML/XML tool markup as plain text, execute those tools and synthesize.
         const googleInlineCalls = parseInlineToolCalls(googleInlineFilter.getRawMarkup());
-        if (!abortController.signal.aborted && googleInlineCalls.length > 0) {
-          const toolResults: string[] = [];
+        const needsSynthesis =
+          !abortController.signal.aborted &&
+          !googleErr &&
+          (googleInlineCalls.length > 0 || (googleSawTools && !googleLastStepHadText && toolResultsSummary.length > 0));
+
+        if (needsSynthesis) {
+          const toolResults: string[] = [...toolResultsSummary];
           for (const ic of googleInlineCalls) {
             const out = prepared.toolExecutor.runTool(ic.name, ic.args);
             sendEvent({ type: 'tool', name: ic.name, detail: out.detail });
@@ -3144,17 +3293,21 @@ async function startServer() {
           });
           let needSep = Boolean(googleVisible && !/\s$/.test(googleVisible));
           const followFilter = createInlineToolCallFilter();
-          for await (const delta of followUp.textStream) {
+          for await (const part of followUp.fullStream) {
             if (abortController.signal.aborted) break;
-            const visible = followFilter.push(delta);
-            if (visible) {
-              if (needSep && !/^\s/.test(visible)) {
-                sendEvent({ type: 'delta', text: '\n\n' });
-                emittedChars += 2;
+            if (part.type === 'text-delta' && part.text) {
+              const visible = followFilter.push(part.text);
+              if (visible) {
+                if (needSep && !/^\s/.test(visible)) {
+                  sendEvent({ type: 'delta', text: '\n\n' });
+                  emittedChars += 2;
+                }
+                needSep = false;
+                emittedChars += visible.length;
+                sendEvent({ type: 'delta', text: visible });
               }
-              needSep = false;
-              emittedChars += visible.length;
-              sendEvent({ type: 'delta', text: visible });
+            } else if (part.type === 'error') {
+              googleErr = part.error instanceof Error ? part.error : new Error(String(part.error));
             }
           }
           const followTail = followFilter.finish();
@@ -3164,7 +3317,8 @@ async function startServer() {
           }
         }
 
-        if (googleErr && emittedChars === 0) throw googleErr;
+        // Never swallow mid-stream errors even if a lead-in line was already emitted.
+        if (googleErr) throw googleErr;
       } else {
         // OpenAI-compatible multi-step tool loop + streaming for OpenAI, DeepSeek, and OpenCode
         // Includes DSML/XML inline tool-call filtering & execution, reasoning_content echoing,
@@ -3470,6 +3624,11 @@ async function startServer() {
               if (needSep && !/^\s/.test(tail)) emitDelta('\n\n');
               emitDelta(tail);
             }
+          } else if (!abortController.signal.aborted && !synthResp.ok) {
+            const errText = await synthResp.text().catch(() => '');
+            throw new Error(
+              `${prepared.creds.provider} synthesis step failed (HTTP ${synthResp.status})${errText ? `: ${errText.slice(0, 200)}` : ''}`
+            );
           }
         }
       }

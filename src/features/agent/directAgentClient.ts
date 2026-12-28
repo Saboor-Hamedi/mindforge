@@ -507,6 +507,7 @@ function toGeminiSchema(schema: unknown): unknown {
   const obj = schema as Record<string, unknown>;
   const out: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(obj)) {
+    if (key === 'additionalProperties' || key === '$schema' || key === 'default') continue;
     if (key === 'type' && typeof value === 'string') {
       out[key] = value.toUpperCase();
     } else if (key === 'properties' && value && typeof value === 'object') {
@@ -586,9 +587,11 @@ async function runGemini(
     let stepVisibleText = '';
     let needSep = Boolean(fullText && !/\s$/.test(fullText));
 
+    let streamErr: Error | null = null;
     await readSseData(upstream.body, signal, (dataStr) => {
       try {
         const parsed = JSON.parse(dataStr) as {
+          error?: { message?: string; code?: number; status?: string };
           candidates?: Array<{
             content?: {
               parts?: Array<{
@@ -599,6 +602,12 @@ async function runGemini(
             };
           }>;
         };
+        if (parsed.error?.message) {
+          streamErr = new Error(
+            friendlyProviderError('Google Gemini', parsed.error.code || 500, parsed.error.message)
+          );
+          return;
+        }
         const parts = parsed.candidates?.[0]?.content?.parts ?? [];
         for (const part of parts) {
           if (typeof part.text === 'string' && part.text) {
@@ -622,6 +631,7 @@ async function runGemini(
         // skip malformed frames
       }
     });
+    if (streamErr) throw streamErr;
 
     const tail = inlineFilter.finish();
     if (tail) {

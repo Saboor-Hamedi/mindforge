@@ -12,6 +12,7 @@ import { buildAgentIdeKnowledgeContext } from '../../utils/appDataIndex';
 import { isPathExcluded } from '../../utils/excludeFilter';
 import { isHtmlResponseText, runDirectAgent } from './directAgentClient';
 import { extractInlineToolCalls } from './inlineToolCalls';
+import type { AgentToolEvent } from './AgentToolActivity';
 import {
   buildDeltaProjectFiles,
   formatLearnerMemoryForPrompt,
@@ -70,6 +71,7 @@ export function useAgentChatController({
   const [loading, setLoading] = useState(false);
   const [streamingContent, setStreamingContent] = useState<string | null>(null);
   const [activeTools, setActiveTools] = useState<string[]>([]);
+  const [toolEvents, setToolEvents] = useState<AgentToolEvent[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [contextScope, setContextScope] = useState<'project' | 'active'>('project');
   const [pinnedPaths, setPinnedPaths] = useState<string[]>([]);
@@ -153,6 +155,8 @@ export function useAgentChatController({
     setActiveSessionId(null);
     setSessionDropdownOpen(false);
     setError(null);
+    setToolEvents([]);
+    setActiveTools([]);
     onAiMessagesChange([]);
   }, [stopStreaming, onAiMessagesChange]);
 
@@ -243,6 +247,7 @@ export function useAgentChatController({
         trimmed
       );
     setActiveTools([]);
+    setToolEvents([]);
     const cleanMentions = pinnedPaths.filter((p) => !isPathExcluded(p, excludePatterns));
     const stagedHashes = new Map(lastSentFileHashesRef.current);
     const { payloadFiles: deltaFiles } = buildDeltaProjectFiles({
@@ -308,7 +313,11 @@ export function useAgentChatController({
         model: activeModel,
         baseUrl: activeBaseUrl,
         signal: controller.signal,
-        onTool: (detail) => React.startTransition(() => setActiveTools((prev) => [...prev.slice(-4), detail])),
+        onTool: (detail) =>
+          React.startTransition(() => {
+            setActiveTools((prev) => [...prev.slice(-4), detail]);
+            setToolEvents((prev) => [...prev.slice(-19), { detail }]);
+          }),
         onDelta: (text) => {
           accumulated += text;
           flushDelta();
@@ -343,10 +352,20 @@ export function useAgentChatController({
             const rawJson = line.slice(5).trim();
             if (!rawJson) return;
             try {
-              const evt = JSON.parse(rawJson) as { type?: string; text?: string; detail?: string; error?: string };
+              const evt = JSON.parse(rawJson) as {
+                type?: string;
+                name?: string;
+                text?: string;
+                detail?: string;
+                error?: string;
+              };
               if (evt.type === 'tool' && typeof evt.detail === 'string') {
                 const label = evt.detail;
-                React.startTransition(() => setActiveTools((prev) => [...prev.slice(-4), label]));
+                const toolName = typeof evt.name === 'string' ? evt.name : undefined;
+                React.startTransition(() => {
+                  setActiveTools((prev) => [...prev.slice(-4), label]);
+                  setToolEvents((prev) => [...prev.slice(-19), { name: toolName, detail: label }]);
+                });
               } else if (evt.type === 'delta' && typeof evt.text === 'string') {
                 accumulated += evt.text;
                 flushDelta();
@@ -504,7 +523,7 @@ export function useAgentChatController({
   }, [open, activeTab, externalPromptRequest, onConsumeExternalPrompt]);
 
   return {
-    loading, streamingContent, activeTools, error, contextScope, setContextScope,
+    loading, streamingContent, activeTools, toolEvents, error, contextScope, setContextScope,
     pinnedPaths, togglePinFile, removePinnedFile, sessions, activeSessionId, activeSessionMeta,
     sessionDropdownOpen, setSessionDropdownOpen, sessionSearchQuery, setSessionSearchQuery,
     sessionsLoading, learnerMemory, handleCycleLearnerLevel, activeProviderMeta, hasAgentKey,

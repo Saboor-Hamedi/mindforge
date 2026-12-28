@@ -43,7 +43,7 @@ export const AGENT_PROVIDERS: AgentProviderMeta[] = [
     shortLabel: 'Gemini',
     keyPlaceholder: 'AIza...',
     defaultModel: 'gemini-2.5-flash',
-    suggestedModels: ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.0-flash'],
+    suggestedModels: ['gemini-2.5-flash', 'gemini-2.5-pro'],
     keyUrlHint: 'Google Gemini API key',
   },
   {
@@ -52,7 +52,7 @@ export const AGENT_PROVIDERS: AgentProviderMeta[] = [
     shortLabel: 'AI Studio',
     keyPlaceholder: 'AIza...',
     defaultModel: 'gemini-2.5-pro',
-    suggestedModels: ['gemini-2.5-pro', 'gemini-2.5-flash', 'gemini-2.0-flash'],
+    suggestedModels: ['gemini-2.5-pro', 'gemini-2.5-flash'],
     keyUrlHint: 'aistudio.google.com API key',
   },
   {

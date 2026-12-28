@@ -214,17 +214,20 @@ export const AgentSessionHeader: React.FC<AgentSessionHeaderProps> = React.memo(
           )}
         </DropdownContainer>
 
-        <span className="hidden shrink-0 items-center gap-1 text-[10.5px] sm:inline-flex" style={{ color: palette.muted }}>
-          <span aria-hidden="true">·</span>
-          <FolderKanban className="h-3 w-3 shrink-0" style={{ color: palette.accent }} />
-          <span className="tabular-nums">{accessibleFileCount}f</span>
+        <span className="hidden shrink-0 items-center gap-1.5 text-[11px] sm:inline-flex" style={{ color: palette.muted }}>
+          <span aria-hidden="true" className="opacity-45">·</span>
+          <span className="inline-flex items-center gap-1 font-mono text-[10.5px] tabular-nums opacity-85">
+            <FolderKanban className="h-3 w-3 shrink-0 opacity-80" style={{ color: palette.muted }} />
+            {accessibleFileCount}f
+          </span>
+          <span aria-hidden="true" className="opacity-45">·</span>
           <button
             type="button"
             onClick={onCycleLearnerLevel}
             data-tooltip="Mentor level (click to cycle)"
             data-tooltip-sub={`Currently: ${learnerLevel}`}
-            className="ml-0.5 cursor-pointer rounded px-1 py-0.5 text-[10px] capitalize transition-colors hover:bg-white/8"
-            style={{ color: palette.accent }}
+            className="cursor-pointer rounded px-1 py-0.5 text-[11px] font-medium capitalize transition-colors hover:bg-white/6"
+            style={{ color: hexWithAlpha(palette.accent, 0.92) }}
           >
             {learnerLevel}
           </button>
@@ -238,7 +241,7 @@ export const AgentSessionHeader: React.FC<AgentSessionHeaderProps> = React.memo(
               style={{ color: palette.muted }}
             >
               <ShieldCheck className="h-3 w-3 text-emerald-400" />
-              <span className="tabular-nums">{excludePatterns.length}</span>
+              <span className="font-mono text-[10.5px] tabular-nums">{excludePatterns.length}</span>
             </button>
           )}
         </span>
