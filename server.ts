@@ -15,6 +15,7 @@ import net from 'node:net';
 import { fileURLToPath } from 'node:url';
 import {
   createInlineToolCallFilter,
+  extractInlineToolCalls,
   parseInlineToolCalls,
 } from './src/features/agent/inlineToolCalls.ts';
 import {
@@ -3297,6 +3298,10 @@ async function startServer() {
         reply = json.choices?.[0]?.message?.content?.trim() ?? '';
       }
 
+      if (reply) {
+        reply = extractInlineToolCalls(reply).visibleText;
+      }
+
       if (!reply) {
         res.status(502).json({ error: 'The AI model returned an empty response. Please try again.' });
         return;
@@ -3968,10 +3973,19 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(__dirname, 'dist');
+    const cachedIndexHtml = await fs.readFile(path.join(distDir, 'index.html'), 'utf-8').catch(() => '');
     app.use(express.static(distDir));
-    app.use(async (_req, res) => {
-      const html = await fs.readFile(path.join(distDir, 'index.html'), 'utf-8');
-      res.setHeader('Content-Type', 'text/html').send(html);
+    app.use((req, res) => {
+      // Never swallow unknown API routes with the SPA HTML shell in production.
+      if (req.path.startsWith('/api/')) {
+        res.status(404).json({ error: `API route not found: ${req.path}` });
+        return;
+      }
+      if (!cachedIndexHtml) {
+        res.status(503).send('Production build missing. Run `npm run build` first.');
+        return;
+      }
+      res.setHeader('Content-Type', 'text/html').send(cachedIndexHtml);
     });
   }
 

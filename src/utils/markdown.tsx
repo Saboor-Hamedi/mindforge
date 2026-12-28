@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Check, Copy, CornerDownLeft } from 'lucide-react';
 import { FileWithPath, ThemePalette } from '../types';
 import { hexWithAlpha } from '../data/themes';
@@ -8,12 +8,45 @@ import { getTokenColor, tokenizeDocument } from './syntaxHighlighter';
 interface InlineRenderOptions {
   palette: ThemePalette;
   files: FileWithPath[];
+  wikilinkSet: Set<string>;
   onOpenWikilink?: (target: string) => void;
   onHoverWikilink?: (target: string | null, rect?: DOMRect, inComment?: boolean) => void;
 }
 
-export function renderInlineTokens(text: string, opts: InlineRenderOptions): React.ReactNode[] {
+const wikilinkSetCache = new WeakMap<FileWithPath[], Set<string>>();
+
+/** Builds and caches a normalized lowercase lookup set of file names/paths for O(1) wikilink checks. */
+function getWikilinkSet(files: FileWithPath[]): Set<string> {
+  const cached = wikilinkSetCache.get(files);
+  if (cached) return cached;
+  const set = new Set<string>();
+  for (let i = 0; i < files.length; i++) {
+    const f = files[i];
+    const pathLower = f.path.toLowerCase();
+    const nameLower = f.name.toLowerCase();
+    set.add(pathLower);
+    set.add(nameLower);
+    if (pathLower.endsWith('.md')) set.add(pathLower.slice(0, -3));
+    if (nameLower.endsWith('.md')) set.add(nameLower.slice(0, -3));
+  }
+  wikilinkSetCache.set(files, set);
+  return set;
+}
+
+function hasWikilink(target: string, files: FileWithPath[], wikilinkSet: Set<string>): boolean {
+  const norm = target.trim().toLowerCase().replace(/^\/+/, '');
+  if (!norm) return false;
+  if (wikilinkSet.has(norm)) return true;
+  if (norm.endsWith('.md') && wikilinkSet.has(norm.slice(0, -3))) return true;
+  return Boolean(resolveFileWikilink(target, files));
+}
+
+export function renderInlineTokens(
+  text: string,
+  opts: Omit<InlineRenderOptions, 'wikilinkSet'> & { wikilinkSet?: Set<string> }
+): React.ReactNode[] {
   const { palette, files, onOpenWikilink, onHoverWikilink } = opts;
+  const wikilinkSet = opts.wikilinkSet ?? getWikilinkSet(files);
   const nodes: React.ReactNode[] = [];
   const tokenRegex =
     /(\[\[[^\[\]\n]+?\]\]|`[^`\n]+`|\*\*[^*\n]+?\*\*|__[^_\n]+?__|~~[^~\n]+?~~|\*[^*\n]+?\*|\[[^\]\n]+?\]\([^)\n]+?\))/g;
@@ -33,7 +66,7 @@ export function renderInlineTokens(text: string, opts: InlineRenderOptions): Rea
       const pipe = inner.indexOf('|');
       const target = (pipe >= 0 ? inner.slice(0, pipe) : inner).trim();
       const label = (pipe >= 0 ? inner.slice(pipe + 1) : inner).trim();
-      const exists = Boolean(resolveFileWikilink(target, files));
+      const exists = hasWikilink(target, files, wikilinkSet);
       nodes.push(
         <button
           key={`w_${keyIdx++}`}
@@ -140,11 +173,18 @@ const CodeBlockCard: React.FC<{
   code: string;
   palette: ThemePalette;
   files: FileWithPath[];
+  wikilinkSet: Set<string>;
   onOpenWikilink?: (target: string) => void;
-}> = ({ lang, code, palette, files, onOpenWikilink }) => {
+  /** True while the closing ``` fence has not yet arrived during streaming. */
+  isStreamingOpen?: boolean;
+}> = React.memo(({ lang, code, palette, files, wikilinkSet, onOpenWikilink, isStreamingOpen }) => {
   const [copied, setCopied] = useState(false);
   const [inserted, setInserted] = useState(false);
-  const tokenized = tokenizeDocument(code, mapFenceLang(lang), true);
+  // Skip expensive full-document tokenization while a fenced block is still actively streaming.
+  const tokenized = useMemo(() => {
+    if (isStreamingOpen) return null;
+    return tokenizeDocument(code, mapFenceLang(lang), true);
+  }, [code, lang, isStreamingOpen]);
 
   return (
     <div
@@ -193,38 +233,41 @@ const CodeBlockCard: React.FC<{
           </button>
         </div>
       </div>
-      <pre className="mf-ligatures m-0 overflow-x-auto px-3.5 py-3 text-[12.5px] leading-relaxed">
-        {tokenized.map((lineTokens, idx) => (
-          <div key={idx} className="min-h-[1.35em]">
-            {lineTokens.map((tok, ti) =>
-              tok.kind === 'comment-wikilink' && tok.wikiTarget ? (
-                <button
-                  key={ti}
-                  type="button"
-                  onClick={() => onOpenWikilink?.(tok.wikiTarget!)}
-                  className="inline cursor-pointer underline underline-offset-2"
-                  style={{
-                    color: resolveFileWikilink(tok.wikiTarget, files) ? palette.accent : palette.muted,
-                  }}
-                >
-                  {tok.value}
-                </button>
-              ) : (
-                <span
-                  key={ti}
-                  className={tok.kind === 'comment' ? 'italic' : undefined}
-                  style={{ color: getTokenColor(tok.kind, palette) }}
-                >
-                  {tok.value}
-                </span>
-              )
-            )}
-          </div>
-        ))}
+      <pre className="mf-ligatures m-0 overflow-x-auto px-3.5 py-3 text-[12.5px] leading-relaxed" style={{ color: palette.text }}>
+        {tokenized
+          ? tokenized.map((lineTokens, idx) => (
+              <div key={idx} className="min-h-[1.35em]">
+                {lineTokens.map((tok, ti) =>
+                  tok.kind === 'comment-wikilink' && tok.wikiTarget ? (
+                    <button
+                      key={ti}
+                      type="button"
+                      onClick={() => onOpenWikilink?.(tok.wikiTarget!)}
+                      className="inline cursor-pointer underline underline-offset-2"
+                      style={{
+                        color: hasWikilink(tok.wikiTarget, files, wikilinkSet) ? palette.accent : palette.muted,
+                      }}
+                    >
+                      {tok.value}
+                    </button>
+                  ) : (
+                    <span
+                      key={ti}
+                      className={tok.kind === 'comment' ? 'italic' : undefined}
+                      style={{ color: getTokenColor(tok.kind, palette) }}
+                    >
+                      {tok.value}
+                    </span>
+                  )
+                )}
+              </div>
+            ))
+          : code}
       </pre>
     </div>
   );
-};
+});
+CodeBlockCard.displayName = 'CodeBlockCard';
 
 interface MarkdownRendererProps {
   content: string;
@@ -236,7 +279,7 @@ interface MarkdownRendererProps {
   fontSize?: number;
 }
 
-export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
+export const MarkdownRenderer: React.FC<MarkdownRendererProps> = React.memo(({
   content,
   palette,
   files,
@@ -245,9 +288,12 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
   onToggleCheckbox,
   fontSize = 14,
 }) => {
-  const lines = content.split('\n');
-  const blocks: React.ReactNode[] = [];
-  const inlineOpts: InlineRenderOptions = { palette, files, onOpenWikilink, onHoverWikilink };
+  const wikilinkSet = useMemo(() => getWikilinkSet(files), [files]);
+
+  const blocks = useMemo(() => {
+    const lines = content.split('\n');
+    const renderedBlocks: React.ReactNode[] = [];
+    const inlineOpts: InlineRenderOptions = { palette, files, wikilinkSet, onOpenWikilink, onHoverWikilink };
 
   let i = 0;
   while (i < lines.length) {
@@ -268,22 +314,25 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
         codeLines.push(lines[i]);
         i++;
       }
-      if (i < lines.length) i++;
-      blocks.push(
+      const isClosed = i < lines.length;
+      if (isClosed) i++;
+      renderedBlocks.push(
         <CodeBlockCard
           key={`code_${startIdx}`}
           lang={lang}
           code={codeLines.join('\n')}
           palette={palette}
           files={files}
+          wikilinkSet={wikilinkSet}
           onOpenWikilink={onOpenWikilink}
+          isStreamingOpen={!isClosed}
         />
       );
       continue;
     }
 
     if (/^(-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
-      blocks.push(
+      renderedBlocks.push(
         <hr
           key={`hr_${i}`}
           className="my-4 border-0"
@@ -298,7 +347,7 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
     if (headingMatch) {
       const level = headingMatch[1].length;
       const scale = level === 1 ? 1.45 : level === 2 ? 1.2 : level === 3 ? 1.08 : 1.02;
-      blocks.push(
+      renderedBlocks.push(
         <div
           key={`h_${i}`}
           className="font-semibold tracking-tight"
@@ -329,7 +378,7 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
         rows.push(parseRow(lines[i]));
         i++;
       }
-      blocks.push(
+      renderedBlocks.push(
         <div
           key={`tbl_${startIdx}`}
           className="my-3 overflow-x-auto rounded-md"
@@ -373,7 +422,7 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
         quoteLines.push(lines[i].trim().replace(/^>\s?/, ''));
         i++;
       }
-      blocks.push(
+      renderedBlocks.push(
         <blockquote
           key={`q_${startIdx}`}
           className="my-3 rounded-md px-4 py-2.5 leading-relaxed"
@@ -403,7 +452,7 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
         else listItems.push({ lineIndex: i, text: t.replace(/^[-*+]\s+/, ''), task: null, ordered: null });
         i++;
       }
-      blocks.push(
+      renderedBlocks.push(
         <ul key={`list_${startIdx}`} className="my-2 space-y-1.5 pl-1">
           {listItems.map((item) => (
             <li key={item.lineIndex} className="flex items-start gap-2.5 leading-relaxed">
@@ -448,16 +497,19 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
       paraLines.push(lines[i]);
       i++;
     }
-    blocks.push(
-      <p key={`p_${startIdx}`} className="my-2 leading-relaxed" style={{ color: palette.text }}>
-        {renderInlineTokens(paraLines.join(' '), inlineOpts)}
-      </p>
-    );
-  }
+      renderedBlocks.push(
+        <p key={`p_${startIdx}`} className="my-2 leading-relaxed" style={{ color: palette.text }}>
+          {renderInlineTokens(paraLines.join(' '), inlineOpts)}
+        </p>
+      );
+    }
+    return renderedBlocks;
+  }, [content, palette, files, wikilinkSet, onOpenWikilink, onHoverWikilink, onToggleCheckbox, fontSize]);
 
   return (
     <div className="mf-ligatures" style={{ fontSize: `${fontSize}px` }}>
       {blocks}
     </div>
   );
-};
+});
+MarkdownRenderer.displayName = 'MarkdownRenderer';

@@ -23,7 +23,7 @@ export interface WorkbenchRightSlotProps {
   visible: boolean;
 }
 
-export const WorkbenchRightSlot: React.FC<WorkbenchRightSlotProps> = ({
+export const WorkbenchRightSlot: React.FC<WorkbenchRightSlotProps> = React.memo(({
   debugPaneProps,
   rightInspectorProps,
   palette,
@@ -114,4 +114,5 @@ export const WorkbenchRightSlot: React.FC<WorkbenchRightSlotProps> = ({
       </div>
     </div>
   );
-};
+});
+WorkbenchRightSlot.displayName = 'WorkbenchRightSlot';

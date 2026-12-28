@@ -1,0 +1,482 @@
+/**
+ * @file src/features/agent/useAgentChatController.ts
+ * @description State and streaming controller for the MindForge Engineering Mentor tab.
+ * Handles session persistence (SQLite FTS5 with automatic desktop localStorage fallback),
+ * throttled SSE streaming inside `React.startTransition`, browser/Tauri direct fallback,
+ * inline DSML tool-call stripping, and external "Ask Mentor" prompt triggers.
+ * @calledBy src/components/RightInspector.tsx
+ */
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AiMessage, AppDataIndexSnapshot, FileWithPath, RightPaneTab, SqlDialect } from '../../types';
+import { buildAgentIdeKnowledgeContext } from '../../utils/appDataIndex';
+import { isPathExcluded } from '../../utils/excludeFilter';
+import { isHtmlResponseText, runDirectAgent } from './directAgentClient';
+import { extractInlineToolCalls } from './inlineToolCalls';
+import {
+  buildDeltaProjectFiles,
+  formatLearnerMemoryForPrompt,
+  LearnerLevel,
+  loadMentorMemory,
+  saveMentorMemory,
+} from './mentorMemory';
+import {
+  AgentConfigState,
+  fetchAgentConfigFromAppData,
+  getProviderMeta,
+  loadCachedAgentConfig,
+} from './agentConfig';
+import {
+  AgentSessionMeta,
+  createAgentSessionApi,
+  deleteAgentSessionApi,
+  fetchAgentSessions,
+  loadAgentSessionApi,
+  patchAgentSessionApi,
+  saveAgentMessageApi,
+} from './agentSessionsClient';
+
+const STREAM_FLUSH_MS = 110;
+
+interface UseAgentChatControllerArgs {
+  open: boolean;
+  activeTab: RightPaneTab;
+  accessibleFiles: FileWithPath[];
+  activeFileAccessible: FileWithPath | null;
+  activeCursorLine: number;
+  excludePatterns: string[];
+  sqlDialect: SqlDialect;
+  appDataIndex: AppDataIndexSnapshot | null;
+  aiMessages: AiMessage[];
+  onAiMessagesChange: (messages: AiMessage[]) => void;
+  externalPromptRequest: { id: number; prompt: string } | null;
+  onConsumeExternalPrompt?: () => void;
+}
+
+export function useAgentChatController({
+  open,
+  activeTab,
+  accessibleFiles,
+  activeFileAccessible,
+  activeCursorLine,
+  excludePatterns,
+  sqlDialect,
+  appDataIndex,
+  aiMessages,
+  onAiMessagesChange,
+  externalPromptRequest,
+  onConsumeExternalPrompt,
+}: UseAgentChatControllerArgs) {
+  const [loading, setLoading] = useState(false);
+  const [streamingContent, setStreamingContent] = useState<string | null>(null);
+  const [activeTools, setActiveTools] = useState<string[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [contextScope, setContextScope] = useState<'project' | 'active'>('project');
+  const [pinnedPaths, setPinnedPaths] = useState<string[]>([]);
+  const [agentConfig, setAgentConfig] = useState<AgentConfigState>(() => loadCachedAgentConfig());
+
+  const [sessions, setSessions] = useState<AgentSessionMeta[]>([]);
+  const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
+  const [sessionDropdownOpen, setSessionDropdownOpen] = useState(false);
+  const [sessionSearchQuery, setSessionSearchQuery] = useState('');
+  const [sessionsLoading, setSessionsLoading] = useState(false);
+  const [learnerMemory, setLearnerMemory] = useState(() => loadMentorMemory('default'));
+
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const lastExternalPromptIdRef = useRef<number | null>(null);
+  const lastSentFileHashesRef = useRef<Map<string, string>>(new Map());
+
+  // Refresh saved provider config once per panel activation without blocking first paint.
+  useEffect(() => {
+    if (!open || activeTab !== 'ai') return;
+    let alive = true;
+    const raf = window.requestAnimationFrame(() => {
+      void fetchAgentConfigFromAppData().then(({ config }) => {
+        if (alive) setAgentConfig(config);
+      });
+    });
+    return () => {
+      alive = false;
+      window.cancelAnimationFrame(raf);
+    };
+  }, [open, activeTab]);
+
+  // Fetch / search persisted sessions when the Agent tab is active.
+  useEffect(() => {
+    if (!open || activeTab !== 'ai') return;
+    let alive = true;
+    const delay = sessionSearchQuery.trim() ? 140 : 0;
+    const timer = window.setTimeout(() => {
+      setSessionsLoading(true);
+      void fetchAgentSessions(sessionSearchQuery)
+        .then((list) => {
+          if (alive) setSessions(list);
+        })
+        .finally(() => {
+          if (alive) setSessionsLoading(false);
+        });
+    }, delay);
+    return () => {
+      alive = false;
+      window.clearTimeout(timer);
+    };
+  }, [open, activeTab, sessionSearchQuery]);
+
+  const stopStreaming = useCallback(() => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
+  }, []);
+
+  const activeSessionMeta = useMemo(
+    () => sessions.find((s) => s.id === activeSessionId) ?? null,
+    [sessions, activeSessionId]
+  );
+
+  const activeProviderMeta = getProviderMeta(agentConfig.activeProvider);
+  const activeProviderEntry = agentConfig.providers[agentConfig.activeProvider];
+  const hasAgentKey = Boolean(activeProviderEntry?.apiKey?.trim());
+
+  const handleSelectSession = useCallback(async (sessionId: string) => {
+    setSessionDropdownOpen(false);
+    setError(null);
+    const loaded = await loadAgentSessionApi(sessionId);
+    if (loaded) {
+      setActiveSessionId(loaded.session.id);
+      onAiMessagesChange(loaded.messages);
+    }
+  }, [onAiMessagesChange]);
+
+  const handleNewSession = useCallback(() => {
+    stopStreaming();
+    setActiveSessionId(null);
+    setSessionDropdownOpen(false);
+    setError(null);
+    onAiMessagesChange([]);
+  }, [stopStreaming, onAiMessagesChange]);
+
+  const handleTogglePinSession = useCallback(async (e: React.MouseEvent, session: AgentSessionMeta) => {
+    e.stopPropagation();
+    const updated = await patchAgentSessionApi(session.id, { pinned: !session.pinned });
+    if (updated) void fetchAgentSessions(sessionSearchQuery).then(setSessions);
+  }, [sessionSearchQuery]);
+
+  const handleDeleteSession = useCallback(async (e: React.MouseEvent, sessionId: string) => {
+    e.stopPropagation();
+    const ok = await deleteAgentSessionApi(sessionId);
+    if (ok) {
+      if (activeSessionId === sessionId) {
+        setActiveSessionId(null);
+        onAiMessagesChange([]);
+      }
+      void fetchAgentSessions(sessionSearchQuery).then(setSessions);
+    }
+  }, [activeSessionId, onAiMessagesChange, sessionSearchQuery]);
+
+  const handleCycleLearnerLevel = useCallback(() => {
+    const order: LearnerLevel[] = ['beginner', 'intermediate', 'advanced'];
+    setLearnerMemory((prev) => {
+      const nextLevel = order[(order.indexOf(prev.level) + 1) % order.length];
+      const next = { ...prev, level: nextLevel, updatedAt: Date.now() };
+      saveMentorMemory('default', next);
+      return next;
+    });
+  }, []);
+
+  const togglePinFile = useCallback((filePath: string) => {
+    setPinnedPaths((prev) => (prev.includes(filePath) ? prev.filter((p) => p !== filePath) : [...prev, filePath]));
+  }, []);
+
+  const removePinnedFile = useCallback((filePath: string) => {
+    setPinnedPaths((prev) => prev.filter((x) => x !== filePath));
+  }, []);
+
+  const sendAiPrompt = useCallback(async (overridePrompt?: string) => {
+    const trimmed = (overridePrompt ?? '').trim();
+    if (!trimmed || loading) return;
+    setError(null);
+    const userMsg: AiMessage = {
+      id: `u_${Date.now()}`,
+      role: 'user',
+      content: trimmed,
+      timestamp: new Date().toISOString(),
+    };
+    const nextHistory = [...aiMessages, userMsg];
+    onAiMessagesChange(nextHistory);
+    setLoading(true);
+    setStreamingContent('');
+
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
+    let sessionId = activeSessionId;
+    if (!sessionId) {
+      const created = await createAgentSessionApi({
+        title: trimmed.replace(/\s+/g, ' ').slice(0, 64),
+        provider: agentConfig.activeProvider,
+        model: activeProviderEntry?.model || activeProviderMeta.defaultModel,
+      });
+      if (created) {
+        sessionId = created.id;
+        setActiveSessionId(created.id);
+      }
+    }
+    if (sessionId) {
+      void saveAgentMessageApi(sessionId, {
+        id: userMsg.id,
+        role: 'user',
+        content: userMsg.content,
+        createdAt: userMsg.timestamp,
+      }).then(() => void fetchAgentSessions(sessionSearchQuery).then(setSessions));
+    }
+
+    const asksAboutIde =
+      /\b(setting|init\.lua|shortcut|keybind|plugin|extension|theme|marketplace|command|neovim|mindforge|database|lsp|mason|dim|twilight|brain|session|fts|split|emmet|autocomplete|undo|cursor)\b/i.test(
+        trimmed
+      );
+    setActiveTools([]);
+    const cleanMentions = pinnedPaths.filter((p) => !isPathExcluded(p, excludePatterns));
+    const { payloadFiles: deltaFiles } = buildDeltaProjectFiles({
+      files: accessibleFiles,
+      activeFilePath: activeFileAccessible?.path ?? null,
+      pinnedPaths: cleanMentions,
+      lastSentHashes: lastSentFileHashesRef.current,
+    });
+    const activeModel = activeProviderEntry?.model || activeProviderMeta.defaultModel;
+    const activeBaseUrl = activeProviderEntry?.baseUrl || activeProviderMeta.defaultBaseUrl;
+    const payload = {
+      prompt: trimmed,
+      provider: agentConfig.activeProvider,
+      model: activeModel,
+      baseUrl: activeBaseUrl,
+      messages: nextHistory.slice(-6).map((m) => ({ role: m.role, content: m.content.slice(0, 1200) })),
+      projectFiles: deltaFiles,
+      activeFilePath: activeFileAccessible?.path ?? null,
+      activeCursorLine,
+      mentionedPaths: cleanMentions,
+      excludePatterns,
+      sqlDialect,
+      scope: contextScope,
+      ideKnowledgeContext:
+        asksAboutIde && appDataIndex ? buildAgentIdeKnowledgeContext(trimmed, appDataIndex) : undefined,
+      learnerContext: formatLearnerMemoryForPrompt(learnerMemory),
+    };
+
+    let accumulated = '';
+    let lastFlushAt = 0;
+    const savedApiKey = (activeProviderEntry?.apiKey || '').trim();
+    const requestHeaders: Record<string, string> = {
+      'Content-Type': 'application/json',
+      'X-Agent-Provider': agentConfig.activeProvider,
+    };
+    if (savedApiKey) requestHeaders['X-Agent-Api-Key'] = savedApiKey;
+
+    const flushDelta = (force = false) => {
+      const now = performance.now();
+      if (!force && now - lastFlushAt < STREAM_FLUSH_MS) return;
+      lastFlushAt = now;
+      const snap = accumulated;
+      React.startTransition(() => setStreamingContent(snap));
+    };
+
+    const runDirectFallback = async () => {
+      if (!savedApiKey) {
+        throw new Error(`No API key configured for ${activeProviderMeta.label}. Open Settings → AI Agent to add your key.`);
+      }
+      await runDirectAgent({
+        payload: {
+          ...payload,
+          projectFiles: accessibleFiles.map((f) => ({ path: f.path, language: f.language, content: f.content })),
+        },
+        provider: agentConfig.activeProvider,
+        apiKey: savedApiKey,
+        model: activeModel,
+        baseUrl: activeBaseUrl,
+        signal: controller.signal,
+        onTool: (detail) => React.startTransition(() => setActiveTools((prev) => [...prev.slice(-4), detail])),
+        onDelta: (text) => {
+          accumulated += text;
+          flushDelta();
+        },
+      });
+      if (accumulated) flushDelta(true);
+    };
+
+    try {
+      let res: Response | null = null;
+      try {
+        res = await fetch('/api/ai/stream', {
+          method: 'POST',
+          headers: requestHeaders,
+          body: JSON.stringify(payload),
+          signal: controller.signal,
+        });
+      } catch (fetchErr) {
+        if (controller.signal.aborted) throw fetchErr;
+        await runDirectFallback();
+      }
+
+      if (res) {
+        const contentType = (res.headers.get('content-type') || '').toLowerCase();
+        if (res.ok && res.body && contentType.includes('text/event-stream')) {
+          const reader = res.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = '';
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            const frames = buffer.split('\n\n');
+            buffer = frames.pop() ?? '';
+            for (const frame of frames) {
+              const line = frame.split('\n').find((l) => l.startsWith('data:'));
+              if (!line) continue;
+              const rawJson = line.slice(5).trim();
+              if (!rawJson) continue;
+              try {
+                const evt = JSON.parse(rawJson) as { type?: string; text?: string; detail?: string; error?: string };
+                if (evt.type === 'tool' && typeof evt.detail === 'string') {
+                  const label = evt.detail;
+                  React.startTransition(() => setActiveTools((prev) => [...prev.slice(-4), label]));
+                } else if (evt.type === 'delta' && typeof evt.text === 'string') {
+                  accumulated += evt.text;
+                  flushDelta();
+                } else if (evt.type === 'error' && evt.error) {
+                  throw new Error(evt.error);
+                }
+              } catch (parseErr) {
+                if (parseErr instanceof Error && !parseErr.message.includes('JSON')) throw parseErr;
+              }
+            }
+          }
+          if (accumulated) flushDelta(true);
+        } else {
+          const rawText = await res.text().catch(() => '');
+          const backendMissing = res.status === 404 || res.status === 405;
+          if (contentType.includes('text/html') || isHtmlResponseText(rawText) || backendMissing) {
+            await runDirectFallback();
+          } else if (!res.ok) {
+            let message = `Mentor request failed (HTTP ${res.status})`;
+            try {
+              const parsed = JSON.parse(rawText) as { error?: string };
+              if (parsed.error) message = parsed.error;
+            } catch {
+              if (rawText.trim() && rawText.length < 300) message = rawText.trim();
+            }
+            throw new Error(message);
+          } else {
+            let handled = false;
+            if (rawText.trim()) {
+              try {
+                const parsed = JSON.parse(rawText) as { reply?: string; error?: string };
+                if (parsed.error) throw new Error(parsed.error);
+                if (typeof parsed.reply === 'string') {
+                  accumulated = parsed.reply;
+                  handled = true;
+                }
+              } catch (parseErr) {
+                if (parseErr instanceof Error && !(parseErr instanceof SyntaxError)) throw parseErr;
+              }
+            }
+            if (!handled) {
+              const fallbackRes = await fetch('/api/ai', {
+                method: 'POST',
+                headers: requestHeaders,
+                body: JSON.stringify(payload),
+                signal: controller.signal,
+              });
+              const fallbackType = (fallbackRes.headers.get('content-type') || '').toLowerCase();
+              const fallbackText = await fallbackRes.text().catch(() => '');
+              if (fallbackType.includes('text/html') || isHtmlResponseText(fallbackText)) {
+                await runDirectFallback();
+              } else {
+                const fallbackData = (JSON.parse(fallbackText || '{}') as { reply?: string; error?: string });
+                if (!fallbackRes.ok || !fallbackData.reply) {
+                  throw new Error(fallbackData.error || 'Mentor request failed');
+                }
+                accumulated = fallbackData.reply;
+              }
+            }
+          }
+        }
+      }
+
+      const cleanReply = extractInlineToolCalls(accumulated).visibleText || accumulated.trim();
+      if (cleanReply) {
+        const assistantMsg: AiMessage = {
+          id: `a_${Date.now()}`,
+          role: 'assistant',
+          content: cleanReply,
+          timestamp: new Date().toISOString(),
+        };
+        onAiMessagesChange([...nextHistory, assistantMsg]);
+        if (sessionId) {
+          void saveAgentMessageApi(sessionId, {
+            id: assistantMsg.id,
+            role: 'assistant',
+            content: assistantMsg.content,
+            createdAt: assistantMsg.timestamp,
+          }).then(() => void fetchAgentSessions(sessionSearchQuery).then(setSessions));
+        }
+      } else if (!controller.signal.aborted) {
+        throw new Error('The AI Mentor returned an empty response. Please try again.');
+      }
+    } catch (err) {
+      if (controller.signal.aborted) {
+        const cleanStopped = extractInlineToolCalls(accumulated).visibleText || accumulated.trim();
+        if (cleanStopped) {
+          const stoppedMsg: AiMessage = {
+            id: `a_${Date.now()}`,
+            role: 'assistant',
+            content: `${cleanStopped}\n\n*(stopped)*`,
+            timestamp: new Date().toISOString(),
+          };
+          onAiMessagesChange([...nextHistory, stoppedMsg]);
+          if (sessionId) {
+            void saveAgentMessageApi(sessionId, {
+              id: stoppedMsg.id,
+              role: 'assistant',
+              content: stoppedMsg.content,
+              createdAt: stoppedMsg.timestamp,
+            }).then(() => void fetchAgentSessions(sessionSearchQuery).then(setSessions));
+          }
+        }
+      } else {
+        setError(err instanceof Error ? err.message : 'Unable to reach AI Mentor endpoint');
+      }
+    } finally {
+      abortControllerRef.current = null;
+      setStreamingContent(null);
+      setLoading(false);
+    }
+  }, [
+    loading, aiMessages, onAiMessagesChange, activeSessionId, agentConfig, activeProviderEntry,
+    activeProviderMeta, sessionSearchQuery, pinnedPaths, excludePatterns, accessibleFiles,
+    activeFileAccessible, activeCursorLine, sqlDialect, contextScope, appDataIndex, learnerMemory,
+  ]);
+
+  // Ref wrapper keeps AgentComposer memoized while always invoking the latest sendAiPrompt.
+  const sendAiPromptRef = useRef(sendAiPrompt);
+  sendAiPromptRef.current = sendAiPrompt;
+  const handleComposerSubmit = useCallback((text: string) => {
+    void sendAiPromptRef.current(text);
+  }, []);
+
+  // Triggered by 1-click "Ask Mentor" on terminal errors or editor selections.
+  useEffect(() => {
+    if (!open || activeTab !== 'ai' || !externalPromptRequest) return;
+    if (lastExternalPromptIdRef.current === externalPromptRequest.id) return;
+    lastExternalPromptIdRef.current = externalPromptRequest.id;
+    onConsumeExternalPrompt?.();
+    void sendAiPromptRef.current(externalPromptRequest.prompt);
+  }, [open, activeTab, externalPromptRequest, onConsumeExternalPrompt]);
+
+  return {
+    loading, streamingContent, activeTools, error, contextScope, setContextScope,
+    pinnedPaths, togglePinFile, removePinnedFile, sessions, activeSessionId, activeSessionMeta,
+    sessionDropdownOpen, setSessionDropdownOpen, sessionSearchQuery, setSessionSearchQuery,
+    sessionsLoading, learnerMemory, handleCycleLearnerLevel, activeProviderMeta, hasAgentKey,
+    handleSelectSession, handleNewSession, handleTogglePinSession, handleDeleteSession,
+    sendAiPrompt, handleComposerSubmit, stopStreaming,
+  };
+}

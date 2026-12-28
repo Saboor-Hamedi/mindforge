@@ -9,7 +9,7 @@
  *  - src/utils/storage.ts
  *  - src/utils/appDataIndex.ts (syncAppDataIndex)
  */
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import {
   AiMessage,
   AppDataIndexSnapshot,
@@ -55,6 +55,26 @@ interface UseAppPersistenceArgs {
   setAppDataIndex: React.Dispatch<React.SetStateAction<AppDataIndexSnapshot>>;
 }
 
+/**
+ * Helper that schedules a debounced idle write so neither fast typing nor
+ * streaming AI responses ever run synchronous JSON serialization on the active frame.
+ */
+function useDebouncedIdleEffect(effect: () => void, deps: React.DependencyList, delayMs: number): void {
+  const effectRef = useRef(effect);
+  effectRef.current = effect;
+  useEffect(() => {
+    let cancelIdle = () => {};
+    const timer = window.setTimeout(() => {
+      cancelIdle = scheduleIdleTask(() => effectRef.current());
+    }, delayMs);
+    return () => {
+      window.clearTimeout(timer);
+      cancelIdle();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, deps);
+}
+
 export function useAppPersistence({
   nodes,
   latestNodesRef,
@@ -74,39 +94,61 @@ export function useAppPersistence({
   setActivity,
   setAppDataIndex,
 }: UseAppPersistenceArgs): void {
-  // Persist workspace nodes off the hot typing path + mirror asynchronously to IndexedDB
-  useEffect(() => {
-    let cancelIdle = () => {};
-    const id = window.setTimeout(() => {
-      cancelIdle = scheduleIdleTask(() => {
-        saveWorkspace(nodes);
-        void idbSet('workspace_nodes', nodes);
-        syncWorkspaceIndex(
-          nodes
-            .filter((n) => n.kind === 'file')
-            .map((n) => ({ id: n.id, path: n.name, name: n.name, content: n.content ?? '' }))
-        );
-      });
-    }, 650);
-    return () => {
-      window.clearTimeout(id);
-      cancelIdle();
-    };
-  }, [nodes]);
+  // Keep latest refs so `beforeunload` flushes pending debounced state safely without data loss.
+  const latestSettingsRef = useRef(settings);
+  const latestTabsRef = useRef(tabs);
+  const latestActiveFileIdRef = useRef(activeFileId);
+  const latestScansRef = useRef(scans);
+  const latestCmdHistoryRef = useRef(cmdHistory);
+  const latestAiMessagesRef = useRef(aiMessages);
+  latestSettingsRef.current = settings;
+  latestTabsRef.current = tabs;
+  latestActiveFileIdRef.current = activeFileId;
+  latestScansRef.current = scans;
+  latestCmdHistoryRef.current = cmdHistory;
+  latestAiMessagesRef.current = aiMessages;
 
+  // Persist workspace nodes off the hot typing path + mirror asynchronously to IndexedDB
+  useDebouncedIdleEffect(
+    () => {
+      saveWorkspace(nodes);
+      void idbSet('workspace_nodes', nodes);
+      syncWorkspaceIndex(
+        nodes
+          .filter((n) => n.kind === 'file')
+          .map((n) => ({ id: n.id, path: n.name, name: n.name, content: n.content ?? '' }))
+      );
+    },
+    [nodes],
+    700
+  );
+
+  // Flush critical state once when the window closes or reloads.
   useEffect(() => {
-    const flushOnUnload = () => saveWorkspace(latestNodesRef.current);
+    const flushOnUnload = () => {
+      saveWorkspace(latestNodesRef.current);
+      saveSettings(latestSettingsRef.current);
+      saveTabs(latestTabsRef.current);
+      saveActiveFileId(latestActiveFileIdRef.current);
+      saveScans(latestScansRef.current);
+      saveCmdHistory(latestCmdHistoryRef.current);
+      saveAiMessages(latestAiMessagesRef.current);
+    };
     window.addEventListener('beforeunload', flushOnUnload);
     return () => window.removeEventListener('beforeunload', flushOnUnload);
   }, [latestNodesRef]);
 
-  useEffect(() => {
-    saveSettings(settings);
-    setAppDataIndex(syncAppDataIndex(settings));
-  }, [settings, setAppDataIndex]);
+  useDebouncedIdleEffect(
+    () => {
+      saveSettings(settings);
+      setAppDataIndex(syncAppDataIndex(settings));
+    },
+    [settings, setAppDataIndex],
+    320
+  );
 
-  useEffect(() => saveTabs(tabs), [tabs]);
-  useEffect(() => saveActiveFileId(activeFileId), [activeFileId]);
+  useDebouncedIdleEffect(() => saveTabs(tabs), [tabs], 280);
+  useDebouncedIdleEffect(() => saveActiveFileId(activeFileId), [activeFileId], 240);
 
   useEffect(() => {
     if (activeFileId) cursorByFileRef.current[activeFileId] = cursor;
@@ -116,26 +158,21 @@ export function useAppPersistence({
     if (splitFileId) cursorByFileRef.current[splitFileId] = splitCursor;
   }, [splitFileId, splitCursor, cursorByFileRef]);
 
-  useEffect(() => {
-    let cancelIdle = () => {};
-    const id = window.setTimeout(() => {
-      cancelIdle = scheduleIdleTask(() => saveActivity(activity));
-    }, 1500);
-    return () => {
-      window.clearTimeout(id);
-      cancelIdle();
-    };
-  }, [activity]);
+  useDebouncedIdleEffect(() => saveActivity(activity), [activity], 1500);
+  useDebouncedIdleEffect(() => saveScans(scans), [scans], 500);
+  useDebouncedIdleEffect(() => saveCmdHistory(cmdHistory), [cmdHistory], 500);
 
-  useEffect(() => saveScans(scans), [scans]);
-  useEffect(() => saveCmdHistory(cmdHistory), [cmdHistory]);
-  useEffect(() => saveAiMessages(aiMessages), [aiMessages]);
-  useEffect(() => {
-    return scheduleIdleTask(() => {
+  // AI messages mutate rapidly while streaming: debounce heavily so streaming stays silky smooth.
+  useDebouncedIdleEffect(() => saveAiMessages(aiMessages), [aiMessages], 900);
+
+  useDebouncedIdleEffect(
+    () => {
       saveFileHistory(fileHistory);
       void idbSet('file_history', fileHistory);
-    });
-  }, [fileHistory]);
+    },
+    [fileHistory],
+    800
+  );
 
   // Flush batched keystrokes every 3s without per-key re-renders (skip work when hidden)
   useEffect(() => {

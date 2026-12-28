@@ -91,6 +91,12 @@ export const AGENT_PROVIDERS: AgentProviderMeta[] = [
 ];
 
 const LOCAL_CACHE_KEY = 'mindforge_agent_config_v1';
+let agentApiAvailable: boolean | null = null;
+
+function isJsonResponse(res: Response): boolean {
+  const ct = res.headers.get('content-type') || '';
+  return ct.includes('application/json');
+}
 
 export function createDefaultAgentConfig(): AgentConfigState {
   return {
@@ -146,9 +152,16 @@ export async function fetchAgentConfigFromAppData(): Promise<{
   appJsonPath: string;
 }> {
   const fallback = loadCachedAgentConfig();
+  if (agentApiAvailable === false) {
+    return { config: fallback, appJsonPath: 'Local App Cache' };
+  }
   try {
     const res = await fetch('/api/appdata/agent');
-    if (!res.ok) return { config: fallback, appJsonPath: '~/.mindforge/appData/app.json' };
+    if (!res.ok || !isJsonResponse(res)) {
+      agentApiAvailable = false;
+      return { config: fallback, appJsonPath: 'Local App Cache' };
+    }
+    agentApiAvailable = true;
     const data = (await res.json()) as { agent?: unknown; path?: string };
     const normalized = normalizeAgentConfig(data.agent);
     cacheAgentConfigLocally(normalized);
@@ -157,7 +170,8 @@ export async function fetchAgentConfigFromAppData(): Promise<{
       appJsonPath: data.path || '~/.mindforge/appData/app.json',
     };
   } catch {
-    return { config: fallback, appJsonPath: '~/.mindforge/appData/app.json' };
+    agentApiAvailable = false;
+    return { config: fallback, appJsonPath: 'Local App Cache' };
   }
 }
 
@@ -166,12 +180,19 @@ export async function saveAgentConfigToAppData(
 ): Promise<{ ok: boolean; appJsonPath: string; error?: string }> {
   const normalized = normalizeAgentConfig(cfg);
   cacheAgentConfigLocally(normalized);
+  if (agentApiAvailable === false) {
+    return { ok: true, appJsonPath: 'Local App Cache' };
+  }
   try {
     const res = await fetch('/api/appdata/agent', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ agent: normalized }),
     });
+    if (!isJsonResponse(res)) {
+      agentApiAvailable = false;
+      return { ok: true, appJsonPath: 'Local App Cache' };
+    }
     const data = (await res.json().catch(() => ({}))) as { path?: string; error?: string };
     if (!res.ok) {
       return {
@@ -180,12 +201,14 @@ export async function saveAgentConfigToAppData(
         error: data.error || `HTTP ${res.status}`,
       };
     }
+    agentApiAvailable = true;
     return { ok: true, appJsonPath: data.path || '~/.mindforge/appData/app.json' };
   } catch (err) {
+    agentApiAvailable = false;
     return {
-      ok: false,
-      appJsonPath: '~/.mindforge/appData/app.json',
-      error: err instanceof Error ? err.message : 'Saved to local cache (server offline)',
+      ok: true,
+      appJsonPath: 'Local App Cache',
+      error: err instanceof Error ? err.message : undefined,
     };
   }
 }

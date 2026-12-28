@@ -158,6 +158,8 @@ export interface BuildAppWorkbenchPropsArgs {
   getShortcutLabel: (actionId: KeybindingActionId) => string | undefined;
   recordKeystroke: () => void;
   showToast: (msg: string) => void;
+  /** Pre-memoized RightInspector props built in AppContainer to preserve React.memo identity. */
+  rightInspectorProps?: AppWorkbenchLayoutProps['rightInspectorProps'];
 }
 
 /**
@@ -203,46 +205,48 @@ export function buildAppWorkbenchProps(a: BuildAppWorkbenchPropsArgs): AppWorkbe
     : null;
 
   const rightInspectorProps =
-    a.rightPaneOpen && !debuggerHook.debugSession
-      ? {
-          open: true,
-          activeTab: a.rightPaneTab,
-          splitFile: null,
-          onClearSplit: () => a.setSplitFileId(null),
-          onSelectTab: a.setRightPaneTab,
-          onClose: () => a.setRightPaneOpen(false),
-          activeFile: a.activeFile,
-          activeCursorLine: a.row,
-          files: a.files,
-          excludePatterns: a.settings.excludePatterns,
-          hiddenNodeCount: a.excludedInfo.hiddenFiles + a.excludedInfo.hiddenFolders,
-          sqlDialect: a.settings.sqlDialect,
-          appDataIndex: a.appDataIndex,
-          palette: a.palette,
-          fontFamily: a.settings.fontFamily,
-          fontSize: a.settings.fontSize,
-          customKeymaps: a.customKeymaps,
-          luaDiagnostics: a.luaDiagnostics,
-          aiMessages: a.aiMessages,
-          onAiMessagesChange: a.setAiMessages,
-          onOpenWikilink: nodeActions.openWikilink,
-          onOpenFileById: nodeActions.openFileById,
-          onJumpToOffset: (offset: number) => {
-            a.setAppMode('normal');
-            a.setCursor(offset);
-            a.setEditorFocusSignal((s) => s + 1);
-          },
-          onToggleCheckbox: bufferActions.toggleCheckboxAtLine,
-          onApplyLuaConfig: () => configSync.applyLuaConfig(),
-          onOpenExcludeSettings: nodeOps.handleOpenExcludeSettings,
-          onOpenAgentSettings: () => {
-            a.setSettingsInitialSection('agent');
-            a.setAppMode('settings');
-          },
-          externalPromptRequest: a.externalMentorPrompt,
-          onConsumeExternalPrompt: () => a.setExternalMentorPrompt(null),
-        }
-      : null;
+    a.rightInspectorProps !== undefined
+      ? a.rightInspectorProps
+      : a.rightPaneOpen && !debuggerHook.debugSession
+        ? {
+            open: true,
+            activeTab: a.rightPaneTab,
+            splitFile: null,
+            onClearSplit: () => a.setSplitFileId(null),
+            onSelectTab: a.setRightPaneTab,
+            onClose: () => a.setRightPaneOpen(false),
+            activeFile: a.activeFile,
+            activeCursorLine: a.rightPaneTab === 'ai' ? 1 : a.row,
+            files: a.deferredFiles,
+            excludePatterns: a.settings.excludePatterns,
+            hiddenNodeCount: a.excludedInfo.hiddenFiles + a.excludedInfo.hiddenFolders,
+            sqlDialect: a.settings.sqlDialect,
+            appDataIndex: a.appDataIndex,
+            palette: a.palette,
+            fontFamily: a.settings.fontFamily,
+            fontSize: a.settings.fontSize,
+            customKeymaps: a.customKeymaps,
+            luaDiagnostics: a.luaDiagnostics,
+            aiMessages: a.aiMessages,
+            onAiMessagesChange: a.setAiMessages,
+            onOpenWikilink: nodeActions.openWikilink,
+            onOpenFileById: nodeActions.openFileById,
+            onJumpToOffset: (offset: number) => {
+              a.setAppMode('normal');
+              a.setCursor(offset);
+              a.setEditorFocusSignal((s) => s + 1);
+            },
+            onToggleCheckbox: bufferActions.toggleCheckboxAtLine,
+            onApplyLuaConfig: () => configSync.applyLuaConfig(),
+            onOpenExcludeSettings: nodeOps.handleOpenExcludeSettings,
+            onOpenAgentSettings: () => {
+              a.setSettingsInitialSection('agent');
+              a.setAppMode('settings');
+            },
+            externalPromptRequest: a.externalMentorPrompt,
+            onConsumeExternalPrompt: () => a.setExternalMentorPrompt(null),
+          }
+        : null;
 
   return {
     zenMode: a.settings.zenMode,

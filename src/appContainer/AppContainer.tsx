@@ -637,12 +637,41 @@ export function AppContainer() {
   });
 
   // --- Lightweight cursor & word metrics for the LunaLine status bar ---
-  const { row, col } = useMemo(
-    () => (activeFile ? getRowCol(activeFile.content, cursor) : { row: 1, col: 1 }),
-    [activeFile, cursor]
-  );
+  const { row, col } = useMemo(() => (activeFile ? getRowCol(activeFile.content, cursor) : { row: 1, col: 1 }), [activeFile, cursor]);
   const wordCount = useMemo(() => (activeFile ? countWords(activeFile.content) : 0), [activeFile]);
   const charCount = activeFile ? activeFile.content.length : 0;
+
+  // --- Stable RightInspector callbacks & memoized prop bag (prevents caret/typing re-renders) ---
+  const applyLuaConfigRef = useRef(configSync.applyLuaConfig);
+  applyLuaConfigRef.current = configSync.applyLuaConfig;
+  const onClearSplit = useCallback(() => setSplitFileId(null), []);
+  const onCloseRightPane = useCallback(() => setRightPaneOpen(false), []);
+  const onJumpToOffset = useCallback((offset: number) => { setAppMode('normal'); setCursor(offset); setEditorFocusSignal((s) => s + 1); }, []);
+  const onApplyLuaConfigStable = useCallback(() => applyLuaConfigRef.current(), []);
+  const onOpenAgentSettings = useCallback(() => { setSettingsInitialSection('agent'); setAppMode('settings'); }, []);
+  const onConsumeExternalPrompt = useCallback(() => setExternalMentorPrompt(null), []);
+  const deferredActiveFile = useDeferredValue(activeFile);
+  const stableRowForInspector = rightPaneTab === 'ai' ? 1 : row;
+  const hiddenNodeCount = excludedInfo.hiddenFiles + excludedInfo.hiddenFolders;
+  const hasDebugSession = Boolean(debuggerHook.debugSession);
+  const rightInspectorProps = useMemo(() => (!rightPaneOpen || hasDebugSession) ? null : {
+    open: true, activeTab: rightPaneTab, splitFile: null, onClearSplit, onSelectTab: setRightPaneTab,
+    onClose: onCloseRightPane, activeFile: deferredActiveFile, activeCursorLine: stableRowForInspector,
+    files: deferredFiles, excludePatterns: settings.excludePatterns, hiddenNodeCount,
+    sqlDialect: settings.sqlDialect, appDataIndex, palette, fontFamily: settings.fontFamily,
+    fontSize: settings.fontSize, customKeymaps, luaDiagnostics, aiMessages,
+    onAiMessagesChange: setAiMessages, onOpenWikilink: nodeActions.openWikilink,
+    onOpenFileById: nodeActions.openFileById, onJumpToOffset,
+    onToggleCheckbox: bufferActions.toggleCheckboxAtLine, onApplyLuaConfig: onApplyLuaConfigStable,
+    onOpenExcludeSettings: nodeOps.handleOpenExcludeSettings, onOpenAgentSettings,
+    externalPromptRequest: externalMentorPrompt, onConsumeExternalPrompt,
+  }, [
+    rightPaneOpen, hasDebugSession, rightPaneTab, onClearSplit, onCloseRightPane, deferredActiveFile,
+    stableRowForInspector, deferredFiles, settings.excludePatterns, hiddenNodeCount, settings.sqlDialect,
+    appDataIndex, palette, settings.fontFamily, settings.fontSize, customKeymaps, luaDiagnostics, aiMessages,
+    nodeActions.openWikilink, nodeActions.openFileById, onJumpToOffset, bufferActions.toggleCheckboxAtLine,
+    onApplyLuaConfigStable, nodeOps.handleOpenExcludeSettings, onOpenAgentSettings, externalMentorPrompt, onConsumeExternalPrompt,
+  ]);
 
   const layoutProps = buildAppWorkbenchProps({
     nodes, deferredNodes, files, deferredFiles, visibleFiles, activeFile, activeFileId, splitFile, initLuaFile,
@@ -653,7 +682,7 @@ export function AppContainer() {
     activePane, splitContainerRef, splitRatio, cursor, splitCursor, scrollPct, vim, splitVim, customKeymaps,
     luaDiagnostics, fileHistory, editorFocusSignal, splitFocusSignal, referencesPeek, externalMentorPrompt,
     cmdHistory, aiMessages, activity, scans, activeScan, scanning, scanError, appDataIndex, statusToast,
-    testResultsById, row, col, wordCount, charCount,
+    testResultsById, row, col, wordCount, charCount, rightInspectorProps,
     setNodes, setTabs, setActiveFileId, setSplitFileId, setAppMode, setSidebarView, setRightPaneOpen, setRightPaneTab,
     setStudioMenuOpen, setCommandDockOpen, setPaletteModal, setSettingsInitialSection, setDocsInitialPageId,
     setRecentProjects, setUpdateWizardOpen, setPythonEnvPickerOpen, setCreateRequest, setRenameTarget,
