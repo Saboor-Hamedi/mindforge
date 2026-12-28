@@ -322,33 +322,36 @@ export function useAgentChatController({
           const reader = res.body.getReader();
           const decoder = new TextDecoder();
           let buffer = '';
+          const processFrame = (frame: string) => {
+            const line = frame.split('\n').find((l) => l.startsWith('data:'));
+            if (!line) return;
+            const rawJson = line.slice(5).trim();
+            if (!rawJson) return;
+            try {
+              const evt = JSON.parse(rawJson) as { type?: string; text?: string; detail?: string; error?: string };
+              if (evt.type === 'tool' && typeof evt.detail === 'string') {
+                const label = evt.detail;
+                React.startTransition(() => setActiveTools((prev) => [...prev.slice(-4), label]));
+              } else if (evt.type === 'delta' && typeof evt.text === 'string') {
+                accumulated += evt.text;
+                flushDelta();
+              } else if (evt.type === 'error' && evt.error) {
+                throw new Error(evt.error);
+              }
+            } catch (parseErr) {
+              if (parseErr instanceof Error && !(parseErr instanceof SyntaxError)) throw parseErr;
+            }
+          };
           while (true) {
             const { done, value } = await reader.read();
             if (done) break;
             buffer += decoder.decode(value, { stream: true });
-            const frames = buffer.split('\n\n');
+            const frames = buffer.replace(/\r\n/g, '\n').split('\n\n');
             buffer = frames.pop() ?? '';
-            for (const frame of frames) {
-              const line = frame.split('\n').find((l) => l.startsWith('data:'));
-              if (!line) continue;
-              const rawJson = line.slice(5).trim();
-              if (!rawJson) continue;
-              try {
-                const evt = JSON.parse(rawJson) as { type?: string; text?: string; detail?: string; error?: string };
-                if (evt.type === 'tool' && typeof evt.detail === 'string') {
-                  const label = evt.detail;
-                  React.startTransition(() => setActiveTools((prev) => [...prev.slice(-4), label]));
-                } else if (evt.type === 'delta' && typeof evt.text === 'string') {
-                  accumulated += evt.text;
-                  flushDelta();
-                } else if (evt.type === 'error' && evt.error) {
-                  throw new Error(evt.error);
-                }
-              } catch (parseErr) {
-                if (parseErr instanceof Error && !parseErr.message.includes('JSON')) throw parseErr;
-              }
-            }
+            for (const frame of frames) processFrame(frame);
           }
+          buffer += decoder.decode();
+          if (buffer.trim()) processFrame(buffer);
           if (accumulated) flushDelta(true);
         } else {
           const rawText = await res.text().catch(() => '');

@@ -1,8 +1,9 @@
 /**
  * @file src/features/agent/inlineToolCalls.ts
- * @description Parses and filters tool-call markup that some OpenAI-compatible models emit
- * as plain assistant text (for example DeepSeek DSML / Anthropic-style XML tags or
- * `<tool_call>{...}</tool_call>` JSON blocks) instead of returning native `tool_calls`.
+ * @description Parses and filters tool-call markup that some OpenAI-compatible or
+ * reasoning models emit as plain assistant text (for example DeepSeek DSML with
+ * fullwidth or ASCII pipes, Anthropic-style XML tags, `<tool_call>{...}</tool_call>`,
+ * self-closing tags, or truncated unclosed `<invoke>` blocks at EOF).
  */
 
 export interface InlineToolCall {
@@ -19,6 +20,9 @@ export interface InlineToolCallFilter {
   getRawMarkup(): string;
 }
 
+const DSML_MARKER_RE = /[｜|│▁]+\s*DSML\s*[｜|│▁]+/i;
+const SPECIAL_TOKEN_RE = /<[｜|│▁]+tool[_\s▁]?calls?[_\s▁]?begin[｜|│▁]+>/i;
+
 function tagInner(tag: string): string {
   return tag.replace(/^<\s*\/?/, '').replace(/\/?\s*>$/, '');
 }
@@ -27,29 +31,46 @@ function isClosingTag(tag: string): boolean {
   return /^<\s*\//.test(tag);
 }
 
+function isSelfClosingTag(tag: string): boolean {
+  return /\/\s*>$/.test(tag);
+}
+
 function isToolCallTag(tag: string): boolean {
+  if (SPECIAL_TOKEN_RE.test(tag)) return true;
   const inner = tagInner(tag);
-  return /｜DSML｜|function_calls|tool_calls?|tool▁calls?|\binvoke\b|\bparameter\b/i.test(inner);
+  return (
+    DSML_MARKER_RE.test(inner) ||
+    /\b(?:function_calls?|tool_calls?|tool▁calls?|invoke|parameter)\b/i.test(inner)
+  );
 }
 
 function isWrapperOpenTag(tag: string): boolean {
   if (isClosingTag(tag)) return false;
+  if (SPECIAL_TOKEN_RE.test(tag)) return true;
   const inner = tagInner(tag);
   if (/\binvoke\b|\bparameter\b/i.test(inner)) return false;
-  return /function_calls|tool_calls?|tool▁calls?|\bcalls\b|｜DSML｜/i.test(inner);
+  return (
+    DSML_MARKER_RE.test(inner) ||
+    /\b(?:function_calls?|tool_calls?|tool▁calls?|calls)\b/i.test(inner)
+  );
 }
 
 function closesBlock(tag: string, kind: 'wrapper' | 'invoke'): boolean {
+  if (/<[｜|│▁]+tool[_\s▁]?calls?[_\s▁]?end[｜|│▁]+>/i.test(tag)) return true;
   if (!isClosingTag(tag)) return false;
   const inner = tagInner(tag);
   if (kind === 'invoke') return /\binvoke\b/i.test(inner);
   if (/\binvoke\b|\bparameter\b/i.test(inner)) return false;
-  return /function_calls|tool_calls?|tool▁calls?|\bcalls\b/i.test(inner);
+  return (
+    DSML_MARKER_RE.test(inner) ||
+    /\b(?:function_calls?|tool_calls?|tool▁calls?|calls)\b/i.test(inner)
+  );
 }
 
 /**
  * Streaming filter that suppresses tool-call markup from assistant text while buffering
- * it for later parsing. Handles tags split across arbitrary streaming chunks.
+ * it for later parsing. Handles tags split across arbitrary streaming chunks as well as
+ * unclosed trailing blocks when a model stops early.
  */
 export function createInlineToolCallFilter(): InlineToolCallFilter {
   let pending = '';
@@ -102,7 +123,12 @@ export function createInlineToolCallFilter(): InlineToolCallFilter {
       const gt = pending.indexOf('>');
       if (gt === -1) {
         if (final) {
-          out += pending;
+          // Suppress incomplete trailing DSML/tool-call tags even without a closing '>'.
+          if (DSML_MARKER_RE.test(pending) || /^<\s*\/?\s*(?:function_calls?|tool_calls?|invoke|parameter)\b/i.test(pending)) {
+            rawMarkup += pending;
+          } else {
+            out += pending;
+          }
           pending = '';
         }
         break;
@@ -112,13 +138,16 @@ export function createInlineToolCallFilter(): InlineToolCallFilter {
         pending = pending.slice(gt + 1);
         if (!isClosingTag(tag)) {
           rawMarkup += tag;
+          if (isSelfClosingTag(tag)) {
+            // Self-closing invoke/wrapper tags are complete on their own.
+            continue;
+          }
           inBlock = isWrapperOpenTag(tag)
             ? 'wrapper'
             : /\binvoke\b/i.test(tagInner(tag))
               ? 'invoke'
               : 'wrapper';
         }
-        // Ignore stray closing tags outside a block.
         continue;
       }
 
@@ -137,6 +166,7 @@ export function createInlineToolCallFilter(): InlineToolCallFilter {
     finish() {
       const out = consume('', true);
       if (inBlock) {
+        if (pending) rawMarkup += pending;
         inBlock = null;
         pending = '';
       }
@@ -149,10 +179,10 @@ export function createInlineToolCallFilter(): InlineToolCallFilter {
 }
 
 function readAttr(tag: string, attr: string): string | null {
-  const re = new RegExp(`\\b${attr}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i');
+  const re = new RegExp(`\\b${attr}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|[“”]([^“”]*)[“”]|([^\\s>/]+))`, 'i');
   const match = re.exec(tag);
   if (!match) return null;
-  return (match[1] ?? match[2] ?? match[3] ?? '').trim() || null;
+  return (match[1] ?? match[2] ?? match[3] ?? match[4] ?? '').trim() || null;
 }
 
 function coerceParamValue(raw: string): unknown {
@@ -181,16 +211,39 @@ function asArgsObject(raw: unknown): Record<string, unknown> {
   return raw as Record<string, unknown>;
 }
 
+function parseInvokeParams(body: string): Record<string, unknown> {
+  const args: Record<string, unknown> = {};
+  const paramRe = /<[^>]*?\bparameter\b[^>]*>([\s\S]*?)<\/[^>]*?\bparameter\b[^>]*>/gi;
+  let param: RegExpExecArray | null;
+  while ((param = paramRe.exec(body))) {
+    const pFull = param[0];
+    const pOpen = pFull.slice(0, pFull.indexOf('>') + 1);
+    const key = readAttr(pOpen, 'name');
+    if (!key) continue;
+    args[key] = coerceParamValue(param[1]);
+  }
+
+  // Also capture self-closing `<parameter name="path" value="src/a.py" />` tags.
+  const selfClosingRe = /<[^>]*?\bparameter\b[^>]*\/\s*>/gi;
+  while ((param = selfClosingRe.exec(body))) {
+    const key = readAttr(param[0], 'name');
+    if (!key || key in args) continue;
+    const val = readAttr(param[0], 'value');
+    if (val !== null) args[key] = coerceParamValue(val);
+  }
+
+  return args;
+}
+
 function parseJsonToolCalls(markup: string): InlineToolCall[] {
   const calls: InlineToolCall[] = [];
-  const blockRe = /<[^>]*?\btool_call\b[^>]*>([\s\S]*?)<\/[^>]*?\btool_call\b[^>]*>/gi;
+  const blockRe = /<[^>]*?\btool_call\b[^>]*>([\s\S]*?)(?:<\/[^>]*?\btool_call\b[^>]*>|$)/gi;
   let match: RegExpExecArray | null;
   while ((match = blockRe.exec(markup))) {
     const body = match[1]
       .replace(/<[^>]*?\bfunction\s*=\s*([^\s>]+)[^>]*>/gi, '{"name":"$1","arguments":')
       .trim();
-    const jsonRe = /\{[\s\S]*\}/;
-    const jsonMatch = jsonRe.exec(body);
+    const jsonMatch = /\{[\s\S]*\}/.exec(body);
     if (!jsonMatch) continue;
     try {
       const parsed = JSON.parse(jsonMatch[0]) as Record<string, unknown>;
@@ -222,16 +275,17 @@ function parseJsonToolCalls(markup: string): InlineToolCall[] {
 
 function parseFunctionEqualsCalls(markup: string): InlineToolCall[] {
   const calls: InlineToolCall[] = [];
-  const fnRe = /<[^>]*?\bfunction\s*=\s*([^\s>]+)[^>]*>([\s\S]*?)<\/[^>]*?function\b[^>]*>/gi;
+  const fnRe = /<[^>]*?\bfunction\s*=\s*([^\s>]+)[^>]*>([\s\S]*?)(?:<\/[^>]*?function\b[^>]*>|$)/gi;
   let match: RegExpExecArray | null;
   while ((match = fnRe.exec(markup))) {
-    const name = match[1].trim();
+    const name = match[1].trim().replace(/^["']|["']$/g, '');
     if (!name) continue;
     const args: Record<string, unknown> = {};
-    const paramRe = /<[^>]*?\bparameter\s*=\s*([^\s>]+)[^>]*>([\s\S]*?)<\/[^>]*?parameter\b[^>]*>/gi;
+    const paramRe = /<[^>]*?\bparameter\s*=\s*([^\s>]+)[^>]*>([\s\S]*?)(?:<\/[^>]*?parameter\b[^>]*>|$)/gi;
     let param: RegExpExecArray | null;
     while ((param = paramRe.exec(match[2]))) {
-      args[param[1].trim()] = coerceParamValue(param[2]);
+      const key = param[1].trim().replace(/^["']|["']$/g, '');
+      if (key) args[key] = coerceParamValue(param[2]);
     }
     calls.push({ name, args });
   }
@@ -239,31 +293,52 @@ function parseFunctionEqualsCalls(markup: string): InlineToolCall[] {
 }
 
 /**
- * Extracts tool invocations from raw text markup.
+ * Extracts tool invocations from raw text markup, including closed, self-closing,
+ * and unclosed trailing `<invoke>` blocks emitted before a premature stop.
  */
 export function parseInlineToolCalls(markup: string): InlineToolCall[] {
   if (!markup.trim()) return [];
   const calls: InlineToolCall[] = [];
 
+  // 1. Closed `<invoke name="...">...</invoke>` blocks.
   const invokeRe = /<[^>]*?\binvoke\b[^>]*>([\s\S]*?)<\/[^>]*?\binvoke\b[^>]*>/gi;
+  let lastClosedEnd = 0;
   let match: RegExpExecArray | null;
   while ((match = invokeRe.exec(markup))) {
+    lastClosedEnd = match.index + match[0].length;
     const full = match[0];
     const openTag = full.slice(0, full.indexOf('>') + 1);
     const name = readAttr(openTag, 'name');
     if (!name) continue;
-    const args: Record<string, unknown> = {};
-    const body = match[1];
-    const paramRe = /<[^>]*?\bparameter\b[^>]*>([\s\S]*?)<\/[^>]*?\bparameter\b[^>]*>/gi;
-    let param: RegExpExecArray | null;
-    while ((param = paramRe.exec(body))) {
-      const pFull = param[0];
-      const pOpen = pFull.slice(0, pFull.indexOf('>') + 1);
-      const key = readAttr(pOpen, 'name');
-      if (!key) continue;
-      args[key] = coerceParamValue(param[1]);
+    calls.push({ name, args: parseInvokeParams(match[1]) });
+  }
+
+  // 2. Self-closing `<invoke name="..." />` blocks.
+  const remainder = markup.slice(lastClosedEnd);
+  if (calls.length === 0) {
+    const selfInvokeRe = /<[^>]*?\binvoke\b[^>]*\/\s*>/gi;
+    while ((match = selfInvokeRe.exec(markup))) {
+      const name = readAttr(match[0], 'name');
+      if (name) calls.push({ name, args: {} });
     }
-    calls.push({ name, args });
+  }
+
+  // 3. Unclosed trailing `<invoke name="...">...` when a model stopped early mid-markup.
+  if (remainder.trim()) {
+    const openInvokeRe = /<(?![\s]*\/)[^>]*?\binvoke\b[^>]*>/gi;
+    const opens: Array<{ tag: string; start: number; end: number }> = [];
+    while ((match = openInvokeRe.exec(remainder))) {
+      if (isSelfClosingTag(match[0])) continue;
+      opens.push({ tag: match[0], start: match.index, end: match.index + match[0].length });
+    }
+    for (let i = 0; i < opens.length; i++) {
+      const cur = opens[i];
+      const nextStart = i + 1 < opens.length ? opens[i + 1].start : remainder.length;
+      const name = readAttr(cur.tag, 'name');
+      if (!name) continue;
+      const body = remainder.slice(cur.end, nextStart);
+      calls.push({ name, args: parseInvokeParams(body) });
+    }
   }
 
   if (calls.length === 0) calls.push(...parseFunctionEqualsCalls(markup));

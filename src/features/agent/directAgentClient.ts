@@ -193,6 +193,33 @@ function buildHistory(payload: DirectAgentPayload): Array<{ role: 'user' | 'assi
     }));
 }
 
+async function readSseData(
+  body: ReadableStream<Uint8Array>,
+  signal: AbortSignal | undefined,
+  onData: (dataStr: string) => void
+): Promise<void> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  const handleLine = (rawLine: string) => {
+    const trimmed = rawLine.trim();
+    if (!trimmed.startsWith('data:')) return;
+    const dataStr = trimmed.slice(5).trim();
+    if (!dataStr || dataStr === '[DONE]') return;
+    onData(dataStr);
+  };
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done || signal?.aborted) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.replace(/\r\n/g, '\n').split('\n');
+    buffer = lines.pop() ?? '';
+    for (const rawLine of lines) handleLine(rawLine);
+  }
+  buffer += decoder.decode();
+  if (buffer.trim()) handleLine(buffer);
+}
+
 async function runOpenAiCompatible(
   opts: DirectAgentOptions,
   systemInstruction: string,
@@ -209,6 +236,17 @@ async function runOpenAiCompatible(
   ];
   let fullText = '';
   const maxSteps = 6;
+  let ranAnyTool = false;
+  let hasNativeToolHistory = false;
+  let lastStepHadTools = false;
+  let lastStepEmittedText = false;
+  const seenCallSigs = new Set<string>();
+
+  const emitChunk = (chunk: string) => {
+    if (!chunk) return;
+    fullText += chunk;
+    onDelta(chunk);
+  };
 
   for (let step = 0; step < maxSteps; step++) {
     if (signal?.aborted) break;
@@ -237,67 +275,67 @@ async function runOpenAiCompatible(
       throw new Error(friendlyProviderError(opts.provider, upstream.status, errText));
     }
 
-    const reader = upstream.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = '';
     const toolCalls = new Map<number, { id: string; name: string; arguments: string }>();
     const inlineFilter = createInlineToolCallFilter();
-    let rawStepText = '';
+    let stepVisibleText = '';
+    let stepReasoningText = '';
+    let emittedSeparator = false;
 
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done || signal?.aborted) break;
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split('\n');
-      buffer = lines.pop() ?? '';
-      for (const rawLine of lines) {
-        const trimmed = rawLine.trim();
-        if (!trimmed.startsWith('data:')) continue;
-        const dataStr = trimmed.slice(5).trim();
-        if (!dataStr || dataStr === '[DONE]') continue;
-        try {
-          const parsed = JSON.parse(dataStr) as {
-            choices?: Array<{
-              delta?: {
-                content?: string;
-                tool_calls?: Array<{
-                  index?: number;
-                  id?: string;
-                  function?: { name?: string; arguments?: string };
-                }>;
-              };
-            }>;
-          };
-          const d = parsed.choices?.[0]?.delta;
-          if (d?.content) {
-            rawStepText += d.content;
-            const visible = inlineFilter.push(d.content);
-            if (visible) {
-              fullText += visible;
-              onDelta(visible);
-            }
-          }
-          if (Array.isArray(d?.tool_calls)) {
-            for (const tc of d.tool_calls) {
-              const idx = tc.index ?? 0;
-              const cur = toolCalls.get(idx) ?? { id: tc.id || `call_${step}_${idx}`, name: '', arguments: '' };
-              if (tc.id) cur.id = tc.id;
-              if (tc.function?.name) cur.name += tc.function.name;
-              if (tc.function?.arguments) cur.arguments += tc.function.arguments;
-              toolCalls.set(idx, cur);
-            }
-          }
-        } catch {
-          // skip non-JSON / heartbeat frames
+    await readSseData(upstream.body, signal, (dataStr) => {
+      try {
+        const parsed = JSON.parse(dataStr) as {
+          choices?: Array<{
+            delta?: {
+              content?: string;
+              reasoning_content?: string;
+              tool_calls?: Array<{
+                index?: number;
+                id?: string;
+                function?: { name?: string; arguments?: string };
+              }>;
+            };
+          }>;
+        };
+        const d = parsed.choices?.[0]?.delta;
+        if (typeof d?.reasoning_content === 'string' && d.reasoning_content) {
+          stepReasoningText += d.reasoning_content;
         }
+        if (d?.content) {
+          const visible = inlineFilter.push(d.content);
+          if (visible) {
+            if (!emittedSeparator && fullText && !/\s$/.test(fullText) && !/^\s/.test(visible)) {
+              emitChunk('\n\n');
+            }
+            emittedSeparator = true;
+            stepVisibleText += visible;
+            emitChunk(visible);
+          }
+        }
+        if (Array.isArray(d?.tool_calls)) {
+          for (const tc of d.tool_calls) {
+            const idx = tc.index ?? 0;
+            const cur = toolCalls.get(idx) ?? { id: tc.id || `call_${step}_${idx}`, name: '', arguments: '' };
+            if (tc.id) cur.id = tc.id;
+            if (tc.function?.name) cur.name += tc.function.name;
+            if (tc.function?.arguments) cur.arguments += tc.function.arguments;
+            toolCalls.set(idx, cur);
+          }
+        }
+      } catch {
+        // skip non-JSON / heartbeat frames
       }
-    }
+    });
 
     const tail = inlineFilter.finish();
     if (tail) {
-      fullText += tail;
-      onDelta(tail);
+      if (!emittedSeparator && fullText && !/\s$/.test(fullText) && !/^\s/.test(tail)) {
+        emitChunk('\n\n');
+      }
+      stepVisibleText += tail;
+      emitChunk(tail);
     }
+
+    lastStepEmittedText = stepVisibleText.trim().length > 0;
 
     // Some models/proxies emit tool-call markup as plain text instead of native tool_calls.
     const inlineCalls = parseInlineToolCalls(inlineFilter.getRawMarkup());
@@ -312,24 +350,43 @@ async function runOpenAiCompatible(
       });
     }
 
-    if (toolCalls.size === 0) break;
+    if (toolCalls.size === 0) {
+      lastStepHadTools = false;
+      break;
+    }
 
     const orderedCalls = Array.from(toolCalls.entries())
       .sort((a, b) => a[0] - b[0])
       .map(([, v]) => v);
 
+    // Prevent infinite loops if a model repeats the exact same tool call on back-to-back steps.
+    const novelCalls = orderedCalls.filter((c) => !seenCallSigs.has(`${c.name}:${c.arguments}`));
+    if (novelCalls.length === 0) {
+      lastStepHadTools = true;
+      break;
+    }
+    for (const c of novelCalls) seenCallSigs.add(`${c.name}:${c.arguments}`);
+    ranAnyTool = true;
+    lastStepHadTools = true;
+
+    const parseToolArgs = (raw: string): Record<string, unknown> => {
+      try {
+        return JSON.parse(raw || '{}') as Record<string, unknown>;
+      } catch {
+        return {};
+      }
+    };
+
     if (inlineCalls.length > 0) {
-      // Continue in plain-text form for providers/models that emit DSML/XML markup as text.
-      convMessages.push({ role: 'assistant', content: rawStepText });
+      // Never echo raw DSML/XML markup back into assistant history — some models halt immediately
+      // when they see their own malformed tags. Keep only the clean prose and provide tool output.
+      const cleanLead = stepVisibleText.trim() || `Checking ${novelCalls.map((c) => c.name).join(', ')}.`;
+      const assistantMsg: Record<string, unknown> = { role: 'assistant', content: cleanLead };
+      if (stepReasoningText) assistantMsg.reasoning_content = stepReasoningText;
+      convMessages.push(assistantMsg);
       const results = await Promise.all(
-        orderedCalls.map(async (call) => {
-          let parsedArgs: Record<string, unknown> = {};
-          try {
-            parsedArgs = JSON.parse(call.arguments || '{}') as Record<string, unknown>;
-          } catch {
-            parsedArgs = {};
-          }
-          const out = await toolExecutor.runTool(call.name, parsedArgs);
+        novelCalls.map(async (call) => {
+          const out = await toolExecutor.runTool(call.name, parseToolArgs(call.arguments));
           onTool?.(out.detail);
           return `[${call.name} result]\n${out.result}`;
         })
@@ -338,35 +395,87 @@ async function runOpenAiCompatible(
         role: 'user',
         content:
           `Tool results:\n\n${results.join('\n\n')}\n\n` +
-          'Use these tool results to continue. If another tool is needed, call it properly; otherwise give the final answer directly. Never print raw tool-call markup.',
+          'Now continue your explanation using these results. Give a complete, helpful mentoring answer (file paths, line numbers, minimal snippet, and next check). Never print raw DSML/XML tool-call markup.',
       });
       continue;
     }
 
-    convMessages.push({
+    hasNativeToolHistory = true;
+    const assistantToolMsg: Record<string, unknown> = {
       role: 'assistant',
-      content: null,
+      content: stepVisibleText.trim() || null,
       tool_calls: orderedCalls.map((c) => ({
         id: c.id,
         type: 'function',
         function: { name: c.name, arguments: c.arguments },
       })),
-    });
+    };
+    if (stepReasoningText) assistantToolMsg.reasoning_content = stepReasoningText;
+    convMessages.push(assistantToolMsg);
 
     const toolMsgs = await Promise.all(
       orderedCalls.map(async (call) => {
-        let parsedArgs: Record<string, unknown> = {};
-        try {
-          parsedArgs = JSON.parse(call.arguments || '{}') as Record<string, unknown>;
-        } catch {
-          parsedArgs = {};
-        }
-        const out = await toolExecutor.runTool(call.name, parsedArgs);
+        const out = await toolExecutor.runTool(call.name, parseToolArgs(call.arguments));
         onTool?.(out.detail);
         return { role: 'tool', tool_call_id: call.id, content: out.result };
       })
     );
     convMessages.push(...toolMsgs);
+  }
+
+  // If tools executed but the follow-up step ended without visible prose, force one synthesis pass.
+  if (!signal?.aborted && ranAnyTool && (lastStepHadTools || !lastStepEmittedText)) {
+    convMessages.push({
+      role: 'user',
+      content:
+        'Using all the tool results already gathered above, write your complete mentoring answer now. Do not call any more tools and never print DSML/XML markup.',
+    });
+    const synthBody: Record<string, unknown> = {
+      model,
+      stream: true,
+      messages: convMessages,
+      // Strict providers reject tool_calls/tool messages if `tools` is omitted.
+      ...(hasNativeToolHistory ? { tools: toolExecutor.openAiToolDefs, tool_choice: 'none' } : {}),
+    };
+    const synthResp = await fetchWithRetry(
+      endpoint,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${opts.apiKey}`,
+        },
+        body: JSON.stringify(synthBody),
+        signal,
+      },
+      { provider: opts.provider, timeoutMs: opts.timeoutMs, maxRetries: opts.maxRetries }
+    );
+    if (synthResp.ok && synthResp.body) {
+      const synthFilter = createInlineToolCallFilter();
+      let needSep = Boolean(fullText && !/\s$/.test(fullText));
+      await readSseData(synthResp.body, signal, (dataStr) => {
+        try {
+          const parsed = JSON.parse(dataStr) as {
+            choices?: Array<{ delta?: { content?: string } }>;
+          };
+          const content = parsed.choices?.[0]?.delta?.content;
+          if (!content) return;
+          const visible = synthFilter.push(content);
+          if (visible) {
+            if (needSep && !/^\s/.test(visible)) emitChunk('\n\n');
+            needSep = false;
+            emitChunk(visible);
+          }
+        } catch {
+          // ignore heartbeat
+        }
+      });
+      const tail = synthFilter.finish();
+      if (tail) {
+        if (needSep && !/^\s/.test(tail)) emitChunk('\n\n');
+        emitChunk(tail);
+      }
+    }
   }
 
   return fullText;
@@ -412,6 +521,15 @@ async function runGemini(
   }));
   let fullText = '';
   const maxSteps = 6;
+  let ranAnyTool = false;
+  let lastStepHadTools = false;
+  let lastStepEmittedText = false;
+
+  const emitChunk = (chunk: string) => {
+    if (!chunk) return;
+    fullText += chunk;
+    onDelta(chunk);
+  };
 
   for (let step = 0; step < maxSteps; step++) {
     if (signal?.aborted) break;
@@ -438,75 +556,73 @@ async function runGemini(
       throw new Error(friendlyProviderError('Google Gemini', upstream.status, errText));
     }
 
-    const reader = upstream.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = '';
     const functionCalls: Array<{ name: string; args: Record<string, unknown> }> = [];
     const inlineFilter = createInlineToolCallFilter();
-    let rawStepText = '';
+    let stepVisibleText = '';
+    let needSep = Boolean(fullText && !/\s$/.test(fullText));
 
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done || signal?.aborted) break;
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split('\n');
-      buffer = lines.pop() ?? '';
-      for (const rawLine of lines) {
-        const trimmed = rawLine.trim();
-        if (!trimmed.startsWith('data:')) continue;
-        const dataStr = trimmed.slice(5).trim();
-        if (!dataStr || dataStr === '[DONE]') continue;
-        try {
-          const parsed = JSON.parse(dataStr) as {
-            candidates?: Array<{
-              content?: {
-                parts?: Array<{
-                  text?: string;
-                  functionCall?: { name?: string; args?: Record<string, unknown> };
-                }>;
-              };
-            }>;
-          };
-          const parts = parsed.candidates?.[0]?.content?.parts ?? [];
-          for (const part of parts) {
-            if (typeof part.text === 'string' && part.text) {
-              rawStepText += part.text;
-              const visible = inlineFilter.push(part.text);
-              if (visible) {
-                fullText += visible;
-                onDelta(visible);
-              }
-            }
-            if (part.functionCall?.name) {
-              functionCalls.push({ name: part.functionCall.name, args: part.functionCall.args ?? {} });
+    await readSseData(upstream.body, signal, (dataStr) => {
+      try {
+        const parsed = JSON.parse(dataStr) as {
+          candidates?: Array<{
+            content?: {
+              parts?: Array<{
+                text?: string;
+                functionCall?: { name?: string; args?: Record<string, unknown> };
+              }>;
+            };
+          }>;
+        };
+        const parts = parsed.candidates?.[0]?.content?.parts ?? [];
+        for (const part of parts) {
+          if (typeof part.text === 'string' && part.text) {
+            const visible = inlineFilter.push(part.text);
+            if (visible) {
+              if (needSep && !/^\s/.test(visible)) emitChunk('\n\n');
+              needSep = false;
+              stepVisibleText += visible;
+              emitChunk(visible);
             }
           }
-        } catch {
-          // skip malformed frames
+          if (part.functionCall?.name) {
+            functionCalls.push({ name: part.functionCall.name, args: part.functionCall.args ?? {} });
+          }
         }
+      } catch {
+        // skip malformed frames
       }
-    }
+    });
 
     const tail = inlineFilter.finish();
     if (tail) {
-      fullText += tail;
-      onDelta(tail);
+      if (needSep && !/^\s/.test(tail)) emitChunk('\n\n');
+      stepVisibleText += tail;
+      emitChunk(tail);
     }
+    lastStepEmittedText = stepVisibleText.trim().length > 0;
+
     const inlineCalls = parseInlineToolCalls(inlineFilter.getRawMarkup());
     for (const call of inlineCalls) {
       functionCalls.push({ name: call.name, args: call.args });
     }
 
-    if (functionCalls.length === 0) break;
+    if (functionCalls.length === 0) {
+      lastStepHadTools = false;
+      break;
+    }
+
+    ranAnyTool = true;
+    lastStepHadTools = true;
 
     if (inlineCalls.length > 0) {
-      contents.push({ role: 'model', parts: [{ text: rawStepText }] });
+      const cleanLead = stepVisibleText.trim() || `Checking ${functionCalls.map((c) => c.name).join(', ')}.`;
+      contents.push({ role: 'model', parts: [{ text: cleanLead }] });
       const responseParts = await Promise.all(
         functionCalls.map(async (call) => {
           const out = await toolExecutor.runTool(call.name, call.args);
           onTool?.(out.detail);
           return {
-            text: `[${call.name} result]\n${out.result}\n\nUse this result to continue. Never print raw tool-call markup; if another tool is needed, call it properly.`,
+            text: `[${call.name} result]\n${out.result}\n\nNow write a complete mentoring answer using these results. Never print raw DSML/XML tool-call markup.`,
           };
         })
       );
@@ -526,6 +642,50 @@ async function runGemini(
       })
     );
     contents.push({ role: 'user', parts: responseParts });
+  }
+
+  if (!signal?.aborted && ranAnyTool && (lastStepHadTools || !lastStepEmittedText)) {
+    contents.push({
+      role: 'user',
+      parts: [{ text: 'Using the tool results above, write your complete mentoring answer now without calling more tools.' }],
+    });
+    const synthResp = await fetchWithRetry(
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+        body: JSON.stringify({ systemInstruction: { parts: [{ text: systemInstruction }] }, contents }),
+        signal,
+      },
+      { provider: 'Google Gemini', timeoutMs: opts.timeoutMs, maxRetries: opts.maxRetries }
+    );
+    if (synthResp.ok && synthResp.body) {
+      const synthFilter = createInlineToolCallFilter();
+      let needSep = Boolean(fullText && !/\s$/.test(fullText));
+      await readSseData(synthResp.body, signal, (dataStr) => {
+        try {
+          const parsed = JSON.parse(dataStr) as {
+            candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+          };
+          for (const part of parsed.candidates?.[0]?.content?.parts ?? []) {
+            if (!part.text) continue;
+            const visible = synthFilter.push(part.text);
+            if (visible) {
+              if (needSep && !/^\s/.test(visible)) emitChunk('\n\n');
+              needSep = false;
+              emitChunk(visible);
+            }
+          }
+        } catch {
+          // ignore
+        }
+      });
+      const tail = synthFilter.finish();
+      if (tail) {
+        if (needSep && !/^\s/.test(tail)) emitChunk('\n\n');
+        emitChunk(tail);
+      }
+    }
   }
 
   return fullText;

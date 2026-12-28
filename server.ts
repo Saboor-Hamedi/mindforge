@@ -3014,6 +3014,7 @@ async function startServer() {
       let emittedChars = 0;
 
       if (prepared.google) {
+        let googleErr: Error | null = null;
         const streamResult = streamText({
           model: prepared.google(prepared.creds.model),
           system: prepared.systemInstruction,
@@ -3024,14 +3025,19 @@ async function startServer() {
           stopWhen: stepCountIs(5),
           maxRetries: 2,
           abortSignal: abortController.signal,
+          onError({ error }) {
+            googleErr = error instanceof Error ? error : new Error(String(error));
+          },
         });
 
         const googleInlineFilter = createInlineToolCallFilter();
+        let googleVisible = '';
         for await (const delta of streamResult.textStream) {
           if (abortController.signal.aborted) break;
           if (delta) {
             const visible = googleInlineFilter.push(delta);
             if (visible) {
+              googleVisible += visible;
               emittedChars += visible.length;
               sendEvent({ type: 'delta', text: visible });
             }
@@ -3039,18 +3045,84 @@ async function startServer() {
         }
         const googleTail = googleInlineFilter.finish();
         if (googleTail) {
+          googleVisible += googleTail;
           emittedChars += googleTail.length;
           sendEvent({ type: 'delta', text: googleTail });
         }
+
+        // If Gemini emitted inline DSML/XML tool markup as plain text, execute those tools and synthesize.
+        const googleInlineCalls = parseInlineToolCalls(googleInlineFilter.getRawMarkup());
+        if (!abortController.signal.aborted && googleInlineCalls.length > 0) {
+          const toolResults: string[] = [];
+          for (const ic of googleInlineCalls) {
+            const out = prepared.toolExecutor.runTool(ic.name, ic.args);
+            sendEvent({ type: 'tool', name: ic.name, detail: out.detail });
+            toolResults.push(`[${ic.name} result]\n${out.result}`);
+          }
+          const followUp = streamText({
+            model: prepared.google(prepared.creds.model),
+            system: prepared.systemInstruction,
+            messages: [
+              ...prepared.modelMessages,
+              { role: 'assistant' as const, content: googleVisible.trim() || 'Checking project files.' },
+              {
+                role: 'user' as const,
+                content:
+                  `Tool results:\n\n${toolResults.join('\n\n')}\n\n` +
+                  'Write your complete mentoring answer now using these results. Never print raw DSML/XML tool-call markup.',
+              },
+            ],
+            maxRetries: 2,
+            abortSignal: abortController.signal,
+            onError({ error }) {
+              googleErr = error instanceof Error ? error : new Error(String(error));
+            },
+          });
+          let needSep = Boolean(googleVisible && !/\s$/.test(googleVisible));
+          const followFilter = createInlineToolCallFilter();
+          for await (const delta of followUp.textStream) {
+            if (abortController.signal.aborted) break;
+            const visible = followFilter.push(delta);
+            if (visible) {
+              if (needSep && !/^\s/.test(visible)) {
+                sendEvent({ type: 'delta', text: '\n\n' });
+                emittedChars += 2;
+              }
+              needSep = false;
+              emittedChars += visible.length;
+              sendEvent({ type: 'delta', text: visible });
+            }
+          }
+          const followTail = followFilter.finish();
+          if (followTail) {
+            emittedChars += followTail.length;
+            sendEvent({ type: 'delta', text: followTail });
+          }
+        }
+
+        if (googleErr && emittedChars === 0) throw googleErr;
       } else {
         // OpenAI-compatible multi-step tool loop + streaming for OpenAI, DeepSeek, and OpenCode
-        // Includes DSML/XML inline tool-call filtering & execution so models that print markup
-        // as plain text continue smoothly instead of leaking raw tags and stopping.
+        // Includes DSML/XML inline tool-call filtering & execution, reasoning_content echoing,
+        // EOF SSE buffer flushing, duplicate-call loop guard, and post-tool synthesis fallback.
         const endpoint = `${prepared.creds.baseUrl}/chat/completions`;
         const convMessages: Array<Record<string, unknown>> = [
           { role: 'system', content: prepared.systemInstruction },
           ...prepared.modelMessages,
         ];
+        let ranAnyTool = false;
+        let hasNativeToolHistory = false;
+        let lastStepHadTools = false;
+        let lastStepEmittedText = false;
+        let lastEmittedTail = '';
+        const seenCallSigs = new Set<string>();
+
+        const emitDelta = (text: string) => {
+          if (!text) return;
+          emittedChars += text.length;
+          lastEmittedTail = text.slice(-4);
+          sendEvent({ type: 'delta', text });
+        };
 
         for (let step = 0; step < 6; step++) {
           if (abortController.signal.aborted) break;
@@ -3082,62 +3154,80 @@ async function startServer() {
           let buffer = '';
           const toolCalls = new Map<number, { id: string; name: string; arguments: string }>();
           const inlineFilter = createInlineToolCallFilter();
-          let rawStepText = '';
+          let stepVisibleText = '';
+          let stepReasoningText = '';
+          let emittedSeparator = false;
+
+          const processSseLine = (rawLine: string) => {
+            const trimmed = rawLine.trim();
+            if (!trimmed.startsWith('data:')) return;
+            const dataStr = trimmed.slice(5).trim();
+            if (!dataStr || dataStr === '[DONE]') return;
+            try {
+              const parsed = JSON.parse(dataStr) as {
+                choices?: Array<{
+                  delta?: {
+                    content?: string;
+                    reasoning_content?: string;
+                    tool_calls?: Array<{
+                      index?: number;
+                      id?: string;
+                      function?: { name?: string; arguments?: string };
+                    }>;
+                  };
+                }>;
+              };
+              const d = parsed.choices?.[0]?.delta;
+              if (typeof d?.reasoning_content === 'string' && d.reasoning_content) {
+                stepReasoningText += d.reasoning_content;
+              }
+              if (d?.content) {
+                const visible = inlineFilter.push(d.content);
+                if (visible) {
+                  if (!emittedSeparator && lastEmittedTail && !/\s$/.test(lastEmittedTail) && !/^\s/.test(visible)) {
+                    emitDelta('\n\n');
+                  }
+                  emittedSeparator = true;
+                  stepVisibleText += visible;
+                  emitDelta(visible);
+                }
+              }
+              if (Array.isArray(d?.tool_calls)) {
+                for (const tc of d.tool_calls) {
+                  const idx = tc.index ?? 0;
+                  const cur = toolCalls.get(idx) ?? { id: tc.id || `call_${step}_${idx}`, name: '', arguments: '' };
+                  if (tc.id) cur.id = tc.id;
+                  if (tc.function?.name) cur.name += tc.function.name;
+                  if (tc.function?.arguments) cur.arguments += tc.function.arguments;
+                  toolCalls.set(idx, cur);
+                }
+              }
+            } catch {
+              // skip non-JSON SSE heartbeat frames
+            }
+          };
 
           while (true) {
             const { done, value } = await reader.read();
             if (done || abortController.signal.aborted) break;
             buffer += decoder.decode(value, { stream: true });
-            const lines = buffer.split('\n');
+            const lines = buffer.replace(/\r\n/g, '\n').split('\n');
             buffer = lines.pop() ?? '';
-            for (const rawLine of lines) {
-              const trimmed = rawLine.trim();
-              if (!trimmed.startsWith('data:')) continue;
-              const dataStr = trimmed.slice(5).trim();
-              if (!dataStr || dataStr === '[DONE]') continue;
-              try {
-                const parsed = JSON.parse(dataStr) as {
-                  choices?: Array<{
-                    delta?: {
-                      content?: string;
-                      tool_calls?: Array<{
-                        index?: number;
-                        id?: string;
-                        function?: { name?: string; arguments?: string };
-                      }>;
-                    };
-                  }>;
-                };
-                const d = parsed.choices?.[0]?.delta;
-                if (d?.content) {
-                  rawStepText += d.content;
-                  const visible = inlineFilter.push(d.content);
-                  if (visible) {
-                    emittedChars += visible.length;
-                    sendEvent({ type: 'delta', text: visible });
-                  }
-                }
-                if (Array.isArray(d?.tool_calls)) {
-                  for (const tc of d.tool_calls) {
-                    const idx = tc.index ?? 0;
-                    const cur = toolCalls.get(idx) ?? { id: tc.id || `call_${step}_${idx}`, name: '', arguments: '' };
-                    if (tc.id) cur.id = tc.id;
-                    if (tc.function?.name) cur.name += tc.function.name;
-                    if (tc.function?.arguments) cur.arguments += tc.function.arguments;
-                    toolCalls.set(idx, cur);
-                  }
-                }
-              } catch {
-                // skip non-JSON SSE heartbeat frames
-              }
-            }
+            for (const rawLine of lines) processSseLine(rawLine);
           }
+          buffer += decoder.decode();
+          if (buffer.trim()) processSseLine(buffer);
 
           const stepTail = inlineFilter.finish();
           if (stepTail) {
-            emittedChars += stepTail.length;
-            sendEvent({ type: 'delta', text: stepTail });
+            if (!emittedSeparator && lastEmittedTail && !/\s$/.test(lastEmittedTail) && !/^\s/.test(stepTail)) {
+              emitDelta('\n\n');
+            }
+            stepVisibleText += stepTail;
+            emitDelta(stepTail);
           }
+
+          lastStepEmittedText = stepVisibleText.trim().length > 0;
 
           // Parse DSML/XML/JSON inline tool calls emitted as plain assistant text
           const inlineCalls = parseInlineToolCalls(inlineFilter.getRawMarkup());
@@ -3152,17 +3242,32 @@ async function startServer() {
             });
           }
 
-          if (toolCalls.size === 0) break;
+          if (toolCalls.size === 0) {
+            lastStepHadTools = false;
+            break;
+          }
 
           const orderedCalls = Array.from(toolCalls.entries())
             .sort((a, b) => a[0] - b[0])
             .map(([, v]) => v);
 
+          const novelCalls = orderedCalls.filter((c) => !seenCallSigs.has(`${c.name}:${c.arguments}`));
+          if (novelCalls.length === 0) {
+            lastStepHadTools = true;
+            break;
+          }
+          for (const c of novelCalls) seenCallSigs.add(`${c.name}:${c.arguments}`);
+          ranAnyTool = true;
+          lastStepHadTools = true;
+
           if (inlineCalls.length > 0) {
-            // Continue in plain-text form for models (e.g. DeepSeek) that emit DSML tags as text
-            convMessages.push({ role: 'assistant', content: rawStepText });
+            // Keep only clean prose in assistant history so models don't echo/halt on raw DSML tags
+            const cleanLead = stepVisibleText.trim() || `Checking ${novelCalls.map((c) => c.name).join(', ')}.`;
+            const assistantMsg: Record<string, unknown> = { role: 'assistant', content: cleanLead };
+            if (stepReasoningText) assistantMsg.reasoning_content = stepReasoningText;
+            convMessages.push(assistantMsg);
             const toolResults: string[] = [];
-            for (const call of orderedCalls) {
+            for (const call of novelCalls) {
               let parsedArgs: Record<string, unknown> = {};
               try {
                 parsedArgs = JSON.parse(call.arguments || '{}') as Record<string, unknown>;
@@ -3177,20 +3282,23 @@ async function startServer() {
               role: 'user',
               content:
                 `Tool results:\n\n${toolResults.join('\n\n')}\n\n` +
-                'Use these tool results to continue. If another tool is needed, call it using the native tool-calling interface; otherwise give the final answer directly. Never print raw DSML/XML tool-call markup.',
+                'Now continue your explanation using these results. Give a complete, helpful mentoring answer (file paths, line numbers, minimal snippet, and next check). Never print raw DSML/XML tool-call markup.',
             });
             continue;
           }
 
-          convMessages.push({
+          hasNativeToolHistory = true;
+          const assistantToolMsg: Record<string, unknown> = {
             role: 'assistant',
-            content: null,
+            content: stepVisibleText.trim() || null,
             tool_calls: orderedCalls.map((c) => ({
               id: c.id,
               type: 'function',
               function: { name: c.name, arguments: c.arguments },
             })),
-          });
+          };
+          if (stepReasoningText) assistantToolMsg.reasoning_content = stepReasoningText;
+          convMessages.push(assistantToolMsg);
 
           for (const call of orderedCalls) {
             let parsedArgs: Record<string, unknown> = {};
@@ -3206,6 +3314,74 @@ async function startServer() {
               tool_call_id: call.id,
               content: out.result,
             });
+          }
+        }
+
+        // Force one final synthesis pass if tools ran but the follow-up ended without visible prose.
+        if (!abortController.signal.aborted && ranAnyTool && (lastStepHadTools || !lastStepEmittedText)) {
+          convMessages.push({
+            role: 'user',
+            content:
+              'Using all the tool results already gathered above, write your complete mentoring answer now. Do not call any more tools and never print DSML/XML markup.',
+          });
+          const synthResp = await fetch(endpoint, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${prepared.creds.apiKey}`,
+            },
+            body: JSON.stringify({
+              model: prepared.creds.model,
+              stream: true,
+              messages: convMessages,
+              ...(hasNativeToolHistory
+                ? { tools: prepared.toolExecutor.openAiToolDefs, tool_choice: 'none' }
+                : {}),
+            }),
+            signal: abortController.signal,
+          });
+          if (synthResp.ok && synthResp.body) {
+            const reader = synthResp.body.getReader();
+            const decoder = new TextDecoder();
+            let buffer = '';
+            const synthFilter = createInlineToolCallFilter();
+            let needSep = Boolean(lastEmittedTail && !/\s$/.test(lastEmittedTail));
+            const handleLine = (rawLine: string) => {
+              const trimmed = rawLine.trim();
+              if (!trimmed.startsWith('data:')) return;
+              const dataStr = trimmed.slice(5).trim();
+              if (!dataStr || dataStr === '[DONE]') return;
+              try {
+                const parsed = JSON.parse(dataStr) as {
+                  choices?: Array<{ delta?: { content?: string } }>;
+                };
+                const content = parsed.choices?.[0]?.delta?.content;
+                if (!content) return;
+                const visible = synthFilter.push(content);
+                if (visible) {
+                  if (needSep && !/^\s/.test(visible)) emitDelta('\n\n');
+                  needSep = false;
+                  emitDelta(visible);
+                }
+              } catch {
+                // ignore heartbeat
+              }
+            };
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done || abortController.signal.aborted) break;
+              buffer += decoder.decode(value, { stream: true });
+              const lines = buffer.replace(/\r\n/g, '\n').split('\n');
+              buffer = lines.pop() ?? '';
+              for (const l of lines) handleLine(l);
+            }
+            buffer += decoder.decode();
+            if (buffer.trim()) handleLine(buffer);
+            const tail = synthFilter.finish();
+            if (tail) {
+              if (needSep && !/^\s/.test(tail)) emitDelta('\n\n');
+              emitDelta(tail);
+            }
           }
         }
       }
