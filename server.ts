@@ -34,6 +34,7 @@ import {
 } from './scripts/agentDb.ts';
 import type { LspServerId } from './src/features/lsp/lspRegistry.ts';
 import type { CodeLanguage } from './src/types.ts';
+import { createInlineToolCallFilter, parseInlineToolCalls } from './src/features/agent/inlineToolCalls.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
@@ -586,6 +587,7 @@ function buildProjectSystemInstruction(params: {
       (excludePatterns.length > 0 ? excludePatterns.join(', ') : '(none)') +
       '.',
     '4. Keep answers crisp, direct, and low-token.',
+    '5. Invoke tools only through the native tool-calling interface. Never print raw tool-call XML/DSML markup in your reply.',
     '',
     `CONTEXT:`,
     `- Scope: ${scope === 'active' ? 'Active & @mentioned files' : 'Workspace'}`,
@@ -2473,9 +2475,10 @@ async function startServer() {
           ...prepared.modelMessages,
         ];
 
-        for (let step = 0; step < 5; step++) {
+        const maxSteps = 6;
+        for (let step = 0; step < maxSteps; step++) {
           if (abortController.signal.aborted) break;
-          const isFinalStep = step === 4;
+          const isFinalStep = step === maxSteps - 1;
           const upstream = await fetch(endpoint, {
             method: 'POST',
             headers: {
@@ -2502,6 +2505,8 @@ async function startServer() {
           const decoder = new TextDecoder();
           let buffer = '';
           const toolCalls = new Map<number, { id: string; name: string; arguments: string }>();
+          const inlineFilter = createInlineToolCallFilter();
+          let rawStepText = '';
 
           while (true) {
             const { done, value } = await reader.read();
@@ -2529,8 +2534,12 @@ async function startServer() {
                 };
                 const d = parsed.choices?.[0]?.delta;
                 if (d?.content) {
-                  emittedChars += d.content.length;
-                  sendEvent({ type: 'delta', text: d.content });
+                  rawStepText += d.content;
+                  const visible = inlineFilter.push(d.content);
+                  if (visible) {
+                    emittedChars += visible.length;
+                    sendEvent({ type: 'delta', text: visible });
+                  }
                 }
                 if (Array.isArray(d?.tool_calls)) {
                   for (const tc of d.tool_calls) {
@@ -2548,11 +2557,53 @@ async function startServer() {
             }
           }
 
+          const tail = inlineFilter.finish();
+          if (tail) {
+            emittedChars += tail.length;
+            sendEvent({ type: 'delta', text: tail });
+          }
+
+          // Some models/proxies emit tool-call markup as plain text instead of native tool_calls.
+          const inlineCalls = parseInlineToolCalls(inlineFilter.getRawMarkup());
+          let nextIdx = 0;
+          for (const existing of toolCalls.keys()) nextIdx = Math.max(nextIdx, existing + 1);
+          for (const call of inlineCalls) {
+            nextIdx += 1;
+            toolCalls.set(nextIdx, {
+              id: `call_${step}_inline_${nextIdx}`,
+              name: call.name,
+              arguments: JSON.stringify(call.args),
+            });
+          }
+
           if (toolCalls.size === 0) break;
 
           const orderedCalls = Array.from(toolCalls.entries())
             .sort((a, b) => a[0] - b[0])
             .map(([, v]) => v);
+
+          if (inlineCalls.length > 0) {
+            convMessages.push({ role: 'assistant', content: rawStepText });
+            const results: string[] = [];
+            for (const call of orderedCalls) {
+              let parsedArgs: Record<string, unknown> = {};
+              try {
+                parsedArgs = JSON.parse(call.arguments || '{}') as Record<string, unknown>;
+              } catch {
+                parsedArgs = {};
+              }
+              const out = prepared.toolExecutor.runTool(call.name, parsedArgs);
+              sendEvent({ type: 'tool', name: call.name, detail: out.detail });
+              results.push(`[${call.name} result]\n${out.result}`);
+            }
+            convMessages.push({
+              role: 'user',
+              content:
+                `Tool results:\n\n${results.join('\n\n')}\n\n` +
+                "Use these tool results to continue. If another tool is needed, call it properly; otherwise give the final answer directly. Never print raw tool-call markup.",
+            });
+            continue;
+          }
 
           convMessages.push({
             role: 'assistant',

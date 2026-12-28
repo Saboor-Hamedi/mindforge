@@ -6,6 +6,7 @@
  * runs the workspace tools against the files sent in the request payload.
  */
 import type { AgentProviderId } from './agentConfig';
+import { createInlineToolCallFilter, parseInlineToolCalls } from './inlineToolCalls';
 
 export interface DirectAgentPayload {
   prompt?: string;
@@ -79,6 +80,7 @@ function buildSystemInstruction(payload: DirectAgentPayload, files: AgentFile[])
       (excludePatterns.length > 0 ? excludePatterns.join(', ') : '(none)') +
       '.',
     '4. Keep answers crisp, direct, and low-token.',
+    '5. Invoke tools only through the native tool-calling interface. Never print raw tool-call XML/DSML markup in your reply.',
     '',
     'CONTEXT:',
     `- Scope: ${scope === 'active' ? 'Active & @mentioned files' : 'Workspace'}`,
@@ -319,7 +321,7 @@ async function runOpenAiCompatible(
   systemInstruction: string,
   toolExecutor: ReturnType<typeof createDirectToolExecutor>
 ): Promise<string> {
-  const { payload, apiKey, model, signal, onDelta, onTool } = opts;
+  const { payload, model, signal, onDelta, onTool } = opts;
   const userPrompt = (typeof payload.prompt === 'string' ? payload.prompt : '').trim();
   const baseUrl = (opts.baseUrl || 'https://api.openai.com/v1').replace(/\/+$/, '');
   const endpoint = `${baseUrl}/chat/completions`;
@@ -329,10 +331,11 @@ async function runOpenAiCompatible(
     { role: 'user', content: userPrompt },
   ];
   let fullText = '';
+  const maxSteps = 6;
 
-  for (let step = 0; step < 5; step++) {
+  for (let step = 0; step < maxSteps; step++) {
     if (signal?.aborted) break;
-    const isFinalStep = step === 4;
+    const isFinalStep = step === maxSteps - 1;
     const upstream = await fetch(endpoint, {
       method: 'POST',
       headers: {
@@ -357,6 +360,8 @@ async function runOpenAiCompatible(
     const decoder = new TextDecoder();
     let buffer = '';
     const toolCalls = new Map<number, { id: string; name: string; arguments: string }>();
+    const inlineFilter = createInlineToolCallFilter();
+    let rawStepText = '';
 
     while (true) {
       const { done, value } = await reader.read();
@@ -384,8 +389,12 @@ async function runOpenAiCompatible(
           };
           const d = parsed.choices?.[0]?.delta;
           if (d?.content) {
-            fullText += d.content;
-            onDelta(d.content);
+            rawStepText += d.content;
+            const visible = inlineFilter.push(d.content);
+            if (visible) {
+              fullText += visible;
+              onDelta(visible);
+            }
           }
           if (Array.isArray(d?.tool_calls)) {
             for (const tc of d.tool_calls) {
@@ -403,11 +412,54 @@ async function runOpenAiCompatible(
       }
     }
 
+    const tail = inlineFilter.finish();
+    if (tail) {
+      fullText += tail;
+      onDelta(tail);
+    }
+
+    // Some models/proxies emit tool-call markup as plain text instead of native tool_calls.
+    const inlineCalls = parseInlineToolCalls(inlineFilter.getRawMarkup());
+    let nextIdx = 0;
+    for (const existing of toolCalls.keys()) nextIdx = Math.max(nextIdx, existing + 1);
+    for (const call of inlineCalls) {
+      nextIdx += 1;
+      toolCalls.set(nextIdx, {
+        id: `call_${step}_inline_${nextIdx}`,
+        name: call.name,
+        arguments: JSON.stringify(call.args),
+      });
+    }
+
     if (toolCalls.size === 0) break;
 
     const orderedCalls = Array.from(toolCalls.entries())
       .sort((a, b) => a[0] - b[0])
       .map(([, v]) => v);
+
+    if (inlineCalls.length > 0) {
+      // Continue in plain-text form for providers/models that emit DSML/XML markup as text.
+      convMessages.push({ role: 'assistant', content: rawStepText });
+      const results: string[] = [];
+      for (const call of orderedCalls) {
+        let parsedArgs: Record<string, unknown> = {};
+        try {
+          parsedArgs = JSON.parse(call.arguments || '{}') as Record<string, unknown>;
+        } catch {
+          parsedArgs = {};
+        }
+        const out = await toolExecutor.runTool(call.name, parsedArgs);
+        onTool?.(out.detail);
+        results.push(`[${call.name} result]\n${out.result}`);
+      }
+      convMessages.push({
+        role: 'user',
+        content:
+          `Tool results:\n\n${results.join('\n\n')}\n\n` +
+          "Use these tool results to continue. If another tool is needed, call it properly; otherwise give the final answer directly. Never print raw tool-call markup.",
+      });
+      continue;
+    }
 
     convMessages.push({
       role: 'assistant',
@@ -474,8 +526,9 @@ async function runGemini(
     parameters: toGeminiSchema(d.function.parameters),
   }));
   let fullText = '';
+  const maxSteps = 6;
 
-  for (let step = 0; step < 5; step++) {
+  for (let step = 0; step < maxSteps; step++) {
     if (signal?.aborted) break;
     const upstream = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`,
@@ -488,7 +541,7 @@ async function runGemini(
         body: JSON.stringify({
           systemInstruction: { parts: [{ text: systemInstruction }] },
           contents,
-          ...(step < 4 ? { tools: [{ functionDeclarations }] } : {}),
+          ...(step < maxSteps - 1 ? { tools: [{ functionDeclarations }] } : {}),
         }),
         signal,
       }
@@ -503,6 +556,8 @@ async function runGemini(
     const decoder = new TextDecoder();
     let buffer = '';
     const functionCalls: Array<{ name: string; args: Record<string, unknown> }> = [];
+    const inlineFilter = createInlineToolCallFilter();
+    let rawStepText = '';
 
     while (true) {
       const { done, value } = await reader.read();
@@ -529,8 +584,12 @@ async function runGemini(
           const parts = parsed.candidates?.[0]?.content?.parts ?? [];
           for (const part of parts) {
             if (typeof part.text === 'string' && part.text) {
-              fullText += part.text;
-              onDelta(part.text);
+              rawStepText += part.text;
+              const visible = inlineFilter.push(part.text);
+              if (visible) {
+                fullText += visible;
+                onDelta(visible);
+              }
             }
             if (part.functionCall?.name) {
               functionCalls.push({ name: part.functionCall.name, args: part.functionCall.args ?? {} });
@@ -542,7 +601,31 @@ async function runGemini(
       }
     }
 
+    const tail = inlineFilter.finish();
+    if (tail) {
+      fullText += tail;
+      onDelta(tail);
+    }
+    const inlineCalls = parseInlineToolCalls(inlineFilter.getRawMarkup());
+    for (const call of inlineCalls) {
+      functionCalls.push({ name: call.name, args: call.args });
+    }
+
     if (functionCalls.length === 0) break;
+
+    if (inlineCalls.length > 0) {
+      contents.push({ role: 'model', parts: [{ text: rawStepText }] });
+      const responseParts: Array<Record<string, unknown>> = [];
+      for (const call of functionCalls) {
+        const out = await toolExecutor.runTool(call.name, call.args);
+        onTool?.(out.detail);
+        responseParts.push({
+          text: `[${call.name} result]\n${out.result}\n\nUse this result to continue. Never print raw tool-call markup; if another tool is needed, call it properly.`,
+        });
+      }
+      contents.push({ role: 'user', parts: responseParts });
+      continue;
+    }
 
     contents.push({
       role: 'model',
