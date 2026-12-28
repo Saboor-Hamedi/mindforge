@@ -167,6 +167,8 @@ export function useCodeMirrorView({
   const markupComp = useRef(new Compartment()).current;
   const indentComp = useRef(new Compartment()).current;
   const scheduleCursorSyncRef = useRef<((pos: number) => void) | null>(null);
+  const contentSyncRafRef = useRef<number | null>(null);
+  const pendingContentSyncRef = useRef<{ text: string; cursor: number } | null>(null);
   // Only treat an actual cursor prop change as an external navigation request.
   // The parent may re-render for diagnostics, streaming, or other state while the
   // throttled cursor report is pending; replaying that unchanged prop snaps CM6 back.
@@ -188,6 +190,17 @@ export function useCodeMirrorView({
         onCursorChangeRef.current(safeCur, pct);
       }, 80);
     }
+  };
+
+  const scheduleContentSync = (text: string, nextCursor: number) => {
+    pendingContentSyncRef.current = { text, cursor: nextCursor };
+    if (contentSyncRafRef.current !== null) return;
+    contentSyncRafRef.current = window.requestAnimationFrame(() => {
+      contentSyncRafRef.current = null;
+      const pending = pendingContentSyncRef.current;
+      pendingContentSyncRef.current = null;
+      if (pending) onChangeContentRef.current(pending.text, pending.cursor);
+    });
   };
 
   // Mount CodeMirror 6 EditorView ONCE per mounted editor pane
@@ -264,7 +277,7 @@ export function useCodeMirrorView({
             contentRef.current = nextText;
             cursorRef.current = nextCur;
             lastReportedCursorRef.current = nextCur;
-            onChangeContentRef.current(nextText, nextCur);
+            scheduleContentSync(nextText, nextCur);
           } else if (update.selectionSet) {
             const nextCur = update.state.selection.main.head;
             if (nextCur !== cursorRef.current) {
@@ -357,6 +370,15 @@ export function useCodeMirrorView({
     return () => {
       window.cancelAnimationFrame(rafFocus);
       window.clearTimeout(bootFocusTimer);
+      if (contentSyncRafRef.current !== null) {
+        window.cancelAnimationFrame(contentSyncRafRef.current);
+        contentSyncRafRef.current = null;
+      }
+      const pendingContent = pendingContentSyncRef.current;
+      pendingContentSyncRef.current = null;
+      if (pendingContent) {
+        queueMicrotask(() => onChangeContentRef.current(pendingContent.text, pendingContent.cursor));
+      }
       if (cursorSyncRafRef.current !== null) {
         window.clearTimeout(cursorSyncRafRef.current);
         cursorSyncRafRef.current = null;
@@ -465,6 +487,11 @@ export function useCodeMirrorView({
     if (!fileSwitched && contentRef.current === file.content && view.state.doc.length === file.content.length) {
       return;
     }
+    if (contentSyncRafRef.current !== null) {
+      window.cancelAnimationFrame(contentSyncRafRef.current);
+      contentSyncRafRef.current = null;
+    }
+    pendingContentSyncRef.current = null;
     const currentDoc = view.state.doc.toString();
     if (currentDoc !== file.content || fileSwitched) {
       const clampedCur = Math.max(0, Math.min(cursorRef.current, file.content.length));

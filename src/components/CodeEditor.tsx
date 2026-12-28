@@ -185,7 +185,6 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   if (!viewRef.current) {
     cursorRef.current = cursor;
   }
-  contentRef.current = file.content;
   filesRef.current = files;
   settingsRef.current = settings;
   customKeymapsRef.current = customKeymaps;

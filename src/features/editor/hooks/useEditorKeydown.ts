@@ -641,7 +641,6 @@ export function useEditorKeydown({
 
           const nextDoc = res.text;
           const nextCur = Math.max(0, Math.min(res.cursor, nextDoc.length));
-          const shouldScroll = nextCur < view.viewport.from || nextCur > view.viewport.to;
           const isVisualLine = res.vim.subMode === 'visual_line';
           const isVisualChar = res.vim.subMode === 'visual';
           const selection =
@@ -684,7 +683,7 @@ export function useEditorKeydown({
               selection,
               effects: [
                 setVisualLinesEffect.of(visualLinesRange),
-                ...(shouldScroll ? [EditorView.scrollIntoView(nextCur, { y: 'nearest', yMargin: 48 })] : []),
+                EditorView.scrollIntoView(nextCur, { y: 'nearest', yMargin: 48 }),
               ],
             });
             contentRef.current = nextDoc;
@@ -696,7 +695,7 @@ export function useEditorKeydown({
               selection,
               effects: [
                 setVisualLinesEffect.of(visualLinesRange),
-                ...(shouldScroll ? [EditorView.scrollIntoView(nextCur, { y: 'nearest', yMargin: 48 })] : []),
+                EditorView.scrollIntoView(nextCur, { y: 'nearest', yMargin: 48 }),
               ],
             });
             cursorRef.current = nextCur;
