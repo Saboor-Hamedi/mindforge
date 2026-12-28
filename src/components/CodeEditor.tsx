@@ -5,7 +5,7 @@
  *  - src/components/CodeEditor.tsx (main editor layout & hook wiring)
  *  - src/features/editor/hooks/useCodeMirrorView.ts (CM6 EditorView mount, Compartments, doc/cursor/diag/search sync)
  *  - src/features/editor/hooks/useEditorIntelligence.ts (native Rust LSP, diagnostics, autocomplete, Quick Fix)
- *  - src/features/editor/hooks/useEditorKeydown.ts (O(1) 120fps Vim j/k/h/l, Modal Neovim engine, IDE chords)
+ *  - src/features/editor/hooks/useEditorKeydown.ts (Modal Vim motions, IDE chords, and editor actions)
  *  - src/features/editor/components/EditorOverlays.tsx (Autocomplete, Quick Fix, Hover, Wikilink, Diff, Peek, HUD)
  */
 import React, { useCallback, useDeferredValue, useMemo, useRef, useState } from 'react';
@@ -222,7 +222,6 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   const hidePopoverTimerRef = useRef<number | null>(null);
   const cursorSyncRafRef = useRef<number | null>(null);
   const lastReportedCursorRef = useRef<number>(cursor);
-  const recentEmittedCursorsRef = useRef<Map<number, number>>(new Map());
 
   const effectiveFontSize = Math.round(settings.fontSize * settings.zoomLevel * 10) / 10;
   const isPythonFile = file.language === 'python';
@@ -461,7 +460,6 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     hidePopoverTimerRef,
     cursorSyncRafRef,
     lastReportedCursorRef,
-    recentEmittedCursorsRef,
     wikilinksRef,
     jumpToDefRef,
     triggerHoverRef,
@@ -496,7 +494,6 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     isApplyingExternalRef,
     cursorSyncRafRef,
     lastReportedCursorRef,
-    recentEmittedCursorsRef,
     wikilinksRef,
     onChangeContentRef,
     onCursorChangeRef,

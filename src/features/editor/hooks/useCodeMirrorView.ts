@@ -93,7 +93,6 @@ interface UseCodeMirrorViewArgs {
   hidePopoverTimerRef: React.MutableRefObject<number | null>;
   cursorSyncRafRef: React.MutableRefObject<number | null>;
   lastReportedCursorRef: React.MutableRefObject<number>;
-  recentEmittedCursorsRef: React.MutableRefObject<Map<number, number>>;
   wikilinksRef: React.MutableRefObject<Array<{ target: string; start: number; end: number; inComment: boolean }>>;
   jumpToDefRef: React.MutableRefObject<(realOffset: number, fallbackSymbol?: string) => Promise<void>>;
   triggerHoverRef: React.MutableRefObject<(realOffset: number, left: number, top: number, quiet?: boolean) => Promise<boolean>>;
@@ -142,7 +141,6 @@ export function useCodeMirrorView({
   hidePopoverTimerRef,
   cursorSyncRafRef,
   lastReportedCursorRef,
-  recentEmittedCursorsRef,
   wikilinksRef,
   jumpToDefRef,
   triggerHoverRef,
@@ -177,13 +175,6 @@ export function useCodeMirrorView({
   scheduleCursorSyncRef.current = (nextCur: number) => {
     cursorRef.current = nextCur;
     lastReportedCursorRef.current = nextCur;
-    const now = performance.now();
-    recentEmittedCursorsRef.current.set(nextCur, now);
-    if (recentEmittedCursorsRef.current.size > 64) {
-      for (const [k, ts] of recentEmittedCursorsRef.current) {
-        if (now - ts > 1200) recentEmittedCursorsRef.current.delete(k);
-      }
-    }
     if (cursorSyncRafRef.current === null) {
       cursorSyncRafRef.current = window.setTimeout(() => {
         cursorSyncRafRef.current = null;
@@ -193,8 +184,6 @@ export function useCodeMirrorView({
         const lineNum = liveView.state.doc.lineAt(safeCur).number;
         const totalLines = Math.max(1, liveView.state.doc.lines);
         const pct = totalLines <= 1 ? 0 : Math.round(((lineNum - 1) / (totalLines - 1)) * 100);
-        const flushNow = performance.now();
-        recentEmittedCursorsRef.current.set(safeCur, flushNow);
         lastReportedCursorRef.current = safeCur;
         onCursorChangeRef.current(safeCur, pct);
       }, 80);

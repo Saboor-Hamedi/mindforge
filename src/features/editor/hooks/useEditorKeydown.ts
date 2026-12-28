@@ -1,8 +1,8 @@
 /**
  * @file src/features/editor/hooks/useEditorKeydown.ts
  * @description Capture-phase keyboard handler for CodeEditor: IDE chords, Zoom, Find/Replace,
- * F12 Go-to-Definition, Quick Fix (Ctrl+.), Autocomplete navigation, O(1) 120fps CM6
- * Normal-mode j/k/h/l navigation, Modal Neovim engine, and Insert-mode completion triggers.
+ * F12 Go-to-Definition, Quick Fix (Ctrl+.), Autocomplete navigation, Modal Vim motions,
+ * and Insert-mode completion triggers.
  * @calledBy src/components/CodeEditor.tsx
  */
 import React, { useCallback } from 'react';
@@ -22,7 +22,6 @@ import { eventToKeyCombo, normalizeKeyCombo } from '../../../utils/vscodeImport'
 import { handleVimKey, VimState } from '../../../utils/vimEngine';
 import { getVisualSelection } from '../../nvim/utils/vimTypesAndMotions';
 import { setVisualLinesEffect } from '../cm6/cmExtensions';
-import { computeFastNavTarget, keyToFastNavDirection } from './editorKeydownMotion';
 import {
   computeMinimalChange,
   expandLineRangeForFolds,
@@ -64,7 +63,6 @@ interface UseEditorKeydownArgs {
   isApplyingExternalRef: React.MutableRefObject<boolean>;
   cursorSyncRafRef: React.MutableRefObject<number | null>;
   lastReportedCursorRef: React.MutableRefObject<number>;
-  recentEmittedCursorsRef: React.MutableRefObject<Map<number, number>>;
   wikilinksRef: React.MutableRefObject<Array<{ target: string; start: number; end: number; inComment: boolean }>>;
   onChangeContentRef: React.MutableRefObject<(nextContent: string, nextCursor?: number) => void>;
   onCursorChangeRef: React.MutableRefObject<(nextCursor: number, scrollPct: number) => void>;
@@ -111,7 +109,6 @@ export function useEditorKeydown({
   isApplyingExternalRef,
   cursorSyncRafRef,
   lastReportedCursorRef,
-  recentEmittedCursorsRef,
   wikilinksRef,
   onChangeContentRef,
   onCursorChangeRef,
@@ -153,111 +150,6 @@ export function useEditorKeydown({
       const mod = e.ctrlKey || e.metaKey;
       const key = e.key.toLowerCase();
       const isFunctionKey = e.key.length >= 2 && e.key[0] === 'F' && e.key.charCodeAt(1) >= 48 && e.key.charCodeAt(1) <= 57;
-
-      // Ultra-fast O(1) native CM6 path for Normal, Visual, and Visual-Line j / k / h / l / Arrow motions.
-      // Runs BEFORE any keybinding array scans or doc.toString() serializations for zero-latency 120fps motion,
-      // and cleanly skips over folded blocks in every modal state.
-      const fastVim = vimRef.current;
-      const shiftedVimVertical = e.shiftKey && (e.key === 'J' || e.key === 'K');
-      const isFastNavMode =
-        fastVim.subMode === 'normal' ||
-        fastVim.subMode === 'visual' ||
-        fastVim.subMode === 'visual_line';
-      const fastNavDir =
-        isFastNavMode &&
-        !fastVim.pending &&
-        !mod &&
-        !e.altKey &&
-        (!e.shiftKey || shiftedVimVertical) &&
-        (fastVim.subMode === 'normal' || !autocomplete) &&
-        !quickFixMenu
-          ? keyToFastNavDirection(key)
-          : null;
-      if (fastNavDir) {
-        e.preventDefault();
-        e.stopPropagation();
-        if (autocomplete) setAutocomplete(null);
-        const isFastVisualChar = fastVim.subMode === 'visual';
-        const isFastVisualLine = fastVim.subMode === 'visual_line';
-        const doc = view.state.doc;
-        const curPos = isFastVisualChar
-          ? Math.max(0, Math.min(cursorRef.current, doc.length))
-          : view.state.selection.main.head;
-        const curLine = doc.lineAt(curPos);
-        const { nextCursor: nextCur, nextDesiredCol: nextWant } = computeFastNavTarget({
-          direction: fastNavDir,
-          curPos,
-          curLine,
-          lineCount: doc.lines,
-          desiredCol: fastVim.desiredCol ?? null,
-          isVisualChar: isFastVisualChar,
-          getLine: (lineNumber) => doc.line(lineNumber),
-          getFoldedBlockAtLine: (lineNumber) => getFoldedBlockAtLine(view.state, lineNumber),
-        });
-
-        const nextVim = { ...fastVim, desiredCol: nextWant };
-        vimRef.current = nextVim;
-        if (nextCur !== curPos) {
-          const shouldScroll = nextCur < view.viewport.from || nextCur > view.viewport.to;
-          const selection =
-            isFastVisualChar && fastVim.anchor !== null
-              ? (() => {
-                  const anchorPos = Math.max(0, Math.min(fastVim.anchor, doc.length));
-                  return nextCur >= anchorPos
-                    ? EditorSelection.range(anchorPos, Math.min(nextCur + 1, doc.length))
-                    : EditorSelection.range(Math.min(anchorPos + 1, doc.length), nextCur);
-                })()
-              : EditorSelection.cursor(nextCur);
-
-          const visualLinesRange = isFastVisualLine
-            ? (() => {
-                const anchorPos = Math.max(0, Math.min(fastVim.anchor ?? nextCur, doc.length));
-                const expanded = expandLineRangeForFolds(
-                  view.state,
-                  doc.lineAt(anchorPos).number,
-                  doc.lineAt(nextCur).number
-                );
-                return { fromLine: expanded.startLine, toLine: expanded.endLine };
-              })()
-            : null;
-
-          isApplyingExternalRef.current = true;
-          view.dispatch({
-            selection,
-            effects: [
-              ...(isFastVisualLine ? [setVisualLinesEffect.of(visualLinesRange)] : []),
-              ...(shouldScroll ? [EditorView.scrollIntoView(nextCur, { y: 'nearest', yMargin: 48 })] : []),
-            ],
-          });
-          isApplyingExternalRef.current = false;
-          cursorRef.current = nextCur;
-          lastReportedCursorRef.current = nextCur;
-          const emitNow = performance.now();
-          recentEmittedCursorsRef.current.set(nextCur, emitNow);
-          if (recentEmittedCursorsRef.current.size > 64) {
-            for (const [k, ts] of recentEmittedCursorsRef.current) {
-              if (emitNow - ts > 1200) recentEmittedCursorsRef.current.delete(k);
-            }
-          }
-          // Throttle React status-bar cursor sync during rapid j/k without reading
-          // scroller.scrollHeight (which forces synchronous layout reflow on folded blocks!).
-          if (cursorSyncRafRef.current === null) {
-            cursorSyncRafRef.current = window.setTimeout(() => {
-              cursorSyncRafRef.current = null;
-              const liveView = viewRef.current;
-              if (!liveView) return;
-              const safeCur = Math.max(0, Math.min(cursorRef.current, liveView.state.doc.length));
-              const lineNum = liveView.state.doc.lineAt(safeCur).number;
-              const totalLines = Math.max(1, liveView.state.doc.lines);
-              const pct = totalLines <= 1 ? 0 : Math.round(((lineNum - 1) / (totalLines - 1)) * 100);
-              recentEmittedCursorsRef.current.set(safeCur, performance.now());
-              lastReportedCursorRef.current = safeCur;
-              onCursorChangeRef.current(safeCur, pct);
-            }, 80);
-          }
-        }
-        return;
-      }
 
       const pressedCombo = mod || e.altKey || isFunctionKey ? eventToKeyCombo(e.nativeEvent) : '';
       const matchesAction = (id: AppSettings['keybindings'][number]['id'], fallback: string) => {
@@ -490,6 +382,13 @@ export function useEditorKeydown({
 
       // Never let Vim intercept global IDE chords (Alt+<key>, Ctrl+Shift+<key>)
       const currentVim = vimRef.current;
+      const vimInputKey =
+        !mod &&
+        !e.altKey &&
+        currentVim.subMode !== 'insert' &&
+        (e.key === 'J' || e.key === 'K')
+          ? e.key.toLowerCase()
+          : e.key;
       if (
         !e.altKey &&
         !(mod && e.shiftKey) &&
@@ -722,7 +621,7 @@ export function useEditorKeydown({
         }
 
         const res = handleVimKey(
-          e.key,
+          vimInputKey,
           mod,
           docStr,
           curPos,
@@ -742,6 +641,7 @@ export function useEditorKeydown({
 
           const nextDoc = res.text;
           const nextCur = Math.max(0, Math.min(res.cursor, nextDoc.length));
+          const shouldScroll = nextCur < view.viewport.from || nextCur > view.viewport.to;
           const isVisualLine = res.vim.subMode === 'visual_line';
           const isVisualChar = res.vim.subMode === 'visual';
           const selection =
@@ -784,7 +684,7 @@ export function useEditorKeydown({
               selection,
               effects: [
                 setVisualLinesEffect.of(visualLinesRange),
-                EditorView.scrollIntoView(nextCur, { y: 'nearest', yMargin: 48 }),
+                ...(shouldScroll ? [EditorView.scrollIntoView(nextCur, { y: 'nearest', yMargin: 48 })] : []),
               ],
             });
             contentRef.current = nextDoc;
@@ -796,12 +696,11 @@ export function useEditorKeydown({
               selection,
               effects: [
                 setVisualLinesEffect.of(visualLinesRange),
-                EditorView.scrollIntoView(nextCur, { y: 'nearest', yMargin: 48 }),
+                ...(shouldScroll ? [EditorView.scrollIntoView(nextCur, { y: 'nearest', yMargin: 48 })] : []),
               ],
             });
             cursorRef.current = nextCur;
             lastReportedCursorRef.current = nextCur;
-            recentEmittedCursorsRef.current.set(nextCur, performance.now());
             if (cursorSyncRafRef.current === null) {
               cursorSyncRafRef.current = window.setTimeout(() => {
                 cursorSyncRafRef.current = null;
@@ -811,7 +710,6 @@ export function useEditorKeydown({
                 const lineNum = liveView.state.doc.lineAt(safeCur).number;
                 const totalLines = Math.max(1, liveView.state.doc.lines);
                 const pct = totalLines <= 1 ? 0 : Math.round(((lineNum - 1) / (totalLines - 1)) * 100);
-                recentEmittedCursorsRef.current.set(safeCur, performance.now());
                 lastReportedCursorRef.current = safeCur;
                 onCursorChangeRef.current(safeCur, pct);
               }, 80);
@@ -819,7 +717,11 @@ export function useEditorKeydown({
           }
           isApplyingExternalRef.current = false;
           vimRef.current = res.vim;
-          onVimChangeRef.current(res.vim);
+          const isSimpleMotion =
+            !mod &&
+            !e.altKey &&
+            ['h', 'j', 'k', 'l', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(vimInputKey);
+          if (!isSimpleMotion) onVimChangeRef.current(res.vim);
 
           if (res.openCommandDock) onOpenCommandDockRef.current();
           if (res.openSearchPrompt) {
@@ -912,7 +814,6 @@ export function useEditorKeydown({
       isApplyingExternalRef,
       cursorSyncRafRef,
       lastReportedCursorRef,
-      recentEmittedCursorsRef,
       wikilinksRef,
       onChangeContentRef,
       onCursorChangeRef,
