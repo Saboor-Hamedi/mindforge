@@ -312,9 +312,20 @@ export function createMfFolding(): Extension {
         const el = document.createElement('span');
         el.className = 'mf-fold-chevron';
         el.title = open ? 'Fold block' : 'Unfold block';
-        el.innerHTML = open
-          ? '<svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6l4 4 4-4"/></svg>'
-          : '<svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4l4 4-4 4"/></svg>';
+        const svgNs = 'http://www.w3.org/2000/svg';
+        const svg = document.createElementNS(svgNs, 'svg');
+        svg.setAttribute('width', '11');
+        svg.setAttribute('height', '11');
+        svg.setAttribute('viewBox', '0 0 16 16');
+        svg.setAttribute('fill', 'none');
+        svg.setAttribute('stroke', 'currentColor');
+        svg.setAttribute('stroke-width', '1.8');
+        svg.setAttribute('stroke-linecap', 'round');
+        svg.setAttribute('stroke-linejoin', 'round');
+        const pathEl = document.createElementNS(svgNs, 'path');
+        pathEl.setAttribute('d', open ? 'M4 6l4 4 4-4' : 'M6 4l4 4-4 4');
+        svg.appendChild(pathEl);
+        el.appendChild(svg);
         return el;
       },
     }),
@@ -395,16 +406,19 @@ export function createDimInactiveLines(enabled: boolean): Extension {
   return ViewPlugin.fromClass(
     class {
       decorations: DecorationSet;
+      lastActiveLine: number;
       constructor(view: EditorView) {
-        this.decorations = this.build(view);
+        this.lastActiveLine = view.state.doc.lineAt(view.state.selection.main.head).number;
+        this.decorations = this.build(view, this.lastActiveLine);
       }
       update(update: ViewUpdate) {
-        if (update.docChanged || update.selectionSet || update.viewportChanged) {
-          this.decorations = this.build(update.view);
+        const nextLine = update.state.doc.lineAt(update.state.selection.main.head).number;
+        if (update.docChanged || update.viewportChanged || nextLine !== this.lastActiveLine) {
+          this.lastActiveLine = nextLine;
+          this.decorations = this.build(update.view, nextLine);
         }
       }
-      build(view: EditorView): DecorationSet {
-        const activeLine = view.state.doc.lineAt(view.state.selection.main.head).number;
+      build(view: EditorView, activeLine: number): DecorationSet {
         const fromLine = Math.max(1, activeLine - 3);
         const toLine = Math.min(view.state.doc.lines, activeLine + 3);
         const builder = new RangeSetBuilder<Decoration>();

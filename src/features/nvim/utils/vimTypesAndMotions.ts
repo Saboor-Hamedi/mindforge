@@ -64,16 +64,22 @@ export interface VimStepResult {
   statusMessage?: string;
 }
 
-export function getLineBounds(text: string, pos: number): { start: number; end: number; lineIdx: number; col: number } {
+/** O(line length) line span helper — skips counting lineIdx from offset 0. */
+export function getLineSpan(text: string, pos: number): { start: number; end: number; col: number } {
   const clamped = Math.max(0, Math.min(pos, text.length));
   const start = clamped === 0 ? 0 : text.lastIndexOf('\n', clamped - 1) + 1;
   const nextNl = text.indexOf('\n', clamped);
   const end = nextNl === -1 ? text.length : nextNl;
+  return { start, end, col: clamped - start };
+}
+
+export function getLineBounds(text: string, pos: number): { start: number; end: number; lineIdx: number; col: number } {
+  const { start, end, col } = getLineSpan(text, pos);
   let lineIdx = 0;
   for (let i = 0; i < start; i++) {
     if (text.charCodeAt(i) === 10) lineIdx++;
   }
-  return { start, end, lineIdx, col: clamped - start };
+  return { start, end, lineIdx, col };
 }
 
 export function moveVertical(
@@ -82,7 +88,7 @@ export function moveVertical(
   delta: number,
   preferredCol?: number | null
 ): number {
-  const { start, end, col } = getLineBounds(text, pos);
+  const { start, end, col } = getLineSpan(text, pos);
   const wantCol = typeof preferredCol === 'number' ? preferredCol : col;
 
   let curStart = start;
@@ -186,7 +192,7 @@ export function findMatchingBracket(text: string, cursor: number): number | null
   let startPos = cursor;
   if (!pairMap[text[startPos]]) {
     // Neovim `%` searches forward on the current line for the next bracket if not standing on one
-    const { end } = getLineBounds(text, cursor);
+    const { end } = getLineSpan(text, cursor);
     let found = -1;
     for (let i = cursor + 1; i < end; i++) {
       if (pairMap[text[i]]) {
@@ -264,17 +270,48 @@ export function findTextObjectRange(text: string, cursor: number, around: boolea
   }
 
   if (['"', "'", '`'].includes(obj)) {
-    const { start: lineStart, end: lineEnd } = getLineBounds(text, cursor);
+    const { start: lineStart, end: lineEnd } = getLineSpan(text, cursor);
     const line = text.slice(lineStart, lineEnd);
     const localCol = cursor - lineStart;
-    let left = line.lastIndexOf(obj, localCol);
-    let right = line.indexOf(obj, localCol + (line[localCol] === obj ? 1 : 0));
-    if (left === -1 || right === -1 || left === right) {
-      const first = line.indexOf(obj);
-      const second = first !== -1 ? line.indexOf(obj, first + 1) : -1;
-      if (first === -1 || second === -1) return null;
-      left = first;
-      right = second;
+    const isEscaped = (idx: number) => {
+      let slashes = 0;
+      for (let k = idx - 1; k >= 0 && line[k] === '\\'; k--) slashes++;
+      return slashes % 2 === 1;
+    };
+    const quotePositions: number[] = [];
+    for (let i = 0; i < line.length; i++) {
+      if (line[i] === obj && !isEscaped(i)) quotePositions.push(i);
+    }
+    if (quotePositions.length < 2) return null;
+    let left = -1;
+    let right = -1;
+    for (let p = 0; p + 1 < quotePositions.length; p += 2) {
+      const a = quotePositions[p];
+      const b = quotePositions[p + 1];
+      if (localCol >= a && localCol <= b) {
+        left = a;
+        right = b;
+        break;
+      }
+      if (a > localCol) {
+        left = a;
+        right = b;
+        break;
+      }
+    }
+    if (left === -1 || right === -1) {
+      // Fallback to nearest enclosing/first pair
+      for (let p = 0; p + 1 < quotePositions.length; p++) {
+        if (quotePositions[p] <= localCol && quotePositions[p + 1] >= localCol) {
+          left = quotePositions[p];
+          right = quotePositions[p + 1];
+          break;
+        }
+      }
+      if (left === -1) {
+        left = quotePositions[0];
+        right = quotePositions[1];
+      }
     }
     return around ? [lineStart + left, lineStart + right + 1] : [lineStart + left + 1, lineStart + right];
   }
@@ -318,8 +355,8 @@ export function getVisualSelection(text: string, subMode: VimSubMode, anchor: nu
   const low = Math.min(anchor, cursor);
   const high = Math.max(anchor, cursor);
   if (subMode === 'visual_line') {
-    const a = getLineBounds(text, low).start;
-    const b = getLineBounds(text, high).end;
+    const a = getLineSpan(text, low).start;
+    const b = getLineSpan(text, high).end;
     return [a, Math.min(text.length, b + (b < text.length ? 1 : 0))];
   }
   return [low, Math.min(text.length, high + 1)];

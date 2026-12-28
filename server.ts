@@ -34,7 +34,6 @@ import {
 } from './scripts/agentDb.ts';
 import type { LspServerId } from './src/features/lsp/lspRegistry.ts';
 import type { CodeLanguage } from './src/types.ts';
-import { createInlineToolCallFilter, parseInlineToolCalls } from './src/features/agent/inlineToolCalls.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
@@ -550,6 +549,112 @@ function withLineNumbers(content: string): string {
     .join('\n');
 }
 
+function extractCompactOutline(content: string, language: string): string[] {
+  const lines = content.split('\n');
+  const lang = (language || '').toLowerCase();
+  const out: string[] = [];
+  let inFence = false;
+  for (let i = 0; i < lines.length && out.length < 80; i++) {
+    const line = lines[i];
+    const t = line.trim();
+    if (!t) continue;
+    if (lang === 'markdown' || lang === 'md') {
+      if (t.startsWith('```')) inFence = !inFence;
+      else if (!inFence && /^#{1,4}\s+/.test(t)) out.push(`L${i + 1}: ${t.slice(0, 72)}`);
+    } else if (lang === 'python' || lang === 'py') {
+      const m = line.match(/^(\s*)(class\s+[A-Za-z_]\w*|(?:async\s+)?def\s+[A-Za-z_]\w*\s*\([^)]*\))/);
+      if (m) out.push(`L${i + 1}: ${m[1].length > 0 ? '  ' : ''}${m[2].slice(0, 76)}`);
+    } else if (lang === 'sql') {
+      const m = t.match(/^(CREATE\s+(?:OR\s+REPLACE\s+)?(?:TABLE|VIEW|INDEX|FUNCTION)\s+(?:IF\s+NOT\s+EXISTS\s+)?[A-Za-z0-9_."`]+|WITH\s+[A-Za-z0-9_]+\s+AS\s*\(|ALTER\s+TABLE\s+[A-Za-z0-9_."`]+)/i);
+      if (m) out.push(`L${i + 1}: ${m[1].slice(0, 76)}`);
+    } else if (lang === 'rust' || lang === 'rs') {
+      const m = t.match(/^((?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:fn|struct|enum|trait|impl)\s+[A-Za-z0-9_<>:]+)/);
+      if (m) out.push(`L${i + 1}: ${m[1].slice(0, 76)}`);
+    } else if (lang === 'lua') {
+      const m = t.match(/^((?:local\s+)?function\s+[A-Za-z0-9_.:]+|vim\.keymap\.set\([^,]+,\s*["'][^"']+["'])/);
+      if (m) out.push(`L${i + 1}: ${m[1].slice(0, 76)}`);
+    } else {
+      const m = t.match(/^(?:export\s+)?(?:default\s+)?((?:async\s+)?function\s+[A-Za-z_$][\w$]*|class\s+[A-Za-z_$][\w$]*|(?:interface|type|enum)\s+[A-Za-z_$][\w$]*|const\s+[A-Za-z_$][\w$]*\s*(?::[^=]+)?=\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>)/);
+      if (m) out.push(`L${i + 1}: ${m[1].slice(0, 76)}`);
+    }
+  }
+  return out;
+}
+
+function runLightweightDiagnostics(content: string, language: string): string[] {
+  const lines = content.split('\n');
+  const lang = (language || '').toLowerCase();
+  const issues: string[] = [];
+  const stack: Array<{ ch: string; line: number }> = [];
+  const pairs: Record<string, string> = { '(': ')', '[': ']', '{': '}' };
+  const closers: Record<string, string> = { ')': '(', ']': '[', '}': '{' };
+
+  for (let i = 0; i < lines.length && issues.length < 25; i++) {
+    const ln = lines[i];
+    const trimmed = ln.trim();
+    if (/\b(TODO|FIXME|HACK|BUG)\b/.test(ln)) {
+      issues.push(`L${i + 1} [note]: ${trimmed.slice(0, 90)}`);
+    }
+    if (lang === 'python' || lang === 'py') {
+      if (/^\s*except\s*:\s*$/.test(ln)) issues.push(`L${i + 1} [warn]: bare except clause catches SystemExit/KeyboardInterrupt`);
+      if (/def\s+\w+\([^)]*=\s*(\[\]|\{\})/.test(ln)) issues.push(`L${i + 1} [warn]: mutable default argument in function signature`);
+      if (/^\t+ +|^ +\t+/.test(ln)) issues.push(`L${i + 1} [warn]: mixed tabs and spaces in indentation`);
+      if (/^(?:if|elif|else|for|while|def|class|try|except|finally|with)\b.*[^:\s\\#]\s*$/.test(trimmed) && !trimmed.includes('#') && !trimmed.includes('(') && !trimmed.includes('[') && !trimmed.includes('{')) {
+        issues.push(`L${i + 1} [syntax]: statement may be missing trailing ':'`);
+      }
+      if (/\beval\(|\bexec\(|\bpickle\.loads?\(/.test(ln)) issues.push(`L${i + 1} [warn]: dynamic execution or unsafe deserialization call`);
+    } else if (lang === 'sql') {
+      if (/^\s*(DELETE\s+FROM|UPDATE)\s+\S+(?![\s\S]*\bWHERE\b)/i.test(trimmed) && !/WHERE/i.test(content.slice(0, 4000))) {
+        issues.push(`L${i + 1} [warn]: ${trimmed.split(/\s+/)[0].toUpperCase()} without visible WHERE clause`);
+      }
+      if (/SELECT\s+\*/i.test(trimmed)) issues.push(`L${i + 1} [note]: SELECT * — consider explicit columns`);
+    } else if (lang === 'typescript' || lang === 'javascript' || lang === 'ts' || lang === 'js') {
+      if (/\beval\(|new\s+Function\(|dangerouslySetInnerHTML/.test(ln)) {
+        issues.push(`L${i + 1} [warn]: potentially unsafe dynamic code or HTML sink`);
+      }
+      if (/catch\s*\([^)]*\)\s*\{\s*\}/.test(trimmed)) {
+        issues.push(`L${i + 1} [note]: empty catch block swallows errors silently`);
+      }
+    }
+
+    // Track basic delimiter balance outside comments/strings
+    if (lang !== 'markdown' && lang !== 'md' && lang !== 'text') {
+      let inStr: string | null = null;
+      for (let c = 0; c < ln.length; c++) {
+        const ch = ln[c];
+        const prev = c > 0 ? ln[c - 1] : '';
+        if (inStr) {
+          if (ch === inStr && prev !== '\\') inStr = null;
+          continue;
+        }
+        if ((lang === 'python' || lang === 'bash') && ch === '#') break;
+        if ((lang === 'sql' || lang === 'lua') && ch === '-' && ln[c + 1] === '-') break;
+        if (ch === '/' && ln[c + 1] === '/' && (lang === 'typescript' || lang === 'javascript' || lang === 'rust')) break;
+        if (ch === '"' || ch === "'" || ch === '`') {
+          inStr = ch;
+          continue;
+        }
+        if (pairs[ch]) stack.push({ ch, line: i + 1 });
+        else if (closers[ch]) {
+          const top = stack[stack.length - 1];
+          if (top && top.ch === closers[ch]) stack.pop();
+          else if (issues.length < 25) issues.push(`L${i + 1} [syntax]: unmatched '${ch}'`);
+        }
+      }
+    }
+  }
+  for (const rem of stack.slice(0, 3)) {
+    if (issues.length < 25) issues.push(`L${rem.line} [syntax]: unclosed '${rem.ch}'`);
+  }
+  return issues;
+}
+
+function isIdeWorkflowQuestion(prompt: string): boolean {
+  return /\b(mindforge|mf\s+ide|init\.lua|shortcut|keybind|keymap|theme|icon\s*pack|marketplace|neovim|nvim|mason|lsp|command\s*dock|split|tab|terminal|lunaline|dim|twilight|setting|exclusion|brain|session|fts|emmet|checkhealth)\b/i.test(
+    prompt
+  );
+}
+
 function buildProjectSystemInstruction(params: {
   files: ProjectFilePayload[];
   activeFilePath: string | null;
@@ -572,31 +677,24 @@ function buildProjectSystemInstruction(params: {
   } = params;
 
   const compactTree = files
-    .slice(0, 60)
-    .map((f) => `- ${f.path} (${f.language || 'text'}, ${f.content.split('\n').length}L)`)
-    .join('\n');
+    .slice(0, 45)
+    .map((f) => `${f.path} (${f.content.split('\n').length}L)`)
+    .join(', ');
 
   return [
-    'You are the MINDFORGE IDE Engineering Mentor & Bug Investigator.',
-    'Use your workspace tools (`list_files`, `read_file`, `search_files`, `get_active_excerpt`, `search_brain`) on demand to inspect ONLY the specific files/lines or MF IDE `/brain` docs needed — never guess file contents or IDE features.',
+    'You are the MINDFORGE Engineering Mentor — a calm, concise coding teacher and bug investigator.',
+    'Tools: `get_file_outline`, `get_file_slice_around`, `get_symbol_usages`, `get_file_diagnostics`, `read_file`, `search_files`, `get_active_excerpt`, `list_files`, `search_brain`.',
+    'Token discipline: start with `get_file_outline` or `get_file_slice_around` or `get_file_diagnostics` before reading larger chunks with `read_file`.',
     '',
-    'RULES:',
-    '1. IDE Usage & Shortcuts First: When the user asks how to use, toggle, or customize an MF IDE feature, shortcut, theme, icon pack, LSP, or setting, answer using `search_brain` with the EXACT shortcut, the `:command`, and a ready-to-paste `init.lua` snippet (`vim.keymap.set(...)` / `vim.opt.*`). NEVER show internal MF IDE source code or `[[src/components/...]]` links for IDE usage questions unless the user explicitly asks to inspect or edit MF IDE source code.',
-    '2. For coding/debugging questions in the user\'s project: pinpoint root causes with [[path/to/file]] + line numbers and give concise, actionable steps (at most 3-6 line focused snippets).',
-    '3. Respect workspace exclusions: ' +
-      (excludePatterns.length > 0 ? excludePatterns.join(', ') : '(none)') +
-      '.',
-    '4. Keep answers crisp, direct, and low-token.',
-    '5. Invoke tools only through the native tool-calling interface. Never print raw tool-call XML/DSML markup in your reply.',
+    'MENTORING RULES:',
+    '1. Teach, do not auto-rewrite: when the user asks to update or fix a file (e.g., updating a Python script), NEVER write out the entire replacement file unless they explicitly ask for the full file. Instead: (a) state what needs to change & why in 1–2 lines, (b) point to exact [[path/to/file]] + line numbers, (c) show only the minimal focused snippet (typically 3–12 lines) they can type/adapt themselves, and (d) end with one brief check/test step or hint so they truly learn.',
+    '2. For IDE usage, shortcuts, themes, LSP, or settings questions, call `search_brain` and give the exact shortcut, `:command`, and minimal `init.lua` snippet. Do NOT cite internal IDE source files unless asked.',
+    '3. Respect exclusions: ' + (excludePatterns.length > 0 ? excludePatterns.join(', ') : '(none)') + '.',
+    '4. Be crisp, encouraging, and low-token.',
     '',
-    `CONTEXT:`,
-    `- Scope: ${scope === 'active' ? 'Active & @mentioned files' : 'Workspace'}`,
-    `- Active File: ${activeFilePath ?? '(none)'}${activeCursorLine ? ` (Line ${activeCursorLine})` : ''}`,
-    `- SQL Dialect: ${sqlDialect.toUpperCase()}`,
-    mentionedPaths.length > 0 ? `- Pinned @mentions: ${mentionedPaths.join(', ')}` : '',
-    ideKnowledgeContext ? `\nIDE DOCS:\n${ideKnowledgeContext.slice(0, 4000)}` : '',
-    `\nWORKSPACE INDEX (${files.length} files${files.length > 60 ? ', showing first 60 — use list_files/search_files for more' : ''}):`,
-    compactTree || '(empty)',
+    `CONTEXT: scope=${scope === 'active' ? 'active+mentions' : 'workspace'} | active=${activeFilePath ?? '(none)'}${activeCursorLine ? `:L${activeCursorLine}` : ''} | sql=${sqlDialect.toUpperCase()}${mentionedPaths.length > 0 ? ` | pinned=${mentionedPaths.join(', ')}` : ''}`,
+    ideKnowledgeContext ? `\nIDE DOCS:\n${ideKnowledgeContext.slice(0, 2800)}` : '',
+    `\nFILES (${files.length}${files.length > 45 ? ', first 45 — use list_files' : ''}): ${compactTree || '(empty)'}`,
   ]
     .filter(Boolean)
     .join('\n');
@@ -694,10 +792,110 @@ function createWorkspaceToolExecutor(params: {
       };
     }
 
+    if (name === 'get_file_outline') {
+      const reqPath = typeof args.path === 'string' ? args.path : '';
+      const found = findFile(reqPath);
+      if (!found) {
+        return { detail: `Outline ${reqPath}`, result: `File not found or excluded: ${reqPath}` };
+      }
+      const totalLines = found.content.split('\n').length;
+      const outline = extractCompactOutline(found.content, found.language || '');
+      return {
+        detail: `Outline ${found.path}`,
+        result: outline.length
+          ? `OUTLINE: ${found.path} (${totalLines} lines)\n${outline.join('\n')}`
+          : `OUTLINE: ${found.path} (${totalLines} lines) — no top-level symbols detected; use get_file_slice_around or read_file.`,
+      };
+    }
+
+    if (name === 'get_file_slice_around') {
+      const reqPath = typeof args.path === 'string' ? args.path : '';
+      const found = findFile(reqPath);
+      if (!found) {
+        return { detail: `Slice ${reqPath}`, result: `File not found or excluded: ${reqPath}` };
+      }
+      const query = typeof args.query === 'string' ? args.query.trim() : '';
+      const allLines = found.content.split('\n');
+      const radius = Math.max(8, Math.min(50, Number(args.radius) || 20));
+      let center = Number(args.line) || 0;
+      if (!center && query) {
+        const asLine = Number(query);
+        if (Number.isInteger(asLine) && asLine >= 1 && asLine <= allLines.length) {
+          center = asLine;
+        } else {
+          const qLow = query.toLowerCase();
+          const hitIdx = allLines.findIndex((ln) => ln.toLowerCase().includes(qLow));
+          if (hitIdx >= 0) center = hitIdx + 1;
+        }
+      }
+      if (!center) {
+        return {
+          detail: `Slice ${found.path} ("${query}")`,
+          result: `"${query}" not found in ${found.path} (${allLines.length} lines). Try get_file_outline first.`,
+        };
+      }
+      const start = Math.max(1, center - radius);
+      const end = Math.min(allLines.length, center + radius);
+      const slice = allLines
+        .slice(start - 1, end)
+        .map((ln, idx) => `${String(start + idx).padStart(3, ' ')} | ${ln}`)
+        .join('\n');
+      return {
+        detail: `Slice ${found.path} L${start}-${end}`,
+        result: `FILE: ${found.path} (around L${center}, showing L${start}-${end} of ${allLines.length})\n${slice}`,
+      };
+    }
+
+    if (name === 'get_symbol_usages') {
+      const symbol = typeof args.symbol === 'string' ? args.symbol.trim() : '';
+      const pathFilter = typeof args.pathFilter === 'string' ? args.pathFilter.trim().toLowerCase() : '';
+      if (!symbol) return { detail: 'Symbol usages', result: 'symbol is required.' };
+      const escaped = symbol.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const re = new RegExp(`\\b${escaped}\\b`);
+      const defs: string[] = [];
+      const refs: string[] = [];
+      const defRe = new RegExp(
+        `^\\s*(?:export\\s+)?(?:default\\s+)?(?:async\\s+)?(?:def|class|function|interface|type|enum|const|let|var|CREATE\\s+TABLE|fn|struct)\\s+${escaped}\\b`
+      );
+      for (const f of files) {
+        if (pathFilter && !f.path.toLowerCase().includes(pathFilter)) continue;
+        const lines = f.content.split('\n');
+        for (let i = 0; i < lines.length; i++) {
+          const ln = lines[i];
+          if (!re.test(ln)) continue;
+          const entry = `${f.path}:${i + 1}: ${ln.trim().slice(0, 110)}`;
+          if (defRe.test(ln) && defs.length < 6) defs.push(`[def] ${entry}`);
+          else if (refs.length < 16) refs.push(`[ref] ${entry}`);
+          if (defs.length >= 6 && refs.length >= 16) break;
+        }
+        if (defs.length >= 6 && refs.length >= 16) break;
+      }
+      const combined = [...defs, ...refs];
+      return {
+        detail: `Usages of ${symbol}`,
+        result: combined.length ? combined.join('\n') : `No exact word usages found for "${symbol}".`,
+      };
+    }
+
+    if (name === 'get_file_diagnostics') {
+      const reqPath = typeof args.path === 'string' ? args.path : activeFilePath || '';
+      const found = findFile(reqPath);
+      if (!found) {
+        return { detail: `Diagnose ${reqPath}`, result: `File not found or excluded: ${reqPath}` };
+      }
+      const issues = runLightweightDiagnostics(found.content, found.language || '');
+      return {
+        detail: `Diagnostics ${found.path}`,
+        result: issues.length
+          ? `DIAGNOSTICS: ${found.path} (${issues.length} item${issues.length === 1 ? '' : 's'})\n${issues.join('\n')}`
+          : `DIAGNOSTICS: ${found.path} — no quick static issues detected.`,
+      };
+    }
+
     if (name === 'search_brain') {
       const q = typeof args.query === 'string' ? args.query.trim() : '';
       if (!q) return { detail: 'search_brain', result: 'Query is required.' };
-      const limit = Math.max(1, Math.min(6, Number(args.limit) || 4));
+      const limit = Math.max(1, Math.min(6, Number(args.limit) || 3));
       const hits = searchBrainFts(q, limit);
       if (hits.length === 0) {
         return { detail: `Searching /brain "${q}"`, result: `No /brain documentation matches for "${q}".` };
@@ -705,7 +903,7 @@ function createWorkspaceToolExecutor(params: {
       return {
         detail: `Searching /brain "${q}"`,
         result: hits
-          .map((h) => `### ${h.title} (${h.relPath})\n${h.snippet || h.content.slice(0, 800)}`)
+          .map((h) => `### ${h.title} (${h.relPath})\n${h.snippet || h.content.slice(0, 650)}`)
           .join('\n\n'),
       };
     }
@@ -714,6 +912,60 @@ function createWorkspaceToolExecutor(params: {
   };
 
   const openAiToolDefs = [
+    {
+      type: 'function',
+      function: {
+        name: 'get_file_outline',
+        description: 'Return compact list of functions, classes, headings, or SQL tables with line numbers (lowest-token way to inspect a file).',
+        parameters: {
+          type: 'object',
+          properties: { path: { type: 'string', description: 'Relative workspace file path' } },
+          required: ['path'],
+        },
+      },
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'get_file_slice_around',
+        description: 'Jump directly to a function name, keyword, or line number in a file and return a tight window around it.',
+        parameters: {
+          type: 'object',
+          properties: {
+            path: { type: 'string', description: 'Relative workspace file path' },
+            query: { type: 'string', description: 'Function/symbol name, keyword, or 1-based line number' },
+            radius: { type: 'number', description: 'Lines above/below match (default 20, max 50)' },
+          },
+          required: ['path', 'query'],
+        },
+      },
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'get_symbol_usages',
+        description: 'Find definitions and references of an exact identifier across the workspace (compact, max 22 hits).',
+        parameters: {
+          type: 'object',
+          properties: {
+            symbol: { type: 'string', description: 'Exact identifier name' },
+            pathFilter: { type: 'string', description: 'Optional path filter' },
+          },
+          required: ['symbol'],
+        },
+      },
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'get_file_diagnostics',
+        description: 'Run fast static checks (syntax balance, common Python/JS/SQL pitfalls, TODO/FIXME notes) on a file without reading the whole file.',
+        parameters: {
+          type: 'object',
+          properties: { path: { type: 'string', description: 'File path (defaults to active file)' } },
+        },
+      },
+    },
     {
       type: 'function',
       function: {
@@ -777,7 +1029,7 @@ function createWorkspaceToolExecutor(params: {
           type: 'object',
           properties: {
             query: { type: 'string', description: 'Keywords to search in /brain docs' },
-            limit: { type: 'number', description: 'Max doc excerpts to return (default 4)' },
+            limit: { type: 'number', description: 'Max doc excerpts to return (default 3)' },
           },
           required: ['query'],
         },
@@ -786,6 +1038,64 @@ function createWorkspaceToolExecutor(params: {
   ];
 
   const makeVercelTools = (onToolCall?: (name: string, detail: string) => void) => ({
+    get_file_outline: tool({
+      description: 'Compact list of classes, functions, headings, or SQL tables with line numbers (lowest-token inspection).',
+      inputSchema: jsonSchema<{ path: string }>({
+        type: 'object',
+        properties: { path: { type: 'string' } },
+        required: ['path'],
+      }),
+      execute: async (args) => {
+        const out = runTool('get_file_outline', args as Record<string, unknown>);
+        onToolCall?.('get_file_outline', out.detail);
+        return out.result;
+      },
+    }),
+    get_file_slice_around: tool({
+      description: 'Read a tight line window around a function, symbol, keyword, or line number in a file.',
+      inputSchema: jsonSchema<{ path: string; query: string; radius?: number }>({
+        type: 'object',
+        properties: {
+          path: { type: 'string' },
+          query: { type: 'string' },
+          radius: { type: 'number' },
+        },
+        required: ['path', 'query'],
+      }),
+      execute: async (args) => {
+        const out = runTool('get_file_slice_around', args as Record<string, unknown>);
+        onToolCall?.('get_file_slice_around', out.detail);
+        return out.result;
+      },
+    }),
+    get_symbol_usages: tool({
+      description: 'Find definitions and references of an exact identifier across the workspace.',
+      inputSchema: jsonSchema<{ symbol: string; pathFilter?: string }>({
+        type: 'object',
+        properties: {
+          symbol: { type: 'string' },
+          pathFilter: { type: 'string' },
+        },
+        required: ['symbol'],
+      }),
+      execute: async (args) => {
+        const out = runTool('get_symbol_usages', args as Record<string, unknown>);
+        onToolCall?.('get_symbol_usages', out.detail);
+        return out.result;
+      },
+    }),
+    get_file_diagnostics: tool({
+      description: 'Quick static scan for syntax balance, common Python/JS/SQL bugs, and TODO/FIXME notes.',
+      inputSchema: jsonSchema<{ path?: string }>({
+        type: 'object',
+        properties: { path: { type: 'string' } },
+      }),
+      execute: async (args) => {
+        const out = runTool('get_file_diagnostics', args as Record<string, unknown>);
+        onToolCall?.('get_file_diagnostics', out.detail);
+        return out.result;
+      },
+    }),
     list_files: tool({
       description: 'List accessible workspace file paths and line counts.',
       inputSchema: jsonSchema<{ dir?: string }>({
@@ -955,13 +1265,179 @@ async function startServer() {
     }
   });
 
+  // Path confinement helpers to prevent arbitrary filesystem reads/writes outside allowed workspace roots
+  const BLOCKED_SYSTEM_PREFIXES =
+    process.platform === 'win32'
+      ? ['C:\\Windows', 'C:\\Program Files', 'C:\\Program Files (x86)']
+      : ['/etc', '/proc', '/sys', '/dev', '/boot', '/bin', '/sbin', '/usr', '/lib', '/lib64', '/var/run', '/root'];
+
+  const getAllowedBaseRoots = (extraRoot?: string): string[] => {
+    const home = os.homedir();
+    const roots = [
+      path.resolve(process.cwd()),
+      path.resolve(path.join(home, 'Documents', 'MindForgeProjects')),
+      path.resolve(path.join(home, '.mindforge')),
+      path.resolve(os.tmpdir()),
+    ];
+    if (extraRoot && extraRoot.trim() && !extraRoot.includes('\0')) {
+      const resolvedExtra = path.resolve(extraRoot.trim());
+      if (!isBlockedSystemPath(resolvedExtra)) {
+        roots.unshift(resolvedExtra);
+      }
+    }
+    return Array.from(new Set(roots));
+  };
+
+  const isBlockedSystemPath = (absPath: string): boolean => {
+    const norm = process.platform === 'win32' ? absPath.toLowerCase() : absPath;
+    if (norm === path.parse(norm).root) return true;
+    for (const prefix of BLOCKED_SYSTEM_PREFIXES) {
+      const pNorm = process.platform === 'win32' ? prefix.toLowerCase() : prefix;
+      if (norm === pNorm || norm.startsWith(pNorm + path.sep)) return true;
+    }
+    return false;
+  };
+
+  const isPathInsideRoot = (candidate: string, root: string): boolean => {
+    const c = process.platform === 'win32' ? candidate.toLowerCase() : candidate;
+    const r = process.platform === 'win32' ? root.toLowerCase() : root;
+    const withSep = r.endsWith(path.sep) ? r : r + path.sep;
+    return c === r || c.startsWith(withSep);
+  };
+
+  const resolveConfinedPath = async (
+    rawPath: string,
+    opts?: { allowRoot?: boolean; rootHint?: string; allowedRoots?: string[] }
+  ): Promise<{ ok: true; path: string } | { ok: false; status: number; error: string }> => {
+    const trimmed = rawPath.trim();
+    if (!trimmed || trimmed.includes('\0')) {
+      return { ok: false, status: 400, error: 'A valid file path is required.' };
+    }
+    const baseRoots = opts?.allowedRoots ?? getAllowedBaseRoots(opts?.rootHint);
+    const resolved = path.isAbsolute(trimmed)
+      ? path.resolve(trimmed)
+      : path.resolve(opts?.rootHint ? path.resolve(opts.rootHint) : process.cwd(), trimmed);
+
+    if (isBlockedSystemPath(resolved)) {
+      return { ok: false, status: 403, error: 'Access to protected system folders is blocked.' };
+    }
+    const matchedRoot = baseRoots.find((r) => isPathInsideRoot(resolved, r));
+    if (!matchedRoot) {
+      return { ok: false, status: 403, error: 'Path is outside allowed workspace directories.' };
+    }
+    if (!opts?.allowRoot && resolved === matchedRoot) {
+      return { ok: false, status: 403, error: 'Refusing destructive action on a root directory.' };
+    }
+
+    // Resolve symlinks on target (or nearest existing parent) to block symlink escapes
+    let checkTarget = resolved;
+    for (let i = 0; i < 8; i++) {
+      try {
+        const real = await fs.realpath(checkTarget);
+        const realRoot = await fs.realpath(matchedRoot).catch(() => matchedRoot);
+        if (isBlockedSystemPath(real) || !isPathInsideRoot(real, realRoot)) {
+          return { ok: false, status: 403, error: 'Symlink target resolves outside allowed directories.' };
+        }
+        break;
+      } catch {
+        const parent = path.dirname(checkTarget);
+        if (parent === checkTarget) break;
+        checkTarget = parent;
+      }
+    }
+
+    return { ok: true, path: resolved };
+  };
+
+  const isValidPythonBin = (bin: string): boolean => {
+    if (!bin || bin.includes('\0')) return false;
+    const base = path.basename(bin).toLowerCase();
+    return /^python(\d+(\.\d+)*)?(\.exe)?$/.test(base) || /^py(\.exe)?$/.test(base);
+  };
+
+  const fetchWithSafeRedirects = async (
+    initialUrl: string,
+    allowedHostTest: (hostname: string) => boolean,
+    maxBytes: number,
+    timeoutMs = 20000,
+    maxHops = 4
+  ): Promise<{ ok: true; status: number; contentType: string; buffer: Buffer } | { ok: false; status: number; error: string }> => {
+    let current = initialUrl;
+    for (let hop = 0; hop <= maxHops; hop++) {
+      let parsed: URL;
+      try {
+        parsed = new URL(current);
+      } catch {
+        return { ok: false, status: 400, error: 'Invalid URL.' };
+      }
+      if (parsed.protocol !== 'https:' || !allowedHostTest(parsed.hostname.toLowerCase())) {
+        return { ok: false, status: 403, error: `Blocked request host: ${parsed.hostname}` };
+      }
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+      let resp: Response;
+      try {
+        resp = await fetch(parsed.toString(), { redirect: 'manual', signal: ctrl.signal });
+      } finally {
+        clearTimeout(timer);
+      }
+      if (resp.status >= 300 && resp.status < 400) {
+        const loc = resp.headers.get('location');
+        if (!loc || hop === maxHops) {
+          return { ok: false, status: 502, error: 'Too many or invalid redirects.' };
+        }
+        current = new URL(loc, parsed).toString();
+        continue;
+      }
+      const cl = Number(resp.headers.get('content-length') || 0);
+      if (cl > maxBytes) {
+        return { ok: false, status: 413, error: 'Remote file exceeds allowed size limit.' };
+      }
+      if (!resp.ok) {
+        return { ok: false, status: resp.status, error: `Upstream HTTP ${resp.status}` };
+      }
+      const reader = resp.body?.getReader();
+      if (!reader) {
+        const buf = Buffer.from(await resp.arrayBuffer());
+        if (buf.length > maxBytes) return { ok: false, status: 413, error: 'Remote file exceeds allowed size limit.' };
+        return {
+          ok: true,
+          status: resp.status,
+          contentType: resp.headers.get('content-type') || 'application/octet-stream',
+          buffer: buf,
+        };
+      }
+      const chunks: Buffer[] = [];
+      let total = 0;
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > maxBytes) {
+          await reader.cancel().catch(() => {});
+          return { ok: false, status: 413, error: 'Remote file exceeds allowed size limit.' };
+        }
+        chunks.push(Buffer.from(value));
+      }
+      return {
+        ok: true,
+        status: resp.status,
+        contentType: resp.headers.get('content-type') || 'application/octet-stream',
+        buffer: Buffer.concat(chunks),
+      };
+    }
+    return { ok: false, status: 502, error: 'Redirect limit reached.' };
+  };
+
   app.post('/api/fs/read-dir', async (req, res) => {
     try {
-      const rootPath = typeof req.body?.rootPath === 'string' ? req.body.rootPath.trim() : '';
-      if (!rootPath) {
-        res.status(400).json({ error: 'rootPath is required' });
+      const rawRoot = typeof req.body?.rootPath === 'string' ? req.body.rootPath.trim() : '';
+      const check = await resolveConfinedPath(rawRoot, { allowRoot: true, rootHint: rawRoot });
+      if (!check.ok) {
+        res.status(check.status).json({ error: check.error });
         return;
       }
+      const rootPath = check.path;
       await fs.mkdir(rootPath, { recursive: true });
       const entries: Array<{ path: string; name: string; isDir: boolean; content: string | null }> = [];
       await scanDirRecursive(rootPath, rootPath, entries, 2000);
@@ -1078,14 +1554,16 @@ async function startServer() {
 
   app.post('/api/fs/write-file', async (req, res) => {
     try {
-      const filePath = typeof req.body?.filePath === 'string' ? req.body.filePath.trim() : '';
+      const rawPath = typeof req.body?.filePath === 'string' ? req.body.filePath.trim() : '';
+      const rawRoot = typeof req.body?.rootPath === 'string' ? req.body.rootPath.trim() : undefined;
       const content = typeof req.body?.content === 'string' ? req.body.content : '';
-      if (!filePath) {
-        res.status(400).json({ error: 'filePath is required' });
+      const check = await resolveConfinedPath(rawPath, { rootHint: rawRoot });
+      if (!check.ok) {
+        res.status(check.status).json({ error: check.error });
         return;
       }
-      await fs.mkdir(path.dirname(filePath), { recursive: true });
-      await fs.writeFile(filePath, content, 'utf-8');
+      await fs.mkdir(path.dirname(check.path), { recursive: true });
+      await fs.writeFile(check.path, content, 'utf-8');
       res.json({ ok: true });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'Failed writing file' });
@@ -1094,12 +1572,14 @@ async function startServer() {
 
   app.post('/api/fs/mkdir', async (req, res) => {
     try {
-      const dirPath = typeof req.body?.dirPath === 'string' ? req.body.dirPath.trim() : '';
-      if (!dirPath) {
-        res.status(400).json({ error: 'dirPath is required' });
+      const rawPath = typeof req.body?.dirPath === 'string' ? req.body.dirPath.trim() : '';
+      const rawRoot = typeof req.body?.rootPath === 'string' ? req.body.rootPath.trim() : undefined;
+      const check = await resolveConfinedPath(rawPath, { rootHint: rawRoot });
+      if (!check.ok) {
+        res.status(check.status).json({ error: check.error });
         return;
       }
-      await fs.mkdir(dirPath, { recursive: true });
+      await fs.mkdir(check.path, { recursive: true });
       res.json({ ok: true });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'Failed creating directory' });
@@ -1108,14 +1588,23 @@ async function startServer() {
 
   app.post('/api/fs/rename', async (req, res) => {
     try {
-      const fromPath = typeof req.body?.fromPath === 'string' ? req.body.fromPath.trim() : '';
-      const toPath = typeof req.body?.toPath === 'string' ? req.body.toPath.trim() : '';
-      if (!fromPath || !toPath) {
-        res.status(400).json({ error: 'fromPath and toPath are required' });
+      const fromRaw = typeof req.body?.fromPath === 'string' ? req.body.fromPath.trim() : '';
+      const toRaw = typeof req.body?.toPath === 'string' ? req.body.toPath.trim() : '';
+      const rawRoot = typeof req.body?.rootPath === 'string' ? req.body.rootPath.trim() : undefined;
+      const [fromCheck, toCheck] = await Promise.all([
+        resolveConfinedPath(fromRaw, { rootHint: rawRoot }),
+        resolveConfinedPath(toRaw, { rootHint: rawRoot }),
+      ]);
+      if (!fromCheck.ok) {
+        res.status(fromCheck.status).json({ error: fromCheck.error });
         return;
       }
-      await fs.mkdir(path.dirname(toPath), { recursive: true });
-      await fs.rename(fromPath, toPath);
+      if (!toCheck.ok) {
+        res.status(toCheck.status).json({ error: toCheck.error });
+        return;
+      }
+      await fs.mkdir(path.dirname(toCheck.path), { recursive: true });
+      await fs.rename(fromCheck.path, toCheck.path);
       res.json({ ok: true });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'Failed renaming path' });
@@ -1124,12 +1613,14 @@ async function startServer() {
 
   app.post('/api/fs/delete', async (req, res) => {
     try {
-      const targetPath = typeof req.body?.targetPath === 'string' ? req.body.targetPath.trim() : '';
-      if (!targetPath) {
-        res.status(400).json({ error: 'targetPath is required' });
+      const rawPath = typeof req.body?.targetPath === 'string' ? req.body.targetPath.trim() : '';
+      const rawRoot = typeof req.body?.rootPath === 'string' ? req.body.rootPath.trim() : undefined;
+      const check = await resolveConfinedPath(rawPath, { rootHint: rawRoot, allowRoot: false });
+      if (!check.ok) {
+        res.status(check.status).json({ error: check.error });
         return;
       }
-      await fs.rm(targetPath, { recursive: true, force: true });
+      await fs.rm(check.path, { recursive: true, force: true });
       res.json({ ok: true });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'Failed deleting path' });
@@ -1882,14 +2373,18 @@ async function startServer() {
     }
   };
 
-  app.post('/api/python/stream', (req, res) => {
+  app.post('/api/python/stream', async (req, res) => {
     const pythonPath =
       typeof req.body?.pythonPath === 'string' && req.body.pythonPath.trim()
         ? req.body.pythonPath.trim()
         : process.platform === 'win32'
           ? 'python'
           : 'python3';
-    const scriptPath = typeof req.body?.scriptPath === 'string' ? req.body.scriptPath.trim() : '';
+    if (!isValidPythonBin(pythonPath)) {
+      res.status(400).json({ ok: false, error: 'Only valid Python executables are allowed.' });
+      return;
+    }
+    const rawScriptPath = typeof req.body?.scriptPath === 'string' ? req.body.scriptPath.trim() : '';
     const code = typeof req.body?.code === 'string' ? req.body.code : '';
     const cwd =
       typeof req.body?.cwd === 'string' && req.body.cwd.trim() ? req.body.cwd.trim() : undefined;
@@ -1897,6 +2392,16 @@ async function startServer() {
       typeof req.body?.runId === 'string' && req.body.runId.trim()
         ? req.body.runId.trim()
         : `py_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+
+    let scriptPath = '';
+    if (rawScriptPath) {
+      const scriptCheck = await resolveConfinedPath(rawScriptPath, { rootHint: cwd });
+      if (!scriptCheck.ok) {
+        res.status(scriptCheck.status).json({ ok: false, error: scriptCheck.error });
+        return;
+      }
+      scriptPath = scriptCheck.path;
+    }
 
     const args = scriptPath ? ['-u', scriptPath] : code ? ['-u', '-c', code] : [];
     if (args.length === 0) {
@@ -1993,9 +2498,23 @@ async function startServer() {
         : process.platform === 'win32'
           ? 'python'
           : 'python3';
-    const scriptPath = typeof req.body?.scriptPath === 'string' ? req.body.scriptPath.trim() : '';
+    if (!isValidPythonBin(pythonPath)) {
+      res.status(400).json({ ok: false, exitCode: 1, stdout: '', stderr: 'Only valid Python executables are allowed.' });
+      return;
+    }
+    const rawScriptPath = typeof req.body?.scriptPath === 'string' ? req.body.scriptPath.trim() : '';
     const code = typeof req.body?.code === 'string' ? req.body.code : '';
     const cwd = typeof req.body?.cwd === 'string' && req.body.cwd.trim() ? req.body.cwd.trim() : undefined;
+
+    let scriptPath = '';
+    if (rawScriptPath) {
+      const scriptCheck = await resolveConfinedPath(rawScriptPath, { rootHint: cwd });
+      if (!scriptCheck.ok) {
+        res.status(scriptCheck.status).json({ ok: false, exitCode: 1, stdout: '', stderr: scriptCheck.error });
+        return;
+      }
+      scriptPath = scriptCheck.path;
+    }
 
     const args = scriptPath ? [scriptPath] : code ? ['-c', code] : [];
     if (args.length === 0) {
@@ -2053,19 +2572,24 @@ async function startServer() {
     }
   });
 
-  // Strictly whitelisted proxy for Open VSX Registry API & .vsix downloads (free theme marketplace)
+  // Strictly allowlisted proxy for Open VSX Registry API & .vsix downloads (free theme marketplace)
   app.get('/api/openvsx/proxy', async (req, res) => {
     try {
       const target = String(req.query.url ?? '').trim();
-      const parsed = new URL(target);
-      if (parsed.protocol !== 'https:' || parsed.hostname !== 'open-vsx.org') {
-        res.status(400).json({ error: 'Only https://open-vsx.org URLs are permitted.' });
+      const result = await fetchWithSafeRedirects(
+        target,
+        (h) =>
+          h === 'open-vsx.org' ||
+          h.endsWith('.open-vsx.org') ||
+          h === 'openvsxorg.blob.core.windows.net',
+        25 * 1024 * 1024,
+        20000
+      );
+      if (!result.ok) {
+        res.status(result.status).json({ error: result.error });
         return;
       }
-      const upstream = await fetchWithTimeout(parsed.toString(), 20000);
-      const contentType = upstream.headers.get('content-type') || 'application/octet-stream';
-      const buf = Buffer.from(await upstream.arrayBuffer());
-      res.status(upstream.status).type(contentType).send(buf);
+      res.status(result.status).type(result.contentType).send(result.buffer);
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Open VSX proxy request failed';
       res.status(502).json({ error: message });
@@ -2144,6 +2668,13 @@ async function startServer() {
   });
 
   // Download & launch GitHub Release update installer (~/.mindforge/updates/)
+  const ALLOWED_UPDATE_EXTS = new Set(['.dmg', '.exe', '.msi', '.appimage', '.deb', '.rpm', '.pkg', '.zip']);
+  const isAllowedUpdateHost = (h: string) =>
+    h === 'github.com' ||
+    h === 'api.github.com' ||
+    h === 'objects.githubusercontent.com' ||
+    h === 'release-assets.githubusercontent.com';
+
   app.post('/api/update/download', async (req, res) => {
     try {
       const body = (req.body ?? {}) as { url?: string; filename?: string };
@@ -2152,21 +2683,23 @@ async function startServer() {
         return res.status(400).json({ error: 'Valid https download URL required' });
       }
       const rawName = typeof body.filename === 'string' && body.filename.trim() ? body.filename.trim() : 'MF-IDE-update';
-      const safeName = rawName.replace(/[^a-zA-Z0-9._-]/g, '_');
-      const updatesDir = path.join(os.homedir(), '.mindforge', 'updates');
+      const safeName = path.basename(rawName).replace(/[^a-zA-Z0-9._-]/g, '_');
+      const updatesDir = path.resolve(os.homedir(), '.mindforge', 'updates');
       await fs.mkdir(updatesDir, { recursive: true });
-      const destPath = path.join(updatesDir, safeName);
-
-      const dlResp = await fetch(url, { redirect: 'follow' });
-      if (!dlResp.ok) {
-        return res.status(502).json({ error: `Download HTTP ${dlResp.status}` });
+      const destPath = path.resolve(updatesDir, safeName);
+      if (!isPathInsideRoot(destPath, updatesDir) || destPath === updatesDir) {
+        return res.status(400).json({ error: 'Invalid installer filename.' });
       }
-      const buf = Buffer.from(await dlResp.arrayBuffer());
-      if (buf.length < 1024) {
+
+      const dl = await fetchWithSafeRedirects(url, isAllowedUpdateHost, 250 * 1024 * 1024, 60000);
+      if (!dl.ok) {
+        return res.status(dl.status >= 400 ? dl.status : 502).json({ error: dl.error });
+      }
+      if (dl.buffer.length < 1024) {
         return res.status(502).json({ error: 'Downloaded installer was empty or invalid' });
       }
-      await fs.writeFile(destPath, buf);
-      res.json({ ok: true, path: destPath, sizeBytes: buf.length });
+      await fs.writeFile(destPath, dl.buffer);
+      res.json({ ok: true, path: destPath, sizeBytes: dl.buffer.length });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'Update download failed' });
     }
@@ -2175,17 +2708,26 @@ async function startServer() {
   app.post('/api/update/launch', async (req, res) => {
     try {
       const body = (req.body ?? {}) as { path?: string };
-      const installerPath = typeof body.path === 'string' ? body.path.trim() : '';
-      if (!installerPath) {
-        return res.status(400).json({ error: 'Installer path required' });
+      const rawInstaller = typeof body.path === 'string' ? body.path.trim() : '';
+      const updatesDir = path.resolve(os.homedir(), '.mindforge', 'updates');
+      const check = await resolveConfinedPath(rawInstaller, {
+        allowedRoots: [updatesDir],
+        allowRoot: false,
+      });
+      if (!check.ok) {
+        return res.status(403).json({ error: 'Only verified installers inside the updates folder can be launched.' });
       }
-      await fs.access(installerPath);
+      const ext = path.extname(check.path).toLowerCase();
+      if (!ALLOWED_UPDATE_EXTS.has(ext)) {
+        return res.status(400).json({ error: 'Unsupported installer file type.' });
+      }
+      await fs.access(check.path);
       const child =
         process.platform === 'win32'
-          ? spawn('cmd', ['/C', 'start', '', installerPath], { detached: true, stdio: 'ignore', windowsHide: true })
+          ? spawn('cmd', ['/C', 'start', '', check.path], { detached: true, stdio: 'ignore', windowsHide: true })
           : process.platform === 'darwin'
-            ? spawn('open', [installerPath], { detached: true, stdio: 'ignore' })
-            : spawn('xdg-open', [installerPath], { detached: true, stdio: 'ignore' });
+            ? spawn('open', [check.path], { detached: true, stdio: 'ignore' })
+            : spawn('xdg-open', [check.path], { detached: true, stdio: 'ignore' });
       child.unref();
       res.json({ ok: true });
     } catch (err) {
@@ -2336,29 +2878,24 @@ async function startServer() {
         )
       : [];
 
-    // Always include brain/scale.md (Agent reasoning & IDE playbook) + top-ranked `/brain/*.md`
-    // matches via SQLite FTS5 BM25 so the agent understands the entire IDE at scale.
-    const scalePlaybook = await fs
-      .readFile(path.join(__dirname, 'brain', 'scale.md'), 'utf-8')
-      .then((s) => s.slice(0, 1800))
-      .catch(() => '');
-    const brainHits = searchBrainFts(userPrompt, 3).filter((h) => !h.relPath.endsWith('scale.md'));
-    const brainContextBlock = [
-      scalePlaybook ? `### [brain/scale.md] Agent Scale & Playbook\n${scalePlaybook}` : '',
-      ...brainHits.map((h) => `### [${h.relPath}] ${h.title}\n${h.content.slice(0, 1200)}`),
-    ]
-      .filter(Boolean)
-      .join('\n\n');
-
-    const combinedIdeKnowledge = [
-      typeof ideKnowledgeContext === 'string' ? ideKnowledgeContext.slice(0, 2600) : '',
-      brainContextBlock,
-    ]
-      .filter(Boolean)
-      .join('\n\n')
-      .slice(0, 5600);
-
-    const safeIdeKnowledge = combinedIdeKnowledge || null;
+    // Token-efficient context loading: only inject /brain docs automatically when the question is about IDE usage;
+    // for coding questions, keep input tokens lean and let the model call `search_brain` on demand.
+    let safeIdeKnowledge: string | null = null;
+    const includeIdeDocs = isIdeWorkflowQuestion(userPrompt) || Boolean(typeof ideKnowledgeContext === 'string' && ideKnowledgeContext.trim());
+    if (includeIdeDocs) {
+      const brainHits = searchBrainFts(userPrompt, 2);
+      const brainContextBlock = brainHits
+        .map((h) => `### [${h.relPath}] ${h.title}\n${h.content.slice(0, 900)}`)
+        .join('\n\n');
+      const combined = [
+        typeof ideKnowledgeContext === 'string' ? ideKnowledgeContext.slice(0, 1800) : '',
+        brainContextBlock,
+      ]
+        .filter(Boolean)
+        .join('\n\n')
+        .slice(0, 2800);
+      safeIdeKnowledge = combined || null;
+    }
 
     const systemInstruction = buildProjectSystemInstruction({
       files: rawFiles,
@@ -2387,7 +2924,10 @@ async function startServer() {
               typeof m.content === 'string' &&
               m.content.trim().length > 0
           )
-          .map((m) => ({ role: m.role, content: m.content.slice(0, 1200) }))
+          .map((m) => ({
+            role: m.role,
+            content: m.content.slice(0, m.role === 'assistant' ? 800 : 1000),
+          }))
       : [];
 
     return {
@@ -2475,10 +3015,9 @@ async function startServer() {
           ...prepared.modelMessages,
         ];
 
-        const maxSteps = 6;
-        for (let step = 0; step < maxSteps; step++) {
+        for (let step = 0; step < 5; step++) {
           if (abortController.signal.aborted) break;
-          const isFinalStep = step === maxSteps - 1;
+          const isFinalStep = step === 4;
           const upstream = await fetch(endpoint, {
             method: 'POST',
             headers: {
@@ -2505,8 +3044,6 @@ async function startServer() {
           const decoder = new TextDecoder();
           let buffer = '';
           const toolCalls = new Map<number, { id: string; name: string; arguments: string }>();
-          const inlineFilter = createInlineToolCallFilter();
-          let rawStepText = '';
 
           while (true) {
             const { done, value } = await reader.read();
@@ -2534,12 +3071,8 @@ async function startServer() {
                 };
                 const d = parsed.choices?.[0]?.delta;
                 if (d?.content) {
-                  rawStepText += d.content;
-                  const visible = inlineFilter.push(d.content);
-                  if (visible) {
-                    emittedChars += visible.length;
-                    sendEvent({ type: 'delta', text: visible });
-                  }
+                  emittedChars += d.content.length;
+                  sendEvent({ type: 'delta', text: d.content });
                 }
                 if (Array.isArray(d?.tool_calls)) {
                   for (const tc of d.tool_calls) {
@@ -2557,53 +3090,11 @@ async function startServer() {
             }
           }
 
-          const tail = inlineFilter.finish();
-          if (tail) {
-            emittedChars += tail.length;
-            sendEvent({ type: 'delta', text: tail });
-          }
-
-          // Some models/proxies emit tool-call markup as plain text instead of native tool_calls.
-          const inlineCalls = parseInlineToolCalls(inlineFilter.getRawMarkup());
-          let nextIdx = 0;
-          for (const existing of toolCalls.keys()) nextIdx = Math.max(nextIdx, existing + 1);
-          for (const call of inlineCalls) {
-            nextIdx += 1;
-            toolCalls.set(nextIdx, {
-              id: `call_${step}_inline_${nextIdx}`,
-              name: call.name,
-              arguments: JSON.stringify(call.args),
-            });
-          }
-
           if (toolCalls.size === 0) break;
 
           const orderedCalls = Array.from(toolCalls.entries())
             .sort((a, b) => a[0] - b[0])
             .map(([, v]) => v);
-
-          if (inlineCalls.length > 0) {
-            convMessages.push({ role: 'assistant', content: rawStepText });
-            const results: string[] = [];
-            for (const call of orderedCalls) {
-              let parsedArgs: Record<string, unknown> = {};
-              try {
-                parsedArgs = JSON.parse(call.arguments || '{}') as Record<string, unknown>;
-              } catch {
-                parsedArgs = {};
-              }
-              const out = prepared.toolExecutor.runTool(call.name, parsedArgs);
-              sendEvent({ type: 'tool', name: call.name, detail: out.detail });
-              results.push(`[${call.name} result]\n${out.result}`);
-            }
-            convMessages.push({
-              role: 'user',
-              content:
-                `Tool results:\n\n${results.join('\n\n')}\n\n` +
-                "Use these tool results to continue. If another tool is needed, call it properly; otherwise give the final answer directly. Never print raw tool-call markup.",
-            });
-            continue;
-          }
 
           convMessages.push({
             role: 'assistant',

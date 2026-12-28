@@ -2,7 +2,7 @@
  * @file src/features/editor/cm6/editorHelpers.tsx
  * @description Shared breadcrumb symbol extractor, offset/LSP position converter, and Canvas minimap for CodeEditor.
  */
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { CodeDiagnostic, FileWithPath, ThemePalette } from '../../../types';
 import { hexWithAlpha } from '../../../data/themes';
 import { BreadcrumbSymbolItem } from '../../breadcrumb';
@@ -93,15 +93,78 @@ export const MemoizedMinimap = React.memo<CodeMinimapProps>(
   ({ lines, activeLineIdx, diagnosticsByLine, palette, onJumpToLine }) => {
     const canvasRef = useRef<HTMLCanvasElement | null>(null);
     const wrapRef = useRef<HTMLDivElement | null>(null);
+    const baseCanvasRef = useRef<HTMLCanvasElement | null>(null);
+    const [size, setSize] = useState<{ w: number; h: number }>({ w: 52, h: 240 });
 
+    useEffect(() => {
+      const wrap = wrapRef.current;
+      if (!wrap) return;
+      const measure = () => {
+        const w = Math.max(48, Math.floor(wrap.clientWidth - 12));
+        const h = Math.max(120, Math.floor(wrap.clientHeight - 16));
+        setSize((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
+      };
+      measure();
+      const ro = new ResizeObserver(measure);
+      ro.observe(wrap);
+      return () => ro.disconnect();
+    }, []);
+
+    // Rebuild the cached base layer only when document lines, diagnostics, theme, or size change
+    useEffect(() => {
+      const { w, h } = size;
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      let off = baseCanvasRef.current;
+      if (!off) {
+        off = document.createElement('canvas');
+        baseCanvasRef.current = off;
+      }
+      off.width = w * dpr;
+      off.height = h * dpr;
+      const octx = off.getContext('2d');
+      if (!octx) return;
+      octx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      octx.clearRect(0, 0, w, h);
+
+      const total = lines.length;
+      if (total === 0) return;
+
+      const rowPitch = 4;
+      const maxSlots = Math.max(1, Math.floor(h / rowPitch));
+      const useDownsample = total > maxSlots;
+      const mutedFill = hexWithAlpha(palette.muted, 0.34);
+
+      for (let slot = 0; slot < Math.min(total, maxSlots); slot++) {
+        const lineIdx = useDownsample ? Math.floor((slot / maxSlots) * total) : slot;
+        const raw = lines[lineIdx] ?? '';
+        let indent = 0;
+        while (indent < raw.length && (raw.charCodeAt(indent) === 32 || raw.charCodeAt(indent) === 9)) {
+          indent += raw.charCodeAt(indent) === 9 ? 2 : 1;
+        }
+        const trimmedLen = raw.length - indent;
+        const y = slot * rowPitch;
+
+        if (diagnosticsByLine.has(lineIdx)) {
+          octx.fillStyle = '#F43F5E';
+          octx.fillRect(0, y, w, 2);
+          continue;
+        }
+
+        if (trimmedLen <= 0) continue;
+        const x = Math.min(w * 0.4, indent * 1.1);
+        const bw = Math.min(w - x, Math.max(4, trimmedLen * 0.85));
+        octx.fillStyle = mutedFill;
+        octx.fillRect(x, y, bw, 2);
+      }
+    }, [lines, diagnosticsByLine, palette.muted, size]);
+
+    // O(1) active-line composite on caret movement (zero full-file iteration or layout read)
     useEffect(() => {
       const rafId = window.requestAnimationFrame(() => {
         const canvas = canvasRef.current;
-        const wrap = wrapRef.current;
-        if (!canvas || !wrap) return;
-        const rect = wrap.getBoundingClientRect();
-        const w = Math.max(48, Math.floor(rect.width - 12));
-        const h = Math.max(120, Math.floor(rect.height - 16));
+        const off = baseCanvasRef.current;
+        if (!canvas || !off) return;
+        const { w, h } = size;
         const dpr = Math.min(2, window.devicePixelRatio || 1);
         if (canvas.width !== w * dpr || canvas.height !== h * dpr) {
           canvas.width = w * dpr;
@@ -111,50 +174,27 @@ export const MemoizedMinimap = React.memo<CodeMinimapProps>(
         }
         const ctx = canvas.getContext('2d');
         if (!ctx) return;
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        ctx.clearRect(0, 0, w, h);
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(off, 0, 0);
 
         const total = lines.length;
         if (total === 0) return;
-
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         const rowPitch = 4;
         const maxSlots = Math.max(1, Math.floor(h / rowPitch));
-        const useDownsample = total > maxSlots;
-        const mutedFill = hexWithAlpha(palette.muted, 0.34);
-
-        for (let slot = 0; slot < Math.min(total, maxSlots); slot++) {
-          const lineIdx = useDownsample ? Math.floor((slot / maxSlots) * total) : slot;
-          const raw = lines[lineIdx] ?? '';
-          let indent = 0;
-          while (indent < raw.length && (raw.charCodeAt(indent) === 32 || raw.charCodeAt(indent) === 9)) {
-            indent += raw.charCodeAt(indent) === 9 ? 2 : 1;
-          }
-          const trimmedLen = raw.length - indent;
-          const y = slot * rowPitch;
-
-          if (
-            lineIdx === activeLineIdx ||
-            (useDownsample && Math.abs(lineIdx - activeLineIdx) < Math.ceil(total / maxSlots))
-          ) {
-            ctx.fillStyle = hexWithAlpha(palette.accent, 0.24);
-            ctx.fillRect(0, y - 0.5, w, 3.5);
-          }
-
-          if (diagnosticsByLine.has(lineIdx)) {
-            ctx.fillStyle = '#F43F5E';
-            ctx.fillRect(0, y, w, 2);
-            continue;
-          }
-
-          if (trimmedLen <= 0) continue;
-          const x = Math.min(w * 0.4, indent * 1.1);
-          const bw = Math.min(w - x, Math.max(4, trimmedLen * 0.85));
-          ctx.fillStyle = lineIdx === activeLineIdx ? palette.accent : mutedFill;
-          ctx.fillRect(x, y, bw, 2);
-        }
+        const slot =
+          total > maxSlots
+            ? Math.min(maxSlots - 1, Math.floor((activeLineIdx / Math.max(1, total)) * maxSlots))
+            : Math.min(total - 1, Math.max(0, activeLineIdx));
+        const y = slot * rowPitch;
+        ctx.fillStyle = hexWithAlpha(palette.accent, 0.24);
+        ctx.fillRect(0, y - 0.5, w, 3.5);
+        ctx.fillStyle = palette.accent;
+        ctx.fillRect(0, y + 0.5, Math.min(w, 10), 2);
       });
       return () => window.cancelAnimationFrame(rafId);
-    }, [lines, activeLineIdx, diagnosticsByLine, palette.accent, palette.muted]);
+    }, [lines, diagnosticsByLine, activeLineIdx, palette.accent, palette.muted, size]);
 
     return (
       <div

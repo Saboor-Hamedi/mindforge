@@ -1356,16 +1356,11 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
                   >
                     <Bot className="h-4.5 w-4.5" />
                   </div>
-                  <div className="flex items-center justify-between gap-2">
-                    <h3 className="text-[15px] font-semibold tracking-tight" style={{ color: palette.text }}>
-                      Engineering Mentor
-                    </h3>
-                    <span className="font-mono text-[10px] font-medium" style={{ color: palette.muted }}>
-                      Tool-driven · Low token
-                    </span>
-                  </div>
+                  <h3 className="text-[15px] font-semibold tracking-tight" style={{ color: palette.text }}>
+                    Engineering Mentor
+                  </h3>
                   <p className="text-xs leading-relaxed" style={{ color: palette.muted }}>
-                    Inspects only the specific files and lines needed using workspace tools (<code className="font-mono">list_files</code>, <code className="font-mono">read_file</code>, <code className="font-mono">search_files</code>) so responses stay fast, accurate, and low-token.
+                    Checks only the outlines, diagnostics, and lines you need—then guides you step by step with focused snippets so you stay in control.
                     {excludePatterns.length > 0 && (
                       <>
                         {' '}
@@ -1473,18 +1468,10 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
                 ))}
 
                 {loading && activeTools.length > 0 && (
-                  <div className="flex flex-wrap gap-1.5">
+                  <div className="flex flex-wrap gap-x-2.5 gap-y-1 text-[10.5px]" style={{ color: palette.muted }}>
                     {activeTools.map((t, idx) => (
-                      <span
-                        key={`${t}_${idx}`}
-                        className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-mono text-[10px]"
-                        style={{
-                          backgroundColor: hexWithAlpha(palette.surface, 0.75),
-                          border: `1px solid ${hexWithAlpha(palette.border, 0.4)}`,
-                          color: palette.muted,
-                        }}
-                      >
-                        <Code2 className="h-2.5 w-2.5 shrink-0" style={{ color: palette.accent }} />
+                      <span key={`${t}_${idx}`} className="inline-flex items-center gap-1 font-mono">
+                        <Code2 className="h-2.5 w-2.5 shrink-0 opacity-80" style={{ color: palette.accent }} />
                         <span>{t}</span>
                       </span>
                     ))}
@@ -1719,8 +1706,8 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
                   }}
                   placeholder={
                     activeFileAccessible
-                      ? `Ask Mentor about a bug or design in ${activeFileAccessible.name}... (guides you, no vibe-coding)`
-                      : 'Ask about a bug, stack trace, SQL query, or MF IDE docs... (guides you, no vibe-coding)'
+                      ? `Ask Mentor about ${activeFileAccessible.name}...`
+                      : 'Ask Mentor about your code, bugs, or IDE shortcuts...'
                   }
                   className="max-h-36 w-full resize-none bg-transparent text-[12.5px] leading-relaxed outline-none placeholder:opacity-55"
                   style={{ color: palette.text }}

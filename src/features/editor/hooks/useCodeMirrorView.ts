@@ -166,6 +166,35 @@ export function useCodeMirrorView({
   const dimComp = useRef(new Compartment()).current;
   const markupComp = useRef(new Compartment()).current;
   const indentComp = useRef(new Compartment()).current;
+  const recentEmittedCursorsRef = useRef<Map<number, number>>(new Map());
+  const scheduleCursorSyncRef = useRef<((pos: number) => void) | null>(null);
+
+  scheduleCursorSyncRef.current = (nextCur: number) => {
+    cursorRef.current = nextCur;
+    lastReportedCursorRef.current = nextCur;
+    const now = performance.now();
+    recentEmittedCursorsRef.current.set(nextCur, now);
+    if (recentEmittedCursorsRef.current.size > 48) {
+      for (const [k, ts] of recentEmittedCursorsRef.current) {
+        if (now - ts > 600) recentEmittedCursorsRef.current.delete(k);
+      }
+    }
+    if (cursorSyncRafRef.current === null) {
+      cursorSyncRafRef.current = window.setTimeout(() => {
+        cursorSyncRafRef.current = null;
+        const liveView = viewRef.current;
+        if (!liveView) return;
+        const safeCur = Math.max(0, Math.min(cursorRef.current, liveView.state.doc.length));
+        const lineNum = liveView.state.doc.lineAt(safeCur).number;
+        const totalLines = Math.max(1, liveView.state.doc.lines);
+        const pct = totalLines <= 1 ? 0 : Math.round(((lineNum - 1) / (totalLines - 1)) * 100);
+        const flushNow = performance.now();
+        recentEmittedCursorsRef.current.set(safeCur, flushNow);
+        lastReportedCursorRef.current = safeCur;
+        onCursorChangeRef.current(safeCur, pct);
+      }, 80);
+    }
+  };
 
   // Mount CodeMirror 6 EditorView ONCE per mounted editor pane
   useEffect(() => {
@@ -245,11 +274,7 @@ export function useCodeMirrorView({
           } else if (update.selectionSet) {
             const nextCur = update.state.selection.main.head;
             if (nextCur !== cursorRef.current) {
-              cursorRef.current = nextCur;
-              lastReportedCursorRef.current = nextCur;
-              const scroller = update.view.scrollDOM;
-              const maxScroll = Math.max(1, scroller.scrollHeight - scroller.clientHeight);
-              onCursorChangeRef.current(nextCur, Math.round((scroller.scrollTop / maxScroll) * 100));
+              scheduleCursorSyncRef.current?.(nextCur);
             }
           }
         }),
@@ -266,7 +291,8 @@ export function useCodeMirrorView({
                   onOpenWikilinkRef.current(wikiHit.target);
                   return true;
                 }
-                const ident = getIdentifierAtOffset(view.state.doc.toString(), pos);
+                const line = view.state.doc.lineAt(pos);
+                const ident = getIdentifierAtOffset(line.text, pos - line.from);
                 if (ident) {
                   e.preventDefault();
                   void jumpToDefRef.current(pos, ident.name);
@@ -292,7 +318,8 @@ export function useCodeMirrorView({
                 showPopoverRef.current(wikiHit.target, clientX, clientY + 8, wikiHit.inComment, false);
                 return;
               }
-              const ident = getIdentifierAtOffset(view.state.doc.toString(), pos);
+              const line = view.state.doc.lineAt(pos);
+              const ident = getIdentifierAtOffset(line.text, pos - line.from);
               if (!ident) return;
               const cRect = containerRef.current?.getBoundingClientRect();
               const left = cRect ? clientX - cRect.left : 60;
@@ -492,6 +519,13 @@ export function useCodeMirrorView({
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return;
+    const recentTs = recentEmittedCursorsRef.current.get(cursor);
+    if (recentTs !== undefined) {
+      recentEmittedCursorsRef.current.delete(cursor);
+      if (performance.now() - recentTs < 600) {
+        return;
+      }
+    }
     if (
       vimRef.current.subMode === 'visual' ||
       vimRef.current.subMode === 'visual_line' ||

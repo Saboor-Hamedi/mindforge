@@ -259,7 +259,7 @@ export function useEditorKeydown({
               const pct = totalLines <= 1 ? 0 : Math.round(((lineNum - 1) / (totalLines - 1)) * 100);
               lastReportedCursorRef.current = safeCur;
               onCursorChangeRef.current(safeCur, pct);
-            }, 64);
+            }, 80);
           }
         }
         return;
@@ -346,7 +346,8 @@ export function useEditorKeydown({
         e.preventDefault();
         e.stopPropagation();
         const head = view.state.selection.main.head;
-        const ident = getIdentifierAtOffset(view.state.doc.toString(), head);
+        const line = view.state.doc.lineAt(head);
+        const ident = getIdentifierAtOffset(line.text, head - line.from);
         void handleLspJumpToDefinition(head, ident?.name);
         return;
       }
@@ -506,9 +507,8 @@ export function useEditorKeydown({
           ? Math.max(0, Math.min(cursorRef.current, view.state.doc.length))
           : view.state.selection.main.head;
         const prevRegister = currentVim.register;
-        const docStr = view.state.doc.toString();
 
-        // Intercept u / Ctrl+r in Normal mode to use CM6's native undo/redo
+        // Intercept u / Ctrl+r in Normal mode to use CM6's native undo/redo (zero doc serialization!)
         if (currentVim.subMode === 'normal' && !currentVim.pending && !mod && e.key === 'u') {
           e.preventDefault();
           e.stopPropagation();
@@ -523,6 +523,8 @@ export function useEditorKeydown({
           onStatusToastRef.current('Redo');
           return;
         }
+
+        const docStr = view.state.doc.toString();
 
         // Fold-aware Visual / Visual-Line operators (d, x, c, y, >, <):
         // expand selection across every touched CM6 folded block so V + d deletes ALL folded lines.
@@ -565,7 +567,10 @@ export function useEditorKeydown({
                 lastHudKey: 'y',
               };
               vimRef.current = nextVim;
-              onCursorChangeRef.current(nextCur, 0);
+              const yankPct = view.state.doc.lines > 1
+                ? Math.round(((view.state.doc.lineAt(nextCur).number - 1) / (view.state.doc.lines - 1)) * 100)
+                : 0;
+              onCursorChangeRef.current(nextCur, yankPct);
               onVimChangeRef.current(nextVim);
               onStatusToastRef.current(`Yanked ${totalLines} lines (incl. folded block)`);
               return;
@@ -802,9 +807,19 @@ export function useEditorKeydown({
             });
             cursorRef.current = nextCur;
             lastReportedCursorRef.current = nextCur;
-            const scroller = view.scrollDOM;
-            const maxScroll = Math.max(1, scroller.scrollHeight - scroller.clientHeight);
-            onCursorChangeRef.current(nextCur, Math.round((scroller.scrollTop / maxScroll) * 100));
+            if (cursorSyncRafRef.current === null) {
+              cursorSyncRafRef.current = window.setTimeout(() => {
+                cursorSyncRafRef.current = null;
+                const liveView = viewRef.current;
+                if (!liveView) return;
+                const safeCur = Math.max(0, Math.min(cursorRef.current, liveView.state.doc.length));
+                const lineNum = liveView.state.doc.lineAt(safeCur).number;
+                const totalLines = Math.max(1, liveView.state.doc.lines);
+                const pct = totalLines <= 1 ? 0 : Math.round(((lineNum - 1) / (totalLines - 1)) * 100);
+                lastReportedCursorRef.current = safeCur;
+                onCursorChangeRef.current(safeCur, pct);
+              }, 80);
+            }
           }
           isApplyingExternalRef.current = false;
           vimRef.current = res.vim;

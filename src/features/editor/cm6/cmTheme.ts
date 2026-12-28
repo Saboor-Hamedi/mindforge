@@ -247,7 +247,6 @@ export function buildMfEditorTheme(opts: CmThemeOptions): Extension {
       },
       '.mf-dim-line': {
         opacity: '0.38',
-        transition: 'opacity 120ms ease',
       },
       '.mf-inline-diag': {
         marginLeft: '18px',
