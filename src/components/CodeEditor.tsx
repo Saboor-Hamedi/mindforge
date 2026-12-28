@@ -153,6 +153,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
 
   // Live refs for event handlers so CodeMirror never re-mounts on keystrokes
   const vimRef = useRef(vim);
+  const previousVimPropRef = useRef(vim);
   const cursorRef = useRef(cursor);
   const contentRef = useRef(file.content);
   const filesRef = useRef(files);
@@ -171,15 +172,16 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   const onFocusPaneRef = useRef(onFocusPane);
   const onAdjustZoomRef = useRef(onAdjustZoom);
 
-  // Preserve desiredCol across React re-renders during rapid j/k in the same subMode/pending state,
-  // and never overwrite cursorRef with a stale React prop while the live CM6 view is mounted.
-  vimRef.current =
+  // Preserve the fast Vim motion's local desired column across unrelated parent renders.
+  // Only a new Vim prop object represents an intentional state update from the Vim engine.
+  const preserveLocalDesiredCol =
+    vim === previousVimPropRef.current &&
     vim.subMode === vimRef.current.subMode &&
-    vim.pending === vimRef.current.pending &&
-    vimRef.current.desiredCol !== null &&
-    vim.desiredCol === null
-      ? { ...vim, desiredCol: vimRef.current.desiredCol }
-      : vim;
+    vim.pending === vimRef.current.pending;
+  previousVimPropRef.current = vim;
+  vimRef.current = preserveLocalDesiredCol
+    ? { ...vim, desiredCol: vimRef.current.desiredCol }
+    : vim;
   if (!viewRef.current) {
     cursorRef.current = cursor;
   }

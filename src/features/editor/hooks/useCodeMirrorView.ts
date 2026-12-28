@@ -185,7 +185,7 @@ export function useCodeMirrorView({
       }
     }
     if (cursorSyncRafRef.current === null) {
-      cursorSyncRafRef.current = window.requestAnimationFrame(() => {
+      cursorSyncRafRef.current = window.setTimeout(() => {
         cursorSyncRafRef.current = null;
         const liveView = viewRef.current;
         if (!liveView) return;
@@ -197,7 +197,7 @@ export function useCodeMirrorView({
         recentEmittedCursorsRef.current.set(safeCur, flushNow);
         lastReportedCursorRef.current = safeCur;
         onCursorChangeRef.current(safeCur, pct);
-      });
+      }, 80);
     }
   };
 
@@ -369,7 +369,7 @@ export function useCodeMirrorView({
       window.cancelAnimationFrame(rafFocus);
       window.clearTimeout(bootFocusTimer);
       if (cursorSyncRafRef.current !== null) {
-        window.cancelAnimationFrame(cursorSyncRafRef.current);
+        window.clearTimeout(cursorSyncRafRef.current);
         cursorSyncRafRef.current = null;
       }
       if (hoverTimerRef.current !== null) {

@@ -158,6 +158,7 @@ export function useEditorKeydown({
       // Runs BEFORE any keybinding array scans or doc.toString() serializations for zero-latency 120fps motion,
       // and cleanly skips over folded blocks in every modal state.
       const fastVim = vimRef.current;
+      const shiftedVimVertical = e.shiftKey && (e.key === 'J' || e.key === 'K');
       const isFastNavMode =
         fastVim.subMode === 'normal' ||
         fastVim.subMode === 'visual' ||
@@ -167,10 +168,10 @@ export function useEditorKeydown({
         !fastVim.pending &&
         !mod &&
         !e.altKey &&
-        !e.shiftKey &&
+        (!e.shiftKey || shiftedVimVertical) &&
         (fastVim.subMode === 'normal' || !autocomplete) &&
         !quickFixMenu
-          ? keyToFastNavDirection(e.key)
+          ? keyToFastNavDirection(key)
           : null;
       if (fastNavDir) {
         e.preventDefault();
@@ -194,8 +195,10 @@ export function useEditorKeydown({
           getFoldedBlockAtLine: (lineNumber) => getFoldedBlockAtLine(view.state, lineNumber),
         });
 
-        vimRef.current = { ...fastVim, desiredCol: nextWant };
+        const nextVim = { ...fastVim, desiredCol: nextWant };
+        vimRef.current = nextVim;
         if (nextCur !== curPos) {
+          const shouldScroll = nextCur < view.viewport.from || nextCur > view.viewport.to;
           const selection =
             isFastVisualChar && fastVim.anchor !== null
               ? (() => {
@@ -223,7 +226,7 @@ export function useEditorKeydown({
             selection,
             effects: [
               ...(isFastVisualLine ? [setVisualLinesEffect.of(visualLinesRange)] : []),
-              EditorView.scrollIntoView(nextCur, { y: 'nearest', yMargin: 48 }),
+              ...(shouldScroll ? [EditorView.scrollIntoView(nextCur, { y: 'nearest', yMargin: 48 })] : []),
             ],
           });
           isApplyingExternalRef.current = false;
@@ -239,7 +242,7 @@ export function useEditorKeydown({
           // Throttle React status-bar cursor sync during rapid j/k without reading
           // scroller.scrollHeight (which forces synchronous layout reflow on folded blocks!).
           if (cursorSyncRafRef.current === null) {
-            cursorSyncRafRef.current = window.requestAnimationFrame(() => {
+            cursorSyncRafRef.current = window.setTimeout(() => {
               cursorSyncRafRef.current = null;
               const liveView = viewRef.current;
               if (!liveView) return;
@@ -250,7 +253,7 @@ export function useEditorKeydown({
               recentEmittedCursorsRef.current.set(safeCur, performance.now());
               lastReportedCursorRef.current = safeCur;
               onCursorChangeRef.current(safeCur, pct);
-            });
+            }, 80);
           }
         }
         return;
@@ -800,7 +803,7 @@ export function useEditorKeydown({
             lastReportedCursorRef.current = nextCur;
             recentEmittedCursorsRef.current.set(nextCur, performance.now());
             if (cursorSyncRafRef.current === null) {
-              cursorSyncRafRef.current = window.requestAnimationFrame(() => {
+              cursorSyncRafRef.current = window.setTimeout(() => {
                 cursorSyncRafRef.current = null;
                 const liveView = viewRef.current;
                 if (!liveView) return;
@@ -811,7 +814,7 @@ export function useEditorKeydown({
                 recentEmittedCursorsRef.current.set(safeCur, performance.now());
                 lastReportedCursorRef.current = safeCur;
                 onCursorChangeRef.current(safeCur, pct);
-              });
+              }, 80);
             }
           }
           isApplyingExternalRef.current = false;
