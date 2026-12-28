@@ -52,6 +52,7 @@ export const AgentComposer: React.FC<AgentComposerProps> = React.memo(
     // Focus composer immediately when opening the Agent tab (with rAF fallback if DOM is still transitioning)
     useEffect(() => {
       if (!open || !activeTabIsAi) return;
+      const activeAtOpen = document.activeElement;
       const focusNow = () => {
         const comp = composerRef.current;
         if (!comp) return false;
@@ -61,10 +62,22 @@ export const AgentComposer: React.FC<AgentComposerProps> = React.memo(
         return document.activeElement === comp;
       };
       if (focusNow()) return;
+      let timer = 0;
       const raf = window.requestAnimationFrame(() => {
-        focusNow();
+        if (focusNow()) return;
+        // The right pane can finish mounting after this effect on slower frames.
+        // Retry only while focus has not moved to a different control, so this
+        // fallback cannot steal focus from an intentional click elsewhere.
+        timer = window.setTimeout(() => {
+          if (document.activeElement === activeAtOpen || document.activeElement === document.body) {
+            focusNow();
+          }
+        }, 180);
       });
-      return () => window.cancelAnimationFrame(raf);
+      return () => {
+        window.cancelAnimationFrame(raf);
+        if (timer) window.clearTimeout(timer);
+      };
     }, [open, activeTabIsAi]);
 
     // Throttle textarea auto-resize to rAF so typing avoids forced synchronous layout thrash
@@ -257,6 +270,9 @@ export const AgentComposer: React.FC<AgentComposerProps> = React.memo(
               }}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && !e.shiftKey) {
+                  // Let IME composition finish, and keep Enter available for a
+                  // newline while the current Agent response is streaming.
+                  if (e.nativeEvent.isComposing || loading) return;
                   e.preventDefault();
                   handleSubmit();
                 }

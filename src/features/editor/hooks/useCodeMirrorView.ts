@@ -169,6 +169,10 @@ export function useCodeMirrorView({
   const markupComp = useRef(new Compartment()).current;
   const indentComp = useRef(new Compartment()).current;
   const scheduleCursorSyncRef = useRef<((pos: number) => void) | null>(null);
+  // Only treat an actual cursor prop change as an external navigation request.
+  // The parent may re-render for diagnostics, streaming, or other state while the
+  // throttled cursor report is pending; replaying that unchanged prop snaps CM6 back.
+  const previousCursorPropRef = useRef(cursor);
 
   scheduleCursorSyncRef.current = (nextCur: number) => {
     cursorRef.current = nextCur;
@@ -181,7 +185,7 @@ export function useCodeMirrorView({
       }
     }
     if (cursorSyncRafRef.current === null) {
-      cursorSyncRafRef.current = window.setTimeout(() => {
+      cursorSyncRafRef.current = window.requestAnimationFrame(() => {
         cursorSyncRafRef.current = null;
         const liveView = viewRef.current;
         if (!liveView) return;
@@ -193,7 +197,7 @@ export function useCodeMirrorView({
         recentEmittedCursorsRef.current.set(safeCur, flushNow);
         lastReportedCursorRef.current = safeCur;
         onCursorChangeRef.current(safeCur, pct);
-      }, 80);
+      });
     }
   };
 
@@ -365,7 +369,7 @@ export function useCodeMirrorView({
       window.cancelAnimationFrame(rafFocus);
       window.clearTimeout(bootFocusTimer);
       if (cursorSyncRafRef.current !== null) {
-        window.clearTimeout(cursorSyncRafRef.current);
+        window.cancelAnimationFrame(cursorSyncRafRef.current);
         cursorSyncRafRef.current = null;
       }
       if (hoverTimerRef.current !== null) {
@@ -520,6 +524,9 @@ export function useCodeMirrorView({
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return;
+    const cursorPropChanged = cursor !== previousCursorPropRef.current;
+    previousCursorPropRef.current = cursor;
+    if (!cursorPropChanged) return;
     const recentTs = recentEmittedCursorsRef.current.get(cursor);
     if (recentTs !== undefined) {
       recentEmittedCursorsRef.current.delete(cursor);

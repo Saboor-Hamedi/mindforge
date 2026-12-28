@@ -239,7 +239,7 @@ export function useEditorKeydown({
           // Throttle React status-bar cursor sync during rapid j/k without reading
           // scroller.scrollHeight (which forces synchronous layout reflow on folded blocks!).
           if (cursorSyncRafRef.current === null) {
-            cursorSyncRafRef.current = window.setTimeout(() => {
+            cursorSyncRafRef.current = window.requestAnimationFrame(() => {
               cursorSyncRafRef.current = null;
               const liveView = viewRef.current;
               if (!liveView) return;
@@ -250,7 +250,7 @@ export function useEditorKeydown({
               recentEmittedCursorsRef.current.set(safeCur, performance.now());
               lastReportedCursorRef.current = safeCur;
               onCursorChangeRef.current(safeCur, pct);
-            }, 80);
+            });
           }
         }
         return;
@@ -800,7 +800,7 @@ export function useEditorKeydown({
             lastReportedCursorRef.current = nextCur;
             recentEmittedCursorsRef.current.set(nextCur, performance.now());
             if (cursorSyncRafRef.current === null) {
-              cursorSyncRafRef.current = window.setTimeout(() => {
+              cursorSyncRafRef.current = window.requestAnimationFrame(() => {
                 cursorSyncRafRef.current = null;
                 const liveView = viewRef.current;
                 if (!liveView) return;
@@ -811,7 +811,7 @@ export function useEditorKeydown({
                 recentEmittedCursorsRef.current.set(safeCur, performance.now());
                 lastReportedCursorRef.current = safeCur;
                 onCursorChangeRef.current(safeCur, pct);
-              }, 80);
+              });
             }
           }
           isApplyingExternalRef.current = false;

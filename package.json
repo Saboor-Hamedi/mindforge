@@ -8,7 +8,7 @@
     "mindforge": "./scripts/mind.sh"
   },
   "scripts": {
-    "dev": "tsx server.ts",
+    "dev": "node ./node_modules/@tauri-apps/cli/tauri.js dev",
     "dev:web": "tsx server.ts",
     "build": "vite build",
     "start": "tsx server.ts",
@@ -19,7 +19,7 @@
     "clean:web": "node -e \"const fs=require('fs');['dist','node_modules/.vite'].forEach(p=>fs.rmSync(p,{recursive:true,force:true}))\"",
     "clean": "npm run clean:web && npm run clean:rust",
     "tauri": "tauri",
-    "tauri:dev": "tauri dev",
+    "tauri:dev": "node ./node_modules/@tauri-apps/cli/tauri.js dev",
     "tauri:build": "tauri build",
     "make:icons": "tauri icon assets/icon.png && node -e \"const fs=require('fs');fs.mkdirSync('public',{recursive:true});fs.copyFileSync('src-tauri/icons/128x128.png','public/icon.png')\"",
     "publish": "tsx scripts/publish-release.ts",
