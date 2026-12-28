@@ -19,6 +19,7 @@ export interface DirectAgentPayload {
   sqlDialect?: string;
   scope?: string;
   ideKnowledgeContext?: string;
+  learnerContext?: string;
 }
 
 export interface DirectAgentOptions {
@@ -190,6 +191,9 @@ function buildSystemInstruction(payload: DirectAgentPayload, files: AgentFile[])
     `CONTEXT: scope=${scope === 'active' ? 'active+mentions' : 'workspace'} | active=${activeFilePath ?? '(none)'}${activeCursorLine ? `:L${activeCursorLine}` : ''} | sql=${sqlDialect.toUpperCase()}${mentionedPaths.length > 0 ? ` | pinned=${mentionedPaths.join(', ')}` : ''}`,
     ideKnowledgeContext ? `\nIDE DOCS:\n${ideKnowledgeContext}` : '',
     `\nFILES (${files.length}${files.length > 45 ? ', first 45 — use list_files' : ''}): ${compactTree || '(empty)'}`,
+    typeof payload.learnerContext === 'string' && payload.learnerContext.trim()
+      ? `Learner profile:\n${payload.learnerContext.slice(0, 600)}`
+      : '',
   ]
     .filter(Boolean)
     .join('\n');

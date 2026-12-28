@@ -224,25 +224,35 @@ export const ExplorerMenus: React.FC<ExplorerMenusProps> = ({
           },
         ];
         if (!isFolder && /\.html?$/i.test(node.name)) {
-          list.push({
-            id: 'node_open_browser',
-            label: 'Open in Browser',
-            icon: <Globe className="h-3.5 w-3.5" />,
-            onSelect: () => {
-              const relPath = nodePathMap.get(node.id) ?? node.name;
-              void openHtmlInBrowser({
-                relPath,
-                htmlContent: node.content ?? '',
-                workspaceRoot: workspaceRootPath,
-              }).then((res) => {
-                onStatusToast(
-                  res.ok
-                    ? `Opened ${node.name} in browser`
-                    : res.error || 'Failed to open in browser'
-                );
-              });
+          list.push(
+            {
+              id: 'node_live_server',
+              label: 'Live Server: Go Live',
+              icon: <Globe className="h-3.5 w-3.5" />,
+              onSelect: () => {
+                window.dispatchEvent(new CustomEvent('mindforge:toggle-live-preview'));
+              },
             },
-          });
+            {
+              id: 'node_open_browser',
+              label: 'Open in Browser',
+              icon: <Globe className="h-3.5 w-3.5" />,
+              onSelect: () => {
+                const relPath = nodePathMap.get(node.id) ?? node.name;
+                void openHtmlInBrowser({
+                  relPath,
+                  htmlContent: node.content ?? '',
+                  workspaceRoot: workspaceRootPath,
+                }).then((res) => {
+                  onStatusToast(
+                    res.ok
+                      ? `Opened ${node.name} in browser`
+                      : res.error || 'Failed to open in browser'
+                  );
+                });
+              },
+            }
+          );
         }
         list.push(
           {

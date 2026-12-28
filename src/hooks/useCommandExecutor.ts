@@ -272,6 +272,10 @@ export function useCommandExecutor({
         case 'mason':
           setAppMode((m) => (m === 'marketplace' ? 'normal' : 'marketplace'));
           break;
+        case 'live':
+        case 'liveserver':
+          window.dispatchEvent(new CustomEvent('mindforge:toggle-live-preview'));
+          break;
         case 'icontheme': {
           void import('../features/explorer/iconThemeStore').then(({ FILE_ICON_THEMES, getActiveIconTheme, setActiveIconTheme }) => {
             const requested = arg.trim().toLowerCase();

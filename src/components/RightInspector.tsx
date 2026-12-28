@@ -53,6 +53,14 @@ import {
 import { buildAgentIdeKnowledgeContext } from '../utils/appDataIndex';
 import { isHtmlResponseText, runDirectAgent } from '../features/agent/directAgentClient';
 import {
+  buildDeltaProjectFiles,
+  countLinesFast,
+  formatLearnerMemoryForPrompt,
+  LearnerLevel,
+  loadMentorMemory,
+  saveMentorMemory,
+} from '../features/agent/mentorMemory';
+import {
   AGENT_PROVIDERS,
   AgentConfigState,
   fetchAgentConfigFromAppData,
@@ -245,6 +253,16 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const lastExternalPromptIdRef = useRef<number | null>(null);
+  const lastSentFileHashesRef = useRef<Map<string, string>>(new Map());
+  const [learnerMemory, setLearnerMemory] = useState(() => loadMentorMemory('default'));
+
+  const handleCycleLearnerLevel = () => {
+    const order: LearnerLevel[] = ['beginner', 'intermediate', 'advanced'];
+    const nextLevel = order[(order.indexOf(learnerMemory.level) + 1) % order.length];
+    const next = { ...learnerMemory, level: nextLevel, updatedAt: Date.now() };
+    setLearnerMemory(next);
+    saveMentorMemory('default', next);
+  };
 
   // Strictly enforce exclusion patterns & internal IDE config isolation
   const accessibleFiles = useMemo(
@@ -258,7 +276,7 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
   );
 
   const totalIndexedLines = useMemo(
-    () => accessibleFiles.reduce((sum, f) => sum + f.content.split('\n').length, 0),
+    () => accessibleFiles.reduce((sum, f) => sum + countLinesFast(f.content), 0),
     [accessibleFiles]
   );
 
@@ -393,25 +411,30 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
         trimmed
       );
     setActiveTools([]);
+    const cleanMentions = pinnedPaths.filter((p) => !isPathExcluded(p, excludePatterns));
+    const { payloadFiles: deltaFiles } = buildDeltaProjectFiles({
+      files: accessibleFiles,
+      activeFilePath: activeFileAccessible?.path ?? null,
+      pinnedPaths: cleanMentions,
+      lastSentHashes: lastSentFileHashesRef.current,
+    });
+    const learnerContext = formatLearnerMemoryForPrompt(learnerMemory);
     const payload = {
       prompt: trimmed,
       provider: agentConfig.activeProvider,
       model: activeProviderEntry?.model || activeProviderMeta.defaultModel,
       baseUrl: activeProviderEntry?.baseUrl || activeProviderMeta.defaultBaseUrl,
       messages: nextHistory.slice(-6).map((m) => ({ role: m.role, content: m.content.slice(0, 1200) })),
-      projectFiles: accessibleFiles.map((f) => ({
-        path: f.path,
-        language: f.language,
-        content: f.content,
-      })),
+      projectFiles: deltaFiles,
       activeFilePath: activeFileAccessible?.path ?? null,
       activeCursorLine,
-      mentionedPaths: pinnedPaths.filter((p) => !isPathExcluded(p, excludePatterns)),
+      mentionedPaths: cleanMentions,
       excludePatterns,
       sqlDialect,
       scope: contextScope,
       ideKnowledgeContext:
         asksAboutIde && appDataIndex ? buildAgentIdeKnowledgeContext(trimmed, appDataIndex) : undefined,
+      learnerContext,
     };
 
     let accumulated = '';
@@ -432,7 +455,15 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
         );
       }
       await runDirectAgent({
-        payload,
+        payload: {
+          ...payload,
+          // Direct browser/desktop fallback has no server delta cache, so supply full contents
+          projectFiles: accessibleFiles.map((f) => ({
+            path: f.path,
+            language: f.language,
+            content: f.content,
+          })),
+        },
         provider: agentConfig.activeProvider,
         apiKey: savedApiKey,
         model: activeModel,
@@ -1277,6 +1308,16 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
                 <span aria-hidden="true">·</span>
                 <FolderKanban className="h-3 w-3 shrink-0" style={{ color: palette.accent }} />
                 <span className="tabular-nums">{accessibleFiles.length}f</span>
+                <button
+                  type="button"
+                  onClick={handleCycleLearnerLevel}
+                  data-tooltip="Mentor level (click to cycle)"
+                  data-tooltip-sub={`Currently: ${learnerMemory.level}`}
+                  className="ml-0.5 cursor-pointer rounded px-1 py-0.5 text-[10px] capitalize transition-colors hover:bg-white/8"
+                  style={{ color: palette.accent }}
+                >
+                  {learnerMemory.level}
+                </button>
                 {excludePatterns.length > 0 && (
                   <button
                     type="button"

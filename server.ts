@@ -34,6 +34,11 @@ import {
 } from './scripts/agentDb.ts';
 import type { LspServerId } from './src/features/lsp/lspRegistry.ts';
 import type { CodeLanguage } from './src/types.ts';
+import {
+  createApiRateLimiter,
+  jsonBodyErrorHandler,
+  securityHeadersMiddleware,
+} from './src/server/securityHeaders.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
@@ -664,6 +669,7 @@ function buildProjectSystemInstruction(params: {
   sqlDialect: string;
   scope: 'project' | 'active';
   ideKnowledgeContext?: string | null;
+  learnerContext?: string | null;
 }): string {
   const {
     files,
@@ -674,6 +680,7 @@ function buildProjectSystemInstruction(params: {
     sqlDialect,
     scope,
     ideKnowledgeContext,
+    learnerContext,
   } = params;
 
   const compactTree = files
@@ -695,6 +702,7 @@ function buildProjectSystemInstruction(params: {
     `CONTEXT: scope=${scope === 'active' ? 'active+mentions' : 'workspace'} | active=${activeFilePath ?? '(none)'}${activeCursorLine ? `:L${activeCursorLine}` : ''} | sql=${sqlDialect.toUpperCase()}${mentionedPaths.length > 0 ? ` | pinned=${mentionedPaths.join(', ')}` : ''}`,
     ideKnowledgeContext ? `\nIDE DOCS:\n${ideKnowledgeContext.slice(0, 2800)}` : '',
     `\nFILES (${files.length}${files.length > 45 ? ', first 45 — use list_files' : ''}): ${compactTree || '(empty)'}`,
+    learnerContext ? `Learner profile:\n${learnerContext.slice(0, 600)}` : '',
   ]
     .filter(Boolean)
     .join('\n');
@@ -1177,7 +1185,15 @@ function createWorkspaceToolExecutor(params: {
 
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '6mb' }));
+  app.disable('x-powered-by');
+  app.use(securityHeadersMiddleware());
+  app.use('/api', createApiRateLimiter());
+  app.use(express.json({ limit: '4mb' }));
+  app.use(jsonBodyErrorHandler);
+
+  // Bounded in-memory cache so clients sending delta projectFiles only transmit modified contents
+  const deltaFileCache = new Map<string, { content: string; language: string; hash: string; touchedAt: number }>();
+  const MAX_DELTA_CACHE_ENTRIES = 400;
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, app: 'mindforge-web' });
@@ -2828,6 +2844,7 @@ async function startServer() {
       sqlDialect,
       scope,
       ideKnowledgeContext,
+      learnerContext,
     } = body ?? {};
 
     const userPrompt = typeof prompt === 'string' ? prompt.trim() : '';
@@ -2857,15 +2874,35 @@ async function startServer() {
       ? excludePatterns.filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
       : [];
 
-    const rawFiles: ProjectFilePayload[] = Array.isArray(projectFiles)
-      ? projectFiles.filter(
-          (f): f is ProjectFilePayload =>
-            Boolean(f) &&
-            typeof f.path === 'string' &&
-            typeof f.content === 'string' &&
-            !isServerPathExcluded(f.path, safeExcludes)
-        )
-      : [];
+    // Hydrate delta projectFiles from bounded cache when client omits unchanged file contents
+    const rawFiles: ProjectFilePayload[] = [];
+    if (Array.isArray(projectFiles)) {
+      const now = Date.now();
+      for (const f of projectFiles) {
+        if (!f || typeof f !== 'object') continue;
+        const entry = f as { path?: unknown; language?: unknown; content?: unknown; hash?: unknown };
+        if (typeof entry.path !== 'string' || isServerPathExcluded(entry.path, safeExcludes)) continue;
+        const lang = typeof entry.language === 'string' ? entry.language : 'text';
+        const hash = typeof entry.hash === 'string' ? entry.hash : '';
+        if (typeof entry.content === 'string') {
+          deltaFileCache.set(entry.path, { content: entry.content, language: lang, hash, touchedAt: now });
+          rawFiles.push({ path: entry.path, language: lang, content: entry.content });
+        } else {
+          const cached = deltaFileCache.get(entry.path);
+          if (cached && (!hash || cached.hash === hash)) {
+            cached.touchedAt = now;
+            rawFiles.push({ path: entry.path, language: cached.language, content: cached.content });
+          }
+        }
+      }
+      if (deltaFileCache.size > MAX_DELTA_CACHE_ENTRIES) {
+        const sorted = Array.from(deltaFileCache.entries()).sort((a, b) => a[1].touchedAt - b[1].touchedAt);
+        const dropCount = deltaFileCache.size - MAX_DELTA_CACHE_ENTRIES;
+        for (let i = 0; i < dropCount; i++) {
+          deltaFileCache.delete(sorted[i][0]);
+        }
+      }
+    }
 
     const safeActivePath =
       typeof activeFilePath === 'string' && !isServerPathExcluded(activeFilePath, safeExcludes)
@@ -2906,6 +2943,7 @@ async function startServer() {
       sqlDialect: typeof sqlDialect === 'string' ? sqlDialect : 'postgresql',
       scope: scope === 'active' ? 'active' : 'project',
       ideKnowledgeContext: safeIdeKnowledge,
+      learnerContext: typeof learnerContext === 'string' ? learnerContext.slice(0, 600) : null,
     });
 
     const toolExecutor = createWorkspaceToolExecutor({

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Check, Copy } from 'lucide-react';
+import { Check, Copy, CornerDownLeft } from 'lucide-react';
 import { FileWithPath, ThemePalette } from '../types';
 import { hexWithAlpha } from '../data/themes';
 import { resolveFileWikilink } from './workspace';
@@ -143,6 +143,7 @@ const CodeBlockCard: React.FC<{
   onOpenWikilink?: (target: string) => void;
 }> = ({ lang, code, palette, files, onOpenWikilink }) => {
   const [copied, setCopied] = useState(false);
+  const [inserted, setInserted] = useState(false);
   const tokenized = tokenizeDocument(code, mapFenceLang(lang), true);
 
   return (
@@ -160,19 +161,37 @@ const CodeBlockCard: React.FC<{
         }}
       >
         <span>{lang || 'code'}</span>
-        <button
-          type="button"
-          onClick={() => {
-            void navigator.clipboard?.writeText(code);
-            setCopied(true);
-            setTimeout(() => setCopied(false), 1400);
-          }}
-          className="flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[11px] transition-opacity hover:opacity-100"
-          style={{ color: copied ? palette.accent : palette.muted }}
-        >
-          {copied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-          {copied ? 'Copied' : 'Copy'}
-        </button>
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            title="Insert snippet at cursor"
+            onClick={() => {
+              window.dispatchEvent(
+                new CustomEvent('mindforge:insert-snippet', { detail: { code, lang } })
+              );
+              setInserted(true);
+              setTimeout(() => setInserted(false), 1400);
+            }}
+            className="flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[11px] transition-opacity hover:opacity-100"
+            style={{ color: inserted ? palette.accent : palette.muted }}
+          >
+            {inserted ? <Check className="h-3 w-3" /> : <CornerDownLeft className="h-3 w-3" />}
+            {inserted ? 'Inserted' : 'Insert'}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              void navigator.clipboard?.writeText(code);
+              setCopied(true);
+              setTimeout(() => setCopied(false), 1400);
+            }}
+            className="flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[11px] transition-opacity hover:opacity-100"
+            style={{ color: copied ? palette.accent : palette.muted }}
+          >
+            {copied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+            {copied ? 'Copied' : 'Copy'}
+          </button>
+        </div>
       </div>
       <pre className="mf-ligatures m-0 overflow-x-auto px-3.5 py-3 text-[12.5px] leading-relaxed">
         {tokenized.map((lineTokens, idx) => (

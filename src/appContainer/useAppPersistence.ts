@@ -32,6 +32,8 @@ import {
 } from '../utils/storage';
 import { FileSnapshot, saveFileHistory } from '../utils/fileHistory';
 import { syncAppDataIndex } from '../utils/appDataIndex';
+import { idbSet, scheduleIdleTask } from '../utils/indexedStorage';
+import { syncWorkspaceIndex } from '../utils/workspaceIndexClient';
 
 interface UseAppPersistenceArgs {
   nodes: WorkspaceNode[];
@@ -72,10 +74,24 @@ export function useAppPersistence({
   setActivity,
   setAppDataIndex,
 }: UseAppPersistenceArgs): void {
-  // Persist workspace nodes with debounce so typing stays <1ms/frame
+  // Persist workspace nodes off the hot typing path + mirror asynchronously to IndexedDB
   useEffect(() => {
-    const id = window.setTimeout(() => saveWorkspace(nodes), 650);
-    return () => window.clearTimeout(id);
+    let cancelIdle = () => {};
+    const id = window.setTimeout(() => {
+      cancelIdle = scheduleIdleTask(() => {
+        saveWorkspace(nodes);
+        void idbSet('workspace_nodes', nodes);
+        syncWorkspaceIndex(
+          nodes
+            .filter((n) => n.kind === 'file')
+            .map((n) => ({ id: n.id, path: n.name, name: n.name, content: n.content ?? '' }))
+        );
+      });
+    }, 650);
+    return () => {
+      window.clearTimeout(id);
+      cancelIdle();
+    };
   }, [nodes]);
 
   useEffect(() => {
@@ -101,18 +117,30 @@ export function useAppPersistence({
   }, [splitFileId, splitCursor, cursorByFileRef]);
 
   useEffect(() => {
-    const id = window.setTimeout(() => saveActivity(activity), 1500);
-    return () => window.clearTimeout(id);
+    let cancelIdle = () => {};
+    const id = window.setTimeout(() => {
+      cancelIdle = scheduleIdleTask(() => saveActivity(activity));
+    }, 1500);
+    return () => {
+      window.clearTimeout(id);
+      cancelIdle();
+    };
   }, [activity]);
 
   useEffect(() => saveScans(scans), [scans]);
   useEffect(() => saveCmdHistory(cmdHistory), [cmdHistory]);
   useEffect(() => saveAiMessages(aiMessages), [aiMessages]);
-  useEffect(() => saveFileHistory(fileHistory), [fileHistory]);
+  useEffect(() => {
+    return scheduleIdleTask(() => {
+      saveFileHistory(fileHistory);
+      void idbSet('file_history', fileHistory);
+    });
+  }, [fileHistory]);
 
-  // Flush batched keystrokes every 3s without per-key re-renders
+  // Flush batched keystrokes every 3s without per-key re-renders (skip work when hidden)
   useEffect(() => {
     const id = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
       const count = pendingKeystrokesRef.current;
       if (count <= 0) return;
       pendingKeystrokesRef.current = 0;

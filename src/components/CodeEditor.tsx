@@ -46,6 +46,12 @@ import {
   isLiveServerInstalled,
   resolveDynamicEditorActions,
 } from '../features/menus/dynamicMenuRegistry';
+import {
+  loadPersistedVimData,
+  pushVimJump,
+  savePersistedVimData,
+  stepVimJump,
+} from '../utils/vimPersistence';
 
 interface CodeEditorProps {
   file: FileWithPath;
@@ -258,6 +264,76 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     window.addEventListener('mindforge:toggle-live-preview', onToggleLive);
     return () => window.removeEventListener('mindforge:toggle-live-preview', onToggleLive);
   }, [activePlugins, isHtmlFile]);
+
+  // Listen for Mentor one-click snippet insertions at the active cursor position
+  useEffect(() => {
+    const onInsertSnippet = (evt: Event) => {
+      const code = (evt as CustomEvent<{ code?: string }>).detail?.code;
+      if (!code || typeof code !== 'string') return;
+      const view = viewRef.current;
+      const hasMultipleEditors = document.querySelectorAll('.cm-editor').length > 1;
+      if (hasMultipleEditors && containerRef.current && !containerRef.current.contains(document.activeElement)) {
+        return;
+      }
+      if (view) {
+        const { from, to } = view.state.selection.main;
+        const insertEnd = from + code.length;
+        view.dispatch({
+          changes: { from, to, insert: code },
+          selection: EditorSelection.cursor(insertEnd),
+          scrollIntoView: true,
+        });
+        view.focus();
+      } else {
+        const before = file.content.slice(0, cursor);
+        const after = file.content.slice(cursor);
+        onChangeContent(before + code + after, cursor + code.length);
+      }
+      onStatusToast('Inserted snippet at cursor');
+    };
+    window.addEventListener('mindforge:insert-snippet', onInsertSnippet);
+    return () => window.removeEventListener('mindforge:insert-snippet', onInsertSnippet);
+  }, [file.content, cursor, onChangeContent, onStatusToast]);
+
+  // Record persistent cross-file Vim jump list entries & support Ctrl+O / Ctrl+I
+  const vimPersistRef = useRef(loadPersistedVimData());
+  useEffect(() => {
+    const next = pushVimJump(vimPersistRef.current, {
+      fileId: file.id,
+      path: file.path,
+      offset: cursor,
+    });
+    if (next !== vimPersistRef.current) {
+      vimPersistRef.current = next;
+      savePersistedVimData(next);
+    }
+  }, [file.id, file.path, cursor]);
+
+  useEffect(() => {
+    const onJumpKey = (e: KeyboardEvent) => {
+      if (!e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+      const k = e.key.toLowerCase();
+      if (k !== 'o' && k !== 'i') return;
+      if (vim.subMode !== 'normal') return;
+      if (containerRef.current && !containerRef.current.contains(document.activeElement)) return;
+      const { next, target } = stepVimJump(vimPersistRef.current, k === 'o' ? 'back' : 'forward');
+      if (!target) return;
+      e.preventDefault();
+      vimPersistRef.current = next;
+      savePersistedVimData(next);
+      if (target.fileId !== file.id && onOpenFileById) {
+        onOpenFileById(target.fileId);
+      } else if (viewRef.current) {
+        const pos = Math.min(Math.max(0, target.offset), viewRef.current.state.doc.length);
+        viewRef.current.dispatch({
+          selection: EditorSelection.cursor(pos),
+          scrollIntoView: true,
+        });
+      }
+    };
+    window.addEventListener('keydown', onJumpKey);
+    return () => window.removeEventListener('keydown', onJumpKey);
+  }, [vim.subMode, file.id, onOpenFileById]);
 
   const dynamicActions = useMemo(
     () =>

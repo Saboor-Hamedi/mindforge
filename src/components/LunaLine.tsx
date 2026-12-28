@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { Check, ChevronDown, Copy } from 'lucide-react';
+import { Check, ChevronDown, Copy, Radio } from 'lucide-react';
 import {
   AppSettings,
   CodeLanguage,
@@ -367,6 +367,31 @@ export const LunaLine: React.FC<LunaLineProps> = React.memo(
               </span>
             )
           )}
+
+          {settings.installedPlugins.includes('ritwickdey.liveserver') &&
+            !settings.disabledPlugins.includes('ritwickdey.liveserver') && (
+              <>
+                {sep}
+                <button
+                  type="button"
+                  onClick={() =>
+                    window.dispatchEvent(new CustomEvent('mindforge:toggle-live-preview'))
+                  }
+                  data-tooltip="Toggle Live Server preview"
+                  data-tooltip-pos="top"
+                  className={`flex cursor-pointer items-center gap-1 font-medium transition-colors hover:bg-white/6 ${
+                    isPowerline ? 'h-full px-3' : chipClass
+                  }`}
+                  style={{
+                    color: '#34D399',
+                    ...(isPowerline ? undefined : chipSurfaceStyle),
+                  }}
+                >
+                  <Radio className="h-2.5 w-2.5 shrink-0" />
+                  <span>Go Live</span>
+                </button>
+              </>
+            )}
 
           {sep}
           <span

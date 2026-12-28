@@ -605,12 +605,16 @@ export function useEditorIntelligence({
     [commentWikilinksEnabled, file.language, file.path, activePlugins, getCoordsRelativeToContainer, filesRef, settingsRef]
   );
 
+  const lspCompletionSeqRef = useRef(0);
+
   // Async live LSP completions merged into popup without blocking local suggestions
   useEffect(() => {
     if (!autocomplete || autocomplete.mode !== 'code' || !isLspSupportedLang) {
+      lspCompletionSeqRef.current += 1;
       setLspCompletions([]);
       return;
     }
+    const seq = ++lspCompletionSeqRef.current;
     let cancelled = false;
     const timer = window.setTimeout(() => {
       const targetOffset = autocomplete.triggerOffset + autocomplete.query.length;
@@ -623,9 +627,11 @@ export function useEditorIntelligence({
         character: pos.character,
         workspaceRoot: workspaceRootPath,
       }).then((items) => {
-        if (!cancelled) setLspCompletions(items);
+        if (!cancelled && seq === lspCompletionSeqRef.current) {
+          setLspCompletions(items);
+        }
       });
-    }, 80);
+    }, 110);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);

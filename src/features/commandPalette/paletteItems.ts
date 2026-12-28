@@ -102,6 +102,13 @@ const EXTRA_COMMANDS: Array<{
     keywords: 'color theme appearance dark light palette',
   },
   {
+    cmd: 'live',
+    usage: 'Live Server: Go Live / Stop Live',
+    description: 'Toggle auto-reloading HTML/CSS/JS live preview',
+    category: 'Plugins',
+    keywords: 'live server html preview reload browser go live',
+  },
+  {
     cmd: 'icontheme',
     usage: 'Preferences: File Icon Theme',
     description: 'Switch folder & file icon theme',

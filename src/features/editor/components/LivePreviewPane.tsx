@@ -1,11 +1,11 @@
 /**
  * @file src/features/editor/components/LivePreviewPane.tsx
  * @description Sandboxed, auto-reloading HTML/CSS/JS live preview panel powered by
- * the Live Server extension. Inlines sibling relative stylesheets and scripts from
- * the workspace so multi-file pages update seamlessly as you type.
+ * the Live Server extension. Supports in-place CSS hot-swapping (keeps scroll & JS state)
+ * and a collapsible Console & Runtime Error drawer using validated postMessage telemetry.
  */
-import React, { useEffect, useMemo, useState } from 'react';
-import { Monitor, RefreshCw, Smartphone, X } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Monitor, RefreshCw, Smartphone, Terminal, Trash2, X } from 'lucide-react';
 import { FileWithPath, ThemePalette } from '../../../types';
 import { hexWithAlpha } from '../../../data/themes';
 
@@ -14,6 +14,13 @@ interface LivePreviewPaneProps {
   files: FileWithPath[];
   palette: ThemePalette;
   onClose: () => void;
+}
+
+interface ConsoleEntry {
+  id: number;
+  level: 'log' | 'warn' | 'error';
+  text: string;
+  time: string;
 }
 
 function normalizeRelPath(basePath: string, ref: string): string {
@@ -36,15 +43,56 @@ function isLocalAssetUrl(url: string): boolean {
   return !/^(?:https?:|data:|blob:|mailto:|tel:|\/\/|#)/i.test(trimmed);
 }
 
-function buildInlinePreviewDocument(htmlFile: FileWithPath, files: FileWithPath[]): string {
+const LIVE_SHIM_SCRIPT = `<script data-mf-live-shim="1">(function(){
+  var send = function(level, args){
+    try {
+      var parts = [];
+      for (var i = 0; i < args.length; i++) {
+        var v = args[i];
+        if (typeof v === 'string') parts.push(v);
+        else { try { parts.push(JSON.stringify(v)); } catch(_e) { parts.push(String(v)); } }
+      }
+      parent.postMessage({ source: 'mf-live-preview', type: 'console', level: level, text: parts.join(' ').slice(0, 800) }, '*');
+    } catch(_e){}
+  };
+  ['log','warn','error'].forEach(function(lvl){
+    var orig = console[lvl];
+    console[lvl] = function(){
+      send(lvl, arguments);
+      if (orig) orig.apply(console, arguments);
+    };
+  });
+  window.addEventListener('error', function(e){
+    send('error', [e.message || 'Runtime error', e.lineno ? '(line ' + e.lineno + ')' : '']);
+  });
+  window.addEventListener('unhandledrejection', function(e){
+    send('error', ['Unhandled promise rejection:', e.reason && e.reason.message ? e.reason.message : String(e.reason)]);
+  });
+  window.addEventListener('message', function(e){
+    var d = e.data;
+    if (!d || d.source !== 'mf-live-host' || d.type !== 'css-hotswap' || !Array.isArray(d.sheets)) return;
+    d.sheets.forEach(function(s){
+      if (!s || typeof s.href !== 'string' || typeof s.css !== 'string') return;
+      var el = document.querySelector('style[data-live-src="' + s.href.replace(/"/g, '\\"') + '"]');
+      if (el) el.textContent = s.css;
+    });
+  });
+})();<\/script>`;
+
+function buildPreviewBundle(htmlFile: FileWithPath, files: FileWithPath[]): {
+  html: string;
+  structuralKey: string;
+  cssSheets: Array<{ href: string; css: string }>;
+} {
   const lookup = new Map<string, string>();
   for (const f of files) {
     lookup.set(f.path.replace(/^\/+/, '').toLowerCase(), f.content);
   }
 
+  const cssSheets: Array<{ href: string; css: string }> = [];
   let doc = htmlFile.content;
 
-  // Inline local <link rel="stylesheet" href="..."> tags safely
+  // Replace local <link rel="stylesheet"> with identifiable <style data-live-src="..."> for hot-swapping
   doc = doc.replace(
     /<link\b([^>]*?)href=["']([^"']+)["']([^>]*?)\/?>/gi,
     (full, before: string, href: string, after: string) => {
@@ -52,23 +100,39 @@ function buildInlinePreviewDocument(htmlFile: FileWithPath, files: FileWithPath[
       if (!isLocalAssetUrl(href)) return full;
       const target = lookup.get(normalizeRelPath(htmlFile.path, href));
       if (target === undefined) return full;
+      cssSheets.push({ href, css: target });
       return `<style data-live-src="${href.replace(/"/g, '&quot;')}">\n${target}\n</style>`;
     }
   );
 
-  // Inline local <script src="..."></script> tags safely
+  // Structural key excludes CSS bodies so pure CSS edits hot-swap without reloading the iframe
+  const structuralBody = htmlFile.content;
+  const scriptParts: string[] = [];
+
   doc = doc.replace(
     /<script\b([^>]*?)src=["']([^"']+)["']([^>]*?)><\/script>/gi,
     (full, _before: string, src: string) => {
       if (!isLocalAssetUrl(src)) return full;
       const target = lookup.get(normalizeRelPath(htmlFile.path, src));
       if (target === undefined) return full;
+      scriptParts.push(`${src}:${target.length}:${target}`);
       const safeJs = target.replace(/<\/script/gi, '<\\/script');
       return `<script data-live-src="${src.replace(/"/g, '&quot;')}">\n${safeJs}\n</script>`;
     }
   );
 
-  return doc;
+  // Inject sandboxed console & CSS hot-swap shim cleanly right before </head> or at the top
+  if (/<\/head>/i.test(doc)) {
+    doc = doc.replace(/<\/head>/i, `${LIVE_SHIM_SCRIPT}\n</head>`);
+  } else {
+    doc = `${LIVE_SHIM_SCRIPT}\n${doc}`;
+  }
+
+  return {
+    html: doc,
+    structuralKey: `${structuralBody}\n__SCRIPTS__\n${scriptParts.join('|')}`,
+    cssSheets,
+  };
 }
 
 export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
@@ -77,23 +141,59 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
   palette,
   onClose,
 }) => {
+  const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const msgSeqRef = useRef(0);
   const [viewport, setViewport] = useState<'desktop' | 'mobile'>('desktop');
   const [reloadNonce, setReloadNonce] = useState(0);
+  const [consoleOpen, setConsoleOpen] = useState(false);
+  const [logs, setLogs] = useState<ConsoleEntry[]>([]);
 
-  // Compute raw document immediately so we can debounce only iframe reloads
-  const rawDoc = useMemo(() => buildInlinePreviewDocument(file, files), [file, files]);
-  const [debouncedDoc, setDebouncedDoc] = useState(rawDoc);
+  const bundle = useMemo(() => buildPreviewBundle(file, files), [file, files]);
+  const [renderedSrcDoc, setRenderedSrcDoc] = useState(bundle.html);
+  const lastStructuralKeyRef = useRef(bundle.structuralKey);
 
+  // Debounced reload on HTML/JS changes; instant zero-reload CSS hot-swap when only stylesheets change
   useEffect(() => {
+    const isStructuralChange = bundle.structuralKey !== lastStructuralKeyRef.current;
     const timer = window.setTimeout(() => {
-      setDebouncedDoc(rawDoc);
-    }, 220);
+      if (isStructuralChange) {
+        lastStructuralKeyRef.current = bundle.structuralKey;
+        setRenderedSrcDoc(bundle.html);
+      } else if (bundle.cssSheets.length > 0 && iframeRef.current?.contentWindow) {
+        iframeRef.current.contentWindow.postMessage(
+          { source: 'mf-live-host', type: 'css-hotswap', sheets: bundle.cssSheets },
+          '*'
+        );
+      }
+    }, 180);
     return () => window.clearTimeout(timer);
-  }, [rawDoc]);
+  }, [bundle]);
+
+  // Receive validated console messages from our own sandboxed iframe only
+  useEffect(() => {
+    const onMessage = (evt: MessageEvent) => {
+      if (!iframeRef.current || evt.source !== iframeRef.current.contentWindow) return;
+      const d = evt.data as { source?: string; type?: string; level?: string; text?: string } | null;
+      if (!d || d.source !== 'mf-live-preview' || d.type !== 'console' || typeof d.text !== 'string') return;
+      const level: ConsoleEntry['level'] =
+        d.level === 'error' ? 'error' : d.level === 'warn' ? 'warn' : 'log';
+      const now = new Date();
+      const time = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
+      setLogs((prev) => [
+        ...prev.slice(-79),
+        { id: ++msgSeqRef.current, level, text: d.text!.slice(0, 800), time },
+      ]);
+      if (level === 'error') setConsoleOpen(true);
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, []);
+
+  const errorCount = logs.filter((l) => l.level === 'error').length;
 
   return (
     <div
-      className="flex h-full min-h-0 w-[42%] max-w-[640px] min-w-[260px] shrink-0 flex-col overflow-hidden"
+      className="flex h-full min-h-0 w-[42%] max-w-[660px] min-w-[260px] shrink-0 flex-col overflow-hidden"
       style={{
         backgroundColor: palette.sidebarBg,
         borderLeft: `1px solid ${hexWithAlpha(palette.border, 0.7)}`,
@@ -119,6 +219,20 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
         </div>
 
         <div className="flex shrink-0 items-center gap-0.5">
+          <button
+            type="button"
+            onClick={() => setConsoleOpen((v) => !v)}
+            title="Toggle Live Console"
+            aria-label="Toggle Live Console"
+            className="flex h-6 cursor-pointer items-center gap-1 rounded-[4px] px-1.5 text-[10px] transition-colors hover:bg-white/8"
+            style={{
+              color: errorCount > 0 ? '#F87171' : consoleOpen ? palette.accent : palette.muted,
+              backgroundColor: consoleOpen ? hexWithAlpha(palette.accent, 0.14) : 'transparent',
+            }}
+          >
+            <Terminal className="h-3 w-3" />
+            {logs.length > 0 && <span className="tabular-nums">{logs.length}</span>}
+          </button>
           <button
             type="button"
             onClick={() => setViewport('desktop')}
@@ -147,7 +261,10 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => setReloadNonce((n) => n + 1)}
+            onClick={() => {
+              setRenderedSrcDoc(bundle.html);
+              setReloadNonce((n) => n + 1);
+            }}
             title="Reload preview"
             aria-label="Reload preview"
             className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[4px] transition-colors hover:bg-white/8"
@@ -174,10 +291,11 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
         style={{ backgroundColor: viewport === 'mobile' ? hexWithAlpha(palette.bg, 0.9) : '#ffffff' }}
       >
         <iframe
+          ref={iframeRef}
           key={`${file.id}-${reloadNonce}`}
           title={`Live preview of ${file.name}`}
           sandbox="allow-scripts"
-          srcDoc={debouncedDoc}
+          srcDoc={renderedSrcDoc}
           className="h-full border-0 bg-white transition-all duration-150"
           style={{
             width: viewport === 'mobile' ? '390px' : '100%',
@@ -185,6 +303,71 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
           }}
         />
       </div>
+
+      {/* Collapsible Console & Runtime Error Drawer */}
+      {consoleOpen && (
+        <div
+          className="flex max-h-40 min-h-[84px] shrink-0 flex-col overflow-hidden"
+          style={{
+            backgroundColor: palette.bg,
+            borderTop: `1px solid ${hexWithAlpha(palette.border, 0.7)}`,
+          }}
+        >
+          <div
+            className="flex h-6 shrink-0 items-center justify-between px-2.5 text-[10px]"
+            style={{
+              borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.4)}`,
+              color: palette.muted,
+            }}
+          >
+            <span className="font-mono uppercase tracking-wider">Console</span>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setLogs([])}
+                title="Clear console"
+                className="flex cursor-pointer items-center gap-1 rounded px-1 py-0.5 hover:bg-white/8"
+              >
+                <Trash2 className="h-2.5 w-2.5" />
+                <span>Clear</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setConsoleOpen(false)}
+                title="Hide console"
+                className="cursor-pointer rounded p-0.5 hover:bg-white/8"
+              >
+                <X className="h-2.5 w-2.5" />
+              </button>
+            </div>
+          </div>
+          <div className="flex-1 overflow-y-auto px-2.5 py-1 font-mono text-[10.5px] leading-relaxed">
+            {logs.length === 0 ? (
+              <div className="py-1 opacity-55" style={{ color: palette.muted }}>
+                No console output yet.
+              </div>
+            ) : (
+              logs.map((entry) => (
+                <div
+                  key={entry.id}
+                  className="flex gap-2 border-b border-white/5 py-0.5 last:border-b-0"
+                  style={{
+                    color:
+                      entry.level === 'error'
+                        ? '#F87171'
+                        : entry.level === 'warn'
+                        ? '#FBBF24'
+                        : palette.text,
+                  }}
+                >
+                  <span className="shrink-0 opacity-45">{entry.time}</span>
+                  <span className="min-w-0 break-all">{entry.text}</span>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 };
