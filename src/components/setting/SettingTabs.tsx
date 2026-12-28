@@ -31,21 +31,21 @@ export const SettingTabs: React.FC<SettingTabsProps> = ({
   const getSummary = (id: SettingTabId): string => {
     switch (id) {
       case 'appearance':
-        return `${settings.caretKind} caret · ${settings.soundProfile}`;
+        return `Cursor: ${settings.caretKind} · Sounds: ${settings.soundProfile}`;
       case 'editor':
-        return `${settings.fontFamily.split(' ')[0]} · ${settings.fontSize}px`;
+        return `${settings.fontFamily.split(' ')[0]} · ${settings.fontSize}px text`;
       case 'keybindings':
-        return `${settings.keybindings.length} shortcuts`;
+        return `${settings.keybindings.length} custom shortcuts`;
       case 'exclusions':
-        return `${(settings.excludePatterns ?? []).length} patterns`;
+        return `${(settings.excludePatterns ?? []).length} hidden patterns`;
       case 'databases':
-        return `${(settings.databaseConnections ?? []).length} profiles · ${settings.sqlDialect}`;
+        return `${(settings.databaseConnections ?? []).length} saved · ${settings.sqlDialect}`;
       case 'agent':
-        return 'API keys & models';
+        return 'Mentor keys & models';
       case 'sync':
-        return 'JSON, Lua & backups';
+        return 'Backups, Lua & import';
       case 'update':
-        return `Version v${getAppVersion()}`;
+        return `Installed v${getAppVersion()}`;
     }
   };
 

@@ -24,14 +24,18 @@ interface SettingPanelProps {
   quickSearch: string;
   quickSearchMatches: SettingQuickMatch[];
   palette: ThemePalette;
+  onQuickSuggestion?: (term: string) => void;
   children: React.ReactNode;
 }
+
+const FRIENDLY_SUGGESTIONS = ['Font', 'Theme', 'Cursor', 'Shortcuts', 'AI Agent', 'Line Numbers'];
 
 export const SettingPanel: React.FC<SettingPanelProps> = ({
   activeNav,
   quickSearch,
   quickSearchMatches,
   palette,
+  onQuickSuggestion,
   children,
 }) => {
   const isSearching = Boolean(quickSearch.trim());
@@ -48,24 +52,45 @@ export const SettingPanel: React.FC<SettingPanelProps> = ({
               Search results
             </h2>
             <p className="mt-1 text-[12.5px]" style={{ color: hexWithAlpha(palette.text, 0.65) }}>
-              {quickSearchMatches.length} matching preference
+              {quickSearchMatches.length} matching setting
               {quickSearchMatches.length === 1 ? '' : 's'} for &ldquo;{quickSearch}&rdquo;
             </p>
           </header>
 
           {quickSearchMatches.length === 0 ? (
             <div
-              className="rounded-[8px] px-6 py-12 text-center text-[12.5px]"
+              className="rounded-[10px] px-6 py-10 text-center text-[13px]"
               style={{
                 backgroundColor: hexWithAlpha(palette.sidebarBg, 0.55),
                 border: `1px solid ${hexWithAlpha(palette.border, 0.36)}`,
-                color: hexWithAlpha(palette.text, 0.65),
+                color: hexWithAlpha(palette.text, 0.72),
               }}
             >
-              No preferences match &ldquo;{quickSearch}&rdquo;.
+              <p>We couldn&apos;t find a setting matching &ldquo;{quickSearch}&rdquo;.</p>
+              {onQuickSuggestion && (
+                <div className="mt-4 flex flex-wrap items-center justify-center gap-1.5">
+                  <span className="mr-1 text-[11px]" style={{ color: palette.muted }}>
+                    Try:
+                  </span>
+                  {FRIENDLY_SUGGESTIONS.map((term) => (
+                    <button
+                      key={term}
+                      type="button"
+                      onClick={() => onQuickSuggestion(term)}
+                      className="cursor-pointer rounded-[6px] px-2.5 py-1 text-[11px] font-medium transition-colors hover:opacity-100"
+                      style={{
+                        backgroundColor: hexWithAlpha(palette.accent, 0.12),
+                        color: palette.accent,
+                      }}
+                    >
+                      {term}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           ) : (
-            <SettingGroup label="Matching Preferences" palette={palette}>
+            <SettingGroup label="Matching Settings" palette={palette}>
               {quickSearchMatches.map((item, idx) => (
                 <SettingRow
                   key={item.id}
@@ -103,7 +128,7 @@ export const SettingPanel: React.FC<SettingPanelProps> = ({
           >
             <div className="flex min-w-0 items-start gap-3.5">
               <div
-                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[8px]"
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[10px]"
                 style={{
                   backgroundColor: hexWithAlpha(palette.accent, 0.14),
                   border: `1px solid ${hexWithAlpha(palette.accent, 0.3)}`,
@@ -118,22 +143,33 @@ export const SettingPanel: React.FC<SettingPanelProps> = ({
                 </h2>
                 <p
                   className="mt-0.5 text-[12.5px] leading-relaxed"
-                  style={{ color: hexWithAlpha(palette.text, 0.68) }}
+                  style={{ color: hexWithAlpha(palette.text, 0.72) }}
                 >
                   {activeNav.subtitle}
                 </p>
               </div>
             </div>
-            <span
-              className="hidden shrink-0 items-center gap-1 rounded-[5px] px-2 py-1 font-mono text-[10px] sm:inline-flex"
-              style={{
-                backgroundColor: hexWithAlpha(palette.surface, 0.45),
-                border: `1px solid ${hexWithAlpha(palette.border, 0.3)}`,
-                color: hexWithAlpha(palette.muted, 0.85),
-              }}
-            >
-              Esc to editor
-            </span>
+            <div className="hidden shrink-0 items-center gap-2 sm:flex">
+              <span
+                className="inline-flex items-center gap-1.5 rounded-[5px] px-2 py-1 text-[10.5px]"
+                style={{
+                  color: hexWithAlpha(palette.muted, 0.9),
+                }}
+              >
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                Saved automatically
+              </span>
+              <span
+                className="inline-flex items-center gap-1 rounded-[5px] px-2 py-1 font-mono text-[10px]"
+                style={{
+                  backgroundColor: hexWithAlpha(palette.surface, 0.45),
+                  border: `1px solid ${hexWithAlpha(palette.border, 0.3)}`,
+                  color: hexWithAlpha(palette.muted, 0.85),
+                }}
+              >
+                Esc to close
+              </span>
+            </div>
           </header>
 
           {children}

@@ -39,13 +39,52 @@ interface AgentFile {
   content: string;
 }
 
+/**
+ * Bounded client-side cache mirroring server.ts so even if a caller sends delta-omitted
+ * background files (`content` omitted for unchanged entries), `runDirectAgent` still
+ * resolves their full text in packaged Tauri/browser builds.
+ */
+const MAX_DIRECT_DELTA_CACHE = 400;
+const directDeltaFileCache = new Map<
+  string,
+  { content: string; language: string; hash?: string; touchedAt: number }
+>();
+
 function normalizeFiles(payload: DirectAgentPayload): AgentFile[] {
   if (!Array.isArray(payload.projectFiles)) return [];
-  return payload.projectFiles
-    .filter((f): f is { path: string; language?: string; content: string } =>
-      Boolean(f) && typeof f.path === 'string' && typeof f.content === 'string'
-    )
-    .map((f) => ({ path: f.path, language: f.language || 'text', content: f.content }));
+  const now = Date.now();
+  const out: AgentFile[] = [];
+
+  for (const raw of payload.projectFiles) {
+    if (!raw || typeof raw.path !== 'string') continue;
+    const f = raw as { path: string; language?: string; content?: string; hash?: string };
+    const lang = f.language || 'text';
+    if (typeof f.content === 'string') {
+      directDeltaFileCache.set(f.path, {
+        content: f.content,
+        language: lang,
+        hash: f.hash,
+        touchedAt: now,
+      });
+      out.push({ path: f.path, language: lang, content: f.content });
+    } else {
+      const cached = directDeltaFileCache.get(f.path);
+      if (cached && (!f.hash || !cached.hash || cached.hash === f.hash)) {
+        cached.touchedAt = now;
+        out.push({ path: f.path, language: cached.language || lang, content: cached.content });
+      }
+    }
+  }
+
+  if (directDeltaFileCache.size > MAX_DIRECT_DELTA_CACHE) {
+    const oldest = Array.from(directDeltaFileCache.entries()).sort(
+      (a, b) => a[1].touchedAt - b[1].touchedAt
+    );
+    const drop = directDeltaFileCache.size - MAX_DIRECT_DELTA_CACHE;
+    for (let i = 0; i < drop; i++) directDeltaFileCache.delete(oldest[i][0]);
+  }
+
+  return out;
 }
 
 function extractCompactOutline(content: string, language: string): string[] {

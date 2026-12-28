@@ -12,22 +12,17 @@ import {
   KeyRound,
   Loader2,
   Maximize2,
-  Minimize2,
-  Minus,
   Network,
   Package,
   PanelLeftClose,
   PanelLeftOpen,
-  Radio,
   RotateCw,
   Search,
   Settings,
   Shield,
   SlidersHorizontal,
-  Square,
   Tag,
   Terminal as TerminalIcon,
-  X,
 } from 'lucide-react';
 import {
   AppMode,
@@ -42,13 +37,11 @@ import { hexWithAlpha } from '../data/themes';
 import { SettingsSection } from './SettingsStudio';
 import { GlobalErrorBell } from '../features/errors/GlobalErrorBell';
 import { StudioMenuDropdown } from '../features/menus/StudioMenuDropdown';
-import { resolveDynamicTitleMenuItems } from '../features/menus/dynamicMenuRegistry';
 import {
-  isTauriRuntime,
-  tauriCloseWindow,
-  tauriMinimizeWindow,
-  tauriStartDragging,
-} from '../utils/tauriBridge';
+  buildDynamicTitleMenuItems,
+  TitleBarWindowControls,
+} from './titleBar/TitleBarWindowControls';
+import { isTauriRuntime, tauriStartDragging } from '../utils/tauriBridge';
 import {
   detectHostPlatform,
   downloadUpdateAsset,
@@ -588,125 +581,31 @@ const AppTitleBarInner: React.FC<AppTitleBarProps> = ({
                 icon: <BarChart3 className="h-3.5 w-3.5" />,
                 onClick: () => setAppMode('stats'),
               },
-              ...(() => {
-                const activeFileObj = files.find((f) => f.id === activeFileId);
-                return resolveDynamicTitleMenuItems({
-                  activePlugins:
-                    activePlugins ??
-                    new Set(
-                      settings.installedPlugins.filter(
-                        (id) => !settings.disabledPlugins.includes(id)
-                      )
-                    ),
-                  language: activeFileObj?.language,
-                  fileName: activeFileObj?.name,
-                });
-              })().map((dyn) => ({
-                id: dyn.id,
-                section: 'Plugins' as const,
-                label: dyn.label,
-                shortcut: dyn.shortLabel,
-                icon:
-                  dyn.kind === 'run-live' ? (
-                    <Radio className="h-3.5 w-3.5" />
-                  ) : (
-                    <Download className="h-3.5 w-3.5" />
-                  ),
-                onClick: () => {
-                  if (dyn.kind === 'run-live') {
-                    const active = files.find((f) => f.id === activeFileId);
-                    if (active && /\.html?$/i.test(active.name)) {
-                      window.dispatchEvent(new CustomEvent('mindforge:toggle-live-preview'));
-                    } else {
-                      const htmlFile = files.find((f) => /\.html?$/i.test(f.name));
-                      if (htmlFile) {
-                        openFileById(htmlFile.id);
-                        window.setTimeout(
-                          () => window.dispatchEvent(new CustomEvent('mindforge:toggle-live-preview')),
-                          60
-                        );
-                      } else {
-                        showToast('Open or create an HTML file to start Live Server');
-                      }
-                    }
-                  } else if (dyn.kind === 'install-plugin') {
-                    if (onInstallPlugin) {
-                      onInstallPlugin(dyn.pluginId);
-                    } else {
-                      window.dispatchEvent(
-                        new CustomEvent('mindforge:install-plugin', {
-                          detail: { pluginId: dyn.pluginId },
-                        })
-                      );
-                    }
-                  } else if (dyn.kind === 'command' && dyn.command) {
-                    if (onExecuteCommand) onExecuteCommand(dyn.command);
-                  }
-                },
-              })),
+              ...buildDynamicTitleMenuItems({
+                activePlugins,
+                settings,
+                files,
+                activeFileId,
+                openFileById,
+                onInstallPlugin,
+                onExecuteCommand,
+                showToast,
+              }),
             ]}
           />
         </div>
 
-        <span
-          aria-hidden="true"
-          className="mx-1 h-3.5 w-px"
-          style={{ backgroundColor: hexWithAlpha(palette.border, 0.45) }}
+        <TitleBarWindowControls
+          palette={palette}
+          appMode={appMode}
+          activeFileId={activeFileId}
+          isWindowMaximized={isWindowMaximized}
+          setAppMode={setAppMode}
+          updateSettings={updateSettings}
+          closeTab={closeTab}
+          handleToggleMaximizeWindow={handleToggleMaximizeWindow}
+          showToast={showToast}
         />
-
-        {/* Global Native Frameless Window Controls */}
-        <div className="flex shrink-0 items-center gap-0.5 pl-0.5">
-          <button
-            type="button"
-            aria-label="Minimize window"
-            data-tooltip="Minimize"
-            onClick={(e) => {
-              e.currentTarget.blur();
-              if (isTauriRuntime()) {
-                void tauriMinimizeWindow();
-              } else {
-                updateSettings({ sidebarOpen: false });
-              }
-            }}
-            className="flex h-7 w-8 cursor-pointer items-center justify-center rounded-md opacity-70 transition-colors hover:bg-white/10 hover:opacity-100"
-            style={{ color: palette.text }}
-          >
-            <Minus className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            aria-label={isWindowMaximized ? 'Restore window' : 'Maximize window'}
-            data-tooltip={isWindowMaximized ? 'Restore' : 'Maximize'}
-            onClick={(e) => {
-              e.currentTarget.blur();
-              void handleToggleMaximizeWindow();
-            }}
-            className="flex h-7 w-8 cursor-pointer items-center justify-center rounded-md opacity-70 transition-colors hover:bg-white/10 hover:opacity-100"
-            style={{ color: palette.text }}
-          >
-            {isWindowMaximized ? <Minimize2 className="h-3 w-3" /> : <Square className="h-3 w-3" />}
-          </button>
-          <button
-            type="button"
-            aria-label="Close window"
-            data-tooltip="Close"
-            onClick={() => {
-              if (isTauriRuntime()) {
-                void tauriCloseWindow();
-              } else if (appMode !== 'normal') {
-                setAppMode('normal');
-              } else if (activeFileId) {
-                closeTab(activeFileId);
-              } else {
-                showToast('Running in browser preview — close tab or run native desktop app');
-              }
-            }}
-            className="flex h-7 w-8 cursor-pointer items-center justify-center rounded-md opacity-75 transition-colors hover:bg-rose-500/85 hover:text-white hover:opacity-100"
-            style={{ color: palette.text }}
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
       </div>
     </header>
   );

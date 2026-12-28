@@ -1,0 +1,389 @@
+/**
+ * @file src/appContainer/useWorkspaceDiskSync.ts
+ * @description Handles loading real project folders from disk, re-hydrating the last workspace
+ * on launch, saving lightweight per-workspace tab/cursor sessions, and opening dropped OS folders
+ * or files inside Tauri v2 desktop builds.
+ * @calledBy src/appContainer/AppContainer.tsx
+ */
+import { useCallback, useEffect, useRef } from 'react';
+import type { AppMode, OpenTab, WorkspaceNode } from '../types';
+import { SEED_WORKSPACE } from '../data/seedWorkspace';
+import { inferLanguageFromName } from '../utils/workspace';
+import {
+  loadRecentProjects,
+  loadWorkspaceSessionTabs,
+  saveWorkspaceRootPath,
+  saveWorkspaceSessionTabs,
+} from '../utils/storage';
+import { fsReadWorkspaceDir, isTauriRuntime } from '../utils/tauriBridge';
+
+export interface UseWorkspaceDiskSyncArgs {
+  nodes: WorkspaceNode[];
+  tabs: OpenTab[];
+  activeFileId: string | null;
+  splitFileId: string | null;
+  cursor: number;
+  nodePathMap: Map<string, string>;
+  workspaceRootPath: string | null;
+  isWorkspaceLoading: boolean;
+  cursorRef: React.MutableRefObject<number>;
+  cursorByFileRef: React.MutableRefObject<Record<string, number>>;
+  hydratedRootRef: React.MutableRefObject<string | null>;
+  setNodes: React.Dispatch<React.SetStateAction<WorkspaceNode[]>>;
+  setSavedBaselines: React.Dispatch<React.SetStateAction<Record<string, string>>>;
+  setTabs: React.Dispatch<React.SetStateAction<OpenTab[]>>;
+  setActiveFileId: React.Dispatch<React.SetStateAction<string | null>>;
+  setSplitFileId: React.Dispatch<React.SetStateAction<string | null>>;
+  setCursor: React.Dispatch<React.SetStateAction<number>>;
+  setSplitCursor: React.Dispatch<React.SetStateAction<number>>;
+  setAppMode: (mode: AppMode) => void;
+  setWorkspaceRootPath: React.Dispatch<React.SetStateAction<string | null>>;
+  setRecentProjects: React.Dispatch<React.SetStateAction<string[]>>;
+  setIsWorkspaceLoading: React.Dispatch<React.SetStateAction<boolean>>;
+  setDraggingFiles: React.Dispatch<React.SetStateAction<boolean>>;
+  showToast: (msg: string) => void;
+}
+
+/**
+ * Synchronizes the in-memory workspace tree with a real disk folder and keeps open tabs
+ * and cursor positions persisted per root path without duplicating file contents.
+ */
+export function useWorkspaceDiskSync({
+  nodes,
+  tabs,
+  activeFileId,
+  splitFileId,
+  cursor,
+  nodePathMap,
+  workspaceRootPath,
+  isWorkspaceLoading,
+  cursorRef,
+  cursorByFileRef,
+  hydratedRootRef,
+  setNodes,
+  setSavedBaselines,
+  setTabs,
+  setActiveFileId,
+  setSplitFileId,
+  setCursor,
+  setSplitCursor,
+  setAppMode,
+  setWorkspaceRootPath,
+  setRecentProjects,
+  setIsWorkspaceLoading,
+  setDraggingFiles,
+  showToast,
+}: UseWorkspaceDiskSyncArgs) {
+  /** Reads a project directory from disk, merges `.mindforge` config nodes, and restores session tabs. */
+  const loadDiskWorkspaceFromRoot = useCallback(
+    async (rootPath: string, opts?: { restoreSession?: boolean }): Promise<WorkspaceNode[]> => {
+      setIsWorkspaceLoading(true);
+      try {
+        const entries = await fsReadWorkspaceDir(rootPath);
+        const now = new Date().toISOString();
+
+        // Always keep internal `.mindforge` config nodes intact across folder switches
+        const internalConfigNodes = nodes.filter(
+          (n) =>
+            n.id === 'dir_mindforge' ||
+            n.id === 'file_init_lua' ||
+            n.id === 'file_settings_json' ||
+            n.parentId === 'dir_mindforge'
+        );
+        const baseConfigs =
+          internalConfigNodes.length > 0
+            ? internalConfigNodes
+            : SEED_WORKSPACE.filter(
+                (n) => n.id === 'dir_mindforge' || n.id === 'file_init_lua' || n.id === 'file_settings_json'
+              );
+
+        const folderIdByRel = new Map<string, string>();
+        const diskNodes: WorkspaceNode[] = [];
+
+        const ensureFolderChain = (relDir: string): string | null => {
+          if (!relDir) return null;
+          const cached = folderIdByRel.get(relDir);
+          if (cached) return cached;
+          const parts = relDir.split('/').filter(Boolean);
+          let curParent: string | null = null;
+          let acc = '';
+          for (const seg of parts) {
+            acc = acc ? `${acc}/${seg}` : seg;
+            const existingId = folderIdByRel.get(acc);
+            if (existingId) {
+              curParent = existingId;
+            } else {
+              const id = `dir_disk_${acc.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+              folderIdByRel.set(acc, id);
+              diskNodes.push({
+                id,
+                name: seg,
+                kind: 'folder',
+                parentId: curParent,
+                createdAt: now,
+                updatedAt: now,
+              });
+              curParent = id;
+            }
+          }
+          return curParent;
+        };
+
+        for (const entry of entries) {
+          if (entry.path === '.mindforge' || entry.path.startsWith('.mindforge/')) continue;
+          if (entry.isDir) {
+            ensureFolderChain(entry.path);
+          } else {
+            const lastSlash = entry.path.lastIndexOf('/');
+            const parentRel = lastSlash === -1 ? '' : entry.path.slice(0, lastSlash);
+            const parentId = ensureFolderChain(parentRel);
+            diskNodes.push({
+              id: `file_disk_${entry.path.replace(/[^a-zA-Z0-9_-]/g, '_')}`,
+              name: entry.name,
+              kind: 'file',
+              parentId,
+              language: inferLanguageFromName(entry.name),
+              content: entry.content ?? '',
+              createdAt: now,
+              updatedAt: now,
+            });
+          }
+        }
+
+        const merged = [...baseConfigs, ...diskNodes];
+        const nextBaselines: Record<string, string> = {};
+        const byId = new Map<string, WorkspaceNode>();
+        for (const n of merged) {
+          byId.set(n.id, n);
+          if (n.kind === 'file') nextBaselines[n.id] = n.content ?? '';
+        }
+
+        const pathToFile = new Map<string, WorkspaceNode>();
+        for (const n of merged) {
+          if (n.kind !== 'file') continue;
+          const segs: string[] = [n.name];
+          let p = n.parentId;
+          let guard = 0;
+          while (p && guard++ < 64) {
+            const parent = byId.get(p);
+            if (!parent) break;
+            segs.push(parent.name);
+            p = parent.parentId;
+          }
+          segs.reverse();
+          pathToFile.set(segs.join('/'), n);
+        }
+
+        const restoredTabs: OpenTab[] = [];
+        let restoredActiveId: string | null = null;
+        let restoredSplitId: string | null = null;
+        let restoredActiveCursor = 0;
+        let restoredSplitCursor = 0;
+
+        if (opts?.restoreSession !== false) {
+          const session = loadWorkspaceSessionTabs(rootPath);
+          if (session) {
+            const seen = new Set<string>();
+            for (const relPath of session.openTabPaths) {
+              const target = pathToFile.get(relPath);
+              if (target && !seen.has(target.id)) {
+                seen.add(target.id);
+                restoredTabs.push({ fileId: target.id, title: target.name, path: relPath, isDirty: false });
+              }
+            }
+            for (const [relPath, offset] of Object.entries(session.cursors)) {
+              const target = pathToFile.get(relPath);
+              if (target) {
+                const maxLen = (target.content ?? '').length;
+                cursorByFileRef.current[target.id] = Math.max(0, Math.min(Math.round(offset), maxLen));
+              }
+            }
+            if (session.activeTabPath) {
+              const activeTarget = pathToFile.get(session.activeTabPath);
+              if (activeTarget) {
+                restoredActiveId = activeTarget.id;
+                if (!seen.has(activeTarget.id)) {
+                  restoredTabs.push({
+                    fileId: activeTarget.id,
+                    title: activeTarget.name,
+                    path: session.activeTabPath,
+                    isDirty: false,
+                  });
+                }
+                restoredActiveCursor = cursorByFileRef.current[activeTarget.id] ?? 0;
+              }
+            }
+            if (!restoredActiveId && restoredTabs.length > 0) {
+              restoredActiveId = restoredTabs[0].fileId;
+              restoredActiveCursor = cursorByFileRef.current[restoredActiveId] ?? 0;
+            }
+            if (session.splitTabPath) {
+              const splitTarget = pathToFile.get(session.splitTabPath);
+              if (splitTarget) {
+                restoredSplitId = splitTarget.id;
+                restoredSplitCursor = cursorByFileRef.current[splitTarget.id] ?? 0;
+              }
+            }
+          }
+        }
+
+        hydratedRootRef.current = rootPath;
+        setNodes(merged);
+        setSavedBaselines(nextBaselines);
+        setTabs(restoredTabs);
+        setActiveFileId(restoredActiveId);
+        setSplitFileId(restoredSplitId);
+        setCursor(restoredActiveCursor);
+        setSplitCursor(restoredSplitCursor);
+        setWorkspaceRootPath(rootPath);
+        saveWorkspaceRootPath(rootPath);
+        setRecentProjects(loadRecentProjects());
+        return merged;
+      } finally {
+        setIsWorkspaceLoading(false);
+      }
+    },
+    [
+      nodes,
+      cursorByFileRef,
+      hydratedRootRef,
+      setNodes,
+      setSavedBaselines,
+      setTabs,
+      setActiveFileId,
+      setSplitFileId,
+      setCursor,
+      setSplitCursor,
+      setWorkspaceRootPath,
+      setRecentProjects,
+      setIsWorkspaceLoading,
+    ]
+  );
+
+  // Re-hydrate the last real disk workspace once on app startup
+  const diskBootLoadedRef = useRef(false);
+  useEffect(() => {
+    if (diskBootLoadedRef.current || !workspaceRootPath) return;
+    diskBootLoadedRef.current = true;
+    const hasNonInternal = nodes.some(
+      (n) => n.id !== 'dir_mindforge' && n.id !== 'file_init_lua' && n.parentId !== 'dir_mindforge'
+    );
+    if (!hasNonInternal) {
+      void loadDiskWorkspaceFromRoot(workspaceRootPath, { restoreSession: true }).catch(() => {
+        // Folder may have been moved or removed; keep the clean starter workspace
+      });
+    } else {
+      hydratedRootRef.current = workspaceRootPath;
+      setIsWorkspaceLoading(false);
+    }
+  }, [workspaceRootPath, nodes, loadDiskWorkspaceFromRoot, hydratedRootRef, setIsWorkspaceLoading]);
+
+  /** Persists open tab paths and cursor offsets (never file contents) for the current folder. */
+  const saveSessionNow = useCallback(() => {
+    if (!workspaceRootPath || isWorkspaceLoading || hydratedRootRef.current !== workspaceRootPath) return;
+    const openTabPaths: string[] = [];
+    const cursors: Record<string, number> = {};
+    for (const t of tabs) {
+      const rel = nodePathMap.get(t.fileId);
+      if (!rel) continue;
+      openTabPaths.push(rel);
+      const savedOffset =
+        t.fileId === activeFileId ? cursorRef.current : cursorByFileRef.current[t.fileId];
+      if (typeof savedOffset === 'number' && Number.isFinite(savedOffset) && savedOffset > 0) {
+        cursors[rel] = Math.round(savedOffset);
+      }
+    }
+    const activeTabPath = activeFileId ? nodePathMap.get(activeFileId) ?? null : null;
+    const splitTabPath = splitFileId ? nodePathMap.get(splitFileId) ?? null : null;
+    saveWorkspaceSessionTabs(workspaceRootPath, {
+      openTabPaths,
+      activeTabPath,
+      splitTabPath,
+      cursors,
+    });
+  }, [workspaceRootPath, isWorkspaceLoading, tabs, activeFileId, splitFileId, nodePathMap, hydratedRootRef, cursorRef, cursorByFileRef]);
+
+  useEffect(() => {
+    if (!workspaceRootPath || isWorkspaceLoading || hydratedRootRef.current !== workspaceRootPath) return;
+    const timer = window.setTimeout(saveSessionNow, 250);
+    return () => window.clearTimeout(timer);
+  }, [workspaceRootPath, isWorkspaceLoading, tabs, activeFileId, splitFileId, cursor, saveSessionNow, hydratedRootRef]);
+
+  useEffect(() => {
+    const onUnload = () => saveSessionNow();
+    window.addEventListener('beforeunload', onUnload);
+    return () => window.removeEventListener('beforeunload', onUnload);
+  }, [saveSessionNow]);
+
+  // Native OS Drag-and-Drop listener (Tauri v2): drop a folder or file onto the app window
+  const loadDiskWorkspaceRef = useRef(loadDiskWorkspaceFromRoot);
+  loadDiskWorkspaceRef.current = loadDiskWorkspaceFromRoot;
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let unlisten: (() => void) | null = null;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const { getCurrentWebview } = await import('@tauri-apps/api/webview');
+        const { invoke } = await import('@tauri-apps/api/core');
+        const stop = await getCurrentWebview().onDragDropEvent((event) => {
+          const payload = event.payload;
+          if (payload.type === 'enter' || payload.type === 'over') {
+            setDraggingFiles(true);
+            return;
+          }
+          if (payload.type === 'leave') {
+            setDraggingFiles(false);
+            return;
+          }
+          if (payload.type === 'drop') {
+            setDraggingFiles(false);
+            const droppedPaths = payload.paths ?? [];
+            if (droppedPaths.length === 0) return;
+            void (async () => {
+              try {
+                const first = await invoke<{
+                  exists: boolean;
+                  isDir: boolean;
+                  path: string;
+                  parentDir: string;
+                  name: string;
+                }>('inspect_fs_path', { targetPath: droppedPaths[0] });
+
+                if (first.exists && first.isDir) {
+                  showToast(`Opening ${first.name}…`);
+                  await loadDiskWorkspaceRef.current(first.path);
+                  showToast(`✓ Opened ${first.name}`);
+                  return;
+                }
+
+                if (first.exists && first.parentDir && droppedPaths.length === 1) {
+                  const loaded = await loadDiskWorkspaceRef.current(first.parentDir);
+                  const targetNode = loaded.find((n) => n.kind === 'file' && n.name === first.name);
+                  if (targetNode) {
+                    setTabs([{ fileId: targetNode.id, title: targetNode.name, path: targetNode.name, isDirty: false }]);
+                    setActiveFileId(targetNode.id);
+                    setAppMode('normal');
+                  }
+                  showToast(`✓ Opened ${first.name}`);
+                }
+              } catch (err) {
+                showToast(`✗ ${err instanceof Error ? err.message : 'Failed to open dropped item'}`);
+              }
+            })();
+          }
+        });
+        if (cancelled) stop();
+        else unlisten = stop;
+      } catch {
+        // Non-Tauri or webview drag-drop unavailable
+      }
+    })();
+    return () => {
+      cancelled = true;
+      unlisten?.();
+    };
+  }, [setDraggingFiles, setTabs, setActiveFileId, setAppMode, showToast]);
+
+  return { loadDiskWorkspaceFromRoot, saveSessionNow };
+}

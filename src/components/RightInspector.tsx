@@ -1,17 +1,12 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
-  ArrowUp,
-  AtSign,
   Bot,
-  Check,
   CheckCircle2,
   ChevronDown,
   Code2,
-  Copy,
   Eye,
   EyeOff,
-  FileCode2,
   FolderKanban,
   History,
   KeyRound,
@@ -30,6 +25,9 @@ import {
   X,
 } from 'lucide-react';
 import { AgentHeaderMenu } from '../features/agent/AgentHeaderMenu';
+import { AgentComposer } from '../features/agent/AgentComposer';
+import { AgentMessageList } from '../features/agent/AgentMessageList';
+import { extractInlineToolCalls } from '../features/agent/inlineToolCalls';
 import { DropdownContainer } from './ui';
 import {
   AgentSessionMeta,
@@ -54,7 +52,6 @@ import { buildAgentIdeKnowledgeContext } from '../utils/appDataIndex';
 import { isHtmlResponseText, runDirectAgent } from '../features/agent/directAgentClient';
 import {
   buildDeltaProjectFiles,
-  countLinesFast,
   formatLearnerMemoryForPrompt,
   LearnerLevel,
   loadMentorMemory,
@@ -142,19 +139,19 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
   externalPromptRequest = null,
   onConsumeExternalPrompt,
 }) => {
-  const [prompt, setPrompt] = useState('');
   const [loading, setLoading] = useState(false);
   const [streamingContent, setStreamingContent] = useState<string | null>(null);
   const [activeTools, setActiveTools] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [contextScope, setContextScope] = useState<'project' | 'active'>('project');
   const [pinnedPaths, setPinnedPaths] = useState<string[]>([]);
-  const [mentionPickerOpen, setMentionPickerOpen] = useState(false);
-  const [mentionFilter, setMentionFilter] = useState('');
-  const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const [agentMenuOpen, setAgentMenuOpen] = useState(false);
   const [agentConfig, setAgentConfig] = useState<AgentConfigState>(() => loadCachedAgentConfig());
   const agentMenuBtnRef = useRef<HTMLButtonElement | null>(null);
+
+  // Defer workspace file updates so typing in the code editor stays 60fps while the Agent is open
+  const deferredFiles = useDeferredValue(files);
+  const deferredActiveCursorLine = useDeferredValue(activeCursorLine);
 
   // SQLite FTS5-backed persistent Agent sessions
   const [sessions, setSessions] = useState<AgentSessionMeta[]>([]);
@@ -165,15 +162,18 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
   const sessionDropdownRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    if (activeTab !== 'ai') return;
+    if (!open || activeTab !== 'ai') return;
     let alive = true;
-    void fetchAgentConfigFromAppData().then(({ config }) => {
-      if (alive) setAgentConfig(config);
+    const raf = window.requestAnimationFrame(() => {
+      void fetchAgentConfigFromAppData().then(({ config }) => {
+        if (alive) setAgentConfig(config);
+      });
     });
     return () => {
       alive = false;
+      window.cancelAnimationFrame(raf);
     };
-  }, [activeTab]);
+  }, [open, activeTab]);
 
   // Fetch / FTS5-search sessions when Agent tab is open or search query changes
   useEffect(() => {
@@ -250,7 +250,6 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
   const savedAgentScrollTopRef = useRef<number>(0);
   const pinnedToBottomRef = useRef<boolean>(true);
   const wasAgentVisibleRef = useRef<boolean>(false);
-  const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const lastExternalPromptIdRef = useRef<number | null>(null);
   const lastSentFileHashesRef = useRef<Map<string, string>>(new Map());
@@ -264,10 +263,10 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
     saveMentorMemory('default', next);
   };
 
-  // Strictly enforce exclusion patterns & internal IDE config isolation
+  // Strictly enforce exclusion patterns & internal IDE config isolation using deferred files
   const accessibleFiles = useMemo(
-    () => filterVisibleFiles(filterWorkspaceUserFiles(files), excludePatterns),
-    [files, excludePatterns]
+    () => filterVisibleFiles(filterWorkspaceUserFiles(deferredFiles), excludePatterns),
+    [deferredFiles, excludePatterns]
   );
 
   const activeFileAccessible = useMemo(
@@ -275,26 +274,14 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
     [activeFile, excludePatterns]
   );
 
-  const totalIndexedLines = useMemo(
-    () => accessibleFiles.reduce((sum, f) => sum + countLinesFast(f.content), 0),
-    [accessibleFiles]
-  );
-
-  const mentionCandidates = useMemo(() => {
-    const q = mentionFilter.trim().toLowerCase();
-    return accessibleFiles
-      .filter((f) => !pinnedPaths.includes(f.path))
-      .filter((f) => !q || f.path.toLowerCase().includes(q) || f.name.toLowerCase().includes(q))
-      .slice(0, 8);
-  }, [accessibleFiles, pinnedPaths, mentionFilter]);
-
+  // Skip heavy backlink / wikilink / outline scans when the Agent tab is active so typing stays instant
   const backlinks = useMemo(
-    () => (activeFile ? findWorkspaceBacklinks(activeFile, accessibleFiles, true) : []),
-    [activeFile, accessibleFiles]
+    () => (activeTab === 'ai' || !activeFile ? [] : findWorkspaceBacklinks(activeFile, accessibleFiles, true)),
+    [activeTab, activeFile, accessibleFiles]
   );
 
   const outgoing = useMemo(() => {
-    if (!activeFile) return [];
+    if (activeTab === 'ai' || !activeFile) return [];
     const seen = new Set<string>();
     return extractFileWikilinks(activeFile.content, activeFile.language, true).filter((w) => {
       const k = w.target.toLowerCase();
@@ -302,11 +289,11 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
       seen.add(k);
       return true;
     });
-  }, [activeFile]);
+  }, [activeTab, activeFile]);
 
   const outline = useMemo(
-    () => (activeFile ? extractFileSymbols(activeFile.content, activeFile.language) : []),
-    [activeFile]
+    () => (activeTab === 'outline' && activeFile ? extractFileSymbols(activeFile.content, activeFile.language) : []),
+    [activeTab, activeFile]
   );
 
   // Preserve exact scroll position in Agent chat transcript
@@ -327,46 +314,17 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
     wasAgentVisibleRef.current = isVisible;
   }, [open, activeTab, aiMessages, loading, streamingContent]);
 
-  // Reliably focus the Agent composer immediately when opening or switching to AI Agent (Ctrl+Shift+B)
-  useEffect(() => {
-    if (!open || activeTab !== 'ai') return;
-    const focusComposer = () => {
-      const comp = composerRef.current;
-      if (!comp) return false;
-      comp.focus({ preventScroll: true });
-      const len = comp.value.length;
-      comp.setSelectionRange(len, len);
-      return document.activeElement === comp;
-    };
-    if (focusComposer()) return;
-    const raf = window.requestAnimationFrame(() => {
-      if (!focusComposer()) {
-        window.setTimeout(focusComposer, 16);
-      }
-    });
-    return () => window.cancelAnimationFrame(raf);
-  }, [open, activeTab]);
-
-  // Auto-resize composer textarea cleanly up to 148px
-  useEffect(() => {
-    const el = composerRef.current;
-    if (!el) return;
-    el.style.height = 'auto';
-    el.style.height = `${Math.min(148, Math.max(44, el.scrollHeight))}px`;
-  }, [prompt]);
-
-  const stopStreaming = () => {
+  const stopStreaming = useCallback(() => {
     if (abortControllerRef.current) {
       abortControllerRef.current.abort();
       abortControllerRef.current = null;
     }
-  };
+  }, []);
 
   const sendAiPrompt = async (overridePrompt?: string) => {
-    const trimmed = (overridePrompt ?? prompt).trim();
+    const trimmed = (overridePrompt ?? '').trim();
     if (!trimmed || loading) return;
     setError(null);
-    setMentionPickerOpen(false);
     const userMsg: AiMessage = {
       id: `u_${Date.now()}`,
       role: 'user',
@@ -375,7 +333,6 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
     };
     const nextHistory = [...aiMessages, userMsg];
     onAiMessagesChange(nextHistory);
-    if (!overridePrompt) setPrompt('');
     setLoading(true);
     setStreamingContent('');
 
@@ -427,7 +384,7 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
       messages: nextHistory.slice(-6).map((m) => ({ role: m.role, content: m.content.slice(0, 1200) })),
       projectFiles: deltaFiles,
       activeFilePath: activeFileAccessible?.path ?? null,
-      activeCursorLine,
+      activeCursorLine: deferredActiveCursorLine,
       mentionedPaths: cleanMentions,
       excludePatterns,
       sqlDialect,
@@ -623,11 +580,13 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
       }
       }
 
-      if (accumulated.trim()) {
+      // Defensively strip any residual DSML/XML tool-call markup before finalizing
+      const cleanReply = extractInlineToolCalls(accumulated).visibleText || accumulated.trim();
+      if (cleanReply) {
         const assistantMsg: AiMessage = {
           id: `a_${Date.now()}`,
           role: 'assistant',
-          content: accumulated.trim(),
+          content: cleanReply,
           timestamp: new Date().toISOString(),
         };
         onAiMessagesChange([...nextHistory, assistantMsg]);
@@ -688,14 +647,21 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
 
   const totalLinks = backlinks.length + outgoing.length;
 
-  const togglePinFile = (filePath: string) => {
+  const togglePinFile = useCallback((filePath: string) => {
     setPinnedPaths((prev) =>
       prev.includes(filePath) ? prev.filter((p) => p !== filePath) : [...prev, filePath]
     );
-    setMentionPickerOpen(false);
-    setMentionFilter('');
-    composerRef.current?.focus();
-  };
+  }, []);
+
+  const removePinnedFile = useCallback((filePath: string) => {
+    setPinnedPaths((prev) => prev.filter((x) => x !== filePath));
+  }, []);
+
+  const sendAiPromptRef = useRef(sendAiPrompt);
+  sendAiPromptRef.current = sendAiPrompt;
+  const handleComposerSubmit = useCallback((text: string) => {
+    void sendAiPromptRef.current(text);
+  }, []);
 
   const starterActions = [
     {
@@ -1456,57 +1422,12 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
               </div>
             ) : (
               <div className="space-y-5">
-                {aiMessages.map((msg) => (
-                  <div key={msg.id} className={msg.role === 'user' ? 'flex justify-end' : 'group space-y-1.5'}>
-                    {msg.role === 'user' ? (
-                      <div
-                        className="max-w-[88%] rounded-xl px-3.5 py-2.5 text-[12px] leading-relaxed whitespace-pre-wrap"
-                        style={{
-                          backgroundColor: hexWithAlpha(palette.surface, 0.9),
-                          color: palette.text,
-                        }}
-                      >
-                        {msg.content}
-                      </div>
-                    ) : (
-                      <div className="space-y-1">
-                        <div className="text-[11px] font-semibold" style={{ color: palette.accent }}>
-                          Mentor
-                        </div>
-                        <div className="text-[12px] leading-relaxed" style={{ color: palette.text }}>
-                          <MarkdownRenderer
-                            content={msg.content}
-                            palette={palette}
-                            files={accessibleFiles}
-                            onOpenWikilink={onOpenWikilink}
-                            fontSize={12}
-                          />
-                        </div>
-                        <div className="flex items-center pt-0.5">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              void navigator.clipboard?.writeText(msg.content);
-                              setCopiedMsgId(msg.id);
-                              window.setTimeout(() => setCopiedMsgId(null), 1500);
-                            }}
-                            data-tooltip={copiedMsgId === msg.id ? 'Copied' : 'Copy response'}
-                            data-tooltip-pos="top"
-                            aria-label="Copy response"
-                            className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md opacity-45 transition-all hover:bg-white/8 hover:opacity-100"
-                            style={{ color: copiedMsgId === msg.id ? '#10B981' : palette.muted }}
-                          >
-                            {copiedMsgId === msg.id ? (
-                              <Check className="h-3 w-3" />
-                            ) : (
-                              <Copy className="h-3 w-3" />
-                            )}
-                          </button>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                ))}
+                <AgentMessageList
+                  messages={aiMessages}
+                  palette={palette}
+                  files={accessibleFiles}
+                  onOpenWikilink={onOpenWikilink}
+                />
 
                 {loading && activeTools.length > 0 && (
                   <div className="flex flex-wrap gap-x-2.5 gap-y-1 text-[10.5px]" style={{ color: palette.muted }}>
@@ -1597,227 +1518,22 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
             )}
           </div>
 
-          {/* Modern IDE Agent Composer */}
-          <div className="relative shrink-0 p-3 pt-2">
-            {/* Borderless @ Mention File Picker */}
-            {mentionPickerOpen && (
-              <div
-                className="absolute right-3 bottom-full left-3 z-30 mb-1.5 overflow-hidden rounded-xl py-1.5"
-                style={{
-                  backgroundColor: palette.surface,
-                  boxShadow: '0 16px 40px rgba(0,0,0,0.45)',
-                }}
-              >
-                <div className="px-3 pb-1.5">
-                  <input
-                    autoFocus
-                    value={mentionFilter}
-                    onChange={(e) => setMentionFilter(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Escape') {
-                        setMentionPickerOpen(false);
-                        composerRef.current?.focus();
-                      } else if (e.key === 'Enter' && mentionCandidates[0]) {
-                        e.preventDefault();
-                        togglePinFile(mentionCandidates[0].path);
-                      }
-                    }}
-                    placeholder="Filter workspace files to focus..."
-                    className="w-full bg-transparent text-xs outline-none"
-                    style={{ color: palette.text }}
-                  />
-                </div>
-                <div className="max-h-44 overflow-y-auto">
-                  {mentionCandidates.length === 0 ? (
-                    <div className="px-3 py-2 text-[11px]" style={{ color: palette.muted }}>
-                      No matching accessible files
-                    </div>
-                  ) : (
-                    mentionCandidates.map((f) => {
-                      const b = getLanguageBadge(f.language);
-                      return (
-                        <button
-                          key={f.id}
-                          type="button"
-                          onClick={() => togglePinFile(f.path)}
-                          className="flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-1.5 text-left text-xs transition-colors hover:opacity-95"
-                          style={{ color: palette.text }}
-                        >
-                          <span className="flex min-w-0 items-center gap-2 truncate font-mono text-[11.5px]">
-                            <span className="w-5 text-[10px] font-bold" style={{ color: b.color }}>
-                              {b.short}
-                            </span>
-                            <span className="truncate">{f.path}</span>
-                          </span>
-                          <span className="shrink-0 font-mono text-[10px] tabular-nums" style={{ color: palette.muted }}>
-                            {f.content.split('\n').length}L
-                          </span>
-                        </button>
-                      );
-                    })
-                  )}
-                </div>
-              </div>
-            )}
-
-            <div
-              className="rounded-xl transition-colors"
-              style={{
-                backgroundColor: palette.surface,
-                border: `1px solid ${hexWithAlpha(palette.border, 0.85)}`,
-                boxShadow: '0 6px 20px rgba(0,0,0,0.16)',
-              }}
-            >
-              {/* Attached Context Strip */}
-              <div
-                className="flex flex-wrap items-center gap-1.5 px-2.5 pt-2 pb-1.5 text-[11px]"
-                style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.45)}` }}
-              >
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMentionPickerOpen((v) => !v);
-                    setMentionFilter('');
-                  }}
-                  data-tooltip="Focus specific project files"
-                  data-tooltip-pos="top"
-                  className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-0.5 font-medium transition-colors"
-                  style={{
-                    backgroundColor: mentionPickerOpen ? hexWithAlpha(palette.accent, 0.16) : hexWithAlpha(palette.bg, 0.55),
-                    color: mentionPickerOpen ? palette.accent : palette.muted,
-                  }}
-                >
-                  <AtSign className="h-3 w-3" />
-                  <span>Add file</span>
-                </button>
-
-                {activeFileAccessible && (
-                  <span
-                    className="inline-flex max-w-[170px] items-center gap-1 truncate rounded-md px-2 py-0.5 font-mono text-[10.5px]"
-                    style={{
-                      backgroundColor: hexWithAlpha(palette.bg, 0.55),
-                      color: palette.text,
-                    }}
-                  >
-                    <FileCode2 className="h-3 w-3 shrink-0" style={{ color: palette.accent }} />
-                    <span className="truncate">{activeFileAccessible.name}</span>
-                  </span>
-                )}
-
-                {pinnedPaths.map((p) => (
-                  <span
-                    key={p}
-                    className="inline-flex max-w-[170px] items-center gap-1 rounded-md px-2 py-0.5 font-mono text-[10.5px]"
-                    style={{
-                      backgroundColor: hexWithAlpha(palette.accent, 0.14),
-                      color: palette.accent,
-                    }}
-                  >
-                    <span className="truncate">{p.split('/').pop()}</span>
-                    <button
-                      type="button"
-                      onClick={() => setPinnedPaths((prev) => prev.filter((x) => x !== p))}
-                      className="cursor-pointer opacity-75 hover:opacity-100"
-                    >
-                      <X className="h-2.5 w-2.5" />
-                    </button>
-                  </span>
-                ))}
-              </div>
-
-              {/* Clean Multiline Input */}
-              <div className="px-3 pt-2.5 pb-1.5">
-                <textarea
-                  ref={composerRef}
-                  rows={2}
-                  value={prompt}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    setPrompt(val);
-                    if (val.endsWith(' @') || val === '@') {
-                      setMentionPickerOpen(true);
-                      setMentionFilter('');
-                    }
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !e.shiftKey) {
-                      e.preventDefault();
-                      void sendAiPrompt();
-                    }
-                  }}
-                  placeholder={
-                    activeFileAccessible
-                      ? `Ask Mentor about ${activeFileAccessible.name}...`
-                      : 'Ask Mentor about your code, bugs, or IDE shortcuts...'
-                  }
-                  className="max-h-36 w-full resize-none bg-transparent text-[12.5px] leading-relaxed outline-none placeholder:opacity-55"
-                  style={{ color: palette.text }}
-                />
-              </div>
-
-              {/* Composer Action Footer */}
-              <div className="flex items-center justify-between gap-2 px-2.5 pb-2">
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => setContextScope('project')}
-                    data-tooltip="Read all non-excluded project files"
-                    data-tooltip-pos="top"
-                    className="cursor-pointer rounded-md px-2 py-1 text-[11px] font-medium whitespace-nowrap transition-colors"
-                    style={{
-                      backgroundColor: contextScope === 'project' ? hexWithAlpha(palette.accent, 0.16) : 'transparent',
-                      color: contextScope === 'project' ? palette.accent : palette.muted,
-                    }}
-                  >
-                    Full Project
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setContextScope('active')}
-                    data-tooltip="Focus only on active & @mentioned files"
-                    data-tooltip-pos="top"
-                    className="cursor-pointer rounded-md px-2 py-1 text-[11px] font-medium whitespace-nowrap transition-colors"
-                    style={{
-                      backgroundColor: contextScope === 'active' ? hexWithAlpha(palette.accent, 0.16) : 'transparent',
-                      color: contextScope === 'active' ? palette.accent : palette.muted,
-                    }}
-                  >
-                    Active File
-                  </button>
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <span className="hidden text-[10.5px] xl:inline" style={{ color: hexWithAlpha(palette.muted, 0.75) }}>
-                    Enter ↵
-                  </span>
-                  {loading ? (
-                    <button
-                      type="button"
-                      onClick={stopStreaming}
-                      data-tooltip="Stop Mentor stream"
-                      data-tooltip-pos="top"
-                      className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-lg bg-rose-500/20 text-rose-300 transition-colors hover:bg-rose-500/30"
-                    >
-                      <Square className="h-3 w-3 fill-current" />
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      disabled={!prompt.trim()}
-                      onClick={() => void sendAiPrompt()}
-                      data-tooltip="Ask Engineering Mentor"
-                      data-shortcut="Enter"
-                      data-tooltip-pos="top"
-                      className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-lg transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-35"
-                      style={{ backgroundColor: palette.accent, color: palette.bg }}
-                    >
-                      <ArrowUp className="h-3.5 w-3.5" />
-                    </button>
-                  )}
-                </div>
-              </div>
-            </div>
-          </div>
+          {/* Isolated Lightweight Mentor Composer (zero re-render lag while typing or streaming) */}
+          <AgentComposer
+            palette={palette}
+            activeFileAccessible={activeFileAccessible}
+            accessibleFiles={accessibleFiles}
+            pinnedPaths={pinnedPaths}
+            onTogglePinFile={togglePinFile}
+            onRemovePinnedFile={removePinnedFile}
+            contextScope={contextScope}
+            onChangeContextScope={setContextScope}
+            loading={loading}
+            open={open}
+            activeTabIsAi={activeTab === 'ai'}
+            onSubmitPrompt={handleComposerSubmit}
+            onStopStreaming={stopStreaming}
+          />
         </div>
       )}
     </aside>

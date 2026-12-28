@@ -37,7 +37,8 @@ import {
   SettingTabId,
 } from './SettingTypes';
 import { SettingTabs } from './SettingTabs';
-import { SettingPanel, SettingQuickMatch } from './SettingPanel';
+import { SettingPanel } from './SettingPanel';
+import { buildSettingQuickSearchMatches } from './settingQuickSearch';
 import { SettingAppearance } from './tabs/SettingAppearance';
 import { SettingEditor } from './tabs/SettingEditor';
 import { SettingKeybindings } from './tabs/SettingKeybindings';
@@ -301,61 +302,62 @@ export const Setting: React.FC<SettingProps> = ({
     setCustomExcludeDraft('');
   };
 
+  // Friendly plain-language navigation sections grouped by daily use vs integrations
   const navItems: SettingNavItem[] = useMemo(
     () => [
       {
         id: 'appearance',
         label: 'Appearance',
-        subtitle: 'Caret physics, keystroke audio, and status bar (install themes from Extensions)',
+        subtitle: 'Customize cursor feel, typing sounds, and status bar (install themes from Extensions).',
         icon: <Palette className="h-4 w-4" />,
         group: 'Preferences',
       },
       {
         id: 'editor',
         label: 'Editor',
-        subtitle: 'Typography, modal editing, indentation, and viewport chrome',
+        subtitle: 'Adjust fonts, line numbers, indentation, and comfortable reading spacing.',
         icon: <Sliders className="h-4 w-4" />,
         group: 'Preferences',
       },
       {
         id: 'keybindings',
         label: 'Shortcuts',
-        subtitle: 'Record custom keybindings with live conflict detection',
+        subtitle: 'Rebind any keyboard shortcut with automatic conflict warnings.',
         icon: <Keyboard className="h-4 w-4" />,
         group: 'Preferences',
       },
       {
         id: 'exclusions',
         label: 'Exclusions',
-        subtitle: 'Files and patterns dimmed in Explorer and hidden from Search, Graph & AI',
+        subtitle: 'Choose folders and files to dim in the sidebar and skip in Search & AI.',
         icon: <EyeOff className="h-4 w-4" />,
         group: 'Preferences',
       },
       {
         id: 'databases',
         label: 'Databases',
-        subtitle: 'PostgreSQL, MariaDB, MySQL, and SQLite connections, URIs, and schemas',
+        subtitle: 'Connect PostgreSQL, MariaDB, MySQL, or SQLite databases and preview schemas.',
         icon: <Database className="h-4 w-4" />,
         group: 'Integrations & System',
       },
       {
         id: 'agent',
         label: 'AI Agent',
-        subtitle: 'Provider API keys & models saved locally in app.json',
+        subtitle: 'Choose your AI mentor provider and keep API keys stored privately on your device.',
         icon: <KeyRound className="h-4 w-4" />,
         group: 'Integrations & System',
       },
       {
         id: 'sync',
         label: 'Config & Sync',
-        subtitle: 'AppData docs index, Neovim init.lua, optional VS Code import, and backups',
+        subtitle: 'Back up your setup, edit init.lua, or import preferences from VS Code.',
         icon: <FileCode2 className="h-4 w-4" />,
         group: 'Integrations & System',
       },
       {
         id: 'update',
         label: 'Update',
-        subtitle: 'Check for MindForge updates and install the latest release',
+        subtitle: 'See your current version and install the latest MindForge release.',
         icon: <Download className="h-4 w-4" />,
         group: 'Integrations & System',
       },
@@ -376,253 +378,23 @@ export const Setting: React.FC<SettingProps> = ({
     );
   }, [settings.keybindings, kbFilter]);
 
-  const quickSearchMatches = useMemo<SettingQuickMatch[]>(() => {
-    const q = quickSearch.trim().toLowerCase();
-    if (!q) return [];
-    const items: SettingQuickMatch[] = [
-      {
-        id: 'agent-key',
-        label: 'AI Agent Providers & API Keys',
-        sectionLabel: 'AI Agent',
-        keywords: 'agent ai key api gemini openai deepseek opencode secret token mentor app.json',
-        onAction: () => {
-          setTab('agent');
-          setQuickSearch('');
-        },
-        actionText: 'Configure',
-      },
-      {
-        id: 'themes-marketplace',
-        label: 'Install Color Themes (Marketplace)',
-        sectionLabel: 'Extensions',
-        keywords: 'theme color palette dark light marketplace extensions',
-        onAction: () => {
-          setQuickSearch('');
-          onOpenMarketplace();
-        },
-        actionText: 'Marketplace',
-      },
-      {
-        id: 'caret',
-        label: `Caret Style (${settings.caretKind})`,
-        sectionLabel: 'Appearance',
-        keywords: 'caret cursor block beam neon blink rainbow trail animation effects',
-        onAction: () => {
-          setTab('appearance');
-          setQuickSearch('');
-        },
-        actionText: 'Jump',
-      },
-      {
-        id: 'sounds',
-        label: `Keystroke Audio (${settings.soundProfile})`,
-        sectionLabel: 'Appearance',
-        keywords: 'sound audio mechanical typewriter keyboard click thocky',
-        toggleValue: settings.soundProfile !== 'off',
-        onAction: () =>
-          onUpdateSettings({
-            soundProfile: settings.soundProfile === 'off' ? 'thocky' : 'off',
-          }),
-      },
-      {
-        id: 'lunaline',
-        label: 'Status Bar',
-        sectionLabel: 'Appearance',
-        keywords: 'status bar lunaline bottom powerline pill',
-        toggleValue: settings.lunaline.enabled,
-        onAction: () =>
-          onUpdateSettings({ lunaline: { ...settings.lunaline, enabled: !settings.lunaline.enabled } }),
-      },
-      {
-        id: 'font',
-        label: `Editor Font (${settings.fontFamily} · ${settings.fontSize}px)`,
-        sectionLabel: 'Editor',
-        keywords: 'font family size ligatures jetbrains fira victor typography zoom',
-        onAction: () => {
-          setTab('editor');
-          setQuickSearch('');
-        },
-        actionText: 'Jump',
-      },
-      {
-        id: 'tabs',
-        label: 'Show Open File Tabs',
-        sectionLabel: 'Editor',
-        keywords: 'tabs strip bar header',
-        toggleValue: settings.showTabs,
-        onAction: () => onUpdateSettings({ showTabs: !settings.showTabs }),
-      },
-      {
-        id: 'wrap',
-        label: 'Word Wrap',
-        sectionLabel: 'Editor',
-        keywords: 'word wrap soft wrap line',
-        toggleValue: settings.wordWrap,
-        onAction: () => onUpdateSettings({ wordWrap: !settings.wordWrap }),
-      },
-      {
-        id: 'lineNumbers',
-        label: 'Show Line Numbers',
-        sectionLabel: 'Editor',
-        keywords: 'line numbers gutter',
-        toggleValue: settings.showLineNumbers,
-        onAction: () => onUpdateSettings({ showLineNumbers: !settings.showLineNumbers }),
-      },
-      {
-        id: 'relativeNumbers',
-        label: 'Relative Line Numbers',
-        sectionLabel: 'Editor',
-        keywords: 'relative line numbers vim jump gutter',
-        toggleValue: settings.relativeLineNumbers,
-        onAction: () => onUpdateSettings({ relativeLineNumbers: !settings.relativeLineNumbers }),
-      },
-      {
-        id: 'activeLine',
-        label: 'Highlight Active Line',
-        sectionLabel: 'Editor',
-        keywords: 'active line highlight cursor line',
-        toggleValue: settings.highlightActiveLine,
-        onAction: () => onUpdateSettings({ highlightActiveLine: !settings.highlightActiveLine }),
-      },
-      {
-        id: 'caretEffects',
-        label: 'Caret Motion Effects',
-        sectionLabel: 'Appearance',
-        keywords: 'caret animations trail particles glow',
-        toggleValue: settings.caretAnimations,
-        onAction: () => onUpdateSettings({ caretAnimations: !settings.caretAnimations }),
-      },
-      {
-        id: 'keybindings',
-        label: 'Keyboard Shortcuts',
-        sectionLabel: 'Shortcuts',
-        keywords: 'keys keybindings shortcuts hotkey remap ctrl cmd',
-        onAction: () => {
+  const quickSearchMatches = useMemo(
+    () =>
+      buildSettingQuickSearchMatches({
+        query: quickSearch,
+        settings,
+        onUpdateSettings,
+        onJumpToTab: setTab,
+        onJumpToKeybindings: (filter) => {
           setTab('keybindings');
-          setKbFilter(quickSearch);
-          setQuickSearch('');
+          setKbFilter(filter);
         },
-        actionText: 'Edit',
-      },
-      {
-        id: 'exclusions',
-        label: `Excluded Patterns (${(settings.excludePatterns ?? []).length})`,
-        sectionLabel: 'Exclusions',
-        keywords: 'hide exclude ignore dim node_modules git dist build',
-        onAction: () => {
-          setTab('exclusions');
-          setQuickSearch('');
-        },
-        actionText: 'Manage',
-      },
-      {
-        id: 'minimap',
-        label: 'Code Minimap',
-        sectionLabel: 'Editor',
-        keywords: 'minimap map overview canvas right edge preview wfxr',
-        toggleValue:
-          settings.installedPlugins.includes('wfxr.minimap') &&
-          !settings.disabledPlugins.includes('wfxr.minimap'),
-        onAction: () => {
-          const enabled =
-            settings.installedPlugins.includes('wfxr.minimap') &&
-            !settings.disabledPlugins.includes('wfxr.minimap');
-          const installed = new Set(settings.installedPlugins);
-          const disabled = new Set(settings.disabledPlugins);
-          if (enabled) {
-            disabled.add('wfxr.minimap');
-          } else {
-            installed.add('wfxr.minimap');
-            disabled.delete('wfxr.minimap');
-          }
-          onUpdateSettings({
-            installedPlugins: Array.from(installed),
-            disabledPlugins: Array.from(disabled),
-          });
-        },
-      },
-      {
-        id: 'twilight',
-        label: 'Dim Inactive Lines (Focus Mode)',
-        sectionLabel: 'Editor',
-        keywords: 'twilight dim focus inactive lines alt+t telescope zen',
-        toggleValue: Boolean(settings.dimInactiveLines),
-        onAction: () => onUpdateSettings({ dimInactiveLines: !settings.dimInactiveLines }),
-      },
-      {
-        id: 'sidebar-font-size',
-        label: `Sidebar Font Size (${settings.sidebarFontSize ?? 12}px)`,
-        sectionLabel: 'Editor',
-        keywords: 'sidebar explorer tree font size folder file max 20',
-        onAction: () => {
-          setTab('editor');
-          setQuickSearch('');
-        },
-        actionText: 'Adjust',
-      },
-      {
-        id: 'tab-size',
-        label: `Tab Indentation (${settings.tabSize} spaces)`,
-        sectionLabel: 'Editor',
-        keywords: 'tab size indent spaces width',
-        onAction: () => {
-          setTab('editor');
-          setQuickSearch('');
-        },
-        actionText: 'Adjust',
-      },
-      {
-        id: 'sql-dialect',
-        label: `SQL Dialect (${settings.sqlDialect})`,
-        sectionLabel: 'Editor',
-        keywords: 'sql dialect postgres postgresql mysql mariadb sqlite database',
-        onAction: () => {
-          setTab('editor');
-          setQuickSearch('');
-        },
-        actionText: 'Change',
-      },
-      {
-        id: 'code-folding',
-        label: 'Code Folding Controls & Shortcuts',
-        sectionLabel: 'Editor',
-        keywords: 'fold folding collapse expand {...} za zc zo zm zr',
-        onAction: () => {
-          setTab('editor');
-          setQuickSearch('');
-        },
-        actionText: 'View',
-      },
-      {
-        id: 'update',
-        label: 'Check for Updates',
-        sectionLabel: 'Update',
-        keywords: 'update upgrade version release latest github installer',
-        onAction: () => {
-          setTab('update');
-          setQuickSearch('');
-        },
-        actionText: 'Update',
-      },
-      {
-        id: 'init-lua',
-        label: 'Open .mindforge/init.lua',
-        sectionLabel: 'Config & Sync',
-        keywords: 'init.lua lua neovim config vim.opt',
-        onAction: () => {
-          setQuickSearch('');
-          onOpenInitLua();
-        },
-        actionText: 'Open',
-      },
-    ];
-    return items.filter(
-      (it) =>
-        it.label.toLowerCase().includes(q) ||
-        it.keywords.includes(q) ||
-        it.sectionLabel.toLowerCase().includes(q)
-    );
-  }, [quickSearch, settings, onUpdateSettings, onOpenInitLua, onOpenUpdateWizard, onOpenMarketplace]);
+        onClearSearch: () => setQuickSearch(''),
+        onOpenMarketplace,
+        onOpenInitLua,
+      }),
+    [quickSearch, settings, onUpdateSettings, onOpenMarketplace, onOpenInitLua]
+  );
 
   return (
     <>
@@ -698,7 +470,7 @@ export const Setting: React.FC<SettingProps> = ({
               ref={searchRef}
               value={quickSearch}
               onChange={(e) => setQuickSearch(e.target.value)}
-              placeholder="Search settings..."
+              placeholder="Try font, theme, cursor..."
               className="min-w-0 flex-1 bg-transparent text-[11px] outline-none"
               style={{ color: palette.text }}
             />
@@ -750,6 +522,10 @@ export const Setting: React.FC<SettingProps> = ({
           quickSearch={quickSearch}
           quickSearchMatches={quickSearchMatches}
           palette={palette}
+          onQuickSuggestion={(term) => {
+            setQuickSearch(term);
+            searchRef.current?.focus();
+          }}
         >
           {tab === 'appearance' && (
             <SettingAppearance

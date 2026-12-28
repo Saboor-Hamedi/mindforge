@@ -12,150 +12,27 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeftRight,
   Columns2,
-  PanelBottom,
-  PanelLeft,
-  PanelRight,
-  PanelTop,
   Plus,
   Rows2,
   X,
 } from 'lucide-react';
-import { createInitialVimState } from '../utils/vimEngine';
-import {
-  MINDFORGE_DRAG_MIME,
-  SPLIT_DRAG_EVENT,
-  SplitDragEventDetail,
-  getActiveMindforgeDrag,
-  setActiveMindforgeDrag,
-} from '../utils/dragBus';
-
-type DropZone = 'left' | 'right' | 'top' | 'bottom' | 'center';
-type SplitLayout = 'row' | 'row-reverse' | 'column' | 'column-reverse';
-
-function computeDropZone(relX: number, relY: number): DropZone {
-  const edge = 0.24;
-  if (relX >= edge && relX <= 1 - edge && relY >= edge && relY <= 1 - edge) {
-    return 'center';
-  }
-  const dLeft = relX;
-  const dRight = 1 - relX;
-  const dTop = relY;
-  const dBottom = 1 - relY;
-  const min = Math.min(dLeft, dRight, dTop, dBottom);
-  if (min === dLeft) return 'left';
-  if (min === dRight) return 'right';
-  if (min === dTop) return 'top';
-  return 'bottom';
-}
-import {
-  AppMode,
-  AppSettings,
-  CustomKeymap,
-  DatabaseConnection,
-  FileWithPath,
-  LuaDiagnostic,
-  SqlDialect,
-  ThemePalette,
-} from '../types';
+import { createInitialVimState, VimState } from '../utils/vimEngine';
+import { SqlDialect } from '../types';
 import { hexWithAlpha } from '../data/themes';
 import { getLanguageBadge } from '../utils/workspace';
-import { VimState } from '../utils/vimEngine';
-import { FileSnapshot } from '../utils/fileHistory';
-import { SymbolLocation } from '../utils/symbolNav';
 import { CodeEditor } from '../components/CodeEditor';
 import { ImageViewer, isImageFileName } from '../components/ImageViewer';
-import { SettingsSection } from '../components/SettingsStudio';
 import { LearnerWelcomeCard } from '../features/learn/LearnerWelcomeCard';
+import {
+  AppEditorPaneProps,
+  DropZone,
+  SplitLayout,
+} from './editorPane/editorPaneTypes';
+import { DropZoneOverlay } from './editorPane/DropZoneOverlay';
+import { ExtraSplitPanes } from './editorPane/ExtraSplitPanes';
+import { useEditorPaneDragDrop } from './editorPane/useEditorPaneDragDrop';
 
-interface GutterTestItem {
-  id: string;
-  name: string;
-  line: number;
-  status: 'idle' | 'running' | 'pass' | 'fail';
-}
-
-export interface AppEditorPaneProps {
-  tabBarNode?: React.ReactNode;
-  activeFile: FileWithPath | null;
-  splitFile: FileWithPath | null;
-  files: FileWithPath[];
-  visibleFiles: FileWithPath[];
-  workspaceRootPath?: string | null;
-  isWorkspaceLoading?: boolean;
-  settings: AppSettings;
-  activePlugins: Set<string>;
-  palette: ThemePalette;
-  activePane: 'primary' | 'split';
-  setActivePane: (pane: 'primary' | 'split') => void;
-  splitContainerRef: React.RefObject<HTMLDivElement | null>;
-  splitRatio: number;
-  startSplitResize: (e: React.MouseEvent) => void;
-  swapSplitPanes: () => void;
-  setSplitFileId: (id: string | null) => void;
-  cursor: number;
-  setCursor: (c: number) => void;
-  setScrollPct: (pct: number) => void;
-  splitCursor: number;
-  setSplitCursor: (c: number) => void;
-  vim: VimState;
-  setVim: (v: VimState) => void;
-  splitVim: VimState;
-  setSplitVim: (v: VimState) => void;
-  customKeymaps: CustomKeymap[];
-  luaDiagnostics: LuaDiagnostic[];
-  savedBaselines: Record<string, string>;
-  breakpointsByFile: Record<string, number[]>;
-  debugSession: { fileId: string; trace: { steps: Array<{ line: number }> }; stepIndex: number } | null;
-  fileHistory: Record<string, FileSnapshot[]>;
-  editorFocusSignal: number;
-  splitFocusSignal: number;
-  referencesPeek: { symbol: string; title: string; items: SymbolLocation[] } | null;
-  activeFileGutterTests: GutterTestItem[];
-  splitFileGutterTests: GutterTestItem[];
-  activeDatabase: DatabaseConnection | null;
-  handleChangeContent: (nextContent: string, nextCursor?: number) => void;
-  handleChangeFileContent: (
-    fileId: string,
-    nextContent: string,
-    nextCursor?: number,
-    pane?: 'primary' | 'split'
-  ) => void;
-  openWikilink: (target: string) => void;
-  openFileById: (fileId: string) => void;
-  openInSplitPane: (fileId: string) => void;
-  setCommandDockOpen: (open: boolean) => void;
-  executeCommand: (cmd: string) => void;
-  applyLuaConfig: (source: string) => void;
-  runActiveCodeFile: () => void;
-  runPythonFileAsync: (code: string, path: string) => Promise<void> | void;
-  runQuickSql: (sql: string, label?: string) => Promise<void> | void;
-  startPythonDebug: (file: FileWithPath) => void;
-  updateSettings: (patch: Partial<AppSettings>) => void;
-  handleAdjustZoom: (deltaOrReset: number | 'reset') => void;
-  recordKeystroke: () => void;
-  toggleBreakpoint: (fileId: string, line: number) => void;
-  recordFileSnapshot: (fileId: string, content: string, label: string) => void;
-  handleGoToDefinition: (symbolName: string) => void;
-  handleFindReferences: (symbolName: string) => void;
-  triggerMentorPrompt: (prompt: string) => void;
-  setReferencesPeek: (v: { symbol: string; title: string; items: SymbolLocation[] } | null) => void;
-  handleJumpToSymbolLocation: (loc: SymbolLocation) => void;
-  onOpenDiskFile?: (absPath: string, relPath: string, content: string, line1Based: number, col1Based: number) => void;
-  runSingleTest: (id: string) => Promise<void> | void;
-  createNodeByPath: (
-    kind: 'file' | 'folder',
-    parentId: string | null,
-    rawName: string,
-    initialContent?: string
-  ) => void;
-  setSettingsInitialSection: (s: SettingsSection) => void;
-  setAppMode: (m: AppMode) => void;
-  showToast: (msg: string) => void;
-  recentProjects?: string[];
-  onOpenFolder?: () => void;
-  onOpenRecentProject?: (rootPath: string) => void;
-  onRemoveRecentProject?: (rootPath: string) => void;
-}
+export type { AppEditorPaneProps } from './editorPane/editorPaneTypes';
 
 export const AppEditorPane: React.FC<AppEditorPaneProps> = ({
   tabBarNode,
@@ -230,8 +107,6 @@ export const AppEditorPane: React.FC<AppEditorPaneProps> = ({
   onRemoveRecentProject,
 }) => {
   const paneRootRef = useRef<HTMLDivElement | null>(null);
-  const [dropZone, setDropZone] = useState<DropZone | null>(null);
-  const [dropLabel, setDropLabel] = useState<string>('');
   const [splitLayout, setSplitLayout] = useState<SplitLayout>('row');
   const [localRatio, setLocalRatio] = useState<number>(splitRatio);
   const [resizingSplit, setResizingSplit] = useState(false);
@@ -263,243 +138,49 @@ export const AppEditorPane: React.FC<AppEditorPaneProps> = ({
     setActivePane('split');
   }, [setActivePane]);
 
+  // Keep local divider ratio synced when parent resets or swaps split panes
   useEffect(() => {
     setLocalRatio(splitRatio);
   }, [splitRatio]);
 
-  // Ensure the drop overlay never gets stuck if a drag ends outside the pane
-  useEffect(() => {
-    if (!dropZone) return;
-    const clear = () => setDropZone(null);
-    window.addEventListener('dragend', clear);
-    window.addEventListener('drop', clear);
-    return () => {
-      window.removeEventListener('dragend', clear);
-      window.removeEventListener('drop', clear);
-    };
-  }, [dropZone]);
+  // Pointer-driven tab-to-split drag channel, Explorer HTML5 drops, and divider resizing
+  const {
+    dropZone,
+    dropLabel,
+    handleSplitPointerResize,
+    handlePaneDragOver,
+    handlePaneDragLeave,
+    handlePaneDrop,
+  } = useEditorPaneDragDrop({
+    paneRootRef,
+    splitContainerRef,
+    files,
+    activeFile,
+    splitFile,
+    isVerticalSplit,
+    isReversedSplit,
+    setSplitLayout,
+    setLocalRatio,
+    setResizingSplit,
+    setFocusedExtraId,
+    setActivePane,
+    openFileById,
+    openInSplitPane,
+    addExtraSplitInstance,
+    showToast,
+  });
 
-  const handleSplitPointerResize = useCallback(
-    (e: React.PointerEvent<HTMLDivElement>) => {
-      const container = splitContainerRef.current;
-      if (!container) return;
-      e.preventDefault();
-      e.stopPropagation();
-      const rect = container.getBoundingClientRect();
-      setResizingSplit(true);
-      document.body.style.cursor = isVerticalSplit ? 'row-resize' : 'col-resize';
-      document.body.style.userSelect = 'none';
-
-      const onMove = (ev: PointerEvent) => {
-        let ratio = isVerticalSplit
-          ? (ev.clientY - rect.top) / Math.max(1, rect.height)
-          : (ev.clientX - rect.left) / Math.max(1, rect.width);
-        if (isReversedSplit) ratio = 1 - ratio;
-        setLocalRatio(Math.max(0.2, Math.min(0.8, ratio)));
-      };
-
-      const onUp = () => {
-        setResizingSplit(false);
-        document.body.style.cursor = '';
-        document.body.style.userSelect = '';
-        window.removeEventListener('pointermove', onMove);
-        window.removeEventListener('pointerup', onUp);
-        window.removeEventListener('pointercancel', onUp);
-      };
-
-      window.addEventListener('pointermove', onMove);
-      window.addEventListener('pointerup', onUp);
-      window.addEventListener('pointercancel', onUp);
-    },
-    [splitContainerRef, isVerticalSplit, isReversedSplit]
-  );
-
-  const applyDroppedFiles = useCallback(
-    (ids: string[], zone: DropZone) => {
-      const validIds = ids.filter((id) => files.some((f) => f.id === id));
-      if (validIds.length === 0) {
-        showToast('Drag a file (not a folder) to open or split');
-        return;
-      }
-      if (!activeFile || zone === 'center') {
-        for (const id of validIds) openFileById(id);
-        setActivePane('primary');
-        return;
-      }
-      const nextLayout: SplitLayout =
-        zone === 'right'
-          ? 'row'
-          : zone === 'left'
-            ? 'row-reverse'
-            : zone === 'bottom'
-              ? 'column'
-              : 'column-reverse';
-      setSplitLayout(nextLayout);
-      if (splitFile) {
-        // Already split: add another live split instance (supports splitting a single file into 3–4 vertical/horizontal instances!)
-        addExtraSplitInstance(validIds[0]);
-      } else {
-        setLocalRatio(0.5);
-        setFocusedExtraId(null);
-        openInSplitPane(validIds[0]);
-      }
-      if (validIds.length > 1) {
-        for (const id of validIds.slice(1)) openFileById(id);
-      }
-    },
-    [files, activeFile, splitFile, openFileById, setActivePane, openInSplitPane, addExtraSplitInstance, showToast]
-  );
-
-  // Listen to pointer-based tab-to-split drag events from EditorTabBar (100% reliable in Tauri v2)
-  useEffect(() => {
-    const onSplitDrag = (ev: Event) => {
-      const detail = (ev as CustomEvent<SplitDragEventDetail>).detail;
-      if (!detail) return;
-      if (detail.phase === 'cancel') {
-        setDropZone(null);
-        setDropLabel('');
-        return;
-      }
-      const hostEl = paneRootRef.current ?? splitContainerRef.current;
-      if (!hostEl) {
-        setDropZone(null);
-        return;
-      }
-      const rect = hostEl.getBoundingClientRect();
-      const inside =
-        detail.clientX >= rect.left &&
-        detail.clientX <= rect.right &&
-        detail.clientY >= rect.top &&
-        detail.clientY <= rect.bottom;
-      if (!inside) {
-        setDropZone(null);
-        return;
-      }
-      const relX = Math.max(0, Math.min(1, (detail.clientX - rect.left) / Math.max(1, rect.width)));
-      const relY = Math.max(0, Math.min(1, (detail.clientY - rect.top) / Math.max(1, rect.height)));
-      const zone = computeDropZone(relX, relY);
-
-      if (detail.phase === 'move') {
-        setDropZone(zone);
-        setDropLabel(detail.label);
-      } else if (detail.phase === 'drop') {
-        setDropZone(null);
-        setDropLabel('');
-        applyDroppedFiles(detail.fileIds, zone);
-      }
-    };
-    window.addEventListener(SPLIT_DRAG_EVENT, onSplitDrag);
-    return () => window.removeEventListener(SPLIT_DRAG_EVENT, onSplitDrag);
-  }, [applyDroppedFiles, splitContainerRef]);
-
-  // Fallback reference to prop so unused lint warnings stay clean
+  // Preserve prop contract cleanly without unused warnings
   void startSplitResize;
 
-  const isMindforgeDrag = (dt: DataTransfer): boolean =>
-    Array.from(dt.types).includes(MINDFORGE_DRAG_MIME) || Boolean(getActiveMindforgeDrag());
-
-  const handlePaneDragOver = (e: React.DragEvent<HTMLDivElement>) => {
-    if (!isMindforgeDrag(e.dataTransfer)) return;
-    e.preventDefault();
-    e.stopPropagation();
-    e.dataTransfer.dropEffect = 'copy';
-    const rect = e.currentTarget.getBoundingClientRect();
-    const relX = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
-    const relY = Math.max(0, Math.min(1, (e.clientY - rect.top) / Math.max(1, rect.height)));
-    const nextZone = computeDropZone(relX, relY);
-    if (nextZone !== dropZone) setDropZone(nextZone);
-    const active = getActiveMindforgeDrag();
-    if (active && active.label !== dropLabel) setDropLabel(active.label);
-  };
-
-  const handlePaneDragLeave = (e: React.DragEvent<HTMLDivElement>) => {
-    if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
-    setDropZone(null);
-    setDropLabel('');
-  };
-
-  const handlePaneDrop = (e: React.DragEvent<HTMLDivElement>) => {
-    if (!isMindforgeDrag(e.dataTransfer)) return;
-    e.preventDefault();
-    e.stopPropagation();
-    const zone = dropZone ?? 'center';
-    const fallbackIds = getActiveMindforgeDrag()?.fileIds ?? [];
-    setDropZone(null);
-    setDropLabel('');
-    setActiveMindforgeDrag(null);
-    try {
-      const raw = e.dataTransfer.getData(MINDFORGE_DRAG_MIME);
-      const ids = raw ? (JSON.parse(raw) as string[]) : fallbackIds;
-      if (!Array.isArray(ids)) return;
-      applyDroppedFiles(ids, zone);
-    } catch {
-      // ignore malformed payload
-    }
-  };
-
-  const renderDropOverlay = (zone: DropZone, isEmptyState = false) => {
-    const baseLabel = isEmptyState
-      ? 'Drop to open file'
-      : zone === 'right'
-        ? 'Split Right'
-        : zone === 'left'
-          ? 'Split Left'
-          : zone === 'top'
-            ? 'Split Top'
-            : zone === 'bottom'
-              ? 'Split Bottom'
-              : 'Open in Tab';
-    const label = dropLabel ? `${baseLabel} · ${dropLabel}` : baseLabel;
-
-    const Icon =
-      zone === 'right'
-        ? PanelRight
-        : zone === 'left'
-          ? PanelLeft
-          : zone === 'top'
-            ? PanelTop
-            : zone === 'bottom'
-              ? PanelBottom
-              : Columns2;
-
-    const bounds: React.CSSProperties =
-      isEmptyState || zone === 'center'
-        ? { top: '8px', bottom: '8px', left: '8px', right: '8px' }
-        : zone === 'right'
-          ? { top: '8px', bottom: '8px', left: '50%', right: '8px' }
-          : zone === 'left'
-            ? { top: '8px', bottom: '8px', left: '8px', right: '50%' }
-            : zone === 'bottom'
-              ? { top: '50%', bottom: '8px', left: '8px', right: '8px' }
-              : { top: '8px', bottom: '50%', left: '8px', right: '8px' };
-
-    return (
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute z-40 flex items-center justify-center rounded-[5px] border border-dashed backdrop-blur-[1px]"
-        style={{
-          ...bounds,
-          borderColor: palette.accent,
-          backgroundColor: hexWithAlpha(palette.accent, 0.12),
-          color: palette.accent,
-          transition: 'all 120ms cubic-bezier(0.16, 1, 0.3, 1)',
-        }}
-      >
-        <span
-          className="flex items-center gap-1.5 rounded-[5px] px-3 py-1.5 text-[11.5px] font-semibold shadow-sm"
-          style={{
-            backgroundColor: hexWithAlpha(palette.bg, 0.92),
-            color: palette.accent,
-            boxShadow: `0 6px 18px rgba(0, 0, 0, 0.35), 0 0 0 1px ${hexWithAlpha(palette.accent, 0.35)}`,
-            fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
-          }}
-        >
-          <Icon className="h-3.5 w-3.5" />
-          {label}
-        </span>
-      </div>
-    );
-  };
+  const renderDropOverlay = (zone: DropZone, isEmptyState = false) => (
+    <DropZoneOverlay
+      zone={zone}
+      dropLabel={dropLabel}
+      isEmptyState={isEmptyState}
+      palette={palette}
+    />
+  );
 
   if (!activeFile) {
     return (
@@ -946,140 +627,43 @@ export const AppEditorPane: React.FC<AppEditorPaneProps> = ({
             )}
           </div>
 
-          {/* Additional Multi-Instance Split Panes (same file or different files, horizontal or vertical) */}
-          {extraSplits.map((ex) => {
-            const exFile = files.find((f) => f.id === ex.fileId);
-            if (!exFile) return null;
-            const isExFocused = focusedExtraId === ex.id;
-            return (
-              <React.Fragment key={ex.id}>
-                <div
-                  className={isVerticalSplit ? 'h-px w-full shrink-0' : 'h-full w-px shrink-0'}
-                  style={{ backgroundColor: hexWithAlpha(palette.border, 0.55) }}
-                />
-                <div
-                  onMouseDown={() => {
-                    setFocusedExtraId(ex.id);
-                    setActivePane('split');
-                  }}
-                  className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
-                >
-                  {isExFocused && (
-                    <div
-                      aria-hidden="true"
-                      className="pointer-events-none absolute top-0 right-4 left-4 z-30 h-[2px] rounded-full"
-                      style={{
-                        background: `linear-gradient(90deg, transparent, ${hexWithAlpha(palette.accent, 0.85)}, transparent)`,
-                      }}
-                    />
-                  )}
-                  <div
-                    className="flex h-9 shrink-0 items-center justify-between gap-2 px-1.5 text-[11.5px] select-none"
-                    style={{
-                      backgroundColor: hexWithAlpha(palette.sidebarBg, 0.38),
-                      fontFamily: `"${settings.fontFamily}", monospace`,
-                    }}
-                  >
-                    <div
-                      className="group relative flex h-7 max-w-[220px] min-w-0 items-center gap-1.5 rounded-[5px] px-2.5 text-[11.5px]"
-                      style={{
-                        backgroundColor: isExFocused ? palette.bg : 'transparent',
-                        color: isExFocused ? palette.text : hexWithAlpha(palette.muted, 0.72),
-                        boxShadow: isExFocused ? '0 1px 4px rgba(0, 0, 0, 0.28)' : 'none',
-                      }}
-                    >
-                      <span
-                        className="h-1.5 w-1.5 shrink-0 rounded-full"
-                        style={{ backgroundColor: getLanguageBadge(exFile.language).color }}
-                      />
-                      <span className="truncate">{exFile.name}</span>
-                      <button
-                        type="button"
-                        aria-label={`Close ${exFile.name}`}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setExtraSplits((prev) => prev.filter((item) => item.id !== ex.id));
-                          if (focusedExtraId === ex.id) setFocusedExtraId(null);
-                        }}
-                        className="flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded opacity-65 hover:bg-white/10 hover:opacity-100"
-                        style={{ color: palette.muted }}
-                      >
-                        <X className="h-3 w-3" />
-                      </button>
-                    </div>
-                  </div>
-                  <CodeEditor
-                    key={`extra:${ex.id}:${exFile.id}`}
-                    file={exFile}
-                    files={files}
-                    workspaceRootPath={workspaceRootPath}
-                    settings={settings}
-                    activePlugins={activePlugins}
-                    palette={palette}
-                    cursor={ex.cursor}
-                    vim={ex.vim}
-                    customKeymaps={customKeymaps}
-                    luaDiagnostics={luaDiagnostics}
-                    savedContentBaseline={savedBaselines[exFile.id] ?? exFile.content}
-                    onChangeContent={(nextContent, nextCur) => {
-                      handleChangeFileContent(exFile.id, nextContent, nextCur, 'split');
-                      if (nextCur !== undefined) {
-                        setExtraSplits((prev) =>
-                          prev.map((item) => (item.id === ex.id ? { ...item, cursor: nextCur } : item))
-                        );
-                      }
-                    }}
-                    onCursorChange={(c) =>
-                      setExtraSplits((prev) =>
-                        prev.map((item) => (item.id === ex.id ? { ...item, cursor: c } : item))
-                      )
-                    }
-                    onVimChange={(nextVim) =>
-                      setExtraSplits((prev) =>
-                        prev.map((item) => (item.id === ex.id ? { ...item, vim: nextVim } : item))
-                      )
-                    }
-                    onOpenWikilink={openWikilink}
-                    onOpenFileById={openFileById}
-                    onSplitFile={(f) => addExtraSplitInstance(f.id)}
-                    onOpenCommandDock={() => setCommandDockOpen(true)}
-                    onDispatchCommand={executeCommand}
-                    onApplyLuaConfig={() => applyLuaConfig(exFile.content)}
-                    onRunCodeFile={runActiveCodeFile}
-                    onDebugCodeFile={() => startPythonDebug(exFile)}
-                    onChangeSqlDialect={(dialect: SqlDialect) => {
-                      updateSettings({ sqlDialect: dialect });
-                      showToast(`SQL Dialect: ${dialect.toUpperCase()}`);
-                    }}
-                    onAdjustZoom={handleAdjustZoom}
-                    onStatusToast={showToast}
-                    onRecordKeystroke={recordKeystroke}
-                    editorFocusSignal={ex.focusSignal}
-                    breakpoints={breakpointsByFile[exFile.id] ?? []}
-                    onToggleBreakpoint={(ln) => toggleBreakpoint(exFile.id, ln)}
-                    snapshots={fileHistory[exFile.id] ?? []}
-                    onSaveSnapshot={(label) => {
-                      recordFileSnapshot(exFile.id, exFile.content, label || 'Manual snapshot');
-                      showToast(`Snapshot saved for ${exFile.name}`);
-                    }}
-                    onRestoreSnapshot={(restoredContent, label) => {
-                      recordFileSnapshot(exFile.id, exFile.content, 'Before restore');
-                      handleChangeFileContent(exFile.id, restoredContent, 0, 'split');
-                      showToast(`Restored "${label}"`);
-                    }}
-                    onFocusPane={() => {
-                      setFocusedExtraId(ex.id);
-                      setActivePane('split');
-                    }}
-                    onGoToDefinition={handleGoToDefinition}
-                    onFindReferences={handleFindReferences}
-                    onOpenDiskFile={onOpenDiskFile}
-                    onApplyFileContent={(id, next) => handleChangeFileContent(id, next)}
-                  />
-                </div>
-              </React.Fragment>
-            );
-          })}
+          {/* Additional Multi-Instance Split Panes */}
+          <ExtraSplitPanes
+            extraSplits={extraSplits}
+            setExtraSplits={setExtraSplits}
+            focusedExtraId={focusedExtraId}
+            setFocusedExtraId={setFocusedExtraId}
+            isVerticalSplit={isVerticalSplit}
+            files={files}
+            workspaceRootPath={workspaceRootPath}
+            settings={settings}
+            activePlugins={activePlugins}
+            palette={palette}
+            customKeymaps={customKeymaps}
+            luaDiagnostics={luaDiagnostics}
+            savedBaselines={savedBaselines}
+            breakpointsByFile={breakpointsByFile}
+            fileHistory={fileHistory}
+            setActivePane={setActivePane}
+            handleChangeFileContent={handleChangeFileContent}
+            openWikilink={openWikilink}
+            openFileById={openFileById}
+            addExtraSplitInstance={addExtraSplitInstance}
+            setCommandDockOpen={setCommandDockOpen}
+            executeCommand={executeCommand}
+            applyLuaConfig={applyLuaConfig}
+            runActiveCodeFile={runActiveCodeFile}
+            startPythonDebug={startPythonDebug}
+            updateSettings={updateSettings}
+            handleAdjustZoom={handleAdjustZoom}
+            showToast={showToast}
+            recordKeystroke={recordKeystroke}
+            toggleBreakpoint={toggleBreakpoint}
+            recordFileSnapshot={recordFileSnapshot}
+            handleGoToDefinition={handleGoToDefinition}
+            handleFindReferences={handleFindReferences}
+            onOpenDiskFile={onOpenDiskFile}
+          />
         </>
       )}
 

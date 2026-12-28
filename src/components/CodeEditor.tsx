@@ -8,7 +8,7 @@
  *  - src/features/editor/hooks/useEditorKeydown.ts (O(1) 120fps Vim j/k/h/l, Modal Neovim engine, IDE chords)
  *  - src/features/editor/components/EditorOverlays.tsx (Autocomplete, Quick Fix, Hover, Wikilink, Diff, Peek, HUD)
  */
-import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useDeferredValue, useMemo, useRef, useState } from 'react';
 import { AlertCircle, AlertTriangle, Info } from 'lucide-react';
 import { EditorSelection } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
@@ -41,17 +41,7 @@ import { useEditorKeydown } from '../features/editor/hooks/useEditorKeydown';
 import { useCodeMirrorView } from '../features/editor/hooks/useCodeMirrorView';
 import { EditorOverlays } from '../features/editor/components/EditorOverlays';
 import { LivePreviewPane } from '../features/editor/components/LivePreviewPane';
-import {
-  DynamicMenuAction,
-  isLiveServerInstalled,
-  resolveDynamicEditorActions,
-} from '../features/menus/dynamicMenuRegistry';
-import {
-  loadPersistedVimData,
-  pushVimJump,
-  savePersistedVimData,
-  stepVimJump,
-} from '../utils/vimPersistence';
+import { useEditorLiveAndVim } from '../features/editor/hooks/useEditorLiveAndVim';
 
 interface CodeEditorProps {
   file: FileWithPath;
@@ -214,7 +204,6 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     error: null,
   });
   const [historyOpen, setHistoryOpen] = useState(false);
-  const [livePreviewOpen, setLivePreviewOpen] = useState(false);
   const [popover, setPopover] = useState<ActivePopoverState | null>(null);
 
   const hoverTimerRef = useRef<number | null>(null);
@@ -228,7 +217,6 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   const isLuaConfig = file.language === 'lua' || file.name.toLowerCase().endsWith('.lua');
   const isRunnableJs = file.language === 'javascript' || file.language === 'typescript';
   const isHtmlFile = file.language === 'html' || /\.html?$/i.test(file.name);
-  const liveServerInstalled = isLiveServerInstalled(activePlugins);
   const blackFormatterActive = activePlugins.has('ms-python.black-formatter');
   const sqlToolsActive =
     activePlugins.has('mtxr.sqltools') || activePlugins.has('inferrinizzard.prettier-sql-vscode');
@@ -244,129 +232,26 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     file.language === 'lua' ||
     file.language === 'rust';
 
-  // Close Live Preview automatically if Live Server is uninstalled or user switches away from HTML
-  useEffect(() => {
-    if (livePreviewOpen && (!isHtmlFile || !liveServerInstalled)) {
-      setLivePreviewOpen(false);
-    }
-  }, [isHtmlFile, liveServerInstalled, livePreviewOpen]);
-
-  // Listen for dynamic menu toggle event emitted by StudioMenuDropdown
-  useEffect(() => {
-    if (!isHtmlFile) return;
-    const onToggleLive = () => {
-      if (!isLiveServerInstalled(activePlugins)) {
-        window.dispatchEvent(new CustomEvent('mindforge:install-plugin', { detail: { pluginId: 'ritwickdey.liveserver' } }));
-        return;
-      }
-      setLivePreviewOpen((prev) => !prev);
-    };
-    window.addEventListener('mindforge:toggle-live-preview', onToggleLive);
-    return () => window.removeEventListener('mindforge:toggle-live-preview', onToggleLive);
-  }, [activePlugins, isHtmlFile]);
-
-  // Listen for Mentor one-click snippet insertions at the active cursor position
-  useEffect(() => {
-    const onInsertSnippet = (evt: Event) => {
-      const code = (evt as CustomEvent<{ code?: string }>).detail?.code;
-      if (!code || typeof code !== 'string') return;
-      const view = viewRef.current;
-      const hasMultipleEditors = document.querySelectorAll('.cm-editor').length > 1;
-      if (hasMultipleEditors && containerRef.current && !containerRef.current.contains(document.activeElement)) {
-        return;
-      }
-      if (view) {
-        const { from, to } = view.state.selection.main;
-        const insertEnd = from + code.length;
-        view.dispatch({
-          changes: { from, to, insert: code },
-          selection: EditorSelection.cursor(insertEnd),
-          scrollIntoView: true,
-        });
-        view.focus();
-      } else {
-        const before = file.content.slice(0, cursor);
-        const after = file.content.slice(cursor);
-        onChangeContent(before + code + after, cursor + code.length);
-      }
-      onStatusToast('Inserted snippet at cursor');
-    };
-    window.addEventListener('mindforge:insert-snippet', onInsertSnippet);
-    return () => window.removeEventListener('mindforge:insert-snippet', onInsertSnippet);
-  }, [file.content, cursor, onChangeContent, onStatusToast]);
-
-  // Record persistent cross-file Vim jump list entries & support Ctrl+O / Ctrl+I
-  const vimPersistRef = useRef(loadPersistedVimData());
-  useEffect(() => {
-    const next = pushVimJump(vimPersistRef.current, {
-      fileId: file.id,
-      path: file.path,
-      offset: cursor,
-    });
-    if (next !== vimPersistRef.current) {
-      vimPersistRef.current = next;
-      savePersistedVimData(next);
-    }
-  }, [file.id, file.path, cursor]);
-
-  useEffect(() => {
-    const onJumpKey = (e: KeyboardEvent) => {
-      if (!e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
-      const k = e.key.toLowerCase();
-      if (k !== 'o' && k !== 'i') return;
-      if (vim.subMode !== 'normal') return;
-      if (containerRef.current && !containerRef.current.contains(document.activeElement)) return;
-      const { next, target } = stepVimJump(vimPersistRef.current, k === 'o' ? 'back' : 'forward');
-      if (!target) return;
-      e.preventDefault();
-      vimPersistRef.current = next;
-      savePersistedVimData(next);
-      if (target.fileId !== file.id && onOpenFileById) {
-        onOpenFileById(target.fileId);
-      } else if (viewRef.current) {
-        const pos = Math.min(Math.max(0, target.offset), viewRef.current.state.doc.length);
-        viewRef.current.dispatch({
-          selection: EditorSelection.cursor(pos),
-          scrollIntoView: true,
-        });
-      }
-    };
-    window.addEventListener('keydown', onJumpKey);
-    return () => window.removeEventListener('keydown', onJumpKey);
-  }, [vim.subMode, file.id, onOpenFileById]);
-
-  const dynamicActions = useMemo(
-    () =>
-      resolveDynamicEditorActions({
-        activePlugins,
-        language: file.language,
-        fileName: file.name,
-        isHtmlFile,
-        isPythonFile,
-        isSqlFile,
-        livePreviewOpen,
-      }),
-    [activePlugins, file.language, file.name, isHtmlFile, isPythonFile, isSqlFile, livePreviewOpen]
-  );
-
-  const handleDynamicAction = useCallback(
-    (action: DynamicMenuAction) => {
-      if (action.kind === 'run-live') {
-        setLivePreviewOpen((prev) => {
-          const next = !prev;
-          onStatusToast(next ? 'Live Server started — auto-reloading' : 'Live Server stopped');
-          return next;
-        });
-      } else if (action.kind === 'install-plugin') {
-        window.dispatchEvent(
-          new CustomEvent('mindforge:install-plugin', { detail: { pluginId: action.pluginId } })
-        );
-      } else if (action.kind === 'open-marketplace') {
-        window.dispatchEvent(new CustomEvent('mindforge:open-marketplace'));
-      }
-    },
-    [onStatusToast]
-  );
+  const {
+    livePreviewOpen,
+    setLivePreviewOpen,
+    liveServerInstalled,
+    dynamicActions,
+    handleDynamicAction,
+  } = useEditorLiveAndVim({
+    file,
+    activePlugins,
+    isHtmlFile,
+    isPythonFile,
+    isSqlFile,
+    cursor,
+    vim,
+    containerRef,
+    viewRef,
+    onChangeContent,
+    onOpenFileById,
+    onStatusToast,
+  });
 
   const deferredContent = useDeferredValue(file.content);
   const lines = useMemo(() => file.content.split('\n'), [file.content]);

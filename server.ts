@@ -14,6 +14,10 @@ const execFileAsync = promisify(execFile);
 import net from 'node:net';
 import { fileURLToPath } from 'node:url';
 import {
+  createInlineToolCallFilter,
+  parseInlineToolCalls,
+} from './src/features/agent/inlineToolCalls.ts';
+import {
   getAllLspStatus,
   getLspRootDir,
   installServer,
@@ -3038,24 +3042,35 @@ async function startServer() {
           abortSignal: abortController.signal,
         });
 
+        const googleInlineFilter = createInlineToolCallFilter();
         for await (const delta of streamResult.textStream) {
           if (abortController.signal.aborted) break;
           if (delta) {
-            emittedChars += delta.length;
-            sendEvent({ type: 'delta', text: delta });
+            const visible = googleInlineFilter.push(delta);
+            if (visible) {
+              emittedChars += visible.length;
+              sendEvent({ type: 'delta', text: visible });
+            }
           }
+        }
+        const googleTail = googleInlineFilter.finish();
+        if (googleTail) {
+          emittedChars += googleTail.length;
+          sendEvent({ type: 'delta', text: googleTail });
         }
       } else {
         // OpenAI-compatible multi-step tool loop + streaming for OpenAI, DeepSeek, and OpenCode
+        // Includes DSML/XML inline tool-call filtering & execution so models that print markup
+        // as plain text continue smoothly instead of leaking raw tags and stopping.
         const endpoint = `${prepared.creds.baseUrl}/chat/completions`;
         const convMessages: Array<Record<string, unknown>> = [
           { role: 'system', content: prepared.systemInstruction },
           ...prepared.modelMessages,
         ];
 
-        for (let step = 0; step < 5; step++) {
+        for (let step = 0; step < 6; step++) {
           if (abortController.signal.aborted) break;
-          const isFinalStep = step === 4;
+          const isFinalStep = step === 5;
           const upstream = await fetch(endpoint, {
             method: 'POST',
             headers: {
@@ -3082,6 +3097,8 @@ async function startServer() {
           const decoder = new TextDecoder();
           let buffer = '';
           const toolCalls = new Map<number, { id: string; name: string; arguments: string }>();
+          const inlineFilter = createInlineToolCallFilter();
+          let rawStepText = '';
 
           while (true) {
             const { done, value } = await reader.read();
@@ -3109,8 +3126,12 @@ async function startServer() {
                 };
                 const d = parsed.choices?.[0]?.delta;
                 if (d?.content) {
-                  emittedChars += d.content.length;
-                  sendEvent({ type: 'delta', text: d.content });
+                  rawStepText += d.content;
+                  const visible = inlineFilter.push(d.content);
+                  if (visible) {
+                    emittedChars += visible.length;
+                    sendEvent({ type: 'delta', text: visible });
+                  }
                 }
                 if (Array.isArray(d?.tool_calls)) {
                   for (const tc of d.tool_calls) {
@@ -3128,11 +3149,54 @@ async function startServer() {
             }
           }
 
+          const stepTail = inlineFilter.finish();
+          if (stepTail) {
+            emittedChars += stepTail.length;
+            sendEvent({ type: 'delta', text: stepTail });
+          }
+
+          // Parse DSML/XML/JSON inline tool calls emitted as plain assistant text
+          const inlineCalls = parseInlineToolCalls(inlineFilter.getRawMarkup());
+          let nextIdx = 0;
+          for (const existingIdx of toolCalls.keys()) nextIdx = Math.max(nextIdx, existingIdx + 1);
+          for (const ic of inlineCalls) {
+            nextIdx += 1;
+            toolCalls.set(nextIdx, {
+              id: `call_${step}_inline_${nextIdx}`,
+              name: ic.name,
+              arguments: JSON.stringify(ic.args),
+            });
+          }
+
           if (toolCalls.size === 0) break;
 
           const orderedCalls = Array.from(toolCalls.entries())
             .sort((a, b) => a[0] - b[0])
             .map(([, v]) => v);
+
+          if (inlineCalls.length > 0) {
+            // Continue in plain-text form for models (e.g. DeepSeek) that emit DSML tags as text
+            convMessages.push({ role: 'assistant', content: rawStepText });
+            const toolResults: string[] = [];
+            for (const call of orderedCalls) {
+              let parsedArgs: Record<string, unknown> = {};
+              try {
+                parsedArgs = JSON.parse(call.arguments || '{}') as Record<string, unknown>;
+              } catch {
+                parsedArgs = {};
+              }
+              const out = prepared.toolExecutor.runTool(call.name, parsedArgs);
+              sendEvent({ type: 'tool', name: call.name, detail: out.detail });
+              toolResults.push(`[${call.name} result]\n${out.result}`);
+            }
+            convMessages.push({
+              role: 'user',
+              content:
+                `Tool results:\n\n${toolResults.join('\n\n')}\n\n` +
+                'Use these tool results to continue. If another tool is needed, call it using the native tool-calling interface; otherwise give the final answer directly. Never print raw DSML/XML tool-call markup.',
+            });
+            continue;
+          }
 
           convMessages.push({
             role: 'assistant',
