@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.3.7 (2026-12-28)
+
+### Highlights
+- fix(agent): support packaged desktop builds without local API server
+- refactor(config): update dev script and reorder environment variables
+
 ## v1.3.6 (2026-12-28)
 
 ### Highlights
