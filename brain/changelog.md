@@ -1,5 +1,10 @@
 # MF IDE Release Notes
 
+## v1.3.8 (2026-12-28)
+
+### Highlights
+- fix(ui): show only percentage on updating button
+
 ## v1.3.7 (2026-12-28)
 
 ### Highlights
