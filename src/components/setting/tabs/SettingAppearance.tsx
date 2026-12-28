@@ -37,7 +37,7 @@ export const SettingAppearance: React.FC<SettingAppearanceProps> = ({
             Caret style
           </span>
           <span
-            className="rounded-[4px] px-2 py-0.5 font-mono text-[10.5px] font-medium capitalize"
+            className="rounded-[4px] px-2 py-0.5 text-[10.5px] font-semibold capitalize"
             style={{
               backgroundColor: hexWithAlpha(palette.accent, 0.14),
               color: palette.accent,
@@ -55,7 +55,7 @@ export const SettingAppearance: React.FC<SettingAppearanceProps> = ({
                 key={c.id}
                 type="button"
                 onClick={() => onUpdateSettings({ caretKind: c.id })}
-                className="flex cursor-pointer flex-col items-center gap-1 rounded-[6px] py-2.5 text-[10.5px] font-semibold transition-all hover:bg-[var(--mf-hover)]"
+                className="flex cursor-pointer flex-col items-center gap-1 rounded-[5px] py-2.5 text-[10.5px] font-semibold transition-all hover:bg-[var(--mf-hover)]"
                 style={{
                   backgroundColor: active
                     ? hexWithAlpha(palette.accent, 0.18)

@@ -4,6 +4,8 @@
  */
 import React from 'react';
 import { AppSettings, EditorFont, SqlDialect, ThemePalette } from '../../../types';
+import { hexWithAlpha } from '../../../data/themes';
+import { DEFAULT_SETTINGS } from '../../../utils/storage';
 import {
   SettingGroup,
   SettingRow,
@@ -46,7 +48,7 @@ export const SettingEditor: React.FC<SettingEditorProps> = ({
           incDisabled={settings.fontSize >= 22}
           onDec={() => onUpdateSettings({ fontSize: Math.max(11, settings.fontSize - 1) })}
           onInc={() => onUpdateSettings({ fontSize: Math.min(22, settings.fontSize + 1) })}
-          onReset={() => onUpdateSettings({ fontSize: 13 })}
+          onReset={() => onUpdateSettings({ fontSize: DEFAULT_SETTINGS.fontSize })}
         />
       </SettingRow>
 
@@ -274,7 +276,7 @@ export const SettingEditor: React.FC<SettingEditorProps> = ({
           onInc={() =>
             onUpdateSettings({ sidebarWidth: Math.min(420, settings.sidebarWidth + 20) })
           }
-          onReset={() => onUpdateSettings({ sidebarWidth: 240 })}
+          onReset={() => onUpdateSettings({ sidebarWidth: DEFAULT_SETTINGS.sidebarWidth })}
         />
       </SettingRow>
 
@@ -310,7 +312,14 @@ export const SettingEditor: React.FC<SettingEditorProps> = ({
         hint="Also works by clicking the {...} pill or double-clicking the gutter line"
         palette={palette}
       >
-        <span className="font-mono text-[11px] opacity-80" style={{ color: palette.text }}>
+        <span
+          className="rounded-[4px] px-2 py-0.5 font-mono text-[10.5px] opacity-85"
+          style={{
+            backgroundColor: hexWithAlpha(palette.surface, 0.55),
+            border: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
+            color: palette.text,
+          }}
+        >
           Ctrl+Shift+[ / ] · za / zc / zo
         </span>
       </SettingRow>
@@ -320,7 +329,14 @@ export const SettingEditor: React.FC<SettingEditorProps> = ({
         palette={palette}
         last
       >
-        <span className="font-mono text-[11px] opacity-80" style={{ color: palette.text }}>
+        <span
+          className="rounded-[4px] px-2 py-0.5 font-mono text-[10.5px] opacity-85"
+          style={{
+            backgroundColor: hexWithAlpha(palette.surface, 0.55),
+            border: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
+            color: palette.text,
+          }}
+        >
           Ctrl+Alt+[ / ] · zM / zR
         </span>
       </SettingRow>

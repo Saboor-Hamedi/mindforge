@@ -522,17 +522,57 @@ export async function uninstallServer(serverId: LspServerId): Promise<{
   ok: boolean;
   serverId: LspServerId;
   message: string;
+  removedPath?: string;
+  status?: LspServerStatus;
 }> {
+  let killed = 0;
   for (const [k, s] of sessions.entries()) {
     if (s.serverId === serverId) {
-      s.kill();
+      try {
+        s.kill();
+      } catch {
+        // ignore
+      }
       sessions.delete(k);
+      killed++;
     }
   }
+  if (killed > 0) {
+    // Allow OS file handles to close before removing the install folder.
+    await new Promise((r) => setTimeout(r, 60));
+  }
   const installDir = getInstallDir(serverId);
+  const spec = MASON_LSP_SERVERS.find((s) => s.id === serverId);
+  const displayName = spec?.name ?? serverId;
   try {
-    await fs.rm(installDir, { recursive: true, force: true });
-    return { ok: true, serverId, message: `✓ ${serverId} uninstalled` };
+    let existed = false;
+    try {
+      await fs.access(installDir);
+      existed = true;
+    } catch {
+      existed = false;
+    }
+    await fs.rm(installDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 80 });
+    const all = await getAllLspStatus();
+    const status = all.find((s) => s.id === serverId);
+    if (status?.installed && status.source === 'system') {
+      return {
+        ok: true,
+        serverId,
+        removedPath: existed ? installDir : undefined,
+        status,
+        message: existed
+          ? `Removed ${displayName} cache; system PATH binary remains`
+          : `${displayName} is installed globally on system PATH`,
+      };
+    }
+    return {
+      ok: true,
+      serverId,
+      removedPath: existed ? installDir : undefined,
+      status,
+      message: existed ? `✓ ${displayName} uninstalled and removed from disk` : `✓ ${displayName} uninstalled`,
+    };
   } catch (err) {
     return {
       ok: false,

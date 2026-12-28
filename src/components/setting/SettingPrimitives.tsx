@@ -29,7 +29,7 @@ export const SettingGroup: React.FC<{
       )}
     </div>
     <div
-      className="overflow-hidden rounded-[8px]"
+      className="overflow-hidden rounded-[5px]"
       style={{
         backgroundColor: palette.isLight
           ? hexWithAlpha('#FFFFFF', 0.9)
@@ -122,7 +122,7 @@ export function SettingSegmented<T extends string | number>({
 }) {
   return (
     <div
-      className="inline-flex items-center rounded-[6px] p-0.5"
+      className="inline-flex items-center rounded-[5px] p-0.5"
       style={{
         backgroundColor: palette.bg,
         boxShadow: `inset 0 0 0 1px ${hexWithAlpha(palette.border, 0.56)}`,
@@ -166,7 +166,7 @@ export const SettingStepper: React.FC<{
   palette: ThemePalette;
 }> = ({ display, onDec, onInc, onReset, decDisabled, incDisabled, palette }) => (
   <div
-    className="inline-flex items-center rounded-[6px]"
+    className="inline-flex items-center rounded-[5px]"
     style={{
       backgroundColor: palette.bg,
       boxShadow: `inset 0 0 0 1px ${hexWithAlpha(palette.border, 0.5)}`,
@@ -177,7 +177,7 @@ export const SettingStepper: React.FC<{
       aria-label="Decrease"
       disabled={decDisabled}
       onClick={onDec}
-      className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-l-[6px] opacity-80 transition-colors hover:bg-[var(--mf-hover-strong)] hover:opacity-100 disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent"
+      className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-l-[5px] opacity-80 transition-colors hover:bg-[var(--mf-hover-strong)] hover:opacity-100 disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent"
       style={{ color: palette.text }}
     >
       <Minus className="h-3 w-3" />
@@ -199,7 +199,7 @@ export const SettingStepper: React.FC<{
       aria-label="Increase"
       disabled={incDisabled}
       onClick={onInc}
-      className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-r-[6px] opacity-80 transition-colors hover:bg-[var(--mf-hover-strong)] hover:opacity-100 disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent"
+      className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-r-[5px] opacity-80 transition-colors hover:bg-[var(--mf-hover-strong)] hover:opacity-100 disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent"
       style={{ color: palette.text }}
     >
       <Plus className="h-3 w-3" />

@@ -93,6 +93,8 @@ interface UseCodeMirrorViewArgs {
   hidePopoverTimerRef: React.MutableRefObject<number | null>;
   cursorSyncRafRef: React.MutableRefObject<number | null>;
   lastReportedCursorRef: React.MutableRefObject<number>;
+  pendingDocEchoesRef: React.MutableRefObject<Array<{ text: string; ts: number }>>;
+  pendingCursorEchoesRef: React.MutableRefObject<Array<{ cursor: number; ts: number }>>;
   wikilinksRef: React.MutableRefObject<Array<{ target: string; start: number; end: number; inComment: boolean }>>;
   jumpToDefRef: React.MutableRefObject<(realOffset: number, fallbackSymbol?: string) => Promise<void>>;
   triggerHoverRef: React.MutableRefObject<(realOffset: number, left: number, top: number, quiet?: boolean) => Promise<boolean>>;
@@ -141,6 +143,8 @@ export function useCodeMirrorView({
   hidePopoverTimerRef,
   cursorSyncRafRef,
   lastReportedCursorRef,
+  pendingDocEchoesRef,
+  pendingCursorEchoesRef,
   wikilinksRef,
   jumpToDefRef,
   triggerHoverRef,
@@ -174,6 +178,23 @@ export function useCodeMirrorView({
   // throttled cursor report is pending; replaying that unchanged prop snaps CM6 back.
   const previousCursorPropRef = useRef(cursor);
 
+  const recordEchoDoc = (text: string, cur: number) => {
+    const now = Date.now();
+    const docs = pendingDocEchoesRef.current;
+    docs.push({ text, ts: now });
+    if (docs.length > 32) docs.splice(0, docs.length - 32);
+    const cursors = pendingCursorEchoesRef.current;
+    cursors.push({ cursor: cur, ts: now });
+    if (cursors.length > 48) cursors.splice(0, cursors.length - 48);
+  };
+
+  const recordEchoCursor = (cur: number) => {
+    const now = Date.now();
+    const cursors = pendingCursorEchoesRef.current;
+    cursors.push({ cursor: cur, ts: now });
+    if (cursors.length > 48) cursors.splice(0, cursors.length - 48);
+  };
+
   scheduleCursorSyncRef.current = (nextCur: number) => {
     cursorRef.current = nextCur;
     lastReportedCursorRef.current = nextCur;
@@ -187,6 +208,7 @@ export function useCodeMirrorView({
         const totalLines = Math.max(1, liveView.state.doc.lines);
         const pct = totalLines <= 1 ? 0 : Math.round(((lineNum - 1) / (totalLines - 1)) * 100);
         lastReportedCursorRef.current = safeCur;
+        recordEchoCursor(safeCur);
         onCursorChangeRef.current(safeCur, pct);
       }, 80);
     }
@@ -199,7 +221,10 @@ export function useCodeMirrorView({
       contentSyncRafRef.current = null;
       const pending = pendingContentSyncRef.current;
       pendingContentSyncRef.current = null;
-      if (pending) onChangeContentRef.current(pending.text, pending.cursor);
+      if (pending) {
+        recordEchoDoc(pending.text, pending.cursor);
+        onChangeContentRef.current(pending.text, pending.cursor);
+      }
     });
   };
 
@@ -226,6 +251,7 @@ export function useCodeMirrorView({
         rectangularSelection(),
         highlightSelectionMatches(),
         search({ top: true }),
+        EditorView.scrollMargins.of(() => ({ top: 32, bottom: 48 })),
         createMfFolding(),
         createBreakpointGutter((ln) => onToggleBreakpointRef.current?.(ln)),
         createTestGutter((id) => onRunSingleTestRef.current?.(id)),
@@ -377,6 +403,7 @@ export function useCodeMirrorView({
       const pendingContent = pendingContentSyncRef.current;
       pendingContentSyncRef.current = null;
       if (pendingContent) {
+        recordEchoDoc(pendingContent.text, pendingContent.cursor);
         queueMicrotask(() => onChangeContentRef.current(pendingContent.text, pendingContent.cursor));
       }
       if (cursorSyncRafRef.current !== null) {
@@ -478,14 +505,37 @@ export function useCodeMirrorView({
     });
   }, [file.language, file.name, settings.sqlDialect, langComp, viewRef]);
 
-  // Sync external document updates (NEVER depend on `cursor` so j/k never serializes the whole doc)
+  // Sync external document updates (NEVER replay stale self-emitted echoes during key repeat!)
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return;
     const fileSwitched = lastFileIdRef.current !== file.id;
     lastFileIdRef.current = file.id;
-    if (!fileSwitched && contentRef.current === file.content && view.state.doc.length === file.content.length) {
-      return;
+    const now = Date.now();
+    if (fileSwitched) {
+      pendingDocEchoesRef.current = [];
+      pendingCursorEchoesRef.current = [];
+    } else {
+      // Prune expired echoes
+      const docs = pendingDocEchoesRef.current;
+      while (docs.length > 0 && now - docs[0].ts > 1500) docs.shift();
+      if (contentRef.current === file.content && view.state.doc.length === file.content.length) {
+        // Consume matching echo if queued so it cannot stay behind
+        const matchIdx = docs.findIndex((d) => d.text === file.content);
+        if (matchIdx !== -1) docs.splice(0, matchIdx + 1);
+        return;
+      }
+      // If React just committed an earlier edit that CM6 emitted moments ago while the user
+      // kept holding Backspace or typing, consume it and keep CM6's newer live buffer intact.
+      const echoIdx = docs.findIndex((d) => d.text === file.content);
+      if (echoIdx !== -1) {
+        docs.splice(0, echoIdx + 1);
+        return;
+      }
+      // Also guard while a rAF flush from CM6 is still waiting to land.
+      if (pendingContentSyncRef.current) {
+        return;
+      }
     }
     if (contentSyncRafRef.current !== null) {
       window.cancelAnimationFrame(contentSyncRafRef.current);
@@ -532,20 +582,27 @@ export function useCodeMirrorView({
       cursorRef.current = clampedCur;
       lastReportedCursorRef.current = clampedCur;
     }
-  }, [file.id, file.content, viewRef, lastFileIdRef, isApplyingExternalRef, contentRef, cursorRef]);
+  }, [file.id, file.content, viewRef, lastFileIdRef, isApplyingExternalRef, contentRef, cursorRef, pendingDocEchoesRef, pendingCursorEchoesRef, lastReportedCursorRef]);
 
   // Sync external cursor jumps (Ctrl+G Go to Line, Ctrl+Shift+O Symbols, F12 Go to Definition, etc.)
-  // Skip when in visual/visual_line, when a rAF sync from rapid j/k is in flight, or when React
-  // is echoing back the cursor offset CM6 just reported (prevents stale snap-back & viewport jitter).
+  // Ignore echoed cursors emitted by CM6 or Vim keydown so rapid typing, held Backspace, and
+  // held j/k/Arrow keys NEVER snap the caret back or center-jitter the viewport.
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return;
     const cursorPropChanged = cursor !== previousCursorPropRef.current;
     previousCursorPropRef.current = cursor;
     if (!cursorPropChanged) return;
-    if (cursorSyncRafRef.current !== null) {
-      window.clearTimeout(cursorSyncRafRef.current);
-      cursorSyncRafRef.current = null;
+    const now = Date.now();
+    const cursors = pendingCursorEchoesRef.current;
+    while (cursors.length > 0 && now - cursors[0].ts > 1500) cursors.shift();
+    const echoIdx = cursors.findIndex((c) => c.cursor === cursor);
+    if (echoIdx !== -1) {
+      cursors.splice(0, echoIdx + 1);
+      return;
+    }
+    if (pendingContentSyncRef.current || cursorSyncRafRef.current !== null) {
+      return;
     }
     const currentHead = view.state.selection.main.head;
     const target = Math.max(0, Math.min(cursor, view.state.doc.length));
@@ -563,7 +620,7 @@ export function useCodeMirrorView({
       cursorRef.current = target;
       lastReportedCursorRef.current = target;
     }
-  }, [cursor, viewRef, cursorRef, cursorSyncRafRef, lastReportedCursorRef, isApplyingExternalRef]);
+  }, [cursor, viewRef, cursorRef, cursorSyncRafRef, lastReportedCursorRef, isApplyingExternalRef, pendingCursorEchoesRef]);
 
   // Sync breakpoints, debug line, gutter tests, and diagnostics into CM6
   useEffect(() => {

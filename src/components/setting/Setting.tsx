@@ -20,6 +20,7 @@ import {
 import { IdeKeybinding, KeybindingActionId } from '../../types';
 import { hexWithAlpha } from '../../data/themes';
 import { countExcludedNodes } from '../../utils/excludeFilter';
+import { DEFAULT_SETTINGS } from '../../utils/storage';
 import {
   DEFAULT_KEYBINDINGS,
   eventToKeyCombo,
@@ -109,16 +110,64 @@ export const Setting: React.FC<SettingProps> = ({
   }, []);
 
   useEffect(() => {
-    const onGlobalEsc = (e: KeyboardEvent) => {
+    const onKeyDown = (e: KeyboardEvent) => {
       if (recordingId) return;
       if (e.key === 'Escape') {
         if (quickSearch) setQuickSearch('');
         else onClose();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        searchRef.current?.focus();
+        searchRef.current?.select();
+        return;
+      }
+      if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        const tag = (e.target as HTMLElement | null)?.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+        e.preventDefault();
+        searchRef.current?.focus();
       }
     };
-    window.addEventListener('keydown', onGlobalEsc);
-    return () => window.removeEventListener('keydown', onGlobalEsc);
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
   }, [recordingId, quickSearch, onClose]);
+
+  const handleResetSection = () => {
+    if (tab === 'appearance') {
+      onUpdateSettings({
+        caretKind: DEFAULT_SETTINGS.caretKind,
+        caretBlink: DEFAULT_SETTINGS.caretBlink,
+        caretAnimations: DEFAULT_SETTINGS.caretAnimations,
+        soundProfile: DEFAULT_SETTINGS.soundProfile,
+        lunaline: { ...DEFAULT_SETTINGS.lunaline },
+      });
+      onStatusToast?.('Appearance settings reset to defaults');
+    } else if (tab === 'editor') {
+      onUpdateSettings({
+        fontFamily: DEFAULT_SETTINGS.fontFamily,
+        fontSize: DEFAULT_SETTINGS.fontSize,
+        zoomLevel: DEFAULT_SETTINGS.zoomLevel,
+        tabSize: DEFAULT_SETTINGS.tabSize,
+        leaderKey: DEFAULT_SETTINGS.leaderKey,
+        sqlDialect: DEFAULT_SETTINGS.sqlDialect,
+        wordWrap: DEFAULT_SETTINGS.wordWrap,
+        wikilinksInComments: DEFAULT_SETTINGS.wikilinksInComments,
+        inlineMode: DEFAULT_SETTINGS.inlineMode,
+        showLineNumbers: DEFAULT_SETTINGS.showLineNumbers,
+        relativeLineNumbers: DEFAULT_SETTINGS.relativeLineNumbers,
+        highlightActiveLine: DEFAULT_SETTINGS.highlightActiveLine,
+        dimInactiveLines: DEFAULT_SETTINGS.dimInactiveLines,
+        showTabs: DEFAULT_SETTINGS.showTabs,
+        showCmdHud: DEFAULT_SETTINGS.showCmdHud,
+        sidebarOpen: DEFAULT_SETTINGS.sidebarOpen,
+        sidebarWidth: DEFAULT_SETTINGS.sidebarWidth,
+        sidebarFontSize: DEFAULT_SETTINGS.sidebarFontSize,
+      });
+      onStatusToast?.('Editor settings reset to defaults');
+    }
+  };
 
   const commitRecordedKeybinding = (mode: 'save' | 'unbind-other' | 'swap' = 'save') => {
     if (!recordingId || !pendingCombo) return;
@@ -474,15 +523,27 @@ export const Setting: React.FC<SettingProps> = ({
               className="min-w-0 flex-1 bg-transparent text-[11px] outline-none"
               style={{ color: palette.text }}
             />
-            {quickSearch && (
+            {quickSearch ? (
               <button
                 type="button"
                 onClick={() => setQuickSearch('')}
+                aria-label="Clear search"
                 className="cursor-pointer opacity-60 hover:opacity-100"
                 style={{ color: palette.muted }}
               >
                 <X className="h-3 w-3" />
               </button>
+            ) : (
+              <kbd
+                aria-hidden="true"
+                className="hidden rounded-[4px] px-1 py-px text-[9.5px] font-medium opacity-55 sm:inline-block"
+                style={{
+                  border: `1px solid ${hexWithAlpha(palette.border, 0.45)}`,
+                  color: palette.muted,
+                }}
+              >
+                /
+              </kbd>
             )}
           </div>
         }
@@ -526,6 +587,8 @@ export const Setting: React.FC<SettingProps> = ({
             setQuickSearch(term);
             searchRef.current?.focus();
           }}
+          onResetSection={tab === 'appearance' || tab === 'editor' ? handleResetSection : undefined}
+          resetLabel={tab === 'appearance' ? 'Reset Appearance' : 'Reset Editor'}
         >
           {tab === 'appearance' && (
             <SettingAppearance

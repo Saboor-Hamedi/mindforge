@@ -11,7 +11,7 @@
  * freezes or re-renders the Agent transcript.
  */
 import React, { useDeferredValue, useEffect, useMemo, useRef } from 'react';
-import { AlertTriangle, Bot, Eye, Link2, ListTree, Loader2, RotateCcw, Square, X } from 'lucide-react';
+import { AlertTriangle, Bot, Eye, Link2, ListTree, RotateCcw, Square, X } from 'lucide-react';
 import {
   AiMessage,
   AppDataIndexSnapshot,
@@ -448,22 +448,27 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
                 {agent.toolEvents.length > 0 && (
                   <AgentToolActivity
                     events={agent.toolEvents}
-                    loading={agent.loading}
+                    loading={agent.loading && !streamingChunks}
                     palette={palette}
+                    onStop={agent.stopStreaming}
                   />
                 )}
 
                 {agent.loading && streamingChunks ? (
                   <div className="space-y-2">
                     <div className="flex items-center justify-between text-[11px]">
-                      <span className="flex items-center gap-1.5 font-semibold" style={{ color: palette.accent }}>
-                        <Loader2 className="h-3 w-3 animate-spin" />
-                        <span>Mentor · streaming</span>
+                      <span className="flex items-center gap-2 font-medium" style={{ color: palette.accent }}>
+                        <span
+                          aria-hidden="true"
+                          className="mf-thinking-dot h-1.5 w-1.5 rounded-full"
+                          style={{ backgroundColor: palette.accent }}
+                        />
+                        <span className="mf-thinking-text">Mentor · responding</span>
                       </span>
                       <button
                         type="button"
                         onClick={agent.stopStreaming}
-                        className="flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-medium text-rose-300 hover:bg-rose-500/15"
+                        className="flex cursor-pointer items-center gap-1 rounded-[4px] px-1.5 py-0.5 text-[10.5px] font-medium text-rose-400 hover:bg-rose-500/15"
                       >
                         <Square className="h-2.5 w-2.5 fill-current" />
                         <span>Stop</span>
@@ -485,23 +490,40 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
                       )}
                     </div>
                   </div>
-                ) : agent.loading ? (
-                  <div className="flex items-center justify-between gap-2 py-1 text-[12.5px]" style={{ color: palette.muted }}>
-                    <div className="flex items-center gap-2">
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" style={{ color: palette.accent }} />
-                      <span>
-                        Analyzing {agent.contextScope === 'project' ? `${accessibleFiles.length} workspace files` : activeFileAccessible?.name ?? 'context'}...
-                      </span>
+                ) : agent.loading && agent.toolEvents.length === 0 ? (
+                  <div className="space-y-2 py-1">
+                    <div className="flex items-center justify-between gap-2 text-[12px]" style={{ color: palette.muted }}>
+                      <div className="flex items-center gap-2">
+                        <span
+                          aria-hidden="true"
+                          className="mf-thinking-dot h-1.5 w-1.5 shrink-0 rounded-full"
+                          style={{ backgroundColor: palette.accent }}
+                        />
+                        <span className="mf-thinking-text font-medium" style={{ color: hexWithAlpha(palette.text, 0.88) }}>
+                          Thinking…
+                        </span>
+                        <span aria-hidden="true" className="opacity-35">·</span>
+                        <span className="truncate text-[11px] opacity-75">
+                          {agent.contextScope === 'project' ? `${accessibleFiles.length} workspace files` : activeFileAccessible?.name ?? 'context'}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={agent.stopStreaming}
+                        className="cursor-pointer rounded-[4px] px-1.5 py-0.5 text-[10.5px] font-medium text-rose-400 hover:bg-rose-500/15"
+                      >
+                        Stop
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      onClick={agent.stopStreaming}
-                      className="cursor-pointer rounded px-1.5 py-0.5 text-[11px] text-rose-300 hover:bg-rose-500/15"
-                    >
-                      Stop
-                    </button>
+                    <div
+                      className="mf-thinking-bar"
+                      style={{
+                        backgroundColor: hexWithAlpha(palette.border, 0.2),
+                        color: hexWithAlpha(palette.accent, 0.78),
+                      }}
+                    />
                   </div>
-                ) : aiMessages.length > 0 && aiMessages[aiMessages.length - 1]?.role === 'assistant' ? (
+                ) : !agent.loading && aiMessages.length > 0 && aiMessages[aiMessages.length - 1]?.role === 'assistant' ? (
                   <AgentFollowUpBar
                     palette={palette}
                     activeFileName={activeFileAccessible?.path ?? null}

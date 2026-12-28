@@ -63,6 +63,8 @@ interface UseEditorKeydownArgs {
   isApplyingExternalRef: React.MutableRefObject<boolean>;
   cursorSyncRafRef: React.MutableRefObject<number | null>;
   lastReportedCursorRef: React.MutableRefObject<number>;
+  pendingDocEchoesRef: React.MutableRefObject<Array<{ text: string; ts: number }>>;
+  pendingCursorEchoesRef: React.MutableRefObject<Array<{ cursor: number; ts: number }>>;
   wikilinksRef: React.MutableRefObject<Array<{ target: string; start: number; end: number; inComment: boolean }>>;
   onChangeContentRef: React.MutableRefObject<(nextContent: string, nextCursor?: number) => void>;
   onCursorChangeRef: React.MutableRefObject<(nextCursor: number, scrollPct: number) => void>;
@@ -109,6 +111,8 @@ export function useEditorKeydown({
   isApplyingExternalRef,
   cursorSyncRafRef,
   lastReportedCursorRef,
+  pendingDocEchoesRef,
+  pendingCursorEchoesRef,
   wikilinksRef,
   onChangeContentRef,
   onCursorChangeRef,
@@ -417,6 +421,79 @@ export function useEditorKeydown({
           return;
         }
 
+        // O(log n) fast path for Normal-mode repeat navigation (j/k/h/l/Arrow*/Backspace):
+        // avoids serializing huge files with doc.toString() and keeps the caret strictly scrolled into view.
+        if (
+          currentVim.subMode === 'normal' &&
+          !currentVim.pending &&
+          !currentVim.recordingMacro &&
+          !mod &&
+          !e.altKey &&
+          ['j', 'k', 'h', 'l', 'ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Backspace'].includes(e.key)
+        ) {
+          e.preventDefault();
+          e.stopPropagation();
+          const doc = view.state.doc;
+          const line = doc.lineAt(curPos);
+          let nextCur = curPos;
+          let nextDesiredCol: number | null = null;
+          let label = e.key;
+          if (e.key === 'j' || e.key === 'ArrowDown') {
+            label = 'j';
+            const wantCol = typeof currentVim.desiredCol === 'number' ? currentVim.desiredCol : curPos - line.from;
+            nextDesiredCol = wantCol;
+            if (line.number < doc.lines) {
+              const targetLine = doc.line(line.number + 1);
+              const maxCol = Math.max(0, targetLine.length - 1);
+              nextCur = targetLine.from + Math.min(wantCol, maxCol);
+            }
+          } else if (e.key === 'k' || e.key === 'ArrowUp') {
+            label = 'k';
+            const wantCol = typeof currentVim.desiredCol === 'number' ? currentVim.desiredCol : curPos - line.from;
+            nextDesiredCol = wantCol;
+            if (line.number > 1) {
+              const targetLine = doc.line(line.number - 1);
+              const maxCol = Math.max(0, targetLine.length - 1);
+              nextCur = targetLine.from + Math.min(wantCol, maxCol);
+            }
+          } else if (e.key === 'h' || e.key === 'ArrowLeft') {
+            label = 'h';
+            nextCur = Math.max(line.from, curPos - 1);
+          } else if (e.key === 'l' || e.key === 'ArrowRight') {
+            label = 'l';
+            nextCur = Math.min(Math.max(line.from, line.to - 1), curPos + 1);
+          } else if (e.key === 'Backspace') {
+            label = 'BS';
+            nextCur = Math.max(0, curPos - 1);
+          }
+          isApplyingExternalRef.current = true;
+          view.dispatch({
+            selection: EditorSelection.cursor(nextCur),
+            scrollIntoView: true,
+          });
+          isApplyingExternalRef.current = false;
+          cursorRef.current = nextCur;
+          lastReportedCursorRef.current = nextCur;
+          vimRef.current = { ...currentVim, desiredCol: nextDesiredCol, lastHudKey: label };
+          if (cursorSyncRafRef.current === null) {
+            cursorSyncRafRef.current = window.setTimeout(() => {
+              cursorSyncRafRef.current = null;
+              const liveView = viewRef.current;
+              if (!liveView) return;
+              const safeCur = Math.max(0, Math.min(cursorRef.current, liveView.state.doc.length));
+              const lineNum = liveView.state.doc.lineAt(safeCur).number;
+              const totalLines = Math.max(1, liveView.state.doc.lines);
+              const pct = totalLines <= 1 ? 0 : Math.round(((lineNum - 1) / (totalLines - 1)) * 100);
+              lastReportedCursorRef.current = safeCur;
+              const cursors = pendingCursorEchoesRef.current;
+              cursors.push({ cursor: safeCur, ts: Date.now() });
+              if (cursors.length > 48) cursors.splice(0, cursors.length - 48);
+              onCursorChangeRef.current(safeCur, pct);
+            }, 80);
+          }
+          return;
+        }
+
         const docStr = view.state.doc.toString();
 
         // Fold-aware Visual / Visual-Line operators (d, x, c, y, >, <):
@@ -675,28 +752,35 @@ export function useEditorKeydown({
             }
           }
 
+          const recordDocEcho = (docText: string, curPosVal: number) => {
+            const now = Date.now();
+            const docs = pendingDocEchoesRef.current;
+            docs.push({ text: docText, ts: now });
+            if (docs.length > 32) docs.splice(0, docs.length - 32);
+            const cursors = pendingCursorEchoesRef.current;
+            cursors.push({ cursor: curPosVal, ts: now });
+            if (cursors.length > 48) cursors.splice(0, cursors.length - 48);
+          };
+
           isApplyingExternalRef.current = true;
           if (nextDoc !== docStr) {
             const diff = computeMinimalChange(docStr, nextDoc);
             view.dispatch({
               ...(diff ? { changes: diff } : {}),
               selection,
-              effects: [
-                setVisualLinesEffect.of(visualLinesRange),
-                EditorView.scrollIntoView(nextCur, { y: 'nearest', yMargin: 48 }),
-              ],
+              effects: [setVisualLinesEffect.of(visualLinesRange)],
+              scrollIntoView: true,
             });
             contentRef.current = nextDoc;
             cursorRef.current = nextCur;
             lastReportedCursorRef.current = nextCur;
+            recordDocEcho(nextDoc, nextCur);
             onChangeContentRef.current(nextDoc, nextCur);
           } else {
             view.dispatch({
               selection,
-              effects: [
-                setVisualLinesEffect.of(visualLinesRange),
-                EditorView.scrollIntoView(nextCur, { y: 'nearest', yMargin: 48 }),
-              ],
+              effects: [setVisualLinesEffect.of(visualLinesRange)],
+              scrollIntoView: true,
             });
             cursorRef.current = nextCur;
             lastReportedCursorRef.current = nextCur;
@@ -710,6 +794,9 @@ export function useEditorKeydown({
                 const totalLines = Math.max(1, liveView.state.doc.lines);
                 const pct = totalLines <= 1 ? 0 : Math.round(((lineNum - 1) / (totalLines - 1)) * 100);
                 lastReportedCursorRef.current = safeCur;
+                const cursors = pendingCursorEchoesRef.current;
+                cursors.push({ cursor: safeCur, ts: Date.now() });
+                if (cursors.length > 48) cursors.splice(0, cursors.length - 48);
                 onCursorChangeRef.current(safeCur, pct);
               }, 80);
             }
@@ -813,6 +900,8 @@ export function useEditorKeydown({
       isApplyingExternalRef,
       cursorSyncRafRef,
       lastReportedCursorRef,
+      pendingDocEchoesRef,
+      pendingCursorEchoesRef,
       wikilinksRef,
       onChangeContentRef,
       onCursorChangeRef,

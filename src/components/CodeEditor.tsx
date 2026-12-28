@@ -172,16 +172,19 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   const onFocusPaneRef = useRef(onFocusPane);
   const onAdjustZoomRef = useRef(onAdjustZoom);
 
-  // Preserve the fast Vim motion's local desired column across unrelated parent renders.
-  // Only a new Vim prop object represents an intentional state update from the Vim engine.
-  const preserveLocalDesiredCol =
-    vim === previousVimPropRef.current &&
-    vim.subMode === vimRef.current.subMode &&
-    vim.pending === vimRef.current.pending;
-  previousVimPropRef.current = vim;
-  vimRef.current = preserveLocalDesiredCol
-    ? { ...vim, desiredCol: vimRef.current.desiredCol }
-    : vim;
+  // Only adopt a new `vim` prop reference when React actually committed a Vim update.
+  // An unrelated parent re-render (e.g., typing right after `i`/`a`/`o`/`c`, diagnostics,
+  // or streaming) must NEVER overwrite a newer local `vimRef.current` back to 'normal'.
+  if (vim !== previousVimPropRef.current) {
+    const keepLocalDesiredCol =
+      vim.subMode === vimRef.current.subMode &&
+      vim.pending === vimRef.current.pending &&
+      vimRef.current.desiredCol != null;
+    previousVimPropRef.current = vim;
+    vimRef.current = keepLocalDesiredCol
+      ? { ...vim, desiredCol: vimRef.current.desiredCol }
+      : vim;
+  }
   if (!viewRef.current) {
     cursorRef.current = cursor;
   }
@@ -221,6 +224,8 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   const hidePopoverTimerRef = useRef<number | null>(null);
   const cursorSyncRafRef = useRef<number | null>(null);
   const lastReportedCursorRef = useRef<number>(cursor);
+  const pendingDocEchoesRef = useRef<Array<{ text: string; ts: number }>>([]);
+  const pendingCursorEchoesRef = useRef<Array<{ cursor: number; ts: number }>>([]);
 
   const effectiveFontSize = Math.round(settings.fontSize * settings.zoomLevel * 10) / 10;
   const isPythonFile = file.language === 'python';
@@ -459,6 +464,8 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     hidePopoverTimerRef,
     cursorSyncRafRef,
     lastReportedCursorRef,
+    pendingDocEchoesRef,
+    pendingCursorEchoesRef,
     wikilinksRef,
     jumpToDefRef,
     triggerHoverRef,
@@ -493,6 +500,8 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     isApplyingExternalRef,
     cursorSyncRafRef,
     lastReportedCursorRef,
+    pendingDocEchoesRef,
+    pendingCursorEchoesRef,
     wikilinksRef,
     onChangeContentRef,
     onCursorChangeRef,

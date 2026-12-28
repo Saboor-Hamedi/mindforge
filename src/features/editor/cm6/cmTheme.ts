@@ -45,8 +45,13 @@ export function buildMfEditorTheme(opts: CmThemeOptions): Extension {
   const baseTheme = EditorView.theme(
     {
       '&': {
+        display: 'flex',
+        flexDirection: 'column',
         height: '100%',
+        maxHeight: '100%',
+        minHeight: '0',
         width: '100%',
+        overflow: 'hidden',
         backgroundColor: 'transparent',
         color: palette.text,
         fontSize: `${effectiveFontSize}px`,
@@ -56,6 +61,8 @@ export function buildMfEditorTheme(opts: CmThemeOptions): Extension {
         outline: 'none',
       },
       '.cm-scroller': {
+        flex: '1 1 0%',
+        minHeight: '0',
         fontFamily: fontStack,
         fontSize: `${effectiveFontSize}px`,
         lineHeight: '1.62',

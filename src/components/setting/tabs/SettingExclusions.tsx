@@ -89,18 +89,18 @@ export const SettingExclusions: React.FC<SettingExclusionsProps> = ({
       <div
         className="mb-3 flex items-center justify-between gap-3 rounded-[5px] px-4 py-3 text-[12px]"
         style={{
-          backgroundColor: hexWithAlpha(palette.accent, 0.08),
-          border: `1px solid ${hexWithAlpha(palette.accent, 0.28)}`,
-          color: hexWithAlpha(palette.text, 0.85),
+          backgroundColor: hexWithAlpha(palette.surface, 0.36),
+          border: `1px solid ${hexWithAlpha(palette.border, 0.3)}`,
+          color: hexWithAlpha(palette.text, 0.72),
         }}
       >
         <div className="flex items-center gap-2">
-          <EyeOff className="h-3.5 w-3.5 shrink-0" style={{ color: palette.accent }} />
+          <EyeOff className="h-3.5 w-3.5 shrink-0 opacity-65" style={{ color: palette.muted }} />
           <span>
             Click or right-click any file or folder below (or in Explorer) to dim &amp; hide it from Search, Graph, and AI.
           </span>
         </div>
-        <span className="shrink-0 font-mono text-[11.5px] font-bold tabular-nums" style={{ color: palette.accent }}>
+        <span className="shrink-0 font-mono text-[11.5px] font-semibold tabular-nums opacity-75" style={{ color: palette.muted }}>
           {hiddenCount} hidden
         </span>
       </div>
@@ -117,20 +117,21 @@ export const SettingExclusions: React.FC<SettingExclusionsProps> = ({
                 type="button"
                 onClick={() => onTogglePattern(preset.pattern)}
                 title={preset.description}
-                className="flex cursor-pointer items-center gap-1.5 rounded-[5px] px-2.5 py-1.5 text-[11.5px] font-medium transition-colors hover:bg-[var(--mf-hover-strong)]"
+                className="flex cursor-pointer items-center gap-1.5 rounded-[5px] px-2.5 py-1.5 text-[11.5px] font-medium transition-all hover:bg-[var(--mf-hover-strong)]"
                 style={{
                   backgroundColor: active
-                    ? hexWithAlpha(palette.accent, 0.2)
+                    ? hexWithAlpha(palette.surface, 0.5)
                     : palette.bg,
                   border: `1px solid ${
                     active
-                      ? hexWithAlpha(palette.accent, 0.62)
-                      : hexWithAlpha(palette.border, 0.4)
+                      ? hexWithAlpha(palette.accent, 0.34)
+                      : hexWithAlpha(palette.border, 0.34)
                   }`,
-                  color: active ? palette.text : hexWithAlpha(palette.text, 0.72),
+                  color: active ? hexWithAlpha(palette.text, 0.72) : hexWithAlpha(palette.text, 0.78),
+                  opacity: active ? 0.72 : 1,
                 }}
               >
-                {active && <Check className="h-3 w-3" style={{ color: palette.accent }} />}
+                {active && <Check className="h-3 w-3 opacity-80" style={{ color: palette.accent }} />}
                 <span>{preset.pattern}</span>
               </button>
             );
@@ -185,15 +186,16 @@ export const SettingExclusions: React.FC<SettingExclusionsProps> = ({
                 type="button"
                 onClick={() => onTogglePattern(custom)}
                 title="Click to remove exclusion"
-                className="flex cursor-pointer items-center gap-1.5 rounded-[5px] px-2.5 py-1 font-mono text-[11px] font-medium transition-opacity hover:opacity-85"
+                className="flex cursor-pointer items-center gap-1.5 rounded-[5px] px-2.5 py-1 font-mono text-[11px] font-medium transition-opacity hover:opacity-100"
                 style={{
-                  backgroundColor: hexWithAlpha(palette.accent, 0.16),
-                  border: `1px solid ${hexWithAlpha(palette.accent, 0.4)}`,
-                  color: palette.text,
+                  backgroundColor: hexWithAlpha(palette.surface, 0.44),
+                  border: `1px solid ${hexWithAlpha(palette.border, 0.34)}`,
+                  color: hexWithAlpha(palette.text, 0.72),
+                  opacity: 0.78,
                 }}
               >
                 <span>{custom}</span>
-                <X className="h-3 w-3 opacity-75" />
+                <X className="h-3 w-3 opacity-70" />
               </button>
             ))}
           </div>
@@ -235,11 +237,12 @@ export const SettingExclusions: React.FC<SettingExclusionsProps> = ({
             <button
               type="button"
               onClick={() => setOnlyHidden((v) => !v)}
-              className="flex cursor-pointer items-center gap-1.5 rounded-[6px] px-2.5 py-1.5 text-[11.5px] font-medium transition-colors"
+              className="flex cursor-pointer items-center gap-1.5 rounded-[5px] px-2.5 py-1.5 text-[11.5px] font-medium transition-all hover:bg-[var(--mf-hover)]"
               style={{
-                backgroundColor: onlyHidden ? hexWithAlpha(palette.accent, 0.18) : palette.bg,
-                border: `1px solid ${onlyHidden ? hexWithAlpha(palette.accent, 0.55) : hexWithAlpha(palette.border, 0.42)}`,
-                color: onlyHidden ? palette.accent : hexWithAlpha(palette.text, 0.78),
+                backgroundColor: onlyHidden ? hexWithAlpha(palette.surface, 0.55) : palette.bg,
+                border: `1px solid ${onlyHidden ? hexWithAlpha(palette.accent, 0.34) : hexWithAlpha(palette.border, 0.38)}`,
+                color: onlyHidden ? hexWithAlpha(palette.text, 0.8) : hexWithAlpha(palette.text, 0.72),
+                opacity: onlyHidden ? 0.82 : 1,
               }}
             >
               <EyeOff className="h-3 w-3" />
@@ -286,14 +289,14 @@ export const SettingExclusions: React.FC<SettingExclusionsProps> = ({
                     className="flex shrink-0 cursor-pointer items-center gap-1 rounded-[5px] px-2 py-1 text-[11px] font-medium transition-colors hover:bg-[var(--mf-hover-strong)]"
                     style={{
                       backgroundColor: item.excluded
-                        ? hexWithAlpha(palette.accent, 0.14)
+                        ? hexWithAlpha(palette.surface, 0.44)
                         : 'transparent',
                       border: `1px solid ${
                         item.excluded
-                          ? hexWithAlpha(palette.accent, 0.44)
+                          ? hexWithAlpha(palette.border, 0.32)
                           : hexWithAlpha(palette.border, 0.36)
                       }`,
-                      color: item.excluded ? palette.accent : hexWithAlpha(palette.text, 0.78),
+                      color: item.excluded ? hexWithAlpha(palette.text, 0.65) : hexWithAlpha(palette.text, 0.78),
                     }}
                   >
                     {item.excluded ? (

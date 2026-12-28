@@ -10,7 +10,6 @@ import {
   Database,
   FileCode2,
   GitCompare,
-  Loader2,
   Search,
   Sparkles,
   Stethoscope,
@@ -43,10 +42,11 @@ export interface AgentToolActivityProps {
   events: AgentToolEvent[];
   loading: boolean;
   palette: ThemePalette;
+  onStop?: () => void;
 }
 
 export const AgentToolActivity: React.FC<AgentToolActivityProps> = React.memo(
-  ({ events, loading, palette }) => {
+  ({ events, loading, palette, onStop }) => {
     const [expanded, setExpanded] = useState(false);
 
     if (events.length === 0) return null;
@@ -56,38 +56,72 @@ export const AgentToolActivity: React.FC<AgentToolActivityProps> = React.memo(
 
     return (
       <div
-        className="overflow-hidden rounded-lg"
+        className="overflow-hidden rounded-[5px]"
         style={{
-          backgroundColor: hexWithAlpha(palette.surface, 0.48),
-          border: `1px solid ${hexWithAlpha(palette.border, 0.45)}`,
+          backgroundColor: hexWithAlpha(palette.surface, 0.42),
+          border: `1px solid ${hexWithAlpha(palette.border, 0.38)}`,
         }}
       >
-        <button
-          type="button"
-          onClick={() => setExpanded((v) => !v)}
-          className="flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-2 text-left text-[11.5px] transition-colors hover:bg-[var(--mf-hover)]"
-          style={{ color: palette.muted }}
-        >
-          <span className="flex min-w-0 items-center gap-2">
+        <div className="flex w-full items-center justify-between gap-2 px-3 py-1.5 text-[11.5px]" style={{ color: palette.muted }}>
+          <button
+            type="button"
+            onClick={() => setExpanded((v) => !v)}
+            className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left transition-colors hover:opacity-100"
+          >
             {loading ? (
-              <Loader2 className="h-3 w-3 shrink-0 animate-spin" style={{ color: palette.accent }} />
+              <span
+                aria-hidden="true"
+                className="mf-thinking-dot h-1.5 w-1.5 shrink-0 rounded-full"
+                style={{ backgroundColor: palette.accent }}
+              />
             ) : (
               toolIcon(latest.detail, palette.accent)
             )}
-            <span className="truncate font-medium" style={{ color: hexWithAlpha(palette.text, 0.85) }}>
-              {loading ? latest.detail : `Checked workspace`}
+            <span
+              className={`truncate font-medium ${loading ? 'mf-thinking-text' : ''}`}
+              style={{ color: hexWithAlpha(palette.text, loading ? 0.92 : 0.84) }}
+            >
+              {loading ? `Thinking · ${latest.detail}` : 'Checked workspace'}
             </span>
-            <span aria-hidden="true" className="opacity-45">
+            <span aria-hidden="true" className="opacity-40">
               ·
             </span>
-            <span className="shrink-0 tabular-nums opacity-80">{countLabel}</span>
-          </span>
-          {expanded ? (
-            <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-65" />
-          ) : (
-            <ChevronRight className="h-3.5 w-3.5 shrink-0 opacity-65" />
-          )}
-        </button>
+            <span className="shrink-0 tabular-nums opacity-75">{countLabel}</span>
+          </button>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {loading && onStop && (
+              <button
+                type="button"
+                onClick={onStop}
+                className="cursor-pointer rounded-[4px] px-1.5 py-0.5 text-[10.5px] font-medium text-rose-400 transition-colors hover:bg-rose-500/15"
+              >
+                Stop
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setExpanded((v) => !v)}
+              aria-label={expanded ? 'Collapse tool steps' : 'Expand tool steps'}
+              className="flex cursor-pointer items-center justify-center rounded-[4px] p-0.5 opacity-65 transition-opacity hover:bg-[var(--mf-hover)] hover:opacity-100"
+            >
+              {expanded ? (
+                <ChevronDown className="h-3.5 w-3.5 shrink-0" />
+              ) : (
+                <ChevronRight className="h-3.5 w-3.5 shrink-0" />
+              )}
+            </button>
+          </div>
+        </div>
+
+        {loading && (
+          <div
+            className="mf-thinking-bar"
+            style={{
+              backgroundColor: hexWithAlpha(palette.border, 0.2),
+              color: hexWithAlpha(palette.accent, 0.8),
+            }}
+          />
+        )}
 
         {expanded && (
           <div

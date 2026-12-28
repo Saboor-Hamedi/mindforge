@@ -9,7 +9,10 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Check, Palette, Search, Store, X } from 'lucide-react';
 import { ThemeKind, ThemePalette } from '../../types';
 import { getThemePalette, hexWithAlpha } from '../../data/themes';
-import { loadInstalledOpenVsxThemes } from '../marketplace/openVsxThemes';
+import {
+  EXTENSIONS_CHANGED_EVENT,
+  loadInstalledOpenVsxThemes,
+} from '../marketplace/openVsxThemes';
 import { fuzzyScore } from '../../utils/wikilinks';
 
 export interface ThemePickerChoice {
@@ -106,7 +109,14 @@ export const ThemePickerPalette: React.FC<ThemePickerPaletteProps> = ({
   });
   const committedRef = useRef(false);
 
-  const allChoices = useMemo(() => buildThemePickerChoices(), []);
+  const [extTick, setExtTick] = useState(0);
+  useEffect(() => {
+    const onChanged = () => setExtTick((n) => n + 1);
+    window.addEventListener(EXTENSIONS_CHANGED_EVENT, onChanged);
+    return () => window.removeEventListener(EXTENSIONS_CHANGED_EVENT, onChanged);
+  }, []);
+
+  const allChoices = useMemo(() => buildThemePickerChoices(), [extTick]);
 
   const filteredChoices = useMemo(() => {
     const q = query.trim();

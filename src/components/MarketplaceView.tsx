@@ -12,6 +12,7 @@ import { MARKETPLACE_PLUGINS } from '../data/plugins';
 import { hexWithAlpha } from '../data/themes';
 import { WorkbenchSplitView } from './WorkbenchSplitView';
 import {
+  EXTENSIONS_CHANGED_EVENT,
   InstalledOpenVsxExtension,
   InstalledOpenVsxTheme,
   OpenVsxExtensionDetails,
@@ -22,6 +23,7 @@ import {
   installOpenVsxThemeExtension,
   loadInstalledOpenVsxExtensions,
   loadInstalledOpenVsxThemes,
+  notifyExtensionsChanged,
   removeInstalledOpenVsxExtension,
   removeInstalledOpenVsxGeneralExtension,
   searchOpenVsxThemes,
@@ -115,19 +117,48 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
     onStatusToast?.(`Installing ${label}…`);
     const res = await installLspServer(id);
     setLspBusyId(null);
+    if (res.status) {
+      setLspStatuses((prev) => {
+        const idx = prev.findIndex((s) => s.id === id);
+        if (idx === -1) return [...prev, res.status!];
+        const copy = prev.slice();
+        copy[idx] = res.status!;
+        return copy;
+      });
+    }
     onStatusToast?.(res.ok ? res.message : `✗ ${res.message}`);
+    notifyExtensionsChanged();
     const refreshed = await fetchLspStatus();
     setLspStatuses(refreshed.servers);
   }, [onStatusToast]);
 
   const handleUninstallLsp = useCallback(async (id: LspServerId) => {
+    const label = MASON_LSP_SERVERS.find((s) => s.id === id)?.name ?? id;
+    const prevSnapshot = lspStatuses;
     setLspBusyId(id);
+    // Remove from Installed lists immediately without waiting for disk/server round-trip.
+    setLspStatuses((prev) =>
+      prev.map((s) =>
+        s.id === id ? { ...s, installed: false, running: false, binaryPath: null, source: 'none' } : s
+      )
+    );
     const res = await uninstallLspServer(id);
     setLspBusyId(null);
+    if (!res.ok) {
+      setLspStatuses(prevSnapshot);
+      onStatusToast?.(`✗ ${res.message || `Failed to uninstall ${label}`}`);
+      return;
+    }
+    if (res.status) {
+      setLspStatuses((prev) =>
+        prev.map((s) => (s.id === id ? res.status! : s))
+      );
+    }
     onStatusToast?.(res.message);
+    notifyExtensionsChanged();
     const refreshed = await fetchLspStatus();
     setLspStatuses(refreshed.servers);
-  }, [onStatusToast]);
+  }, [lspStatuses, onStatusToast]);
 
   const handleRestartLsp = useCallback(async (id: LspServerId) => {
     const res = await restartLspServers(id);
@@ -150,6 +181,16 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
   const [copiedLua, setCopiedLua] = useState(false);
   const [extDetails, setExtDetails] = useState<OpenVsxExtensionDetails | null>(null);
   const [extDetailsLoading, setExtDetailsLoading] = useState(false);
+
+  // Stay synced immediately if extensions/themes are changed anywhere in the app.
+  useEffect(() => {
+    const onChanged = () => {
+      setInstalledThemes(loadInstalledOpenVsxThemes());
+      setInstalledVsxExts(loadInstalledOpenVsxExtensions());
+    };
+    window.addEventListener(EXTENSIONS_CHANGED_EVENT, onChanged);
+    return () => window.removeEventListener(EXTENSIONS_CHANGED_EVENT, onChanged);
+  }, []);
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const railScrollRef = useRef<HTMLDivElement | null>(null);
@@ -306,6 +347,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
   const installedThemeExts = useMemo<OpenVsxThemeExtension[]>(() => {
     const q = cleanQuery.toLowerCase();
     const out: OpenVsxThemeExtension[] = [];
+    const seenIds = new Set<string>();
     for (const [extId, list] of installedThemesByExt.entries()) {
       const first = list[0];
       if (!first) continue;
@@ -317,6 +359,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
       ) {
         continue;
       }
+      seenIds.add(extId);
       out.push({
         id: extId,
         namespace: first.publisher,
@@ -331,8 +374,35 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
         homepage: `https://open-vsx.org/extension/${first.publisher}/${extId.split('.')[1] ?? ''}`,
       });
     }
+    // Also surface installed Open VSX icon packs & general extensions so they appear
+    // in Installed and can be uninstalled instantly without refreshing.
+    for (const ext of installedVsxExts) {
+      if (seenIds.has(ext.id)) continue;
+      if (
+        q &&
+        !ext.displayName.toLowerCase().includes(q) &&
+        !ext.namespace.toLowerCase().includes(q) &&
+        !ext.name.toLowerCase().includes(q) &&
+        !ext.description.toLowerCase().includes(q)
+      ) {
+        continue;
+      }
+      out.push({
+        id: ext.id,
+        namespace: ext.namespace,
+        name: ext.name,
+        displayName: ext.displayName,
+        description: ext.kind === 'icon-theme' ? 'Icon theme installed' : (ext.description || 'Extension installed'),
+        version: ext.version || 'installed',
+        downloadCount: ext.downloadCount ?? 0,
+        averageRating: null,
+        iconUrl: ext.iconUrl ?? null,
+        downloadUrl: null,
+        homepage: ext.homepage ?? `https://open-vsx.org/extension/${ext.namespace}/${ext.name}`,
+      });
+    }
     return out;
-  }, [installedThemesByExt, cleanQuery]);
+  }, [installedThemesByExt, installedVsxExts, cleanQuery]);
 
   const matchingBuiltinPlugins = useMemo(() => {
     const q = cleanQuery.toLowerCase();
@@ -368,11 +438,32 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
 
   const handleUninstallVsx = useCallback((extId: string, displayName: string) => {
     const wasActive = installedThemes.some((t) => t.extensionId === extId && t.id === activeCustomThemeId);
-    setInstalledThemes(removeInstalledOpenVsxExtension(extId));
-    setInstalledVsxExts(removeInstalledOpenVsxGeneralExtension(extId));
+    const nextThemes = removeInstalledOpenVsxExtension(extId);
+    const nextExts = removeInstalledOpenVsxGeneralExtension(extId);
+    setInstalledThemes(nextThemes);
+    setInstalledVsxExts(nextExts);
     if (wasActive) onApplyCustomTheme?.(null);
+    setSelected((cur) => {
+      if (cur?.kind === 'theme' && cur.ext.id === extId && activeRailTab === 'installed') {
+        const fallbackPlugin = MARKETPLACE_PLUGINS.find((p) => installedSet.has(p.id));
+        return fallbackPlugin ? { kind: 'plugin', id: fallbackPlugin.id } : null;
+      }
+      return cur;
+    });
     onStatusToast?.(`✓ ${displayName} uninstalled`);
-  }, [installedThemes, activeCustomThemeId, onApplyCustomTheme, onStatusToast]);
+  }, [installedThemes, activeCustomThemeId, activeRailTab, installedSet, onApplyCustomTheme, onStatusToast]);
+
+  const handleUninstallBuiltinPlugin = useCallback((plugin: PluginManifest) => {
+    onUninstallPlugin(plugin);
+    notifyExtensionsChanged();
+    setSelected((cur) => {
+      if (cur?.kind === 'plugin' && cur.id === plugin.id && activeRailTab === 'installed') {
+        const nextPlugin = MARKETPLACE_PLUGINS.find((p) => p.id !== plugin.id && installedSet.has(p.id));
+        return nextPlugin ? { kind: 'plugin', id: nextPlugin.id } : null;
+      }
+      return cur;
+    });
+  }, [onUninstallPlugin, activeRailTab, installedSet]);
 
   const installedLspServers = useMemo(() => {
     const q = cleanQuery.trim().toLowerCase();
@@ -414,6 +505,53 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
     () => (categoryFilter === 'all' || categoryFilter === 'lsp' ? installedLspServers : []),
     [categoryFilter, installedLspServers]
   );
+
+  // If an item was uninstalled while selected in the Installed tab, clear stale detail view immediately.
+  useEffect(() => {
+    if (activeRailTab !== 'installed' || !selected) return;
+    if (selected.kind === 'lsp' && !lspStatusMap.get(selected.id)?.installed) {
+      const next = visibleInstalledLsps[0]
+        ? ({ kind: 'lsp', id: visibleInstalledLsps[0].id } as SelectedItem)
+        : visibleInstalledThemes[0]
+          ? ({ kind: 'theme', ext: visibleInstalledThemes[0] } as SelectedItem)
+          : visibleInstalledPlugins[0]
+            ? ({ kind: 'plugin', id: visibleInstalledPlugins[0].id } as SelectedItem)
+            : null;
+      setSelected(next);
+    } else if (selected.kind === 'plugin' && !installedSet.has(selected.id)) {
+      const next = visibleInstalledPlugins[0]
+        ? ({ kind: 'plugin', id: visibleInstalledPlugins[0].id } as SelectedItem)
+        : visibleInstalledLsps[0]
+          ? ({ kind: 'lsp', id: visibleInstalledLsps[0].id } as SelectedItem)
+          : visibleInstalledThemes[0]
+            ? ({ kind: 'theme', ext: visibleInstalledThemes[0] } as SelectedItem)
+            : null;
+      setSelected(next);
+    } else if (
+      selected.kind === 'theme' &&
+      !installedThemesByExt.has(selected.ext.id) &&
+      !installedVsxExts.some((e) => e.id === selected.ext.id)
+    ) {
+      const next = visibleInstalledThemes[0]
+        ? ({ kind: 'theme', ext: visibleInstalledThemes[0] } as SelectedItem)
+        : visibleInstalledLsps[0]
+          ? ({ kind: 'lsp', id: visibleInstalledLsps[0].id } as SelectedItem)
+          : visibleInstalledPlugins[0]
+            ? ({ kind: 'plugin', id: visibleInstalledPlugins[0].id } as SelectedItem)
+            : null;
+      setSelected(next);
+    }
+  }, [
+    activeRailTab,
+    selected,
+    lspStatusMap,
+    installedSet,
+    installedThemesByExt,
+    installedVsxExts,
+    visibleInstalledLsps,
+    visibleInstalledThemes,
+    visibleInstalledPlugins,
+  ]);
 
   const visibleKeyboardItems = useMemo<SelectedItem[]>(() => {
     const items: SelectedItem[] = [];
@@ -679,7 +817,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
               onUninstallLsp={(id) => void handleUninstallLsp(id)}
               onUninstallVsx={handleUninstallVsx}
               onTogglePluginEnabled={onTogglePluginEnabled}
-              onUninstallPlugin={onUninstallPlugin}
+              onUninstallPlugin={handleUninstallBuiltinPlugin}
             />
           ) : (
             <MarketplaceBrowseTab
@@ -754,7 +892,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
         onStatusToast={onStatusToast}
         onInstallPlugin={onInstallPlugin}
         onTogglePluginEnabled={onTogglePluginEnabled}
-        onUninstallPlugin={onUninstallPlugin}
+        onUninstallPlugin={handleUninstallBuiltinPlugin}
         onCopyLuaSnippet={handleCopyLuaSnippet}
       />
     </WorkbenchSplitView>

@@ -12,7 +12,11 @@
  */
 import { getAppConfig, setAppConfig } from '../../utils/appConfigStore';
 import { ThemePalette } from '../../types';
-import { detectIconThemeFromExtension, setActiveIconTheme } from '../explorer/iconThemeStore';
+import {
+  detectIconThemeFromExtension,
+  getActiveIconTheme,
+  setActiveIconTheme,
+} from '../explorer/iconThemeStore';
 
 /** Strips JSONC comments (`// ...`, `/* ... *\/`) and trailing commas without circular imports. */
 function stripJsonComments(input: string): string {
@@ -89,6 +93,14 @@ const STORAGE_KEY = 'mindforge_openvsx_themes_v1';
 const EXT_STORAGE_KEY = 'mindforge_openvsx_extensions_v1';
 const OPEN_VSX_API = 'https://open-vsx.org/api';
 
+export const EXTENSIONS_CHANGED_EVENT = 'mindforge:extensions-changed';
+
+export function notifyExtensionsChanged(): void {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(EXTENSIONS_CHANGED_EVENT));
+  }
+}
+
 export function loadInstalledOpenVsxExtensions(): InstalledOpenVsxExtension[] {
   const parsed = getAppConfig<unknown>(EXT_STORAGE_KEY, []);
   return Array.isArray(parsed) ? (parsed as InstalledOpenVsxExtension[]) : [];
@@ -99,8 +111,22 @@ export function saveInstalledOpenVsxExtensions(exts: InstalledOpenVsxExtension[]
 }
 
 export function removeInstalledOpenVsxGeneralExtension(extensionId: string): InstalledOpenVsxExtension[] {
-  const next = loadInstalledOpenVsxExtensions().filter((e) => e.id !== extensionId);
+  const current = loadInstalledOpenVsxExtensions();
+  const removed = current.find((e) => e.id === extensionId);
+  const next = current.filter((e) => e.id !== extensionId);
   saveInstalledOpenVsxExtensions(next);
+  if (removed && removed.kind === 'icon-theme') {
+    const removedIconTheme = detectIconThemeFromExtension(`${removed.id} ${removed.displayName}`);
+    if (getActiveIconTheme() === removedIconTheme) {
+      const remainingSame = next.some(
+        (e) =>
+          e.kind === 'icon-theme' &&
+          detectIconThemeFromExtension(`${e.id} ${e.displayName}`) === removedIconTheme
+      );
+      if (!remainingSame) setActiveIconTheme('material');
+    }
+  }
+  notifyExtensionsChanged();
   return next;
 }
 
@@ -151,6 +177,7 @@ export function getInstalledOpenVsxThemeById(themeId: string | null | undefined)
 export function removeInstalledOpenVsxExtension(extensionId: string): InstalledOpenVsxTheme[] {
   const next = loadInstalledOpenVsxThemes().filter((t) => t.extensionId !== extensionId);
   saveInstalledOpenVsxThemes(next);
+  notifyExtensionsChanged();
   return next;
 }
 
@@ -671,6 +698,7 @@ export async function installOpenVsxThemeExtension(
       },
       ...existingExts,
     ]);
+    notifyExtensionsChanged();
     return [];
   }
 
@@ -714,5 +742,6 @@ export async function installOpenVsxThemeExtension(
   const existing = loadInstalledOpenVsxThemes().filter((t) => t.extensionId !== ext.id);
   const merged = [...newlyInstalled, ...existing];
   saveInstalledOpenVsxThemes(merged);
+  notifyExtensionsChanged();
   return newlyInstalled;
 }

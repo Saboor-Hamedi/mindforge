@@ -164,18 +164,24 @@ export const MarketplaceInstalledTab: React.FC<MarketplaceInstalledTabProps> = R
               className="flex items-center justify-between px-3 py-1.5 text-[10px] font-medium tracking-[0.04em]"
               style={{ color: hexWithAlpha(palette.muted, 0.8) }}
             >
-              <span>Themes</span>
+              <span>Themes & Packs</span>
               <span className="font-mono tabular-nums opacity-65">{visibleInstalledThemes.length}</span>
             </div>
             {visibleInstalledThemes.map((ext) => {
               const isSel = selected?.kind === 'theme' && selected.ext.id === ext.id;
               const list = installedThemesByExt.get(ext.id) ?? [];
               const isAct = list.some((t) => t.id === activeCustomThemeId);
+              const metaLabel =
+                list.length === 0
+                  ? ext.description
+                  : isAct
+                    ? 'Active'
+                    : `${list.length} ${list.length === 1 ? 'variant' : 'variants'}`;
               return (
                 <div
                   key={`inst_tab_theme_${ext.id}`}
                   onClick={() => onSelect({ kind: 'theme', ext })}
-                  className="group mx-1 flex cursor-pointer items-center gap-2 rounded-[3px] px-2 py-1.5 transition-colors hover:bg-[var(--mf-hover)]"
+                  className="group mx-1 flex cursor-pointer items-center gap-2 rounded-[4px] px-2 py-1.5 transition-colors hover:bg-[var(--mf-hover)]"
                   style={{ backgroundColor: isSel ? hexWithAlpha(palette.text, 0.07) : 'transparent' }}
                 >
                   <ExtensionIcon
@@ -190,7 +196,7 @@ export const MarketplaceInstalledTab: React.FC<MarketplaceInstalledTabProps> = R
                       {ext.displayName}
                     </div>
                     <div className="truncate text-[10px] leading-[13px]" style={{ color: hexWithAlpha(palette.muted, 0.8) }}>
-                      {ext.namespace}{isAct ? ' · Active' : ` · ${list.length} ${list.length === 1 ? 'variant' : 'variants'}`}
+                      {ext.namespace} · {metaLabel}
                     </div>
                   </div>
                   <button
@@ -200,7 +206,7 @@ export const MarketplaceInstalledTab: React.FC<MarketplaceInstalledTabProps> = R
                       onUninstallVsx(ext.id, ext.displayName);
                     }}
                     data-tooltip={`Uninstall ${ext.displayName}`}
-                    className="flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-[3px] opacity-0 transition-opacity hover:bg-rose-500/15 hover:text-rose-400 group-hover:opacity-80"
+                    className="flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-[4px] opacity-0 transition-opacity hover:bg-rose-500/15 hover:text-rose-400 group-hover:opacity-80"
                     style={{ color: palette.muted }}
                   >
                     <Trash2 className="h-3 w-3" />

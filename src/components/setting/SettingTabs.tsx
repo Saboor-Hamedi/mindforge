@@ -77,18 +77,28 @@ export const SettingTabs: React.FC<SettingTabsProps> = ({
                     type="button"
                     aria-current={active ? 'page' : undefined}
                     onClick={() => onSelectTab(item.id)}
-                    className="flex w-full cursor-pointer items-center gap-2.5 rounded-[5px] px-2.5 py-2 text-left transition-colors hover:bg-[var(--mf-hover)]"
+                    className="relative flex w-full cursor-pointer items-center gap-2.5 rounded-[5px] px-2.5 py-2 text-left transition-colors hover:bg-[var(--mf-hover)]"
                     style={{
                       backgroundColor: active
-                        ? hexWithAlpha(palette.accent, palette.isLight ? 0.14 : 0.16)
+                        ? hexWithAlpha(palette.accent, palette.isLight ? 0.12 : 0.15)
                         : 'transparent',
+                      boxShadow: active
+                        ? `inset 0 0 0 1px ${hexWithAlpha(palette.accent, 0.28)}`
+                        : 'none',
                     }}
                   >
+                    {active && (
+                      <span
+                        aria-hidden="true"
+                        className="absolute top-2 bottom-2 left-0 w-[2px] rounded-full"
+                        style={{ backgroundColor: palette.accent }}
+                      />
+                    )}
                     <div
                       className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[5px] transition-colors"
                       style={{
                         backgroundColor: active
-                          ? hexWithAlpha(palette.accent, palette.isLight ? 0.22 : 0.22)
+                          ? hexWithAlpha(palette.accent, palette.isLight ? 0.2 : 0.22)
                           : hexWithAlpha(palette.surface, palette.isLight ? 0.85 : 0.65),
                         color: active ? palette.accent : hexWithAlpha(palette.text, 0.68),
                       }}
@@ -109,13 +119,6 @@ export const SettingTabs: React.FC<SettingTabsProps> = ({
                         {getSummary(item.id)}
                       </div>
                     </div>
-                    {active && (
-                      <span
-                        aria-hidden="true"
-                        className="h-1.5 w-1.5 shrink-0 rounded-full"
-                        style={{ backgroundColor: palette.accent }}
-                      />
-                    )}
                   </button>
                 );
               })}

@@ -266,6 +266,7 @@ export function handleVimKey(
 
   // Motions & Visual toggles
   switch (key) {
+    case 'Backspace': return move(Math.max(0, cursor - countPrefix), 'BS');
     case 'h': case 'ArrowLeft': return move(Math.max(getLineSpan(text, cursor).start, cursor - countPrefix), 'h');
     case 'l': case 'ArrowRight': {
       const { start, end } = getLineSpan(text, cursor);
