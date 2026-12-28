@@ -83,6 +83,48 @@ function parseHoverSegments(raw: string): Array<{ kind: 'code' | 'text'; lang?: 
   return segments.length > 0 ? segments : [{ kind: 'code', content: raw.trim() }];
 }
 
+const COMPLETION_KIND_META: Record<
+  CompletionItem['kind'],
+  { badge: string; color: string; label: string }
+> = {
+  function: { badge: 'fn', color: '#A78BFA', label: 'Function' },
+  method: { badge: 'mt', color: '#C084FC', label: 'Method' },
+  class: { badge: 'cl', color: '#F59E0B', label: 'Class' },
+  module: { badge: 'md', color: '#38BDF8', label: 'Module' },
+  keyword: { badge: 'kw', color: '#60A5FA', label: 'Keyword' },
+  variable: { badge: 'vr', color: '#2DD4BF', label: 'Variable' },
+  type: { badge: 'ty', color: '#4ADE80', label: 'Type' },
+  property: { badge: 'pr', color: '#FB923C', label: 'Property' },
+  snippet: { badge: 'sn', color: '#F472B6', label: 'Snippet' },
+  wikilink: { badge: 'lk', color: '#94A3B8', label: 'Link' },
+};
+
+const HEX_COLOR_RE = /#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\b/;
+
+function extractHexSwatch(item: CompletionItem): string | null {
+  const fromLabel = item.label.match(HEX_COLOR_RE);
+  if (fromLabel) return fromLabel[0];
+  const fromDetail = item.detail?.match(HEX_COLOR_RE);
+  if (fromDetail) return fromDetail[0];
+  return null;
+}
+
+function renderHighlightedLabel(label: string, query: string, accent: string): React.ReactNode {
+  const q = query.trim();
+  if (!q) return label;
+  const idx = label.toLowerCase().indexOf(q.toLowerCase());
+  if (idx === -1) return label;
+  return (
+    <>
+      {label.slice(0, idx)}
+      <span className="font-semibold" style={{ color: accent }}>
+        {label.slice(idx, idx + q.length)}
+      </span>
+      {label.slice(idx + q.length)}
+    </>
+  );
+}
+
 export const EditorOverlays: React.FC<EditorOverlaysProps> = ({
   file,
   files,
@@ -162,56 +204,157 @@ export const EditorOverlays: React.FC<EditorOverlaysProps> = ({
       {autocomplete && autocompleteItems.length > 0 && (() => {
         const clampedIdx = Math.min(autocomplete.selectedIdx, autocompleteItems.length - 1);
         const activeItem = autocompleteItems[clampedIdx];
+        const activeMeta = COMPLETION_KIND_META[activeItem.kind] ?? COMPLETION_KIND_META.keyword;
+        const activeSwatch = extractHexSwatch(activeItem);
+        const showPreview = Boolean(
+          activeItem.documentation ||
+            activeItem.autoImportText ||
+            (activeItem.detail && activeItem.detail.length > 18)
+        );
         return (
           <div
             onMouseDown={(e) => e.preventDefault()}
-            className="mf-tooltip-pop absolute z-35 flex overflow-hidden rounded-[6px]"
+            className="mf-tooltip-pop absolute z-35 flex flex-col overflow-hidden rounded-[8px]"
             style={{
               left: `${autocompletePos.left}px`,
               top: `${autocompletePos.top}px`,
               backgroundColor: palette.sidebarBg,
-              border: `1px solid ${hexWithAlpha(palette.border, 0.72)}`,
+              border: `1px solid ${hexWithAlpha(palette.border, 0.78)}`,
               boxShadow: palette.isLight
-                ? '0 10px 28px rgba(15, 23, 42, 0.16)'
-                : '0 14px 36px rgba(0, 0, 0, 0.55)',
+                ? '0 12px 32px rgba(15, 23, 42, 0.18)'
+                : '0 18px 44px rgba(0, 0, 0, 0.6)',
             }}
           >
-            <div ref={autocompleteListRef} className="max-h-56 w-64 overflow-y-auto py-1">
-              {autocompleteItems.map((item, idx) => {
-                const selected = idx === clampedIdx;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onMouseDown={(e) => {
-                      e.preventDefault();
-                      applyAutocompleteItem(item);
-                    }}
-                    className="flex w-full cursor-pointer items-center justify-between gap-2 px-2.5 py-1 text-left font-mono text-[11.5px] transition-colors"
-                    style={{
-                      backgroundColor: selected ? hexWithAlpha(palette.accent, 0.16) : 'transparent',
-                      color: selected ? palette.text : hexWithAlpha(palette.text, 0.88),
-                    }}
-                  >
-                    <span className="truncate">{item.label}</span>
-                    <span className="shrink-0 text-[9.5px] uppercase opacity-60" style={{ color: palette.muted }}>
-                      {item.detail || item.kind}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-            {activeItem?.documentation && (
-              <div
-                className="hidden max-h-56 w-60 overflow-y-auto px-2.5 py-2 font-mono text-[10.5px] leading-relaxed sm:block"
-                style={{
-                  borderLeft: `1px solid ${hexWithAlpha(palette.border, 0.45)}`,
-                  color: palette.muted,
-                }}
-              >
-                {activeItem.documentation}
+            <div className="flex">
+              {/* Completion list — keep <button> rows as direct children for scrollIntoView */}
+              <div ref={autocompleteListRef} className="max-h-60 w-[308px] overflow-y-auto py-1 sm:w-[336px]">
+                {autocompleteItems.map((item, idx) => {
+                  const selected = idx === clampedIdx;
+                  const meta = COMPLETION_KIND_META[item.kind] ?? COMPLETION_KIND_META.keyword;
+                  const swatch = extractHexSwatch(item);
+                  const detailText = item.detail?.trim() || meta.label;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        applyAutocompleteItem(item);
+                      }}
+                      className="flex w-full cursor-pointer items-center gap-2 px-2 py-[5px] text-left transition-colors"
+                      style={{
+                        backgroundColor: selected ? hexWithAlpha(palette.accent, 0.18) : 'transparent',
+                        color: selected ? palette.text : hexWithAlpha(palette.text, 0.88),
+                        boxShadow: selected ? `inset 2px 0 0 ${palette.accent}` : 'none',
+                      }}
+                    >
+                      {swatch ? (
+                        <span
+                          aria-hidden="true"
+                          className="h-3.5 w-3.5 shrink-0 rounded-[3px]"
+                          style={{
+                            backgroundColor: swatch,
+                            border: `1px solid ${hexWithAlpha(palette.border, 0.8)}`,
+                          }}
+                        />
+                      ) : (
+                        <span
+                          aria-hidden="true"
+                          className="flex h-[18px] w-[20px] shrink-0 items-center justify-center rounded-[4px] font-mono text-[9.5px] font-semibold lowercase"
+                          style={{
+                            color: meta.color,
+                            backgroundColor: hexWithAlpha(meta.color, 0.14),
+                          }}
+                        >
+                          {meta.badge}
+                        </span>
+                      )}
+                      <span className="min-w-0 flex-1 truncate font-mono text-[12px] font-medium">
+                        {renderHighlightedLabel(item.label, autocomplete.query, palette.accent)}
+                      </span>
+                      <span
+                        className="max-w-[132px] shrink truncate text-right font-sans text-[10.5px]"
+                        style={{ color: selected ? hexWithAlpha(palette.text, 0.72) : hexWithAlpha(palette.muted, 0.78) }}
+                      >
+                        {detailText}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
-            )}
+
+              {showPreview && (
+                <div
+                  className="hidden max-h-60 w-64 flex-col gap-1.5 overflow-y-auto px-3 py-2.5 sm:flex"
+                  style={{
+                    borderLeft: `1px solid ${hexWithAlpha(palette.border, 0.45)}`,
+                    backgroundColor: hexWithAlpha(palette.bg, palette.isLight ? 0.55 : 0.35),
+                  }}
+                >
+                  <div className="flex items-center gap-1.5">
+                    {activeSwatch ? (
+                      <span
+                        className="h-3 w-3 shrink-0 rounded-[3px]"
+                        style={{
+                          backgroundColor: activeSwatch,
+                          border: `1px solid ${hexWithAlpha(palette.border, 0.8)}`,
+                        }}
+                      />
+                    ) : (
+                      <span
+                        className="rounded-[4px] px-1.5 py-0.5 font-mono text-[9.5px] font-semibold"
+                        style={{
+                          color: activeMeta.color,
+                          backgroundColor: hexWithAlpha(activeMeta.color, 0.14),
+                        }}
+                      >
+                        {activeMeta.label}
+                      </span>
+                    )}
+                    <span className="truncate font-mono text-[11.5px] font-semibold" style={{ color: palette.text }}>
+                      {activeItem.label}
+                    </span>
+                  </div>
+                  {activeItem.detail && (
+                    <div className="font-sans text-[11px] leading-snug" style={{ color: hexWithAlpha(palette.text, 0.82) }}>
+                      {activeItem.detail}
+                    </div>
+                  )}
+                  {activeItem.documentation && (
+                    <div className="font-sans text-[11px] leading-relaxed" style={{ color: palette.muted }}>
+                      {activeItem.documentation}
+                    </div>
+                  )}
+                  {activeItem.autoImportText && (
+                    <div
+                      className="mt-0.5 rounded-[4px] px-2 py-1 font-mono text-[10px]"
+                      style={{
+                        color: palette.accent,
+                        backgroundColor: hexWithAlpha(palette.accent, 0.1),
+                        border: `1px solid ${hexWithAlpha(palette.accent, 0.25)}`,
+                      }}
+                    >
+                      Auto-import: {activeItem.autoImportText}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Slim keyboard hint footer */}
+            <div
+              className="flex items-center justify-between px-2.5 py-1 font-sans text-[10px]"
+              style={{
+                borderTop: `1px solid ${hexWithAlpha(palette.border, 0.42)}`,
+                backgroundColor: hexWithAlpha(palette.bg, palette.isLight ? 0.65 : 0.42),
+                color: hexWithAlpha(palette.muted, 0.8),
+              }}
+            >
+              <span>↑↓ navigate · Tab/Enter accept · Esc close</span>
+              <span className="font-mono tabular-nums opacity-85">
+                {clampedIdx + 1}/{autocompleteItems.length}
+              </span>
+            </div>
           </div>
         );
       })()}

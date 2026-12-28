@@ -706,6 +706,29 @@ export function AppContainer() {
     showToast,
   });
 
+  const handleInstallPluginById = useCallback(
+    (pluginId: string) => {
+      const canonical = normalizePluginId(pluginId);
+      const manifest = MARKETPLACE_PLUGINS.find((p) => p.id === canonical);
+      if (manifest) {
+        handleInstallPlugin(manifest);
+      } else {
+        setAppMode('marketplace');
+      }
+    },
+    [handleInstallPlugin]
+  );
+
+  // Allow dynamic plugin-driven menus anywhere in the editor to install an extension in one click
+  useEffect(() => {
+    const onInstallEvent = (evt: Event) => {
+      const pluginId = (evt as CustomEvent<{ pluginId?: string }>).detail?.pluginId;
+      if (pluginId) handleInstallPluginById(pluginId);
+    };
+    window.addEventListener('mindforge:install-plugin', onInstallEvent);
+    return () => window.removeEventListener('mindforge:install-plugin', onInstallEvent);
+  }, [handleInstallPluginById]);
+
   const bumpActivity = useCallback((delta: Partial<DailyActivity>) => {
     const key = todayKey();
     setActivity((prev) => {
@@ -1940,6 +1963,9 @@ export function AppContainer() {
         copyPathToClipboard,
         handleOpenInitLua,
         handleToggleMaximizeWindow,
+        activePlugins,
+        onInstallPlugin: handleInstallPluginById,
+        onExecuteCommand: executeCommand,
         showToast,
       }}
       explorerProps={{

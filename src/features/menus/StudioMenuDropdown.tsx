@@ -13,7 +13,7 @@ import { MenuContainer, MenuEntry } from '../../components/ui';
 
 export interface StudioMenuItem {
   id: string;
-  section: 'Workspace' | 'Configuration' | 'Tools';
+  section: 'Workspace' | 'Configuration' | 'Tools' | 'Plugins';
   label: string;
   shortcut?: string;
   icon: React.ReactNode;
@@ -36,7 +36,7 @@ export const StudioMenuDropdown: React.FC<StudioMenuDropdownProps> = ({
   onClose,
 }) => {
   const entries = useMemo<MenuEntry[]>(() => {
-    const sections: Array<StudioMenuItem['section']> = ['Workspace', 'Configuration', 'Tools'];
+    const sections: Array<StudioMenuItem['section']> = ['Workspace', 'Configuration', 'Tools', 'Plugins'];
     const list: MenuEntry[] = [];
     sections.forEach((sec, sIdx) => {
       const secItems = items.filter((it) => it.section === sec);

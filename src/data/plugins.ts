@@ -259,4 +259,17 @@ export const MARKETPLACE_PLUGINS: PluginManifest[] = [
     rating: '4.9',
     effectSummary: 'Live .md preview, GFM tables, checklists & outline navigation',
   },
+  {
+    id: 'ritwickdey.liveserver',
+    name: 'Live Server',
+    publisher: 'Ritwick Dey',
+    version: '5.7.9',
+    category: 'Workflow',
+    description:
+      'Instant auto-reloading Live Preview for HTML, CSS, and JS files. Adds Go Live dynamically to the editor bar and workspace menu.',
+    luaSnippet: 'mindforge.plugin("ritwickdey.liveserver")',
+    downloads: '58.4M',
+    rating: '4.9',
+    effectSummary: 'Dynamic Go Live menu & auto-reloading HTML/CSS/JS preview pane',
+  },
 ];

@@ -18,6 +18,7 @@ import {
   Package,
   PanelLeftClose,
   PanelLeftOpen,
+  Radio,
   RotateCw,
   Search,
   Settings,
@@ -41,6 +42,7 @@ import { hexWithAlpha } from '../data/themes';
 import { SettingsSection } from './SettingsStudio';
 import { GlobalErrorBell } from '../features/errors/GlobalErrorBell';
 import { StudioMenuDropdown } from '../features/menus/StudioMenuDropdown';
+import { resolveDynamicTitleMenuItems } from '../features/menus/dynamicMenuRegistry';
 import {
   isTauriRuntime,
   tauriCloseWindow,
@@ -100,10 +102,16 @@ interface AppTitleBarProps {
   copyPathToClipboard: (path: string) => void;
   handleOpenInitLua: () => void;
   handleToggleMaximizeWindow: () => Promise<void>;
+  activePlugins?: Set<string>;
+  onInstallPlugin?: (pluginId: string) => void;
+  onExecuteCommand?: (command: string) => void;
   showToast: (msg: string) => void;
 }
 
-export const AppTitleBar: React.FC<AppTitleBarProps> = ({
+const AppTitleBarInner: React.FC<AppTitleBarProps> = ({
+  activePlugins,
+  onInstallPlugin,
+  onExecuteCommand,
   settings,
   palette,
   appMode,
@@ -580,6 +588,62 @@ export const AppTitleBar: React.FC<AppTitleBarProps> = ({
                 icon: <BarChart3 className="h-3.5 w-3.5" />,
                 onClick: () => setAppMode('stats'),
               },
+              ...(() => {
+                const activeFileObj = files.find((f) => f.id === activeFileId);
+                return resolveDynamicTitleMenuItems({
+                  activePlugins:
+                    activePlugins ??
+                    new Set(
+                      settings.installedPlugins.filter(
+                        (id) => !settings.disabledPlugins.includes(id)
+                      )
+                    ),
+                  language: activeFileObj?.language,
+                  fileName: activeFileObj?.name,
+                });
+              })().map((dyn) => ({
+                id: dyn.id,
+                section: 'Plugins' as const,
+                label: dyn.label,
+                shortcut: dyn.shortLabel,
+                icon:
+                  dyn.kind === 'run-live' ? (
+                    <Radio className="h-3.5 w-3.5" />
+                  ) : (
+                    <Download className="h-3.5 w-3.5" />
+                  ),
+                onClick: () => {
+                  if (dyn.kind === 'run-live') {
+                    const active = files.find((f) => f.id === activeFileId);
+                    if (active && /\.html?$/i.test(active.name)) {
+                      window.dispatchEvent(new CustomEvent('mindforge:toggle-live-preview'));
+                    } else {
+                      const htmlFile = files.find((f) => /\.html?$/i.test(f.name));
+                      if (htmlFile) {
+                        openFileById(htmlFile.id);
+                        window.setTimeout(
+                          () => window.dispatchEvent(new CustomEvent('mindforge:toggle-live-preview')),
+                          60
+                        );
+                      } else {
+                        showToast('Open or create an HTML file to start Live Server');
+                      }
+                    }
+                  } else if (dyn.kind === 'install-plugin') {
+                    if (onInstallPlugin) {
+                      onInstallPlugin(dyn.pluginId);
+                    } else {
+                      window.dispatchEvent(
+                        new CustomEvent('mindforge:install-plugin', {
+                          detail: { pluginId: dyn.pluginId },
+                        })
+                      );
+                    }
+                  } else if (dyn.kind === 'command' && dyn.command) {
+                    if (onExecuteCommand) onExecuteCommand(dyn.command);
+                  }
+                },
+              })),
             ]}
           />
         </div>
@@ -647,3 +711,5 @@ export const AppTitleBar: React.FC<AppTitleBarProps> = ({
     </header>
   );
 };
+
+export const AppTitleBar = React.memo(AppTitleBarInner);

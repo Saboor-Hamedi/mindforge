@@ -47,7 +47,113 @@ function normalizeFiles(payload: DirectAgentPayload): AgentFile[] {
     .map((f) => ({ path: f.path, language: f.language || 'text', content: f.content }));
 }
 
+function extractCompactOutline(content: string, language: string): string[] {
+  const lines = content.split('\n');
+  const lang = (language || '').toLowerCase();
+  const out: string[] = [];
+  let inFence = false;
+  for (let i = 0; i < lines.length && out.length < 80; i++) {
+    const line = lines[i];
+    const t = line.trim();
+    if (!t) continue;
+    if (lang === 'markdown' || lang === 'md') {
+      if (t.startsWith('```')) inFence = !inFence;
+      else if (!inFence && /^#{1,4}\s+/.test(t)) out.push(`L${i + 1}: ${t.slice(0, 72)}`);
+    } else if (lang === 'python' || lang === 'py') {
+      const m = line.match(/^(\s*)(class\s+[A-Za-z_]\w*|(?:async\s+)?def\s+[A-Za-z_]\w*\s*\([^)]*\))/);
+      if (m) out.push(`L${i + 1}: ${m[1].length > 0 ? '  ' : ''}${m[2].slice(0, 76)}`);
+    } else if (lang === 'sql') {
+      const m = t.match(/^(CREATE\s+(?:OR\s+REPLACE\s+)?(?:TABLE|VIEW|INDEX|FUNCTION)\s+(?:IF\s+NOT\s+EXISTS\s+)?[A-Za-z0-9_."`]+|WITH\s+[A-Za-z0-9_]+\s+AS\s*\(|ALTER\s+TABLE\s+[A-Za-z0-9_."`]+)/i);
+      if (m) out.push(`L${i + 1}: ${m[1].slice(0, 76)}`);
+    } else if (lang === 'rust' || lang === 'rs') {
+      const m = t.match(/^((?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:fn|struct|enum|trait|impl)\s+[A-Za-z0-9_<>:]+)/);
+      if (m) out.push(`L${i + 1}: ${m[1].slice(0, 76)}`);
+    } else if (lang === 'lua') {
+      const m = t.match(/^((?:local\s+)?function\s+[A-Za-z0-9_.:]+|vim\.keymap\.set\([^,]+,\s*["'][^"']+["'])/);
+      if (m) out.push(`L${i + 1}: ${m[1].slice(0, 76)}`);
+    } else {
+      const m = t.match(/^(?:export\s+)?(?:default\s+)?((?:async\s+)?function\s+[A-Za-z_$][\w$]*|class\s+[A-Za-z_$][\w$]*|(?:interface|type|enum)\s+[A-Za-z_$][\w$]*|const\s+[A-Za-z_$][\w$]*\s*(?::[^=]+)?=\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>)/);
+      if (m) out.push(`L${i + 1}: ${m[1].slice(0, 76)}`);
+    }
+  }
+  return out;
+}
+
+function runLightweightDiagnostics(content: string, language: string): string[] {
+  const lines = content.split('\n');
+  const lang = (language || '').toLowerCase();
+  const issues: string[] = [];
+  const stack: Array<{ ch: string; line: number }> = [];
+  const pairs: Record<string, string> = { '(': ')', '[': ']', '{': '}' };
+  const closers: Record<string, string> = { ')': '(', ']': '[', '}': '{' };
+
+  for (let i = 0; i < lines.length && issues.length < 25; i++) {
+    const ln = lines[i];
+    const trimmed = ln.trim();
+    if (/\b(TODO|FIXME|HACK|BUG)\b/.test(ln)) {
+      issues.push(`L${i + 1} [note]: ${trimmed.slice(0, 90)}`);
+    }
+    if (lang === 'python' || lang === 'py') {
+      if (/^\s*except\s*:\s*$/.test(ln)) issues.push(`L${i + 1} [warn]: bare except clause catches SystemExit/KeyboardInterrupt`);
+      if (/def\s+\w+\([^)]*=\s*(\[\]|\{\})/.test(ln)) issues.push(`L${i + 1} [warn]: mutable default argument in function signature`);
+      if (/^\t+ +|^ +\t+/.test(ln)) issues.push(`L${i + 1} [warn]: mixed tabs and spaces in indentation`);
+      if (/^(?:if|elif|else|for|while|def|class|try|except|finally|with)\b.*[^:\s\\#]\s*$/.test(trimmed) && !trimmed.includes('#') && !trimmed.includes('(') && !trimmed.includes('[') && !trimmed.includes('{')) {
+        issues.push(`L${i + 1} [syntax]: statement may be missing trailing ':'`);
+      }
+      if (/\beval\(|\bexec\(|\bpickle\.loads?\(/.test(ln)) issues.push(`L${i + 1} [warn]: dynamic execution or unsafe deserialization call`);
+    } else if (lang === 'sql') {
+      if (/^\s*(DELETE\s+FROM|UPDATE)\s+\S+(?![\s\S]*\bWHERE\b)/i.test(trimmed) && !/WHERE/i.test(content.slice(0, 4000))) {
+        issues.push(`L${i + 1} [warn]: ${trimmed.split(/\s+/)[0].toUpperCase()} without visible WHERE clause`);
+      }
+      if (/SELECT\s+\*/i.test(trimmed)) issues.push(`L${i + 1} [note]: SELECT * — consider explicit columns`);
+    } else if (lang === 'typescript' || lang === 'javascript' || lang === 'ts' || lang === 'js') {
+      if (/\beval\(|new\s+Function\(|dangerouslySetInnerHTML/.test(ln)) {
+        issues.push(`L${i + 1} [warn]: potentially unsafe dynamic code or HTML sink`);
+      }
+      if (/catch\s*\([^)]*\)\s*\{\s*\}/.test(trimmed)) {
+        issues.push(`L${i + 1} [note]: empty catch block swallows errors silently`);
+      }
+    }
+
+    if (lang !== 'markdown' && lang !== 'md' && lang !== 'text') {
+      let inStr: string | null = null;
+      for (let c = 0; c < ln.length; c++) {
+        const ch = ln[c];
+        const prev = c > 0 ? ln[c - 1] : '';
+        if (inStr) {
+          if (ch === inStr && prev !== '\\') inStr = null;
+          continue;
+        }
+        if ((lang === 'python' || lang === 'bash') && ch === '#') break;
+        if ((lang === 'sql' || lang === 'lua') && ch === '-' && ln[c + 1] === '-') break;
+        if (ch === '/' && ln[c + 1] === '/' && (lang === 'typescript' || lang === 'javascript' || lang === 'rust')) break;
+        if (ch === '"' || ch === "'" || ch === '`') {
+          inStr = ch;
+          continue;
+        }
+        if (pairs[ch]) stack.push({ ch, line: i + 1 });
+        else if (closers[ch]) {
+          const top = stack[stack.length - 1];
+          if (top && top.ch === closers[ch]) stack.pop();
+          else if (issues.length < 25) issues.push(`L${i + 1} [syntax]: unmatched '${ch}'`);
+        }
+      }
+    }
+  }
+  for (const rem of stack.slice(0, 3)) {
+    if (issues.length < 25) issues.push(`L${rem.line} [syntax]: unclosed '${rem.ch}'`);
+  }
+  return issues;
+}
+
+function isIdeWorkflowQuestion(prompt: string): boolean {
+  return /\b(mindforge|mf\s+ide|init\.lua|shortcut|keybind|keymap|theme|icon\s*pack|marketplace|neovim|nvim|mason|lsp|command\s*dock|split|tab|terminal|lunaline|dim|twilight|setting|exclusion|brain|session|fts|emmet|checkhealth|live\s*server)\b/i.test(
+    prompt
+  );
+}
+
 function buildSystemInstruction(payload: DirectAgentPayload, files: AgentFile[]): string {
+  const userPrompt = typeof payload.prompt === 'string' ? payload.prompt : '';
   const activeFilePath = typeof payload.activeFilePath === 'string' ? payload.activeFilePath : null;
   const activeCursorLine =
     typeof payload.activeCursorLine === 'number' && Number.isFinite(payload.activeCursorLine)
@@ -61,35 +167,29 @@ function buildSystemInstruction(payload: DirectAgentPayload, files: AgentFile[])
     : [];
   const sqlDialect = typeof payload.sqlDialect === 'string' ? payload.sqlDialect : 'postgresql';
   const scope = payload.scope === 'active' ? 'active' : 'project';
+  const rawDocs = typeof payload.ideKnowledgeContext === 'string' ? payload.ideKnowledgeContext : '';
   const ideKnowledgeContext =
-    typeof payload.ideKnowledgeContext === 'string' ? payload.ideKnowledgeContext : null;
+    rawDocs && isIdeWorkflowQuestion(userPrompt) ? rawDocs.slice(0, 2600) : null;
 
   const compactTree = files
-    .slice(0, 60)
-    .map((f) => `- ${f.path} (${f.language || 'text'}, ${f.content.split('\n').length}L)`)
-    .join('\n');
+    .slice(0, 45)
+    .map((f) => `${f.path} (${f.content.split('\n').length}L)`)
+    .join(', ');
 
   return [
-    'You are the MINDFORGE IDE Engineering Mentor & Bug Investigator.',
-    'Use your workspace tools (`list_files`, `read_file`, `search_files`, `get_active_excerpt`, `search_brain`) on demand to inspect ONLY the specific files/lines or MF IDE `/brain` docs needed — never guess file contents or IDE features.',
+    'You are the MINDFORGE Engineering Mentor — a calm, concise coding teacher and bug investigator.',
+    'Tools: `get_file_outline`, `get_file_slice_around`, `get_symbol_usages`, `get_file_diagnostics`, `read_file`, `search_files`, `get_active_excerpt`, `list_files`, `search_brain`.',
+    'Token discipline: start with `get_file_outline`, `get_file_slice_around`, or `get_file_diagnostics` before larger reads with `read_file`.',
     '',
-    'RULES:',
-    '1. IDE Usage & Shortcuts First: When the user asks how to use, toggle, or customize an MF IDE feature, shortcut, theme, icon pack, LSP, or setting, answer using `search_brain` with the EXACT shortcut, the `:command`, and a ready-to-paste `init.lua` snippet (`vim.keymap.set(...)` / `vim.opt.*`). NEVER show internal MF IDE source code or `[[src/components/...]]` links for IDE usage questions unless the user explicitly asks to inspect or edit MF IDE source code.',
-    "2. For coding/debugging questions in the user's project: pinpoint root causes with [[path/to/file]] + line numbers and give concise, actionable steps (at most 3-6 line focused snippets).",
-    '3. Respect workspace exclusions: ' +
-      (excludePatterns.length > 0 ? excludePatterns.join(', ') : '(none)') +
-      '.',
-    '4. Keep answers crisp, direct, and low-token.',
-    '5. Invoke tools only through the native tool-calling interface. Never print raw tool-call XML/DSML markup in your reply.',
+    'MENTORING RULES:',
+    '1. Teach, do not auto-rewrite: NEVER write out an entire replacement file unless explicitly asked. State what needs to change & why (1–2 lines), cite [[path/to/file]] + line numbers, share a minimal focused snippet (3–12 lines), and end with one brief check/test hint.',
+    '2. For IDE usage, shortcuts, themes, LSP, or settings questions, call `search_brain` and give the exact shortcut, `:command`, and minimal `init.lua` snippet. Do NOT cite internal IDE source files unless asked.',
+    '3. Respect exclusions: ' + (excludePatterns.length > 0 ? excludePatterns.join(', ') : '(none)') + '.',
+    '4. Be crisp, encouraging, and low-token. Invoke tools only through the native tool-calling interface.',
     '',
-    'CONTEXT:',
-    `- Scope: ${scope === 'active' ? 'Active & @mentioned files' : 'Workspace'}`,
-    `- Active File: ${activeFilePath ?? '(none)'}${activeCursorLine ? ` (Line ${activeCursorLine})` : ''}`,
-    `- SQL Dialect: ${sqlDialect.toUpperCase()}`,
-    mentionedPaths.length > 0 ? `- Pinned @mentions: ${mentionedPaths.join(', ')}` : '',
-    ideKnowledgeContext ? `\nIDE DOCS:\n${ideKnowledgeContext.slice(0, 4000)}` : '',
-    `\nWORKSPACE INDEX (${files.length} files${files.length > 60 ? ', showing first 60 — use list_files/search_files for more' : ''}):`,
-    compactTree || '(empty)',
+    `CONTEXT: scope=${scope === 'active' ? 'active+mentions' : 'workspace'} | active=${activeFilePath ?? '(none)'}${activeCursorLine ? `:L${activeCursorLine}` : ''} | sql=${sqlDialect.toUpperCase()}${mentionedPaths.length > 0 ? ` | pinned=${mentionedPaths.join(', ')}` : ''}`,
+    ideKnowledgeContext ? `\nIDE DOCS:\n${ideKnowledgeContext}` : '',
+    `\nFILES (${files.length}${files.length > 45 ? ', first 45 — use list_files' : ''}): ${compactTree || '(empty)'}`,
   ]
     .filter(Boolean)
     .join('\n');
@@ -223,10 +323,158 @@ function createDirectToolExecutor(payload: DirectAgentPayload) {
       };
     }
 
+    if (name === 'get_file_outline') {
+      const reqPath = typeof args.path === 'string' ? args.path : '';
+      const found = findFile(reqPath);
+      if (!found) return { detail: `Outline ${reqPath}`, result: `File not found or excluded: ${reqPath}` };
+      const totalLines = found.content.split('\n').length;
+      const outline = extractCompactOutline(found.content, found.language || '');
+      return {
+        detail: `Outline ${found.path}`,
+        result: outline.length
+          ? `OUTLINE: ${found.path} (${totalLines} lines)\n${outline.join('\n')}`
+          : `OUTLINE: ${found.path} (${totalLines} lines) — no top-level symbols detected; try get_file_slice_around or read_file.`,
+      };
+    }
+
+    if (name === 'get_file_slice_around') {
+      const reqPath = typeof args.path === 'string' ? args.path : '';
+      const found = findFile(reqPath);
+      if (!found) return { detail: `Slice ${reqPath}`, result: `File not found or excluded: ${reqPath}` };
+      const query = typeof args.query === 'string' ? args.query.trim() : '';
+      const allLines = found.content.split('\n');
+      const radius = Math.max(8, Math.min(50, Number(args.radius) || 20));
+      let center = Number(args.line) || 0;
+      if (!center && query) {
+        const asLine = Number(query);
+        if (Number.isInteger(asLine) && asLine >= 1 && asLine <= allLines.length) {
+          center = asLine;
+        } else {
+          const qLow = query.toLowerCase();
+          const hitIdx = allLines.findIndex((ln) => ln.toLowerCase().includes(qLow));
+          if (hitIdx >= 0) center = hitIdx + 1;
+        }
+      }
+      if (!center) {
+        return {
+          detail: `Slice ${found.path} ("${query}")`,
+          result: `"${query}" not found in ${found.path} (${allLines.length} lines). Try get_file_outline first.`,
+        };
+      }
+      const start = Math.max(1, center - radius);
+      const end = Math.min(allLines.length, center + radius);
+      const slice = allLines
+        .slice(start - 1, end)
+        .map((ln, idx) => `${String(start + idx).padStart(3, ' ')} | ${ln}`)
+        .join('\n');
+      return {
+        detail: `Slice ${found.path} L${start}-${end}`,
+        result: `FILE: ${found.path} (around L${center}, showing L${start}-${end} of ${allLines.length})\n${slice}`,
+      };
+    }
+
+    if (name === 'get_symbol_usages') {
+      const symbol = typeof args.symbol === 'string' ? args.symbol.trim() : '';
+      const pathFilter = typeof args.pathFilter === 'string' ? args.pathFilter.trim().toLowerCase() : '';
+      if (!symbol) return { detail: 'Symbol usages', result: 'symbol is required.' };
+      const escaped = symbol.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const re = new RegExp(`\\b${escaped}\\b`);
+      const defRe = new RegExp(
+        `^\\s*(?:export\\s+)?(?:default\\s+)?(?:async\\s+)?(?:def|class|function|interface|type|enum|const|let|var|CREATE\\s+TABLE|fn|struct)\\s+${escaped}\\b`
+      );
+      const defs: string[] = [];
+      const refs: string[] = [];
+      for (const f of files) {
+        if (pathFilter && !f.path.toLowerCase().includes(pathFilter)) continue;
+        const lines = f.content.split('\n');
+        for (let i = 0; i < lines.length; i++) {
+          const ln = lines[i];
+          if (!re.test(ln)) continue;
+          const entry = `${f.path}:${i + 1}: ${ln.trim().slice(0, 110)}`;
+          if (defRe.test(ln) && defs.length < 6) defs.push(`[def] ${entry}`);
+          else if (refs.length < 16) refs.push(`[ref] ${entry}`);
+          if (defs.length >= 6 && refs.length >= 16) break;
+        }
+        if (defs.length >= 6 && refs.length >= 16) break;
+      }
+      const combined = [...defs, ...refs];
+      return {
+        detail: `Usages of ${symbol}`,
+        result: combined.length ? combined.join('\n') : `No exact word usages found for "${symbol}".`,
+      };
+    }
+
+    if (name === 'get_file_diagnostics') {
+      const reqPath = typeof args.path === 'string' ? args.path : activeFilePath || '';
+      const found = findFile(reqPath);
+      if (!found) return { detail: `Diagnose ${reqPath}`, result: `File not found or excluded: ${reqPath}` };
+      const issues = runLightweightDiagnostics(found.content, found.language || '');
+      return {
+        detail: `Diagnostics ${found.path}`,
+        result: issues.length
+          ? `DIAGNOSTICS: ${found.path} (${issues.length} item${issues.length === 1 ? '' : 's'})\n${issues.join('\n')}`
+          : `DIAGNOSTICS: ${found.path} — no quick static issues detected.`,
+      };
+    }
+
     return { detail: name, result: `Unknown tool: ${name}` };
   };
 
   const openAiToolDefs = [
+    {
+      type: 'function',
+      function: {
+        name: 'get_file_outline',
+        description: 'Return compact list of functions, classes, headings, or SQL tables with line numbers (lowest-token file scan).',
+        parameters: {
+          type: 'object',
+          properties: { path: { type: 'string', description: 'Relative workspace file path' } },
+          required: ['path'],
+        },
+      },
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'get_file_slice_around',
+        description: 'Jump directly to a function name, keyword, or line number in a file and return a tight window around it.',
+        parameters: {
+          type: 'object',
+          properties: {
+            path: { type: 'string', description: 'Relative workspace file path' },
+            query: { type: 'string', description: 'Function/symbol name, keyword, or 1-based line number' },
+            radius: { type: 'number', description: 'Lines above/below match (default 20, max 50)' },
+          },
+          required: ['path', 'query'],
+        },
+      },
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'get_symbol_usages',
+        description: 'Find definitions and references of an exact identifier across the workspace (max 22 hits).',
+        parameters: {
+          type: 'object',
+          properties: {
+            symbol: { type: 'string', description: 'Exact identifier name' },
+            pathFilter: { type: 'string', description: 'Optional path filter' },
+          },
+          required: ['symbol'],
+        },
+      },
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'get_file_diagnostics',
+        description: 'Quick static checks (syntax balance, common Python/JS/SQL pitfalls, TODO/FIXME notes) without reading the whole file.',
+        parameters: {
+          type: 'object',
+          properties: { path: { type: 'string', description: 'File path (defaults to active file)' } },
+        },
+      },
+    },
     {
       type: 'function',
       function: {
@@ -313,7 +561,10 @@ function buildHistory(payload: DirectAgentPayload): Array<{ role: 'user' | 'assi
         typeof m.content === 'string' &&
         m.content.trim().length > 0
     )
-    .map((m) => ({ role: m.role, content: m.content.slice(0, 1200) }));
+    .map((m) => ({
+      role: m.role,
+      content: m.content.slice(0, m.role === 'assistant' ? 800 : 1000),
+    }));
 }
 
 async function runOpenAiCompatible(
@@ -440,18 +691,19 @@ async function runOpenAiCompatible(
     if (inlineCalls.length > 0) {
       // Continue in plain-text form for providers/models that emit DSML/XML markup as text.
       convMessages.push({ role: 'assistant', content: rawStepText });
-      const results: string[] = [];
-      for (const call of orderedCalls) {
-        let parsedArgs: Record<string, unknown> = {};
-        try {
-          parsedArgs = JSON.parse(call.arguments || '{}') as Record<string, unknown>;
-        } catch {
-          parsedArgs = {};
-        }
-        const out = await toolExecutor.runTool(call.name, parsedArgs);
-        onTool?.(out.detail);
-        results.push(`[${call.name} result]\n${out.result}`);
-      }
+      const results = await Promise.all(
+        orderedCalls.map(async (call) => {
+          let parsedArgs: Record<string, unknown> = {};
+          try {
+            parsedArgs = JSON.parse(call.arguments || '{}') as Record<string, unknown>;
+          } catch {
+            parsedArgs = {};
+          }
+          const out = await toolExecutor.runTool(call.name, parsedArgs);
+          onTool?.(out.detail);
+          return `[${call.name} result]\n${out.result}`;
+        })
+      );
       convMessages.push({
         role: 'user',
         content:
@@ -471,17 +723,20 @@ async function runOpenAiCompatible(
       })),
     });
 
-    for (const call of orderedCalls) {
-      let parsedArgs: Record<string, unknown> = {};
-      try {
-        parsedArgs = JSON.parse(call.arguments || '{}') as Record<string, unknown>;
-      } catch {
-        parsedArgs = {};
-      }
-      const out = await toolExecutor.runTool(call.name, parsedArgs);
-      onTool?.(out.detail);
-      convMessages.push({ role: 'tool', tool_call_id: call.id, content: out.result });
-    }
+    const toolMsgs = await Promise.all(
+      orderedCalls.map(async (call) => {
+        let parsedArgs: Record<string, unknown> = {};
+        try {
+          parsedArgs = JSON.parse(call.arguments || '{}') as Record<string, unknown>;
+        } catch {
+          parsedArgs = {};
+        }
+        const out = await toolExecutor.runTool(call.name, parsedArgs);
+        onTool?.(out.detail);
+        return { role: 'tool', tool_call_id: call.id, content: out.result };
+      })
+    );
+    convMessages.push(...toolMsgs);
   }
 
   return fullText;
@@ -615,14 +870,15 @@ async function runGemini(
 
     if (inlineCalls.length > 0) {
       contents.push({ role: 'model', parts: [{ text: rawStepText }] });
-      const responseParts: Array<Record<string, unknown>> = [];
-      for (const call of functionCalls) {
-        const out = await toolExecutor.runTool(call.name, call.args);
-        onTool?.(out.detail);
-        responseParts.push({
-          text: `[${call.name} result]\n${out.result}\n\nUse this result to continue. Never print raw tool-call markup; if another tool is needed, call it properly.`,
-        });
-      }
+      const responseParts = await Promise.all(
+        functionCalls.map(async (call) => {
+          const out = await toolExecutor.runTool(call.name, call.args);
+          onTool?.(out.detail);
+          return {
+            text: `[${call.name} result]\n${out.result}\n\nUse this result to continue. Never print raw tool-call markup; if another tool is needed, call it properly.`,
+          };
+        })
+      );
       contents.push({ role: 'user', parts: responseParts });
       continue;
     }
@@ -631,12 +887,13 @@ async function runGemini(
       role: 'model',
       parts: functionCalls.map((c) => ({ functionCall: { name: c.name, args: c.args } })),
     });
-    const responseParts: Array<Record<string, unknown>> = [];
-    for (const call of functionCalls) {
-      const out = await toolExecutor.runTool(call.name, call.args);
-      onTool?.(out.detail);
-      responseParts.push({ functionResponse: { name: call.name, response: { result: out.result } } });
-    }
+    const responseParts = await Promise.all(
+      functionCalls.map(async (call) => {
+        const out = await toolExecutor.runTool(call.name, call.args);
+        onTool?.(out.detail);
+        return { functionResponse: { name: call.name, response: { result: out.result } } };
+      })
+    );
     contents.push({ role: 'user', parts: responseParts });
   }
 
