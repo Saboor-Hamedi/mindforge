@@ -1,5 +1,24 @@
 # Changelog
 
+## v1.4.1 (2026-12-28)
+
+### Highlights
+- testing has fixed.
+- again trying to improve the performance.
+- Several issues have solved related to typing.
+- Codex have changed several things for moving up and down.
+- refactor: modularize server routers and enhance theme variables
+- refactor: update UI typography, clean scripts, and terminal components
+- cargo lock has pushed.
+- feat(agent): enhance workspace tools and refine AI chat UI
+- chore(config): keep tauri dev as npm run dev
+- refactor: optimize editor performance and workspace persistence
+- feat(agent): enhance inline tool call parsing and streaming resilience
+- fix(commands): remove duplicate :live case clause
+- chore(config): keep tauri dev as npm run dev
+- refactor: modularize server routes and optimize workspace syncing
+- refactor: optimize render performance and inline tool handling
+
 ## v1.3.9 (2026-12-28)
 
 ### Highlights
