@@ -381,9 +381,7 @@ export const AppTitleBar: React.FC<AppTitleBarProps> = ({
               )}
               <span className="tabular-nums">
                 {updateStage === 'downloading'
-                  ? downloadPct !== null && downloadPct > 0
-                    ? `Updating ${downloadPct}%`
-                    : 'Updating…'
+                  ? `${Math.round(downloadPct ?? 0)}%`
                   : updateStage === 'ready'
                     ? 'Restart'
                     : 'Update'}
