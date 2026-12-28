@@ -49,15 +49,20 @@ export const AgentComposer: React.FC<AgentComposerProps> = React.memo(
     const composerRef = useRef<HTMLTextAreaElement | null>(null);
     const resizeRafRef = useRef<number | null>(null);
 
-    // Focus composer smoothly after paint when opening the Agent tab
+    // Focus composer immediately when opening the Agent tab (with rAF fallback if DOM is still transitioning)
     useEffect(() => {
       if (!open || !activeTabIsAi) return;
-      const raf = window.requestAnimationFrame(() => {
+      const focusNow = () => {
         const comp = composerRef.current;
-        if (!comp) return;
+        if (!comp) return false;
         comp.focus({ preventScroll: true });
         const len = comp.value.length;
         comp.setSelectionRange(len, len);
+        return document.activeElement === comp;
+      };
+      if (focusNow()) return;
+      const raf = window.requestAnimationFrame(() => {
+        focusNow();
       });
       return () => window.cancelAnimationFrame(raf);
     }, [open, activeTabIsAi]);

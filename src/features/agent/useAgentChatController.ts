@@ -15,6 +15,7 @@ import { extractInlineToolCalls } from './inlineToolCalls';
 import {
   buildDeltaProjectFiles,
   formatLearnerMemoryForPrompt,
+  hashFileContent,
   LearnerLevel,
   loadMentorMemory,
   saveMentorMemory,
@@ -35,7 +36,7 @@ import {
   saveAgentMessageApi,
 } from './agentSessionsClient';
 
-const STREAM_FLUSH_MS = 110;
+const STREAM_FLUSH_MS = 140;
 
 interface UseAgentChatControllerArgs {
   open: boolean;
@@ -191,7 +192,7 @@ export function useAgentChatController({
     setPinnedPaths((prev) => prev.filter((x) => x !== filePath));
   }, []);
 
-  const sendAiPrompt = useCallback(async (overridePrompt?: string) => {
+  const sendAiPrompt = useCallback(async (overridePrompt?: string, baseHistoryOverride?: AiMessage[]) => {
     const trimmed = (overridePrompt ?? '').trim();
     if (!trimmed || loading) return;
     setError(null);
@@ -201,7 +202,8 @@ export function useAgentChatController({
       content: trimmed,
       timestamp: new Date().toISOString(),
     };
-    const nextHistory = [...aiMessages, userMsg];
+    const baseHistory = baseHistoryOverride ?? aiMessages;
+    const nextHistory = [...baseHistory, userMsg];
     onAiMessagesChange(nextHistory);
     setLoading(true);
     setStreamingContent('');
@@ -209,39 +211,49 @@ export function useAgentChatController({
     const controller = new AbortController();
     abortControllerRef.current = controller;
 
-    let sessionId = activeSessionId;
-    if (!sessionId) {
-      const created = await createAgentSessionApi({
-        title: trimmed.replace(/\s+/g, ' ').slice(0, 64),
-        provider: agentConfig.activeProvider,
-        model: activeProviderEntry?.model || activeProviderMeta.defaultModel,
-      });
-      if (created) {
-        sessionId = created.id;
-        setActiveSessionId(created.id);
-      }
-    }
-    if (sessionId) {
-      void saveAgentMessageApi(sessionId, {
+    // Launch session creation in parallel so it never stalls time-to-first-token.
+    const sessionIdPromise: Promise<string | null> = activeSessionId
+      ? Promise.resolve(activeSessionId)
+      : createAgentSessionApi({
+          title: trimmed.replace(/\s+/g, ' ').slice(0, 64),
+          provider: agentConfig.activeProvider,
+          model: activeProviderEntry?.model || activeProviderMeta.defaultModel,
+        })
+          .then((created) => {
+            if (created) {
+              setActiveSessionId(created.id);
+              return created.id;
+            }
+            return null;
+          })
+          .catch(() => null);
+
+    void sessionIdPromise.then((sid) => {
+      if (!sid) return;
+      void saveAgentMessageApi(sid, {
         id: userMsg.id,
         role: 'user',
         content: userMsg.content,
         createdAt: userMsg.timestamp,
       }).then(() => void fetchAgentSessions(sessionSearchQuery).then(setSessions));
-    }
+    });
 
     const asksAboutIde =
-      /\b(setting|init\.lua|shortcut|keybind|plugin|extension|theme|marketplace|command|neovim|mindforge|database|lsp|mason|dim|twilight|brain|session|fts|split|emmet|autocomplete|undo|cursor)\b/i.test(
+      /\b(setting|init\.lua|shortcut|keybind|keymap|plugin|extension|theme|marketplace|command|neovim|mindforge|database|lsp|mason|dim|twilight|brain|session|fts|split|emmet|autocomplete|undo|cursor)\b/i.test(
         trimmed
       );
     setActiveTools([]);
     const cleanMentions = pinnedPaths.filter((p) => !isPathExcluded(p, excludePatterns));
+    const stagedHashes = new Map(lastSentFileHashesRef.current);
     const { payloadFiles: deltaFiles } = buildDeltaProjectFiles({
       files: accessibleFiles,
       activeFilePath: activeFileAccessible?.path ?? null,
       pinnedPaths: cleanMentions,
-      lastSentHashes: lastSentFileHashesRef.current,
+      lastSentHashes: stagedHashes,
     });
+    const workspaceKey = hashFileContent(
+      accessibleFiles.map((f) => f.path).sort().join('\0') || 'empty'
+    );
     const activeModel = activeProviderEntry?.model || activeProviderMeta.defaultModel;
     const activeBaseUrl = activeProviderEntry?.baseUrl || activeProviderMeta.defaultBaseUrl;
     const payload = {
@@ -249,6 +261,7 @@ export function useAgentChatController({
       provider: agentConfig.activeProvider,
       model: activeModel,
       baseUrl: activeBaseUrl,
+      workspaceKey,
       messages: nextHistory.slice(-6).map((m) => ({ role: m.role, content: m.content.slice(0, 1200) })),
       projectFiles: deltaFiles,
       activeFilePath: activeFileAccessible?.path ?? null,
@@ -264,6 +277,7 @@ export function useAgentChatController({
 
     let accumulated = '';
     let lastFlushAt = 0;
+    let usedDirectFallback = false;
     const savedApiKey = (activeProviderEntry?.apiKey || '').trim();
     const requestHeaders: Record<string, string> = {
       'Content-Type': 'application/json',
@@ -280,6 +294,7 @@ export function useAgentChatController({
     };
 
     const runDirectFallback = async () => {
+      usedDirectFallback = true;
       if (!savedApiKey) {
         throw new Error(`No API key configured for ${activeProviderMeta.label}. Open Settings → AI Agent to add your key.`);
       }
@@ -404,8 +419,11 @@ export function useAgentChatController({
         }
       }
 
-      const cleanReply = extractInlineToolCalls(accumulated).visibleText || accumulated.trim();
+      const cleanReply = extractInlineToolCalls(accumulated).visibleText.trim();
       if (cleanReply) {
+        if (!usedDirectFallback) {
+          lastSentFileHashesRef.current = stagedHashes;
+        }
         const assistantMsg: AiMessage = {
           id: `a_${Date.now()}`,
           role: 'assistant',
@@ -413,20 +431,21 @@ export function useAgentChatController({
           timestamp: new Date().toISOString(),
         };
         onAiMessagesChange([...nextHistory, assistantMsg]);
-        if (sessionId) {
-          void saveAgentMessageApi(sessionId, {
+        void sessionIdPromise.then((sid) => {
+          if (!sid) return;
+          void saveAgentMessageApi(sid, {
             id: assistantMsg.id,
             role: 'assistant',
             content: assistantMsg.content,
             createdAt: assistantMsg.timestamp,
           }).then(() => void fetchAgentSessions(sessionSearchQuery).then(setSessions));
-        }
+        });
       } else if (!controller.signal.aborted) {
         throw new Error('The AI Mentor returned an empty response. Please try again.');
       }
     } catch (err) {
       if (controller.signal.aborted) {
-        const cleanStopped = extractInlineToolCalls(accumulated).visibleText || accumulated.trim();
+        const cleanStopped = extractInlineToolCalls(accumulated).visibleText.trim();
         if (cleanStopped) {
           const stoppedMsg: AiMessage = {
             id: `a_${Date.now()}`,
@@ -435,16 +454,19 @@ export function useAgentChatController({
             timestamp: new Date().toISOString(),
           };
           onAiMessagesChange([...nextHistory, stoppedMsg]);
-          if (sessionId) {
-            void saveAgentMessageApi(sessionId, {
+          void sessionIdPromise.then((sid) => {
+            if (!sid) return;
+            void saveAgentMessageApi(sid, {
               id: stoppedMsg.id,
               role: 'assistant',
               content: stoppedMsg.content,
               createdAt: stoppedMsg.timestamp,
             }).then(() => void fetchAgentSessions(sessionSearchQuery).then(setSessions));
-          }
+          });
         }
       } else {
+        // Clear delta cache so the next attempt resends full file content cleanly.
+        lastSentFileHashesRef.current.clear();
         setError(err instanceof Error ? err.message : 'Unable to reach AI Mentor endpoint');
       }
     } finally {
@@ -457,6 +479,13 @@ export function useAgentChatController({
     activeProviderMeta, sessionSearchQuery, pinnedPaths, excludePatterns, accessibleFiles,
     activeFileAccessible, activeCursorLine, sqlDialect, contextScope, appDataIndex, learnerMemory,
   ]);
+
+  const retryLastPrompt = useCallback(() => {
+    if (loading || aiMessages.length === 0) return;
+    const last = aiMessages[aiMessages.length - 1];
+    if (last?.role !== 'user') return;
+    void sendAiPrompt(last.content, aiMessages.slice(0, -1));
+  }, [loading, aiMessages, sendAiPrompt]);
 
   // Ref wrapper keeps AgentComposer memoized while always invoking the latest sendAiPrompt.
   const sendAiPromptRef = useRef(sendAiPrompt);
@@ -480,6 +509,6 @@ export function useAgentChatController({
     sessionDropdownOpen, setSessionDropdownOpen, sessionSearchQuery, setSessionSearchQuery,
     sessionsLoading, learnerMemory, handleCycleLearnerLevel, activeProviderMeta, hasAgentKey,
     handleSelectSession, handleNewSession, handleTogglePinSession, handleDeleteSession,
-    sendAiPrompt, handleComposerSubmit, stopStreaming,
+    sendAiPrompt, retryLastPrompt, handleComposerSubmit, stopStreaming,
   };
 }

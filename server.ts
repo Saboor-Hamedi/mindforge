@@ -2833,6 +2833,7 @@ async function startServer() {
       scope,
       ideKnowledgeContext,
       learnerContext,
+      workspaceKey,
     } = body ?? {};
 
     const userPrompt = typeof prompt === 'string' ? prompt.trim() : '';
@@ -2862,7 +2863,11 @@ async function startServer() {
       ? excludePatterns.filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
       : [];
 
-    // Hydrate delta projectFiles from bounded cache when client omits unchanged file contents
+    // Hydrate delta projectFiles from bounded workspace-scoped cache when client omits unchanged contents
+    const cacheScope =
+      typeof workspaceKey === 'string' && workspaceKey.trim()
+        ? workspaceKey.trim().slice(0, 64)
+        : 'default';
     const rawFiles: ProjectFilePayload[] = [];
     if (Array.isArray(projectFiles)) {
       const now = Date.now();
@@ -2872,11 +2877,12 @@ async function startServer() {
         if (typeof entry.path !== 'string' || isServerPathExcluded(entry.path, safeExcludes)) continue;
         const lang = typeof entry.language === 'string' ? entry.language : 'text';
         const hash = typeof entry.hash === 'string' ? entry.hash : '';
+        const cacheKey = `${cacheScope}\0${entry.path}`;
         if (typeof entry.content === 'string') {
-          deltaFileCache.set(entry.path, { content: entry.content, language: lang, hash, touchedAt: now });
+          deltaFileCache.set(cacheKey, { content: entry.content, language: lang, hash, touchedAt: now });
           rawFiles.push({ path: entry.path, language: lang, content: entry.content });
         } else {
-          const cached = deltaFileCache.get(entry.path);
+          const cached = deltaFileCache.get(cacheKey);
           if (cached && (!hash || cached.hash === hash)) {
             cached.touchedAt = now;
             rawFiles.push({ path: entry.path, language: cached.language, content: cached.content });
@@ -2967,6 +2973,64 @@ async function startServer() {
     };
   }
 
+  const UPSTREAM_TIMEOUT_MS = 45_000;
+  const UPSTREAM_RETRY_STATUSES = new Set([408, 429, 502, 503, 504]);
+
+  async function fetchUpstreamWithRetry(
+    url: string,
+    init: RequestInit,
+    callerSignal?: AbortSignal,
+    maxRetries = 2
+  ): Promise<Response> {
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
+      if (callerSignal?.aborted) throw new Error('Request aborted');
+      const attemptController = new AbortController();
+      let timedOut = false;
+      const onAbort = () => attemptController.abort();
+      callerSignal?.addEventListener('abort', onAbort, { once: true });
+      const timer = setTimeout(() => {
+        timedOut = true;
+        attemptController.abort();
+      }, UPSTREAM_TIMEOUT_MS);
+      try {
+        const resp = await fetch(url, { ...init, signal: attemptController.signal });
+        if (resp.ok || !UPSTREAM_RETRY_STATUSES.has(resp.status) || attempt === maxRetries) {
+          return resp;
+        }
+        const retryAfter = Number(resp.headers.get('retry-after') || '');
+        const delayMs =
+          Number.isFinite(retryAfter) && retryAfter > 0
+            ? Math.min(8000, retryAfter * 1000)
+            : 450 * 2 ** attempt;
+        await new Promise<void>((resolve, reject) => {
+          const t = setTimeout(() => {
+            callerSignal?.removeEventListener('abort', onWaitAbort);
+            resolve();
+          }, delayMs);
+          const onWaitAbort = () => {
+            clearTimeout(t);
+            reject(new Error('Request aborted'));
+          };
+          callerSignal?.addEventListener('abort', onWaitAbort, { once: true });
+        });
+      } catch (err) {
+        if (callerSignal?.aborted) throw err;
+        if (attempt < maxRetries) {
+          await new Promise((r) => setTimeout(r, 450 * 2 ** attempt));
+          continue;
+        }
+        if (timedOut) {
+          throw new Error(`Upstream AI provider timed out after ${Math.round(UPSTREAM_TIMEOUT_MS / 1000)}s. Please retry.`);
+        }
+        throw err;
+      } finally {
+        clearTimeout(timer);
+        callerSignal?.removeEventListener('abort', onAbort);
+      }
+    }
+    throw new Error('Upstream AI request failed after retries.');
+  }
+
   // Robust Token-by-Token Streaming Endpoint supporting Gemini, AI Studio, OpenAI, DeepSeek, and OpenCode
   app.post('/api/ai/stream', async (req, res) => {
     const headerKey =
@@ -2990,7 +3054,7 @@ async function startServer() {
     res.flushHeaders?.();
 
     const abortController = new AbortController();
-    req.on('close', () => {
+    res.on('close', () => {
       if (!res.writableEnded) {
         abortController.abort();
       }
@@ -3127,20 +3191,23 @@ async function startServer() {
         for (let step = 0; step < 6; step++) {
           if (abortController.signal.aborted) break;
           const isFinalStep = step === 5;
-          const upstream = await fetch(endpoint, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${prepared.creds.apiKey}`,
+          const upstream = await fetchUpstreamWithRetry(
+            endpoint,
+            {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${prepared.creds.apiKey}`,
+              },
+              body: JSON.stringify({
+                model: prepared.creds.model,
+                stream: true,
+                messages: convMessages,
+                ...(isFinalStep ? {} : { tools: prepared.toolExecutor.openAiToolDefs }),
+              }),
             },
-            body: JSON.stringify({
-              model: prepared.creds.model,
-              stream: true,
-              messages: convMessages,
-              ...(isFinalStep ? {} : { tools: prepared.toolExecutor.openAiToolDefs }),
-            }),
-            signal: abortController.signal,
-          });
+            abortController.signal
+          );
 
           if (!upstream.ok || !upstream.body) {
             const errText = await upstream.text().catch(() => '');
@@ -3324,22 +3391,43 @@ async function startServer() {
             content:
               'Using all the tool results already gathered above, write your complete mentoring answer now. Do not call any more tools and never print DSML/XML markup.',
           });
-          const synthResp = await fetch(endpoint, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${prepared.creds.apiKey}`,
+          let synthResp = await fetchUpstreamWithRetry(
+            endpoint,
+            {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${prepared.creds.apiKey}`,
+              },
+              body: JSON.stringify({
+                model: prepared.creds.model,
+                stream: true,
+                messages: convMessages,
+                ...(hasNativeToolHistory
+                  ? { tools: prepared.toolExecutor.openAiToolDefs, tool_choice: 'none' }
+                  : {}),
+              }),
             },
-            body: JSON.stringify({
-              model: prepared.creds.model,
-              stream: true,
-              messages: convMessages,
-              ...(hasNativeToolHistory
-                ? { tools: prepared.toolExecutor.openAiToolDefs, tool_choice: 'none' }
-                : {}),
-            }),
-            signal: abortController.signal,
-          });
+            abortController.signal
+          );
+          if (!synthResp.ok && hasNativeToolHistory) {
+            synthResp = await fetchUpstreamWithRetry(
+              endpoint,
+              {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  Authorization: `Bearer ${prepared.creds.apiKey}`,
+                },
+                body: JSON.stringify({
+                  model: prepared.creds.model,
+                  stream: true,
+                  messages: convMessages,
+                }),
+              },
+              abortController.signal
+            );
+          }
           if (synthResp.ok && synthResp.body) {
             const reader = synthResp.body.getReader();
             const decoder = new TextDecoder();
@@ -3427,12 +3515,14 @@ async function startServer() {
           model: prepared.google(prepared.creds.model),
           system: prepared.systemInstruction,
           messages: prepared.modelMessages,
+          tools: prepared.toolExecutor.makeVercelTools(() => {}),
+          stopWhen: stepCountIs(4),
           maxRetries: 2,
         });
         reply = result.text?.trim() ?? '';
       } else {
         const endpoint = `${prepared.creds.baseUrl}/chat/completions`;
-        const upstream = await fetch(endpoint, {
+        const upstream = await fetchUpstreamWithRetry(endpoint, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',

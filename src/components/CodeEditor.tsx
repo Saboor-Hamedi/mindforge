@@ -171,8 +171,18 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   const onFocusPaneRef = useRef(onFocusPane);
   const onAdjustZoomRef = useRef(onAdjustZoom);
 
-  vimRef.current = vim;
-  cursorRef.current = cursor;
+  // Preserve desiredCol across React re-renders during rapid j/k in the same subMode/pending state,
+  // and never overwrite cursorRef with a stale React prop while the live CM6 view is mounted.
+  vimRef.current =
+    vim.subMode === vimRef.current.subMode &&
+    vim.pending === vimRef.current.pending &&
+    vimRef.current.desiredCol !== null &&
+    vim.desiredCol === null
+      ? { ...vim, desiredCol: vimRef.current.desiredCol }
+      : vim;
+  if (!viewRef.current) {
+    cursorRef.current = cursor;
+  }
   contentRef.current = file.content;
   filesRef.current = files;
   settingsRef.current = settings;
@@ -210,6 +220,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   const hidePopoverTimerRef = useRef<number | null>(null);
   const cursorSyncRafRef = useRef<number | null>(null);
   const lastReportedCursorRef = useRef<number>(cursor);
+  const recentEmittedCursorsRef = useRef<Map<number, number>>(new Map());
 
   const effectiveFontSize = Math.round(settings.fontSize * settings.zoomLevel * 10) / 10;
   const isPythonFile = file.language === 'python';
@@ -448,6 +459,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     hidePopoverTimerRef,
     cursorSyncRafRef,
     lastReportedCursorRef,
+    recentEmittedCursorsRef,
     wikilinksRef,
     jumpToDefRef,
     triggerHoverRef,
@@ -482,6 +494,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     isApplyingExternalRef,
     cursorSyncRafRef,
     lastReportedCursorRef,
+    recentEmittedCursorsRef,
     wikilinksRef,
     onChangeContentRef,
     onCursorChangeRef,

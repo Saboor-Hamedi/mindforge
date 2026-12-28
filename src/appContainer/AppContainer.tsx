@@ -636,10 +636,18 @@ export function AppContainer() {
     showToast,
   });
 
-  // --- Lightweight cursor & word metrics for the LunaLine status bar ---
-  const { row, col } = useMemo(() => (activeFile ? getRowCol(activeFile.content, cursor) : { row: 1, col: 1 }), [activeFile, cursor]);
-  const wordCount = useMemo(() => (activeFile ? countWords(activeFile.content) : 0), [activeFile]);
-  const charCount = activeFile ? activeFile.content.length : 0;
+  // --- Deferred cursor & word metrics for the LunaLine status bar (zero typing/j/k lag) ---
+  const deferredActiveFile = useDeferredValue(activeFile);
+  const deferredCursor = useDeferredValue(cursor);
+  const { row, col } = useMemo(
+    () => (deferredActiveFile ? getRowCol(deferredActiveFile.content, deferredCursor) : { row: 1, col: 1 }),
+    [deferredActiveFile, deferredCursor]
+  );
+  const wordCount = useMemo(
+    () => (deferredActiveFile ? countWords(deferredActiveFile.content) : 0),
+    [deferredActiveFile]
+  );
+  const charCount = deferredActiveFile ? deferredActiveFile.content.length : 0;
 
   // --- Stable RightInspector callbacks & memoized prop bag (prevents caret/typing re-renders) ---
   const applyLuaConfigRef = useRef(configSync.applyLuaConfig);
@@ -650,7 +658,6 @@ export function AppContainer() {
   const onApplyLuaConfigStable = useCallback(() => applyLuaConfigRef.current(), []);
   const onOpenAgentSettings = useCallback(() => { setSettingsInitialSection('agent'); setAppMode('settings'); }, []);
   const onConsumeExternalPrompt = useCallback(() => setExternalMentorPrompt(null), []);
-  const deferredActiveFile = useDeferredValue(activeFile);
   const stableRowForInspector = rightPaneTab === 'ai' ? 1 : row;
   const hiddenNodeCount = excludedInfo.hiddenFiles + excludedInfo.hiddenFolders;
   const hasDebugSession = Boolean(debuggerHook.debugSession);

@@ -93,6 +93,7 @@ interface UseCodeMirrorViewArgs {
   hidePopoverTimerRef: React.MutableRefObject<number | null>;
   cursorSyncRafRef: React.MutableRefObject<number | null>;
   lastReportedCursorRef: React.MutableRefObject<number>;
+  recentEmittedCursorsRef: React.MutableRefObject<Map<number, number>>;
   wikilinksRef: React.MutableRefObject<Array<{ target: string; start: number; end: number; inComment: boolean }>>;
   jumpToDefRef: React.MutableRefObject<(realOffset: number, fallbackSymbol?: string) => Promise<void>>;
   triggerHoverRef: React.MutableRefObject<(realOffset: number, left: number, top: number, quiet?: boolean) => Promise<boolean>>;
@@ -141,6 +142,7 @@ export function useCodeMirrorView({
   hidePopoverTimerRef,
   cursorSyncRafRef,
   lastReportedCursorRef,
+  recentEmittedCursorsRef,
   wikilinksRef,
   jumpToDefRef,
   triggerHoverRef,
@@ -166,7 +168,6 @@ export function useCodeMirrorView({
   const dimComp = useRef(new Compartment()).current;
   const markupComp = useRef(new Compartment()).current;
   const indentComp = useRef(new Compartment()).current;
-  const recentEmittedCursorsRef = useRef<Map<number, number>>(new Map());
   const scheduleCursorSyncRef = useRef<((pos: number) => void) | null>(null);
 
   scheduleCursorSyncRef.current = (nextCur: number) => {
@@ -174,9 +175,9 @@ export function useCodeMirrorView({
     lastReportedCursorRef.current = nextCur;
     const now = performance.now();
     recentEmittedCursorsRef.current.set(nextCur, now);
-    if (recentEmittedCursorsRef.current.size > 48) {
+    if (recentEmittedCursorsRef.current.size > 64) {
       for (const [k, ts] of recentEmittedCursorsRef.current) {
-        if (now - ts > 600) recentEmittedCursorsRef.current.delete(k);
+        if (now - ts > 1200) recentEmittedCursorsRef.current.delete(k);
       }
     }
     if (cursorSyncRafRef.current === null) {
@@ -522,7 +523,7 @@ export function useCodeMirrorView({
     const recentTs = recentEmittedCursorsRef.current.get(cursor);
     if (recentTs !== undefined) {
       recentEmittedCursorsRef.current.delete(cursor);
-      if (performance.now() - recentTs < 600) {
+      if (performance.now() - recentTs < 1200) {
         return;
       }
     }
@@ -546,7 +547,7 @@ export function useCodeMirrorView({
       cursorRef.current = target;
       lastReportedCursorRef.current = target;
     }
-  }, [cursor, viewRef, vimRef, cursorRef, cursorSyncRafRef, lastReportedCursorRef, isApplyingExternalRef]);
+  }, [cursor, viewRef, vimRef, cursorRef, cursorSyncRafRef, lastReportedCursorRef, recentEmittedCursorsRef, isApplyingExternalRef]);
 
   // Sync breakpoints, debug line, gutter tests, and diagnostics into CM6
   useEffect(() => {

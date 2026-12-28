@@ -34,6 +34,8 @@ import { FileSnapshot, saveFileHistory } from '../utils/fileHistory';
 import { syncAppDataIndex } from '../utils/appDataIndex';
 import { idbSet, scheduleIdleTask } from '../utils/indexedStorage';
 import { syncWorkspaceIndex } from '../utils/workspaceIndexClient';
+import { hashFileContent } from '../features/agent/mentorMemory';
+import { buildNodePathMap } from '../utils/workspace';
 
 interface UseAppPersistenceArgs {
   nodes: WorkspaceNode[];
@@ -118,15 +120,17 @@ export function useAppPersistence({
       const prevMap = lastSyncedIndexRef.current;
       const changed: Array<{ id: string; path: string; name: string; content: string }> = [];
       const seenIds = new Set<string>();
+      const pathMap = buildNodePathMap(nodes);
       for (let i = 0; i < nodes.length; i++) {
         const n = nodes[i];
         if (n.kind !== 'file') continue;
         seenIds.add(n.id);
         const content = n.content ?? '';
-        const sig = `${n.name}\0${content.length}\0${content}`;
+        const relPath = pathMap.get(n.id) ?? n.name;
+        const sig = `${relPath}\0${hashFileContent(content)}`;
         if (prevMap.get(n.id) !== sig) {
           prevMap.set(n.id, sig);
-          changed.push({ id: n.id, path: n.name, name: n.name, content });
+          changed.push({ id: n.id, path: relPath, name: n.name, content });
         }
       }
       for (const id of Array.from(prevMap.keys())) {

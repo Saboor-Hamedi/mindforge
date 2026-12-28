@@ -263,4 +263,69 @@ describe('runDirectAgent continuation and synthesis', () => {
       globalThis.fetch = origFetch;
     }
   });
+
+  it('preserves Gemini thoughtSignature and stops duplicate tool-call loops', async () => {
+    const origFetch = globalThis.fetch;
+    const seenBodies: Array<Record<string, unknown>> = [];
+    let callNum = 0;
+
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      seenBodies.push(JSON.parse(String(init?.body || '{}')) as Record<string, unknown>);
+      callNum += 1;
+      if (callNum <= 2) {
+        return makeSseResponse([
+          `data: ${JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    {
+                      functionCall: { name: 'read_file', args: { path: 'src/helper.py' } },
+                      thoughtSignature: 'sig_abc123',
+                    },
+                  ],
+                },
+              },
+            ],
+          })}`,
+        ]);
+      }
+      return makeSseResponse([
+        `data: ${JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [{ text: 'Gemini synthesis complete for [[src/helper.py]].' }],
+              },
+            },
+          ],
+        })}`,
+      ]);
+    }) as typeof fetch;
+
+    try {
+      const result = await runDirectAgent({
+        provider: 'gemini',
+        apiKey: 'test-key',
+        model: 'gemini-2.5-flash',
+        payload: {
+          prompt: 'Inspect helper.py',
+          projectFiles: [{ path: 'src/helper.py', language: 'python', content: 'def greet():\n    return "hi"\n' }],
+          messages: [{ role: 'user', content: 'Inspect helper.py' }],
+        },
+        onDelta: () => {},
+      });
+
+      assert.equal(callNum, 3);
+      assert.match(result, /Gemini synthesis complete/);
+      const step1Contents = seenBodies[1].contents as Array<{
+        role: string;
+        parts: Array<{ functionCall?: { name: string }; thoughtSignature?: string }>;
+      }>;
+      const modelCallPart = step1Contents.find((c) => c.role === 'model')?.parts?.[0];
+      assert.equal(modelCallPart?.thoughtSignature, 'sig_abc123');
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
 });

@@ -63,6 +63,7 @@ interface UseEditorKeydownArgs {
   isApplyingExternalRef: React.MutableRefObject<boolean>;
   cursorSyncRafRef: React.MutableRefObject<number | null>;
   lastReportedCursorRef: React.MutableRefObject<number>;
+  recentEmittedCursorsRef: React.MutableRefObject<Map<number, number>>;
   wikilinksRef: React.MutableRefObject<Array<{ target: string; start: number; end: number; inComment: boolean }>>;
   onChangeContentRef: React.MutableRefObject<(nextContent: string, nextCursor?: number) => void>;
   onCursorChangeRef: React.MutableRefObject<(nextCursor: number, scrollPct: number) => void>;
@@ -109,6 +110,7 @@ export function useEditorKeydown({
   isApplyingExternalRef,
   cursorSyncRafRef,
   lastReportedCursorRef,
+  recentEmittedCursorsRef,
   wikilinksRef,
   onChangeContentRef,
   onCursorChangeRef,
@@ -165,13 +167,14 @@ export function useEditorKeydown({
         !mod &&
         !e.altKey &&
         !e.shiftKey &&
-        !autocomplete &&
+        (fastVim.subMode === 'normal' || !autocomplete) &&
         !quickFixMenu &&
         (e.key === 'j' || e.key === 'k' || e.key === 'h' || e.key === 'l' ||
           e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'ArrowLeft' || e.key === 'ArrowRight')
       ) {
         e.preventDefault();
         e.stopPropagation();
+        if (autocomplete) setAutocomplete(null);
         const isFastVisualChar = fastVim.subMode === 'visual';
         const isFastVisualLine = fastVim.subMode === 'visual_line';
         const curPos = isFastVisualChar
@@ -187,7 +190,8 @@ export function useEditorKeydown({
           const want = nextWant ?? curCol;
           nextWant = want;
           const fold = getFoldedBlockAtLine(view.state, curLine.number);
-          const nextNum = (fold ? fold.endLine : curLine.number) + 1;
+          let nextNum = (fold ? fold.endLine : curLine.number) + 1;
+          if (nextNum <= curLine.number) nextNum = curLine.number + 1;
           if (nextNum <= doc.lines) {
             const targetLine = doc.line(nextNum);
             const maxCol = Math.max(0, targetLine.length - 1);
@@ -198,7 +202,9 @@ export function useEditorKeydown({
           nextWant = want;
           if (curLine.number > 1) {
             const prevFold = getFoldedBlockAtLine(view.state, curLine.number - 1);
-            const targetLine = doc.line(prevFold ? prevFold.startLine : curLine.number - 1);
+            let prevNum = prevFold ? prevFold.startLine : curLine.number - 1;
+            if (prevNum >= curLine.number) prevNum = curLine.number - 1;
+            const targetLine = doc.line(Math.max(1, prevNum));
             const maxCol = Math.max(0, targetLine.length - 1);
             nextCur = targetLine.from + Math.min(want, targetLine.length > 0 ? maxCol : 0);
           }
@@ -246,6 +252,13 @@ export function useEditorKeydown({
           isApplyingExternalRef.current = false;
           cursorRef.current = nextCur;
           lastReportedCursorRef.current = nextCur;
+          const emitNow = performance.now();
+          recentEmittedCursorsRef.current.set(nextCur, emitNow);
+          if (recentEmittedCursorsRef.current.size > 64) {
+            for (const [k, ts] of recentEmittedCursorsRef.current) {
+              if (emitNow - ts > 1200) recentEmittedCursorsRef.current.delete(k);
+            }
+          }
           // Throttle React status-bar cursor sync during rapid j/k without reading
           // scroller.scrollHeight (which forces synchronous layout reflow on folded blocks!).
           if (cursorSyncRafRef.current === null) {
@@ -257,6 +270,7 @@ export function useEditorKeydown({
               const lineNum = liveView.state.doc.lineAt(safeCur).number;
               const totalLines = Math.max(1, liveView.state.doc.lines);
               const pct = totalLines <= 1 ? 0 : Math.round(((lineNum - 1) / (totalLines - 1)) * 100);
+              recentEmittedCursorsRef.current.set(safeCur, performance.now());
               lastReportedCursorRef.current = safeCur;
               onCursorChangeRef.current(safeCur, pct);
             }, 80);
@@ -807,6 +821,7 @@ export function useEditorKeydown({
             });
             cursorRef.current = nextCur;
             lastReportedCursorRef.current = nextCur;
+            recentEmittedCursorsRef.current.set(nextCur, performance.now());
             if (cursorSyncRafRef.current === null) {
               cursorSyncRafRef.current = window.setTimeout(() => {
                 cursorSyncRafRef.current = null;
@@ -816,6 +831,7 @@ export function useEditorKeydown({
                 const lineNum = liveView.state.doc.lineAt(safeCur).number;
                 const totalLines = Math.max(1, liveView.state.doc.lines);
                 const pct = totalLines <= 1 ? 0 : Math.round(((lineNum - 1) / (totalLines - 1)) * 100);
+                recentEmittedCursorsRef.current.set(safeCur, performance.now());
                 lastReportedCursorRef.current = safeCur;
                 onCursorChangeRef.current(safeCur, pct);
               }, 80);
@@ -916,6 +932,7 @@ export function useEditorKeydown({
       isApplyingExternalRef,
       cursorSyncRafRef,
       lastReportedCursorRef,
+      recentEmittedCursorsRef,
       wikilinksRef,
       onChangeContentRef,
       onCursorChangeRef,

@@ -25,7 +25,29 @@ interface LocalSessionRecord {
 
 const LOCAL_SESSIONS_KEY = 'mindforge_agent_sessions_fallback_v1';
 const MAX_LOCAL_SESSIONS = 40;
-let sessionsApiAvailable: boolean | null = null;
+const SESSIONS_API_RETRY_COOLDOWN_MS = 30_000;
+let sessionsApiPermanentlyDisabled = false;
+let sessionsApiRetryAfter = 0;
+
+function canProbeSessionsApi(): boolean {
+  return !sessionsApiPermanentlyDisabled && Date.now() >= sessionsApiRetryAfter;
+}
+
+function recordSessionsApiSuccess(): void {
+  sessionsApiPermanentlyDisabled = false;
+  sessionsApiRetryAfter = 0;
+}
+
+function recordSessionsApiFailure(resp?: Response, allow404 = false): void {
+  if (resp) {
+    if (!isJsonResponse(resp) || resp.status === 405 || (!allow404 && resp.status === 404)) {
+      sessionsApiPermanentlyDisabled = true;
+      return;
+    }
+    if (allow404 && resp.status === 404) return;
+  }
+  sessionsApiRetryAfter = Date.now() + SESSIONS_API_RETRY_COOLDOWN_MS;
+}
 
 function isJsonResponse(resp: Response): boolean {
   const ct = resp.headers.get('content-type') || '';
@@ -62,22 +84,23 @@ function makeLocalId(prefix: string): string {
 
 /** Exposed for testing to reset the cached backend probe state. */
 export function resetAgentSessionsApiCache(): void {
-  sessionsApiAvailable = null;
+  sessionsApiPermanentlyDisabled = false;
+  sessionsApiRetryAfter = 0;
 }
 
 export async function fetchAgentSessions(query = ''): Promise<AgentSessionMeta[]> {
-  if (sessionsApiAvailable !== false) {
+  if (canProbeSessionsApi()) {
     try {
       const qs = query.trim() ? `?q=${encodeURIComponent(query.trim())}` : '';
       const resp = await fetch(`/api/agent/sessions${qs}`);
       if (resp.ok && isJsonResponse(resp)) {
-        sessionsApiAvailable = true;
+        recordSessionsApiSuccess();
         const data = (await resp.json()) as { sessions?: AgentSessionMeta[] };
         return Array.isArray(data.sessions) ? data.sessions : [];
       }
-      sessionsApiAvailable = false;
+      recordSessionsApiFailure(resp);
     } catch {
-      sessionsApiAvailable = false;
+      recordSessionsApiFailure();
     }
   }
 
@@ -106,7 +129,7 @@ export async function createAgentSessionApi(opts?: {
   provider?: string;
   model?: string;
 }): Promise<AgentSessionMeta | null> {
-  if (sessionsApiAvailable !== false) {
+  if (canProbeSessionsApi()) {
     try {
       const resp = await fetch('/api/agent/sessions', {
         method: 'POST',
@@ -114,13 +137,13 @@ export async function createAgentSessionApi(opts?: {
         body: JSON.stringify(opts ?? {}),
       });
       if (resp.ok && isJsonResponse(resp)) {
-        sessionsApiAvailable = true;
+        recordSessionsApiSuccess();
         const data = (await resp.json()) as { session?: AgentSessionMeta };
         return data.session ?? null;
       }
-      sessionsApiAvailable = false;
+      recordSessionsApiFailure(resp);
     } catch {
-      sessionsApiAvailable = false;
+      recordSessionsApiFailure();
     }
   }
 
@@ -145,11 +168,11 @@ export async function createAgentSessionApi(opts?: {
 export async function loadAgentSessionApi(
   sessionId: string
 ): Promise<{ session: AgentSessionMeta; messages: AiMessage[] } | null> {
-  if (sessionsApiAvailable !== false) {
+  if (canProbeSessionsApi()) {
     try {
       const resp = await fetch(`/api/agent/sessions/${encodeURIComponent(sessionId)}`);
       if (resp.ok && isJsonResponse(resp)) {
-        sessionsApiAvailable = true;
+        recordSessionsApiSuccess();
         const data = (await resp.json()) as {
           session?: AgentSessionMeta;
           messages?: Array<{ id: string; role: 'user' | 'assistant'; content: string; createdAt: string }>;
@@ -165,9 +188,9 @@ export async function loadAgentSessionApi(
           })),
         };
       }
-      if (resp.status !== 404) sessionsApiAvailable = false;
+      recordSessionsApiFailure(resp, true);
     } catch {
-      sessionsApiAvailable = false;
+      recordSessionsApiFailure();
     }
   }
 
@@ -179,7 +202,7 @@ export async function saveAgentMessageApi(
   sessionId: string,
   msg: { id?: string; role: 'user' | 'assistant'; content: string; createdAt?: string }
 ): Promise<boolean> {
-  if (sessionsApiAvailable !== false) {
+  if (canProbeSessionsApi()) {
     try {
       const resp = await fetch(`/api/agent/sessions/${encodeURIComponent(sessionId)}/messages`, {
         method: 'POST',
@@ -187,12 +210,12 @@ export async function saveAgentMessageApi(
         body: JSON.stringify(msg),
       });
       if (resp.ok && isJsonResponse(resp)) {
-        sessionsApiAvailable = true;
+        recordSessionsApiSuccess();
         return true;
       }
-      sessionsApiAvailable = false;
+      recordSessionsApiFailure(resp, true);
     } catch {
-      sessionsApiAvailable = false;
+      recordSessionsApiFailure();
     }
   }
 
@@ -220,7 +243,7 @@ export async function patchAgentSessionApi(
   sessionId: string,
   patch: { title?: string; pinned?: boolean }
 ): Promise<AgentSessionMeta | null> {
-  if (sessionsApiAvailable !== false) {
+  if (canProbeSessionsApi()) {
     try {
       const resp = await fetch(`/api/agent/sessions/${encodeURIComponent(sessionId)}`, {
         method: 'PATCH',
@@ -228,13 +251,13 @@ export async function patchAgentSessionApi(
         body: JSON.stringify(patch),
       });
       if (resp.ok && isJsonResponse(resp)) {
-        sessionsApiAvailable = true;
+        recordSessionsApiSuccess();
         const data = (await resp.json()) as { session?: AgentSessionMeta };
         return data.session ?? null;
       }
-      sessionsApiAvailable = false;
+      recordSessionsApiFailure(resp, true);
     } catch {
-      sessionsApiAvailable = false;
+      recordSessionsApiFailure();
     }
   }
 
@@ -249,18 +272,18 @@ export async function patchAgentSessionApi(
 }
 
 export async function deleteAgentSessionApi(sessionId: string): Promise<boolean> {
-  if (sessionsApiAvailable !== false) {
+  if (canProbeSessionsApi()) {
     try {
       const resp = await fetch(`/api/agent/sessions/${encodeURIComponent(sessionId)}`, {
         method: 'DELETE',
       });
       if (resp.ok && isJsonResponse(resp)) {
-        sessionsApiAvailable = true;
+        recordSessionsApiSuccess();
         return true;
       }
-      sessionsApiAvailable = false;
+      recordSessionsApiFailure(resp, true);
     } catch {
-      sessionsApiAvailable = false;
+      recordSessionsApiFailure();
     }
   }
 

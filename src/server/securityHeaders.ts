@@ -88,7 +88,7 @@ export function createApiRateLimiter(opts?: {
 
   return (req: Request, res: Response, next: NextFunction) => {
     const ip = req.ip || req.socket.remoteAddress || 'local';
-    const isAi = req.path.startsWith('/ai/');
+    const isAi = req.path === '/ai' || req.path.startsWith('/ai/');
     const result = isAi
       ? checkBucket(aiBuckets, `ai:${ip}`, maxAiRequests)
       : checkBucket(generalBuckets, `api:${ip}`, maxRequests);

@@ -437,7 +437,7 @@ async function runOpenAiCompatible(
       // Strict providers reject tool_calls/tool messages if `tools` is omitted.
       ...(hasNativeToolHistory ? { tools: toolExecutor.openAiToolDefs, tool_choice: 'none' } : {}),
     };
-    const synthResp = await fetchWithRetry(
+    let synthResp = await fetchWithRetry(
       endpoint,
       {
         method: 'POST',
@@ -450,7 +450,27 @@ async function runOpenAiCompatible(
       },
       { provider: opts.provider, timeoutMs: opts.timeoutMs, maxRetries: opts.maxRetries }
     );
-    if (synthResp.ok && synthResp.body) {
+    if (!synthResp.ok && hasNativeToolHistory) {
+      synthResp = await fetchWithRetry(
+        endpoint,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${opts.apiKey}`,
+          },
+          body: JSON.stringify({ model, stream: true, messages: convMessages }),
+          signal,
+        },
+        { provider: opts.provider, timeoutMs: opts.timeoutMs, maxRetries: opts.maxRetries }
+      );
+    }
+    if (!synthResp.ok || !synthResp.body) {
+      const errText = await synthResp.text().catch(() => '');
+      if (fullText.trim().length < 80) {
+        throw new Error(friendlyProviderError(opts.provider, synthResp.status, errText));
+      }
+    } else {
       const synthFilter = createInlineToolCallFilter();
       let needSep = Boolean(fullText && !/\s$/.test(fullText));
       await readSseData(synthResp.body, signal, (dataStr) => {
@@ -524,6 +544,7 @@ async function runGemini(
   let ranAnyTool = false;
   let lastStepHadTools = false;
   let lastStepEmittedText = false;
+  const seenCallSigs = new Set<string>();
 
   const emitChunk = (chunk: string) => {
     if (!chunk) return;
@@ -556,7 +577,11 @@ async function runGemini(
       throw new Error(friendlyProviderError('Google Gemini', upstream.status, errText));
     }
 
-    const functionCalls: Array<{ name: string; args: Record<string, unknown> }> = [];
+    const functionCalls: Array<{
+      name: string;
+      args: Record<string, unknown>;
+      thoughtSignature?: string;
+    }> = [];
     const inlineFilter = createInlineToolCallFilter();
     let stepVisibleText = '';
     let needSep = Boolean(fullText && !/\s$/.test(fullText));
@@ -568,6 +593,7 @@ async function runGemini(
             content?: {
               parts?: Array<{
                 text?: string;
+                thoughtSignature?: string;
                 functionCall?: { name?: string; args?: Record<string, unknown> };
               }>;
             };
@@ -585,7 +611,11 @@ async function runGemini(
             }
           }
           if (part.functionCall?.name) {
-            functionCalls.push({ name: part.functionCall.name, args: part.functionCall.args ?? {} });
+            functionCalls.push({
+              name: part.functionCall.name,
+              args: part.functionCall.args ?? {},
+              ...(part.thoughtSignature ? { thoughtSignature: part.thoughtSignature } : {}),
+            });
           }
         }
       } catch {
@@ -611,14 +641,23 @@ async function runGemini(
       break;
     }
 
+    const novelCalls = functionCalls.filter(
+      (c) => !seenCallSigs.has(`${c.name}:${JSON.stringify(c.args)}`)
+    );
+    if (novelCalls.length === 0) {
+      lastStepHadTools = true;
+      break;
+    }
+    for (const c of novelCalls) seenCallSigs.add(`${c.name}:${JSON.stringify(c.args)}`);
+
     ranAnyTool = true;
     lastStepHadTools = true;
 
     if (inlineCalls.length > 0) {
-      const cleanLead = stepVisibleText.trim() || `Checking ${functionCalls.map((c) => c.name).join(', ')}.`;
+      const cleanLead = stepVisibleText.trim() || `Checking ${novelCalls.map((c) => c.name).join(', ')}.`;
       contents.push({ role: 'model', parts: [{ text: cleanLead }] });
       const responseParts = await Promise.all(
-        functionCalls.map(async (call) => {
+        novelCalls.map(async (call) => {
           const out = await toolExecutor.runTool(call.name, call.args);
           onTool?.(out.detail);
           return {
@@ -632,7 +671,10 @@ async function runGemini(
 
     contents.push({
       role: 'model',
-      parts: functionCalls.map((c) => ({ functionCall: { name: c.name, args: c.args } })),
+      parts: functionCalls.map((c) => ({
+        functionCall: { name: c.name, args: c.args },
+        ...(c.thoughtSignature ? { thoughtSignature: c.thoughtSignature } : {}),
+      })),
     });
     const responseParts = await Promise.all(
       functionCalls.map(async (call) => {
@@ -659,7 +701,12 @@ async function runGemini(
       },
       { provider: 'Google Gemini', timeoutMs: opts.timeoutMs, maxRetries: opts.maxRetries }
     );
-    if (synthResp.ok && synthResp.body) {
+    if (!synthResp.ok || !synthResp.body) {
+      const errText = await synthResp.text().catch(() => '');
+      if (fullText.trim().length < 80) {
+        throw new Error(friendlyProviderError('Google Gemini', synthResp.status, errText));
+      }
+    } else {
       const synthFilter = createInlineToolCallFilter();
       let needSep = Boolean(fullText && !/\s$/.test(fullText));
       await readSseData(synthResp.body, signal, (dataStr) => {

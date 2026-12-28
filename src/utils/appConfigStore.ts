@@ -36,30 +36,45 @@ function storeAsObject(): Record<string, unknown> {
   return obj;
 }
 
+const MAX_KEEPALIVE_BYTES = 60 * 1024;
+let writeVersion = 0;
+
+function byteLengthUtf8(str: string): number {
+  if (typeof TextEncoder !== 'undefined') return new TextEncoder().encode(str).byteLength;
+  return str.length * 2;
+}
+
 async function persistToDiskNow(): Promise<void> {
   if (!dirty) return;
-  dirty = false;
+  const savingVersion = writeVersion;
   if (typeof window === 'undefined') return;
 
   try {
     if (isTauriRuntime()) {
       const { invoke } = await import('@tauri-apps/api/core');
       await invoke<string>('write_app_config', { json: serializeStore() });
+      if (writeVersion === savingVersion) dirty = false;
       return;
     }
-    await fetch('/api/appdata/config', {
+    const payload = JSON.stringify({ config: storeAsObject() });
+    const useKeepalive = byteLengthUtf8(payload) <= MAX_KEEPALIVE_BYTES;
+    const res = await fetch('/api/appdata/config', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ config: storeAsObject() }),
-      keepalive: true,
+      body: payload,
+      ...(useKeepalive ? { keepalive: true } : {}),
     });
+    if (res.ok && writeVersion === savingVersion) {
+      dirty = false;
+    }
   } catch {
-    // Non-fatal in headless tests or offline preview environments
+    // Keep dirty = true so the next scheduled flush or unload retries cleanly.
   }
 }
 
 function scheduleFlush(): void {
   dirty = true;
+  writeVersion += 1;
   if (typeof window === 'undefined') return;
   if (flushTimer !== null) {
     window.clearTimeout(flushTimer);
@@ -82,17 +97,22 @@ export function flushAppConfig(): void {
     return;
   }
 
-  // Synchronous best-effort unload beacon for Express dev/web mode
+  // Only use sendBeacon when strictly within Chromium's 64KB keepalive limit.
   try {
     const payload = JSON.stringify({ config: storeAsObject() });
-    if (typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
+    const canBeacon =
+      byteLengthUtf8(payload) <= MAX_KEEPALIVE_BYTES &&
+      typeof navigator !== 'undefined' &&
+      typeof navigator.sendBeacon === 'function';
+    if (canBeacon) {
       const blob = new Blob([payload], { type: 'application/json' });
-      navigator.sendBeacon('/api/appdata/config', blob);
-      dirty = false;
-      return;
+      if (navigator.sendBeacon('/api/appdata/config', blob)) {
+        dirty = false;
+        return;
+      }
     }
   } catch {
-    // Fallback to keepalive fetch
+    // Fallback to regular fetch below
   }
   void persistToDiskNow();
 }

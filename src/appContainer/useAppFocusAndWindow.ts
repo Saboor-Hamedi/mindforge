@@ -15,7 +15,6 @@ import type {
   WorkspaceNode,
 } from '../types';
 import { createInitialVimState, type VimState } from '../utils/vimEngine';
-import { saveWorkspace, todayKey } from '../utils/storage';
 import { soundEngine } from '../utils/soundEngine';
 import { evaluateLuaConfig } from '../utils/luaEngine';
 import {
@@ -137,7 +136,11 @@ export function useAppFocusAndWindow({
       const priorEl = lastNonInspectorElRef.current;
       preInspectorFocusRef.current = {
         el: priorEl,
-        isEditorTextarea: Boolean(priorEl?.classList.contains('mf-editor-textarea')),
+        isEditorTextarea: Boolean(
+          priorEl?.classList.contains('mf-editor-textarea') ||
+          priorEl?.getAttribute('data-editor-input') === 'true' ||
+          priorEl?.closest('.cm-editor')
+        ),
         pane: activePane,
       };
       return;
@@ -304,36 +307,17 @@ export function useAppFocusAndWindow({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Track visible active usage every 30 seconds for personal stats
-  useEffect(() => {
-    const id = window.setInterval(() => {
-      if (document.visibilityState !== 'visible') return;
-      const key = todayKey();
-      setActivity((prev) => {
-        const exists = prev.some((d) => d.date === key);
-        if (!exists) {
-          return [
-            ...prev,
-            { date: key, activeSeconds: 30, keystrokes: 0, wordsWritten: 0, notesCreated: 0, notesEdited: 0 },
-          ];
-        }
-        return prev.map((d) => (d.date === key ? { ...d, activeSeconds: d.activeSeconds + 30 } : d));
-      });
-    }, 30000);
-    return () => window.clearInterval(id);
-  }, [setActivity]);
-
   // Auto-save plugin: silently commit saved baselines after 2.5s of idle editing
+  // (useAppPersistence already handles the debounced disk/IndexedDB workspace write.)
   useEffect(() => {
     if (!activePlugins.has('vscode.auto-save') || !activeFile) return;
     const baseline = savedBaselines[activeFile.id];
     if (baseline === activeFile.content) return;
     const timer = window.setTimeout(() => {
-      saveWorkspace(nodes);
       setSavedBaselines((prev) => ({ ...prev, [activeFile.id]: activeFile.content }));
     }, 2500);
     return () => window.clearTimeout(timer);
-  }, [activePlugins, activeFile, savedBaselines, nodes, setSavedBaselines]);
+  }, [activePlugins, activeFile, savedBaselines, setSavedBaselines]);
 
   // Mirror current theme colors to index.html's pre-hydration boot loader to avoid flash on reload
   useEffect(() => {

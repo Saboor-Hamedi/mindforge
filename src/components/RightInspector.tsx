@@ -66,6 +66,30 @@ interface RightInspectorProps {
   onConsumeExternalPrompt?: () => void;
 }
 
+/** Splits streaming text so already-completed paragraphs are parsed once while the active tail stays plain text. */
+function splitStreamingMarkdown(text: string): { settled: string; live: string } {
+  const len = text.length;
+  if (len < 160) return { settled: '', live: text };
+  // Scan for the last blank-line break (\n\n) that is NOT inside an open fenced code block.
+  let inFence = false;
+  let lastSafeBreak = -1;
+  let i = 0;
+  while (i < len) {
+    const lineEnd = text.indexOf('\n', i);
+    const end = lineEnd === -1 ? len : lineEnd;
+    const line = text.slice(i, end);
+    if (/^\s*```/.test(line)) {
+      inFence = !inFence;
+    } else if (!inFence && line.trim() === '' && i > 0) {
+      lastSafeBreak = end + (lineEnd === -1 ? 0 : 1);
+    }
+    if (lineEnd === -1) break;
+    i = lineEnd + 1;
+  }
+  if (lastSafeBreak <= 0) return { settled: '', live: text };
+  return { settled: text.slice(0, lastSafeBreak), live: text.slice(lastSafeBreak) };
+}
+
 export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
   open,
   activeTab,
@@ -100,9 +124,12 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
   const deferredFiles = useDeferredValue(files);
   const deferredActiveCursorLine = useDeferredValue(activeCursorLine);
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
+  const scrollRafRef = useRef<number | null>(null);
   const savedAgentScrollTopRef = useRef<number>(0);
   const pinnedToBottomRef = useRef<boolean>(true);
   const wasAgentVisibleRef = useRef<boolean>(false);
+  const hasEverOpenedRef = useRef<boolean>(open);
+  if (open) hasEverOpenedRef.current = true;
 
   const accessibleFiles = useMemo(
     () => filterVisibleFiles(filterWorkspaceUserFiles(deferredFiles), excludePatterns),
@@ -139,19 +166,34 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
     externalPromptRequest, onConsumeExternalPrompt,
   });
 
-  // Preserve exact scroll position in Agent chat transcript.
+  // Preserve exact scroll position in Agent chat transcript with rAF-throttled auto-scroll.
   useEffect(() => {
     const isVisible = open && activeTab === 'ai';
     const el = chatScrollRef.current;
     if (isVisible && el) {
       if (!wasAgentVisibleRef.current) {
         el.scrollTop = pinnedToBottomRef.current ? el.scrollHeight : savedAgentScrollTopRef.current;
-      } else if (pinnedToBottomRef.current) {
-        el.scrollTop = el.scrollHeight;
+      } else if (pinnedToBottomRef.current && scrollRafRef.current === null) {
+        scrollRafRef.current = window.requestAnimationFrame(() => {
+          scrollRafRef.current = null;
+          const node = chatScrollRef.current;
+          if (node && pinnedToBottomRef.current) node.scrollTop = node.scrollHeight;
+        });
       }
     }
     wasAgentVisibleRef.current = isVisible;
   }, [open, activeTab, aiMessages, agent.loading, agent.streamingContent]);
+
+  useEffect(() => {
+    return () => {
+      if (scrollRafRef.current !== null) window.cancelAnimationFrame(scrollRafRef.current);
+    };
+  }, []);
+
+  const streamingChunks = useMemo(
+    () => (agent.loading && agent.streamingContent ? splitStreamingMarkdown(agent.streamingContent) : null),
+    [agent.loading, agent.streamingContent]
+  );
 
   const starterActions = useMemo(
     () => [
@@ -184,9 +226,10 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
   );
 
   // Early return is placed AFTER every hook call to strictly obey Rules of Hooks.
-  if (!open) return null;
+  // Once opened once, keep the panel mounted in a hidden wrapper so re-opening Agent is instantaneous.
+  if (!open && !hasEverOpenedRef.current) return null;
 
-  if (splitFile) {
+  if (open && splitFile) {
     return (
       <SplitFileViewer
         splitFile={splitFile}
@@ -212,7 +255,8 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
   return (
     <aside
       data-right-inspector="true"
-      className="flex h-full w-full min-w-0 flex-col"
+      aria-hidden={!open}
+      className={open ? 'flex h-full w-full min-w-0 flex-col' : 'hidden'}
       style={{
         backgroundColor: palette.sidebarBg,
         borderLeft: `1px solid ${hexWithAlpha(palette.border, 0.78)}`,
@@ -406,7 +450,7 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
                   </div>
                 )}
 
-                {agent.loading && agent.streamingContent ? (
+                {agent.loading && streamingChunks ? (
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between text-[11px]">
                       <span className="flex items-center gap-1.5 font-semibold" style={{ color: palette.accent }}>
@@ -423,13 +467,18 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
                       </button>
                     </div>
                     <div className="text-[12.5px] leading-relaxed" style={{ color: palette.text }}>
-                      <MarkdownRenderer
-                        content={agent.streamingContent}
-                        palette={palette}
-                        files={accessibleFiles}
-                        onOpenWikilink={onOpenWikilink}
-                        fontSize={12.5}
-                      />
+                      {streamingChunks.settled && (
+                        <MarkdownRenderer
+                          content={streamingChunks.settled}
+                          palette={palette}
+                          files={accessibleFiles}
+                          onOpenWikilink={onOpenWikilink}
+                          fontSize={12.5}
+                        />
+                      )}
+                      {streamingChunks.live && (
+                        <div className="whitespace-pre-wrap break-words">{streamingChunks.live}</div>
+                      )}
                     </div>
                   </div>
                 ) : agent.loading ? (
@@ -466,11 +515,7 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
                     {aiMessages.length > 0 && aiMessages[aiMessages.length - 1]?.role === 'user' && (
                       <button
                         type="button"
-                        onClick={() => {
-                          const lastUser = aiMessages[aiMessages.length - 1];
-                          onAiMessagesChange(aiMessages.slice(0, -1));
-                          void agent.sendAiPrompt(lastUser.content);
-                        }}
+                        onClick={agent.retryLastPrompt}
                         className="flex shrink-0 cursor-pointer items-center gap-1 rounded px-2 py-1 text-[11px] font-medium text-rose-200 hover:underline"
                       >
                         <RotateCcw className="h-3 w-3" />
