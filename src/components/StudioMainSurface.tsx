@@ -143,7 +143,7 @@ export const StudioMainSurface: React.FC<StudioMainSurfaceProps> = ({
 
   return (
     <main
-      className={`flex min-w-0 flex-1 flex-col overflow-hidden ${settings.zenMode || isTwoPaneStudio ? '' : 'rounded-[5px]'}`}
+      className={`flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${settings.zenMode || isTwoPaneStudio ? '' : 'rounded-[5px]'}`}
       style={{
         backgroundColor: isTwoPaneStudio ? 'transparent' : palette.bg,
         boxShadow:

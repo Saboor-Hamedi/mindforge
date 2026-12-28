@@ -42,6 +42,7 @@ import { useCodeMirrorView } from '../features/editor/hooks/useCodeMirrorView';
 import { EditorOverlays } from '../features/editor/components/EditorOverlays';
 import { LivePreviewPane } from '../features/editor/components/LivePreviewPane';
 import { useEditorLiveAndVim } from '../features/editor/hooks/useEditorLiveAndVim';
+import { CursorEchoEntry, DocEchoEntry } from '../features/editor/cm6/editorEchoGuard';
 
 interface CodeEditorProps {
   file: FileWithPath;
@@ -224,8 +225,8 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   const hidePopoverTimerRef = useRef<number | null>(null);
   const cursorSyncRafRef = useRef<number | null>(null);
   const lastReportedCursorRef = useRef<number>(cursor);
-  const pendingDocEchoesRef = useRef<Array<{ text: string; ts: number }>>([]);
-  const pendingCursorEchoesRef = useRef<Array<{ cursor: number; ts: number }>>([]);
+  const pendingDocEchoesRef = useRef<DocEchoEntry[]>([]);
+  const pendingCursorEchoesRef = useRef<CursorEchoEntry[]>([]);
 
   const effectiveFontSize = Math.round(settings.fontSize * settings.zoomLevel * 10) / 10;
   const isPythonFile = file.language === 'python';

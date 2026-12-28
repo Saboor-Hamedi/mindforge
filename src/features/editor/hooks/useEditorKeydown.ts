@@ -35,6 +35,13 @@ import {
   LspHoverCardState,
   QuickFixMenuState,
 } from './useEditorIntelligence';
+import {
+  CursorEchoEntry,
+  DocEchoEntry,
+  recordCursorEchoEntry,
+  recordDocEchoEntry,
+} from '../cm6/editorEchoGuard';
+import { computeFastNavTarget, keyToFastNavDirection } from './editorKeydownMotion';
 
 function writeToSystemClipboard(text: string): void {
   if (!text) return;
@@ -63,8 +70,8 @@ interface UseEditorKeydownArgs {
   isApplyingExternalRef: React.MutableRefObject<boolean>;
   cursorSyncRafRef: React.MutableRefObject<number | null>;
   lastReportedCursorRef: React.MutableRefObject<number>;
-  pendingDocEchoesRef: React.MutableRefObject<Array<{ text: string; ts: number }>>;
-  pendingCursorEchoesRef: React.MutableRefObject<Array<{ cursor: number; ts: number }>>;
+  pendingDocEchoesRef: React.MutableRefObject<DocEchoEntry[]>;
+  pendingCursorEchoesRef: React.MutableRefObject<CursorEchoEntry[]>;
   wikilinksRef: React.MutableRefObject<Array<{ target: string; start: number; end: number; inComment: boolean }>>;
   onChangeContentRef: React.MutableRefObject<(nextContent: string, nextCursor?: number) => void>;
   onCursorChangeRef: React.MutableRefObject<(nextCursor: number, scrollPct: number) => void>;
@@ -421,60 +428,18 @@ export function useEditorKeydown({
           return;
         }
 
-        // O(log n) fast path for Normal-mode repeat navigation (j/k/h/l/Arrow*/Backspace):
-        // avoids serializing huge files with doc.toString() and keeps the caret strictly scrolled into view.
-        if (
-          currentVim.subMode === 'normal' &&
-          !currentVim.pending &&
-          !currentVim.recordingMacro &&
-          !mod &&
-          !e.altKey &&
-          ['j', 'k', 'h', 'l', 'ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Backspace'].includes(e.key)
-        ) {
-          e.preventDefault();
-          e.stopPropagation();
-          const doc = view.state.doc;
-          const line = doc.lineAt(curPos);
-          let nextCur = curPos;
-          let nextDesiredCol: number | null = null;
-          let label = e.key;
-          if (e.key === 'j' || e.key === 'ArrowDown') {
-            label = 'j';
-            const wantCol = typeof currentVim.desiredCol === 'number' ? currentVim.desiredCol : curPos - line.from;
-            nextDesiredCol = wantCol;
-            if (line.number < doc.lines) {
-              const targetLine = doc.line(line.number + 1);
-              const maxCol = Math.max(0, targetLine.length - 1);
-              nextCur = targetLine.from + Math.min(wantCol, maxCol);
-            }
-          } else if (e.key === 'k' || e.key === 'ArrowUp') {
-            label = 'k';
-            const wantCol = typeof currentVim.desiredCol === 'number' ? currentVim.desiredCol : curPos - line.from;
-            nextDesiredCol = wantCol;
-            if (line.number > 1) {
-              const targetLine = doc.line(line.number - 1);
-              const maxCol = Math.max(0, targetLine.length - 1);
-              nextCur = targetLine.from + Math.min(wantCol, maxCol);
-            }
-          } else if (e.key === 'h' || e.key === 'ArrowLeft') {
-            label = 'h';
-            nextCur = Math.max(line.from, curPos - 1);
-          } else if (e.key === 'l' || e.key === 'ArrowRight') {
-            label = 'l';
-            nextCur = Math.min(Math.max(line.from, line.to - 1), curPos + 1);
-          } else if (e.key === 'Backspace') {
-            label = 'BS';
-            nextCur = Math.max(0, curPos - 1);
-          }
-          isApplyingExternalRef.current = true;
-          view.dispatch({
-            selection: EditorSelection.cursor(nextCur),
-            scrollIntoView: true,
-          });
-          isApplyingExternalRef.current = false;
+        const recordDocEcho = (docText: string, curPosVal: number) => {
+          recordDocEchoEntry(
+            pendingDocEchoesRef.current,
+            pendingCursorEchoesRef.current,
+            docText,
+            curPosVal
+          );
+        };
+
+        const scheduleCursorSync = (nextCur: number) => {
           cursorRef.current = nextCur;
           lastReportedCursorRef.current = nextCur;
-          vimRef.current = { ...currentVim, desiredCol: nextDesiredCol, lastHudKey: label };
           if (cursorSyncRafRef.current === null) {
             cursorSyncRafRef.current = window.setTimeout(() => {
               cursorSyncRafRef.current = null;
@@ -485,12 +450,86 @@ export function useEditorKeydown({
               const totalLines = Math.max(1, liveView.state.doc.lines);
               const pct = totalLines <= 1 ? 0 : Math.round(((lineNum - 1) / (totalLines - 1)) * 100);
               lastReportedCursorRef.current = safeCur;
-              const cursors = pendingCursorEchoesRef.current;
-              cursors.push({ cursor: safeCur, ts: Date.now() });
-              if (cursors.length > 48) cursors.splice(0, cursors.length - 48);
+              recordCursorEchoEntry(pendingCursorEchoesRef.current, safeCur);
               onCursorChangeRef.current(safeCur, pct);
             }, 80);
           }
+        };
+
+        // O(log n) fast path for repeat navigation (j/k/h/l/Arrow* across Normal/Visual/Visual-Line
+        // plus Backspace in Normal mode): skips folded blocks, avoids doc.toString() on huge files,
+        // and scrolls the moving caret head cleanly into view.
+        const fastDir = keyToFastNavDirection(e.key);
+        const isNormalBackspace = currentVim.subMode === 'normal' && e.key === 'Backspace';
+        if (
+          !currentVim.pending &&
+          !currentVim.recordingMacro &&
+          !mod &&
+          !e.altKey &&
+          (fastDir !== null || isNormalBackspace)
+        ) {
+          e.preventDefault();
+          e.stopPropagation();
+          const doc = view.state.doc;
+          const line = doc.lineAt(curPos);
+          let nextCur = curPos;
+          let nextDesiredCol: number | null = currentVim.desiredCol ?? null;
+          let label = e.key;
+          if (isNormalBackspace) {
+            label = 'BS';
+            nextCur = Math.max(0, curPos - 1);
+            nextDesiredCol = null;
+          } else if (fastDir !== null) {
+            label =
+              fastDir === 'down' ? 'j' : fastDir === 'up' ? 'k' : fastDir === 'left' ? 'h' : 'l';
+            const nav = computeFastNavTarget({
+              direction: fastDir,
+              curPos,
+              curLine: { number: line.number, from: line.from, to: line.to, length: line.length },
+              lineCount: doc.lines,
+              desiredCol: typeof currentVim.desiredCol === 'number' ? currentVim.desiredCol : null,
+              isVisualChar: currentVim.subMode === 'visual',
+              getLine: (ln) => {
+                const l = doc.line(ln);
+                return { number: l.number, from: l.from, to: l.to, length: l.length };
+              },
+              getFoldedBlockAtLine: (ln) => getFoldedBlockAtLine(view.state, ln),
+            });
+            nextCur = nav.nextCursor;
+            nextDesiredCol = nav.nextDesiredCol;
+          }
+
+          const isVisualChar = currentVim.subMode === 'visual';
+          const isVisualLine = currentVim.subMode === 'visual_line';
+          const selection =
+            isVisualChar && currentVim.anchor !== null
+              ? (() => {
+                  const anchorPos = Math.max(0, Math.min(currentVim.anchor, doc.length));
+                  return nextCur >= anchorPos
+                    ? EditorSelection.range(anchorPos, Math.min(nextCur + 1, doc.length))
+                    : EditorSelection.range(Math.min(anchorPos + 1, doc.length), nextCur);
+                })()
+              : EditorSelection.cursor(nextCur);
+
+          let visualLinesRange: { fromLine: number; toLine: number } | null = null;
+          if (isVisualLine) {
+            const anchorPos = Math.max(0, Math.min(currentVim.anchor ?? nextCur, doc.length));
+            const expanded = expandLineRangeForFolds(
+              view.state,
+              doc.lineAt(anchorPos).number,
+              doc.lineAt(nextCur).number
+            );
+            visualLinesRange = { fromLine: expanded.startLine, toLine: expanded.endLine };
+          }
+
+          isApplyingExternalRef.current = true;
+          view.dispatch({
+            selection,
+            ...(isVisualLine ? { effects: [setVisualLinesEffect.of(visualLinesRange), EditorView.scrollIntoView(nextCur, { y: 'nearest' })] } : { effects: [EditorView.scrollIntoView(nextCur, { y: 'nearest' })] }),
+          });
+          isApplyingExternalRef.current = false;
+          vimRef.current = { ...currentVim, desiredCol: nextDesiredCol, lastHudKey: label };
+          scheduleCursorSync(nextCur);
           return;
         }
 
@@ -540,6 +579,7 @@ export function useEditorKeydown({
               const yankPct = view.state.doc.lines > 1
                 ? Math.round(((view.state.doc.lineAt(nextCur).number - 1) / (view.state.doc.lines - 1)) * 100)
                 : 0;
+              recordCursorEchoEntry(pendingCursorEchoesRef.current, nextCur);
               onCursorChangeRef.current(nextCur, yankPct);
               onVimChangeRef.current(nextVim);
               onStatusToastRef.current(`Yanked ${totalLines} lines (incl. folded block)`);
@@ -565,7 +605,7 @@ export function useEditorKeydown({
                 selection: EditorSelection.cursor(nextCur),
                 effects: [
                   setVisualLinesEffect.of(null),
-                  EditorView.scrollIntoView(nextCur, { y: 'nearest', yMargin: 48 }),
+                  EditorView.scrollIntoView(nextCur, { y: 'nearest' }),
                 ],
               });
               isApplyingExternalRef.current = false;
@@ -581,6 +621,7 @@ export function useEditorKeydown({
                 lastHudKey: e.key,
               };
               vimRef.current = nextVim;
+              recordDocEcho(nextDoc, nextCur);
               onChangeContentRef.current(nextDoc, nextCur);
               onVimChangeRef.current(nextVim);
               return;
@@ -596,7 +637,7 @@ export function useEditorKeydown({
               selection: EditorSelection.cursor(nextCur),
               effects: [
                 setVisualLinesEffect.of(null),
-                EditorView.scrollIntoView(nextCur, { y: 'nearest', yMargin: 48 }),
+                EditorView.scrollIntoView(nextCur, { y: 'nearest' }),
               ],
             });
             isApplyingExternalRef.current = false;
@@ -614,6 +655,7 @@ export function useEditorKeydown({
               lastHudKey: e.key,
             };
             vimRef.current = nextVim;
+            recordDocEcho(nextDoc, nextCur);
             onChangeContentRef.current(nextDoc, nextCur);
             onVimChangeRef.current(nextVim);
             onStatusToastRef.current(
@@ -673,7 +715,7 @@ export function useEditorKeydown({
             view.dispatch({
               changes: { from: replaceFrom, to: replaceTo, insert: '' },
               selection: EditorSelection.cursor(nextCur),
-              effects: EditorView.scrollIntoView(nextCur, { y: 'nearest', yMargin: 48 }),
+              effects: EditorView.scrollIntoView(nextCur, { y: 'nearest' }),
             });
             isApplyingExternalRef.current = false;
             contentRef.current = nextDoc;
@@ -688,6 +730,7 @@ export function useEditorKeydown({
               lastHudKey: isDeleteToEol ? 'D' : `${e.key}${e.key}`,
             };
             vimRef.current = nextVim;
+            recordDocEcho(nextDoc, nextCur);
             onChangeContentRef.current(nextDoc, nextCur);
             onVimChangeRef.current(nextVim);
             onStatusToastRef.current(
@@ -752,24 +795,16 @@ export function useEditorKeydown({
             }
           }
 
-          const recordDocEcho = (docText: string, curPosVal: number) => {
-            const now = Date.now();
-            const docs = pendingDocEchoesRef.current;
-            docs.push({ text: docText, ts: now });
-            if (docs.length > 32) docs.splice(0, docs.length - 32);
-            const cursors = pendingCursorEchoesRef.current;
-            cursors.push({ cursor: curPosVal, ts: now });
-            if (cursors.length > 48) cursors.splice(0, cursors.length - 48);
-          };
-
           isApplyingExternalRef.current = true;
           if (nextDoc !== docStr) {
             const diff = computeMinimalChange(docStr, nextDoc);
             view.dispatch({
               ...(diff ? { changes: diff } : {}),
               selection,
-              effects: [setVisualLinesEffect.of(visualLinesRange)],
-              scrollIntoView: true,
+              effects: [
+                setVisualLinesEffect.of(visualLinesRange),
+                EditorView.scrollIntoView(nextCur, { y: 'nearest' }),
+              ],
             });
             contentRef.current = nextDoc;
             cursorRef.current = nextCur;
@@ -779,27 +814,12 @@ export function useEditorKeydown({
           } else {
             view.dispatch({
               selection,
-              effects: [setVisualLinesEffect.of(visualLinesRange)],
-              scrollIntoView: true,
+              effects: [
+                setVisualLinesEffect.of(visualLinesRange),
+                EditorView.scrollIntoView(nextCur, { y: 'nearest' }),
+              ],
             });
-            cursorRef.current = nextCur;
-            lastReportedCursorRef.current = nextCur;
-            if (cursorSyncRafRef.current === null) {
-              cursorSyncRafRef.current = window.setTimeout(() => {
-                cursorSyncRafRef.current = null;
-                const liveView = viewRef.current;
-                if (!liveView) return;
-                const safeCur = Math.max(0, Math.min(cursorRef.current, liveView.state.doc.length));
-                const lineNum = liveView.state.doc.lineAt(safeCur).number;
-                const totalLines = Math.max(1, liveView.state.doc.lines);
-                const pct = totalLines <= 1 ? 0 : Math.round(((lineNum - 1) / (totalLines - 1)) * 100);
-                lastReportedCursorRef.current = safeCur;
-                const cursors = pendingCursorEchoesRef.current;
-                cursors.push({ cursor: safeCur, ts: Date.now() });
-                if (cursors.length > 48) cursors.splice(0, cursors.length - 48);
-                onCursorChangeRef.current(safeCur, pct);
-              }, 80);
-            }
+            scheduleCursorSync(nextCur);
           }
           isApplyingExternalRef.current = false;
           vimRef.current = res.vim;

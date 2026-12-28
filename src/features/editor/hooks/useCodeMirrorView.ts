@@ -58,6 +58,14 @@ import {
   visualLinesDecorations,
 } from '../cm6/cmExtensions';
 import { computeMinimalChange } from '../cm6/editorDiff';
+import {
+  consumeMatchingCursorEcho,
+  consumeMatchingDocEcho,
+  CursorEchoEntry,
+  DocEchoEntry,
+  recordCursorEchoEntry,
+  recordDocEchoEntry,
+} from '../cm6/editorEchoGuard';
 import { LspHoverCardState } from './useEditorIntelligence';
 import { reportAppError } from '../../errors/GlobalErrorBell';
 
@@ -93,8 +101,8 @@ interface UseCodeMirrorViewArgs {
   hidePopoverTimerRef: React.MutableRefObject<number | null>;
   cursorSyncRafRef: React.MutableRefObject<number | null>;
   lastReportedCursorRef: React.MutableRefObject<number>;
-  pendingDocEchoesRef: React.MutableRefObject<Array<{ text: string; ts: number }>>;
-  pendingCursorEchoesRef: React.MutableRefObject<Array<{ cursor: number; ts: number }>>;
+  pendingDocEchoesRef: React.MutableRefObject<DocEchoEntry[]>;
+  pendingCursorEchoesRef: React.MutableRefObject<CursorEchoEntry[]>;
   wikilinksRef: React.MutableRefObject<Array<{ target: string; start: number; end: number; inComment: boolean }>>;
   jumpToDefRef: React.MutableRefObject<(realOffset: number, fallbackSymbol?: string) => Promise<void>>;
   triggerHoverRef: React.MutableRefObject<(realOffset: number, left: number, top: number, quiet?: boolean) => Promise<boolean>>;
@@ -179,20 +187,11 @@ export function useCodeMirrorView({
   const previousCursorPropRef = useRef(cursor);
 
   const recordEchoDoc = (text: string, cur: number) => {
-    const now = Date.now();
-    const docs = pendingDocEchoesRef.current;
-    docs.push({ text, ts: now });
-    if (docs.length > 32) docs.splice(0, docs.length - 32);
-    const cursors = pendingCursorEchoesRef.current;
-    cursors.push({ cursor: cur, ts: now });
-    if (cursors.length > 48) cursors.splice(0, cursors.length - 48);
+    recordDocEchoEntry(pendingDocEchoesRef.current, pendingCursorEchoesRef.current, text, cur);
   };
 
   const recordEchoCursor = (cur: number) => {
-    const now = Date.now();
-    const cursors = pendingCursorEchoesRef.current;
-    cursors.push({ cursor: cur, ts: now });
-    if (cursors.length > 48) cursors.splice(0, cursors.length - 48);
+    recordCursorEchoEntry(pendingCursorEchoesRef.current, cur);
   };
 
   scheduleCursorSyncRef.current = (nextCur: number) => {
@@ -511,25 +510,17 @@ export function useCodeMirrorView({
     if (!view) return;
     const fileSwitched = lastFileIdRef.current !== file.id;
     lastFileIdRef.current = file.id;
-    const now = Date.now();
     if (fileSwitched) {
       pendingDocEchoesRef.current = [];
       pendingCursorEchoesRef.current = [];
     } else {
-      // Prune expired echoes
-      const docs = pendingDocEchoesRef.current;
-      while (docs.length > 0 && now - docs[0].ts > 1500) docs.shift();
       if (contentRef.current === file.content && view.state.doc.length === file.content.length) {
-        // Consume matching echo if queued so it cannot stay behind
-        const matchIdx = docs.findIndex((d) => d.text === file.content);
-        if (matchIdx !== -1) docs.splice(0, matchIdx + 1);
+        consumeMatchingDocEcho(pendingDocEchoesRef.current, file.content);
         return;
       }
       // If React just committed an earlier edit that CM6 emitted moments ago while the user
       // kept holding Backspace or typing, consume it and keep CM6's newer live buffer intact.
-      const echoIdx = docs.findIndex((d) => d.text === file.content);
-      if (echoIdx !== -1) {
-        docs.splice(0, echoIdx + 1);
+      if (consumeMatchingDocEcho(pendingDocEchoesRef.current, file.content)) {
         return;
       }
       // Also guard while a rAF flush from CM6 is still waiting to land.
@@ -593,12 +584,7 @@ export function useCodeMirrorView({
     const cursorPropChanged = cursor !== previousCursorPropRef.current;
     previousCursorPropRef.current = cursor;
     if (!cursorPropChanged) return;
-    const now = Date.now();
-    const cursors = pendingCursorEchoesRef.current;
-    while (cursors.length > 0 && now - cursors[0].ts > 1500) cursors.shift();
-    const echoIdx = cursors.findIndex((c) => c.cursor === cursor);
-    if (echoIdx !== -1) {
-      cursors.splice(0, echoIdx + 1);
+    if (consumeMatchingCursorEcho(pendingCursorEchoesRef.current, cursor)) {
       return;
     }
     if (pendingContentSyncRef.current || cursorSyncRafRef.current !== null) {

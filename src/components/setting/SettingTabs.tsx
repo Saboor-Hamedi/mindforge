@@ -80,27 +80,27 @@ export const SettingTabs: React.FC<SettingTabsProps> = ({
                     className="relative flex w-full cursor-pointer items-center gap-2.5 rounded-[5px] px-2.5 py-2 text-left transition-colors hover:bg-[var(--mf-hover)]"
                     style={{
                       backgroundColor: active
-                        ? hexWithAlpha(palette.accent, palette.isLight ? 0.12 : 0.15)
+                        ? hexWithAlpha(palette.surface, palette.isLight ? 0.72 : 0.56)
                         : 'transparent',
                       boxShadow: active
-                        ? `inset 0 0 0 1px ${hexWithAlpha(palette.accent, 0.28)}`
+                        ? `inset 0 0 0 1px ${hexWithAlpha(palette.border, 0.32)}`
                         : 'none',
                     }}
                   >
                     {active && (
                       <span
                         aria-hidden="true"
-                        className="absolute top-2 bottom-2 left-0 w-[2px] rounded-full"
-                        style={{ backgroundColor: palette.accent }}
+                        className="absolute top-2 bottom-2 left-0 w-[2px] rounded-full opacity-75"
+                        style={{ backgroundColor: palette.muted }}
                       />
                     )}
                     <div
                       className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[5px] transition-colors"
                       style={{
                         backgroundColor: active
-                          ? hexWithAlpha(palette.accent, palette.isLight ? 0.2 : 0.22)
-                          : hexWithAlpha(palette.surface, palette.isLight ? 0.85 : 0.65),
-                        color: active ? palette.accent : hexWithAlpha(palette.text, 0.68),
+                          ? hexWithAlpha(palette.text, palette.isLight ? 0.08 : 0.1)
+                          : hexWithAlpha(palette.surface, palette.isLight ? 0.75 : 0.45),
+                        color: active ? palette.text : hexWithAlpha(palette.text, 0.62),
                       }}
                     >
                       {item.icon}

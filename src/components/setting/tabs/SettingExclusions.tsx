@@ -120,18 +120,18 @@ export const SettingExclusions: React.FC<SettingExclusionsProps> = ({
                 className="flex cursor-pointer items-center gap-1.5 rounded-[5px] px-2.5 py-1.5 text-[11.5px] font-medium transition-all hover:bg-[var(--mf-hover-strong)]"
                 style={{
                   backgroundColor: active
-                    ? hexWithAlpha(palette.surface, 0.5)
+                    ? hexWithAlpha(palette.surface, 0.42)
                     : palette.bg,
                   border: `1px solid ${
                     active
-                      ? hexWithAlpha(palette.accent, 0.34)
+                      ? hexWithAlpha(palette.border, 0.28)
                       : hexWithAlpha(palette.border, 0.34)
                   }`,
-                  color: active ? hexWithAlpha(palette.text, 0.72) : hexWithAlpha(palette.text, 0.78),
+                  color: active ? hexWithAlpha(palette.text, 0.68) : hexWithAlpha(palette.text, 0.8),
                   opacity: active ? 0.72 : 1,
                 }}
               >
-                {active && <Check className="h-3 w-3 opacity-80" style={{ color: palette.accent }} />}
+                {active && <Check className="h-3 w-3 opacity-70" style={{ color: palette.muted }} />}
                 <span>{preset.pattern}</span>
               </button>
             );
@@ -151,24 +151,28 @@ export const SettingExclusions: React.FC<SettingExclusionsProps> = ({
             value={customExcludeDraft}
             onChange={(e) => onCustomDraftChange(e.target.value)}
             placeholder="e.g. *.log, .cache, src/secrets.ts"
-            className="flex-1 rounded-[6px] px-3 py-1.5 font-mono text-[12px] outline-none"
+            className="flex-1 rounded-[5px] px-3 py-1.5 font-mono text-[12px] outline-none"
             style={{
               backgroundColor: palette.bg,
-              border: `1px solid ${hexWithAlpha(palette.border, 0.48)}`,
+              border: `1px solid ${hexWithAlpha(palette.border, 0.42)}`,
               color: palette.text,
             }}
           />
           <button
             type="submit"
-            className="cursor-pointer rounded-[6px] px-3.5 py-1.5 text-[12px] font-semibold"
-            style={{ backgroundColor: palette.accent, color: palette.bg }}
+            className="cursor-pointer rounded-[5px] px-3.5 py-1.5 text-[12px] font-medium transition-colors hover:bg-[var(--mf-hover-strong)]"
+            style={{
+              backgroundColor: hexWithAlpha(palette.surface, 0.72),
+              border: `1px solid ${hexWithAlpha(palette.border, 0.42)}`,
+              color: hexWithAlpha(palette.text, 0.88),
+            }}
           >
             Add
           </button>
           <button
             type="button"
             onClick={() => onResetDefaults(DEFAULT_EXCLUDE_PATTERNS)}
-            className="cursor-pointer rounded-[6px] px-3 py-1.5 text-[12px] font-medium"
+            className="cursor-pointer rounded-[5px] px-3 py-1.5 text-[12px] font-medium"
             style={settingButtonStyle(palette)}
           >
             Defaults
@@ -209,10 +213,10 @@ export const SettingExclusions: React.FC<SettingExclusionsProps> = ({
             style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.26)}` }}
           >
             <div
-              className="flex flex-1 items-center gap-2 rounded-[6px] px-2.5 py-1.5"
+              className="flex flex-1 items-center gap-2 rounded-[5px] px-2.5 py-1.5"
               style={{
                 backgroundColor: palette.bg,
-                border: `1px solid ${hexWithAlpha(palette.border, 0.42)}`,
+                border: `1px solid ${hexWithAlpha(palette.border, 0.38)}`,
               }}
             >
               <Search className="h-3.5 w-3.5 shrink-0 opacity-60" style={{ color: palette.muted }} />
@@ -239,10 +243,10 @@ export const SettingExclusions: React.FC<SettingExclusionsProps> = ({
               onClick={() => setOnlyHidden((v) => !v)}
               className="flex cursor-pointer items-center gap-1.5 rounded-[5px] px-2.5 py-1.5 text-[11.5px] font-medium transition-all hover:bg-[var(--mf-hover)]"
               style={{
-                backgroundColor: onlyHidden ? hexWithAlpha(palette.surface, 0.55) : palette.bg,
-                border: `1px solid ${onlyHidden ? hexWithAlpha(palette.accent, 0.34) : hexWithAlpha(palette.border, 0.38)}`,
-                color: onlyHidden ? hexWithAlpha(palette.text, 0.8) : hexWithAlpha(palette.text, 0.72),
-                opacity: onlyHidden ? 0.82 : 1,
+                backgroundColor: onlyHidden ? hexWithAlpha(palette.surface, 0.44) : palette.bg,
+                border: `1px solid ${onlyHidden ? hexWithAlpha(palette.border, 0.28) : hexWithAlpha(palette.border, 0.36)}`,
+                color: onlyHidden ? hexWithAlpha(palette.text, 0.72) : hexWithAlpha(palette.text, 0.74),
+                opacity: onlyHidden ? 0.78 : 1,
               }}
             >
               <EyeOff className="h-3 w-3" />
@@ -269,7 +273,7 @@ export const SettingExclusions: React.FC<SettingExclusionsProps> = ({
                 >
                   <div className="flex min-w-0 items-center gap-2.5">
                     {item.kind === 'folder' ? (
-                      <Folder className="h-3.5 w-3.5 shrink-0" style={{ color: item.excluded ? palette.muted : palette.accent }} />
+                      <Folder className="h-3.5 w-3.5 shrink-0" style={{ color: item.excluded ? palette.muted : hexWithAlpha(palette.text, 0.68) }} />
                     ) : (
                       <FileText className="h-3.5 w-3.5 shrink-0" style={{ color: palette.muted }} />
                     )}
