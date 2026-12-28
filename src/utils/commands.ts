@@ -208,9 +208,9 @@ export const COMMAND_CATALOG: CommandCatalogItem[] = [
     cmd: 'live',
     usage: ':live',
     category: 'Neovim & Lua',
-    description: 'Inline Markdown rendering for .md files',
-    details: 'Enables live formatted rendering for headings, links, checklists, and callouts while editing Markdown files.',
-    examples: [':live'],
+    description: 'Toggle Live Server auto-reloading preview',
+    details: 'Starts or stops the Live Server preview for HTML/CSS/JS files. Use :raw or :md to switch Markdown inline rendering.',
+    examples: [':live', ':liveserver'],
   },
   {
     cmd: 'raw',

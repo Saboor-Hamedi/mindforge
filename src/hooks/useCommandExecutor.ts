@@ -698,10 +698,6 @@ export function useCommandExecutor({
         case 'zen':
           updateSettings({ zenMode: !settings.zenMode });
           break;
-        case 'live':
-          updateSettings({ inlineMode: true });
-          showToast('Live Inline Markdown enabled');
-          break;
         case 'raw':
           updateSettings({ inlineMode: false });
           showToast('Raw Syntax mode enabled');
