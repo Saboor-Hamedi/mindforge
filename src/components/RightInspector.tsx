@@ -51,6 +51,7 @@ import {
   ThemePalette,
 } from '../types';
 import { buildAgentIdeKnowledgeContext } from '../utils/appDataIndex';
+import { isHtmlResponseText, runDirectAgent } from '../features/agent/directAgentClient';
 import {
   AGENT_PROVIDERS,
   AgentConfigState,
@@ -414,43 +415,73 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
     };
 
     let accumulated = '';
+    let lastFlushAt = 0;
     const savedApiKey = (activeProviderEntry?.apiKey || '').trim();
     const requestHeaders: Record<string, string> = {
       'Content-Type': 'application/json',
       'X-Agent-Provider': agentConfig.activeProvider,
     };
     if (savedApiKey) requestHeaders['X-Agent-Api-Key'] = savedApiKey;
-    try {
-      const res = await fetch('/api/ai/stream', {
-        method: 'POST',
-        headers: requestHeaders,
-        body: JSON.stringify(payload),
-        signal: controller.signal,
-      });
+    const activeModel = activeProviderEntry?.model || activeProviderMeta.defaultModel;
+    const activeBaseUrl = activeProviderEntry?.baseUrl || activeProviderMeta.defaultBaseUrl;
 
-      const contentType = res.headers.get('content-type') || '';
-      if (!res.ok || !res.body || !contentType.includes('text/event-stream')) {
-        // Fallback cleanly to non-streaming /api/ai or surface JSON error
-        const errData = await res.json().catch(() => ({} as { error?: string }));
-        if (!res.ok) {
-          throw new Error(errData.error || 'Mentor request failed');
-        }
-        const fallbackRes = await fetch('/api/ai', {
+    const runDirectFallback = async () => {
+      if (!savedApiKey) {
+        throw new Error(
+          `No API key configured for ${activeProviderMeta.label}. Open Settings → AI Agent to add your key.`
+        );
+      }
+      await runDirectAgent({
+        payload,
+        provider: agentConfig.activeProvider,
+        apiKey: savedApiKey,
+        model: activeModel,
+        baseUrl: activeBaseUrl,
+        signal: controller.signal,
+        onTool: (detail) => {
+          React.startTransition(() => {
+            setActiveTools((prev) => [...prev.slice(-4), detail]);
+          });
+        },
+        onDelta: (text) => {
+          accumulated += text;
+          const now = performance.now();
+          if (now - lastFlushAt >= 90) {
+            lastFlushAt = now;
+            const snap = accumulated;
+            React.startTransition(() => {
+              setStreamingContent(snap);
+            });
+          }
+        },
+      });
+      if (accumulated) {
+        const finalSnap = accumulated;
+        React.startTransition(() => setStreamingContent(finalSnap));
+      }
+    };
+
+    try {
+      let res: Response | null = null;
+      try {
+        res = await fetch('/api/ai/stream', {
           method: 'POST',
           headers: requestHeaders,
           body: JSON.stringify(payload),
           signal: controller.signal,
         });
-        const fallbackData = (await fallbackRes.json()) as { reply?: string; error?: string };
-        if (!fallbackRes.ok || !fallbackData.reply) {
-          throw new Error(fallbackData.error || 'Mentor request failed');
-        }
-        accumulated = fallbackData.reply;
-      } else {
+      } catch (fetchErr) {
+        if (controller.signal.aborted) throw fetchErr;
+        // Server unreachable (e.g. packaged desktop runtime): talk to provider directly.
+        await runDirectFallback();
+      }
+
+      if (res) {
+      const contentType = (res.headers.get('content-type') || '').toLowerCase();
+      if (res.ok && res.body && contentType.includes('text/event-stream')) {
         const reader = res.body.getReader();
         const decoder = new TextDecoder();
         let buffer = '';
-        let lastFlushAt = 0;
 
         while (true) {
           const { done, value } = await reader.read();
@@ -503,6 +534,62 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
           const finalSnap = accumulated;
           React.startTransition(() => setStreamingContent(finalSnap));
         }
+      } else {
+        // Read the body as text first: packaged Tauri builds return index.html for /api/*
+        // instead of JSON, so parsing blindly could throw "Unexpected token '<'".
+        const rawText = await res.text().catch(() => '');
+        const backendMissing = res.status === 404 || res.status === 405;
+        if (contentType.includes('text/html') || isHtmlResponseText(rawText) || backendMissing) {
+          await runDirectFallback();
+        } else if (!res.ok) {
+          let message = `Mentor request failed (HTTP ${res.status})`;
+          try {
+            const parsed = JSON.parse(rawText) as { error?: string };
+            if (parsed.error) message = parsed.error;
+          } catch {
+            if (rawText.trim() && rawText.length < 300) message = rawText.trim();
+          }
+          throw new Error(message);
+        } else {
+          let handled = false;
+          if (rawText.trim()) {
+            try {
+              const parsed = JSON.parse(rawText) as { reply?: string; error?: string };
+              if (parsed.error) throw new Error(parsed.error);
+              if (typeof parsed.reply === 'string') {
+                accumulated = parsed.reply;
+                handled = true;
+              }
+            } catch (parseErr) {
+              if (parseErr instanceof Error && !(parseErr instanceof SyntaxError)) throw parseErr;
+            }
+          }
+          if (!handled) {
+            const fallbackRes = await fetch('/api/ai', {
+              method: 'POST',
+              headers: requestHeaders,
+              body: JSON.stringify(payload),
+              signal: controller.signal,
+            });
+            const fallbackType = (fallbackRes.headers.get('content-type') || '').toLowerCase();
+            const fallbackText = await fallbackRes.text().catch(() => '');
+            if (fallbackType.includes('text/html') || isHtmlResponseText(fallbackText)) {
+              await runDirectFallback();
+            } else {
+              let fallbackData: { reply?: string; error?: string } = {};
+              try {
+                fallbackData = JSON.parse(fallbackText) as { reply?: string; error?: string };
+              } catch {
+                fallbackData = {};
+              }
+              if (!fallbackRes.ok || !fallbackData.reply) {
+                throw new Error(fallbackData.error || 'Mentor request failed');
+              }
+              accumulated = fallbackData.reply;
+            }
+          }
+        }
+      }
       }
 
       if (accumulated.trim()) {
