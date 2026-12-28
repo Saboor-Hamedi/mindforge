@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.3.6 (2026-12-28)
+
+### Highlights
+- feat(settings): add Update tab, dynamic Version component, and statusbar version
+- Polish: app has polished, definition, go to line, terminal all has polished.
+- feat(editor): add v1.3.4 updates including inline rename, disk fallback, and CM6 polish
+
 ## v1.3.2 (2026-12-26)
 
 ### Highlights
