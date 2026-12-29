@@ -63,8 +63,17 @@ export function loadPersistedVimData(): PersistedVimData {
   }
 }
 
-export function savePersistedVimData(data: PersistedVimData): void {
-  if (typeof window === 'undefined') return;
+let saveTimer: number | null = null;
+let pendingSaveData: PersistedVimData | null = null;
+
+function flushPersistedVimData(): void {
+  if (saveTimer !== null && typeof window !== 'undefined') {
+    window.clearTimeout(saveTimer);
+    saveTimer = null;
+  }
+  if (!pendingSaveData || typeof window === 'undefined') return;
+  const data = pendingSaveData;
+  pendingSaveData = null;
   try {
     const trimmed: PersistedVimData = {
       registers: data.registers,
@@ -77,6 +86,13 @@ export function savePersistedVimData(data: PersistedVimData): void {
   } catch {
     // ignore storage errors
   }
+}
+
+export function savePersistedVimData(data: PersistedVimData): void {
+  if (typeof window === 'undefined') return;
+  pendingSaveData = data;
+  if (saveTimer !== null) return;
+  saveTimer = window.setTimeout(flushPersistedVimData, 500);
 }
 
 /**

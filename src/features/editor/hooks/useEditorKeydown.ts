@@ -5,7 +5,7 @@
  * and Insert-mode completion triggers.
  * @calledBy src/components/CodeEditor.tsx
  */
-import React, { useCallback } from 'react';
+import React, { useCallback, useEffect, useRef } from 'react';
 import { EditorSelection } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { foldAll, foldCode, unfoldAll, unfoldCode } from '@codemirror/language';
@@ -28,6 +28,8 @@ import {
   getFoldedBlockAtLine,
   getLinewiseDeleteRange,
 } from '../cm6/editorDiff';
+import { computeFastNavTarget, keyToFastNavDirection } from './editorKeydownMotion';
+import { useEditorStore } from '../../../stores/useEditorStore';
 import { KeySoundKind } from '../../../utils/soundEngine';
 import { getIdentifierAtOffset } from '../../../utils/symbolNav';
 import {
@@ -140,6 +142,13 @@ export function useEditorKeydown({
   applyAutocompleteItem,
   applyQuickFix,
 }: UseEditorKeydownArgs) {
+  const acTimerRef = useRef<number | null>(null);
+  useEffect(() => {
+    return () => {
+      if (acTimerRef.current !== null) window.clearTimeout(acTimerRef.current);
+    };
+  }, []);
+
   return useCallback(
     (e: React.KeyboardEvent<HTMLDivElement>) => {
       const view = viewRef.current;
@@ -422,7 +431,8 @@ export function useEditorKeydown({
         }
 
         // O(log n) fast path for Normal-mode repeat navigation (j/k/h/l/Arrow*/Backspace):
-        // avoids serializing huge files with doc.toString() and keeps the caret strictly scrolled into view.
+        // uses computeFastNavTarget so folded blocks are skipped cleanly without stalling inside hidden lines,
+        // and avoids serializing huge files with doc.toString().
         if (
           currentVim.subMode === 'normal' &&
           !currentVim.pending &&
@@ -435,33 +445,27 @@ export function useEditorKeydown({
           e.stopPropagation();
           const doc = view.state.doc;
           const line = doc.lineAt(curPos);
+          const dir = keyToFastNavDirection(e.key);
           let nextCur = curPos;
           let nextDesiredCol: number | null = null;
           let label = e.key;
-          if (e.key === 'j' || e.key === 'ArrowDown') {
-            label = 'j';
-            const wantCol = typeof currentVim.desiredCol === 'number' ? currentVim.desiredCol : curPos - line.from;
-            nextDesiredCol = wantCol;
-            if (line.number < doc.lines) {
-              const targetLine = doc.line(line.number + 1);
-              const maxCol = Math.max(0, targetLine.length - 1);
-              nextCur = targetLine.from + Math.min(wantCol, maxCol);
-            }
-          } else if (e.key === 'k' || e.key === 'ArrowUp') {
-            label = 'k';
-            const wantCol = typeof currentVim.desiredCol === 'number' ? currentVim.desiredCol : curPos - line.from;
-            nextDesiredCol = wantCol;
-            if (line.number > 1) {
-              const targetLine = doc.line(line.number - 1);
-              const maxCol = Math.max(0, targetLine.length - 1);
-              nextCur = targetLine.from + Math.min(wantCol, maxCol);
-            }
-          } else if (e.key === 'h' || e.key === 'ArrowLeft') {
-            label = 'h';
-            nextCur = Math.max(line.from, curPos - 1);
-          } else if (e.key === 'l' || e.key === 'ArrowRight') {
-            label = 'l';
-            nextCur = Math.min(Math.max(line.from, line.to - 1), curPos + 1);
+          if (dir) {
+            label = dir === 'down' ? 'j' : dir === 'up' ? 'k' : dir === 'left' ? 'h' : 'l';
+            const nav = computeFastNavTarget({
+              direction: dir,
+              curPos,
+              curLine: { number: line.number, from: line.from, to: line.to, length: line.length },
+              lineCount: doc.lines,
+              desiredCol: typeof currentVim.desiredCol === 'number' ? currentVim.desiredCol : null,
+              isVisualChar: false,
+              getLine: (num) => {
+                const ln = doc.line(num);
+                return { number: ln.number, from: ln.from, to: ln.to, length: ln.length };
+              },
+              getFoldedBlockAtLine: (num) => getFoldedBlockAtLine(view.state, num),
+            });
+            nextCur = nav.nextCursor;
+            nextDesiredCol = nav.nextDesiredCol;
           } else if (e.key === 'Backspace') {
             label = 'BS';
             nextCur = Math.max(0, curPos - 1);
@@ -475,6 +479,16 @@ export function useEditorKeydown({
           cursorRef.current = nextCur;
           lastReportedCursorRef.current = nextCur;
           vimRef.current = { ...currentVim, desiredCol: nextDesiredCol, lastHudKey: label };
+          const fastLine = doc.lineAt(nextCur);
+          const fastPct = doc.lines <= 1 ? 0 : Math.round(((fastLine.number - 1) / (doc.lines - 1)) * 100);
+          useEditorStore.getState().setCursorMetrics({
+            cursorOffset: nextCur,
+            row: fastLine.number,
+            col: nextCur - fastLine.from + 1,
+            scrollPct: fastPct,
+            lineCount: doc.lines,
+            charCount: doc.length,
+          });
           if (cursorSyncRafRef.current === null) {
             cursorSyncRafRef.current = window.setTimeout(() => {
               cursorSyncRafRef.current = null;
@@ -489,7 +503,7 @@ export function useEditorKeydown({
               cursors.push({ cursor: safeCur, ts: Date.now() });
               if (cursors.length > 48) cursors.splice(0, cursors.length - 48);
               onCursorChangeRef.current(safeCur, pct);
-            }, 80);
+            }, 250);
           }
           return;
         }
@@ -798,7 +812,7 @@ export function useEditorKeydown({
                 cursors.push({ cursor: safeCur, ts: Date.now() });
                 if (cursors.length > 48) cursors.splice(0, cursors.length - 48);
                 onCursorChangeRef.current(safeCur, pct);
-              }, 80);
+              }, 250);
             }
           }
           isApplyingExternalRef.current = false;
@@ -854,21 +868,30 @@ export function useEditorKeydown({
         }
       }
 
-      // Live Insert-mode autocomplete trigger after typing identifier chars / dot / slash
+      // Live Insert-mode autocomplete trigger (debounced for 98+ WPM bursts so rapid typing
+      // never serializes doc.toString() or forces coordsAtPos/getBoundingClientRect reflow mid-word)
       if (currentVim.subMode === 'insert' && !mod && !e.altKey) {
         if (e.key.length === 1 && /[A-Za-z0-9_$.\/[\]<:-]/.test(e.key)) {
-          window.requestAnimationFrame(() => {
+          if (acTimerRef.current !== null) window.clearTimeout(acTimerRef.current);
+          acTimerRef.current = window.setTimeout(() => {
+            acTimerRef.current = null;
             const liveView = viewRef.current;
             if (!liveView) return;
             updateAutocompleteAt(liveView.state.doc.toString(), liveView.state.selection.main.head, false);
-          });
+          }, 180);
         } else if (e.key === 'Backspace' && autocomplete) {
-          window.requestAnimationFrame(() => {
+          if (acTimerRef.current !== null) window.clearTimeout(acTimerRef.current);
+          acTimerRef.current = window.setTimeout(() => {
+            acTimerRef.current = null;
             const liveView = viewRef.current;
             if (!liveView) return;
             updateAutocompleteAt(liveView.state.doc.toString(), liveView.state.selection.main.head, false);
-          });
+          }, 120);
         } else if (e.key === ' ' || e.key === ';' || e.key === ',') {
+          if (acTimerRef.current !== null) {
+            window.clearTimeout(acTimerRef.current);
+            acTimerRef.current = null;
+          }
           if (autocomplete) setAutocomplete(null);
         }
       }

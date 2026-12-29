@@ -38,6 +38,7 @@ import { Diagnostic as CmDiagnostic, setDiagnostics as setCmDiagnostics } from '
 import { AppSettings, CodeDiagnostic, FileWithPath, ThemePalette } from '../../../types';
 import { VimState } from '../../../utils/vimEngine';
 import { getIdentifierAtOffset } from '../../../utils/symbolNav';
+import { hexWithAlpha } from '../../../data/themes';
 import { buildMfEditorTheme } from '../cm6/cmTheme';
 import { getCmLanguageExtension } from '../cm6/cmLanguages';
 import {
@@ -60,6 +61,7 @@ import {
 import { computeMinimalChange } from '../cm6/editorDiff';
 import { LspHoverCardState } from './useEditorIntelligence';
 import { reportAppError } from '../../errors/GlobalErrorBell';
+import { useEditorStore } from '../../../stores/useEditorStore';
 
 interface UseCodeMirrorViewArgs {
   file: FileWithPath;
@@ -171,8 +173,8 @@ export function useCodeMirrorView({
   const markupComp = useRef(new Compartment()).current;
   const indentComp = useRef(new Compartment()).current;
   const scheduleCursorSyncRef = useRef<((pos: number) => void) | null>(null);
-  const contentSyncRafRef = useRef<number | null>(null);
-  const pendingContentSyncRef = useRef<{ text: string; cursor: number } | null>(null);
+  const contentSyncTimerRef = useRef<number | null>(null);
+  const pendingContentSyncRef = useRef<{ cursor: number } | null>(null);
   // Only treat an actual cursor prop change as an external navigation request.
   // The parent may re-render for diagnostics, streaming, or other state while the
   // throttled cursor report is pending; replaying that unchanged prop snaps CM6 back.
@@ -198,6 +200,21 @@ export function useCodeMirrorView({
   scheduleCursorSyncRef.current = (nextCur: number) => {
     cursorRef.current = nextCur;
     lastReportedCursorRef.current = nextCur;
+    const liveViewNow = viewRef.current;
+    if (liveViewNow) {
+      const safeCur = Math.max(0, Math.min(nextCur, liveViewNow.state.doc.length));
+      const lineObj = liveViewNow.state.doc.lineAt(safeCur);
+      const totalLines = Math.max(1, liveViewNow.state.doc.lines);
+      const pct = totalLines <= 1 ? 0 : Math.round(((lineObj.number - 1) / (totalLines - 1)) * 100);
+      useEditorStore.getState().setCursorMetrics({
+        cursorOffset: safeCur,
+        row: lineObj.number,
+        col: safeCur - lineObj.from + 1,
+        scrollPct: pct,
+        lineCount: totalLines,
+        charCount: liveViewNow.state.doc.length,
+      });
+    }
     if (cursorSyncRafRef.current === null) {
       cursorSyncRafRef.current = window.setTimeout(() => {
         cursorSyncRafRef.current = null;
@@ -210,22 +227,38 @@ export function useCodeMirrorView({
         lastReportedCursorRef.current = safeCur;
         recordEchoCursor(safeCur);
         onCursorChangeRef.current(safeCur, pct);
-      }, 80);
+      }, 250);
     }
   };
 
-  const scheduleContentSync = (text: string, nextCursor: number) => {
-    pendingContentSyncRef.current = { text, cursor: nextCursor };
-    if (contentSyncRafRef.current !== null) return;
-    contentSyncRafRef.current = window.requestAnimationFrame(() => {
-      contentSyncRafRef.current = null;
-      const pending = pendingContentSyncRef.current;
-      pendingContentSyncRef.current = null;
-      if (pending) {
-        recordEchoDoc(pending.text, pending.cursor);
-        onChangeContentRef.current(pending.text, pending.cursor);
-      }
-    });
+  const flushContentSync = useCallback(() => {
+    if (contentSyncTimerRef.current !== null) {
+      window.clearTimeout(contentSyncTimerRef.current);
+      contentSyncTimerRef.current = null;
+    }
+    const pending = pendingContentSyncRef.current;
+    pendingContentSyncRef.current = null;
+    const liveView = viewRef.current;
+    if (!pending || !liveView) return;
+    const nextText = liveView.state.doc.toString();
+    const nextCur = liveView.state.selection.main.head;
+    contentRef.current = nextText;
+    cursorRef.current = nextCur;
+    lastReportedCursorRef.current = nextCur;
+    recordEchoDoc(nextText, nextCur);
+    onChangeContentRef.current(nextText, nextCur);
+  }, [viewRef, contentRef, cursorRef, lastReportedCursorRef, onChangeContentRef]);
+
+  const scheduleContentSync = (nextCursor: number) => {
+    // Only record cursor flag on the hot keystroke path — NEVER call doc.toString() per keystroke!
+    pendingContentSyncRef.current = { cursor: nextCursor };
+    if (contentSyncTimerRef.current !== null) {
+      window.clearTimeout(contentSyncTimerRef.current);
+    }
+    contentSyncTimerRef.current = window.setTimeout(() => {
+      contentSyncTimerRef.current = null;
+      flushContentSync();
+    }, 250);
   };
 
   // Mount CodeMirror 6 EditorView ONCE per mounted editor pane
@@ -298,12 +331,21 @@ export function useCodeMirrorView({
         EditorView.updateListener.of((update) => {
           if (isApplyingExternalRef.current) return;
           if (update.docChanged) {
-            const nextText = update.state.doc.toString();
             const nextCur = update.state.selection.main.head;
-            contentRef.current = nextText;
+            const lineObj = update.state.doc.lineAt(nextCur);
+            const totalLines = Math.max(1, update.state.doc.lines);
+            const pct = totalLines <= 1 ? 0 : Math.round(((lineObj.number - 1) / (totalLines - 1)) * 100);
             cursorRef.current = nextCur;
             lastReportedCursorRef.current = nextCur;
-            scheduleContentSync(nextText, nextCur);
+            useEditorStore.getState().setCursorMetrics({
+              cursorOffset: nextCur,
+              row: lineObj.number,
+              col: nextCur - lineObj.from + 1,
+              scrollPct: pct,
+              lineCount: totalLines,
+              charCount: update.state.doc.length,
+            });
+            scheduleContentSync(nextCur);
           } else if (update.selectionSet) {
             const nextCur = update.state.selection.main.head;
             if (nextCur !== cursorRef.current) {
@@ -393,18 +435,26 @@ export function useCodeMirrorView({
     const rafFocus = window.requestAnimationFrame(tryFocusEditor);
     const bootFocusTimer = window.setTimeout(tryFocusEditor, 180);
 
+    const onBlurFlush = () => flushContentSync();
+    view.dom.addEventListener('focusout', onBlurFlush);
+    window.addEventListener('beforeunload', onBlurFlush);
+
     return () => {
+      view.dom.removeEventListener('focusout', onBlurFlush);
+      window.removeEventListener('beforeunload', onBlurFlush);
       window.cancelAnimationFrame(rafFocus);
       window.clearTimeout(bootFocusTimer);
-      if (contentSyncRafRef.current !== null) {
-        window.cancelAnimationFrame(contentSyncRafRef.current);
-        contentSyncRafRef.current = null;
+      if (contentSyncTimerRef.current !== null) {
+        window.clearTimeout(contentSyncTimerRef.current);
+        contentSyncTimerRef.current = null;
       }
       const pendingContent = pendingContentSyncRef.current;
       pendingContentSyncRef.current = null;
       if (pendingContent) {
-        recordEchoDoc(pendingContent.text, pendingContent.cursor);
-        queueMicrotask(() => onChangeContentRef.current(pendingContent.text, pendingContent.cursor));
+        const finalText = view.state.doc.toString();
+        const finalCur = view.state.selection.main.head;
+        recordEchoDoc(finalText, finalCur);
+        queueMicrotask(() => onChangeContentRef.current(finalText, finalCur));
       }
       if (cursorSyncRafRef.current !== null) {
         window.clearTimeout(cursorSyncRafRef.current);
@@ -424,20 +474,56 @@ export function useCodeMirrorView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Reconfigure CM6 compartments independently so Vim mode switches (i/v/V/Esc) never
-  // re-parse the language grammar or rebuild indent guides, line numbers, or markup plugins.
+  // Toggle Vim mode / caret style via CSS custom properties on view.dom (0ms, zero theme rebuilds,
+  // zero selector-prefixing bugs — exact block, underline, and beam carets in every mode!)
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    const cl = view.dom.classList;
+    cl.remove('mf-vim-normal', 'mf-vim-insert', 'mf-vim-visual', 'mf-vim-visual_line');
+    cl.add(`mf-vim-${vim.subMode}`);
+
+    const isLight = Boolean(palette.isLight);
+    const isBlockCaret =
+      vim.subMode === 'normal' ||
+      (vim.subMode === 'insert' && settings.caretKind === 'block');
+    const isUnderlineCaret = vim.subMode === 'insert' && settings.caretKind === 'underline';
+
+    const style = view.dom.style;
+    if (isBlockCaret) {
+      style.setProperty('--mf-cursor-bl', `0.62em solid ${hexWithAlpha(palette.accent, isLight ? 0.42 : 0.48)}`);
+      style.setProperty('--mf-cursor-bb', 'none');
+      style.setProperty('--mf-cursor-w', 'auto');
+      style.setProperty('--mf-cursor-ml', '0');
+    } else if (isUnderlineCaret) {
+      style.setProperty('--mf-cursor-bl', 'none');
+      style.setProperty('--mf-cursor-bb', `2px solid ${palette.accent}`);
+      style.setProperty('--mf-cursor-w', '0.62em');
+      style.setProperty('--mf-cursor-ml', '0');
+    } else {
+      style.setProperty('--mf-cursor-bl', `2px solid ${palette.accent}`);
+      style.setProperty('--mf-cursor-bb', 'none');
+      style.setProperty('--mf-cursor-w', 'auto');
+      style.setProperty('--mf-cursor-ml', '-1px');
+    }
+
+    if (vim.subMode !== 'visual_line') {
+      view.dispatch({ effects: setVisualLinesEffect.of(null) });
+    }
+  }, [vim.subMode, settings.caretKind, palette.accent, palette.isLight, viewRef]);
+
+  // Reconfigure CM6 theme only when visual palette/settings/font actually change (never on Vim mode switches).
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return;
     view.dispatch({
       effects: [
-        ...(vim.subMode !== 'visual_line' ? [setVisualLinesEffect.of(null)] : []),
         themeComp.reconfigure(
-          buildMfEditorTheme({ palette, settings, effectiveFontSize, vimSubMode: vim.subMode })
+          buildMfEditorTheme({ palette, settings, effectiveFontSize, vimSubMode: vimRef.current.subMode })
         ),
       ],
     });
-  }, [palette, settings, effectiveFontSize, vim.subMode, themeComp, viewRef]);
+  }, [palette, settings, effectiveFontSize, themeComp, vimRef, viewRef]);
 
   useEffect(() => {
     const view = viewRef.current;
@@ -537,9 +623,9 @@ export function useCodeMirrorView({
         return;
       }
     }
-    if (contentSyncRafRef.current !== null) {
-      window.cancelAnimationFrame(contentSyncRafRef.current);
-      contentSyncRafRef.current = null;
+    if (contentSyncTimerRef.current !== null) {
+      window.clearTimeout(contentSyncTimerRef.current);
+      contentSyncTimerRef.current = null;
     }
     pendingContentSyncRef.current = null;
     const currentDoc = view.state.doc.toString();

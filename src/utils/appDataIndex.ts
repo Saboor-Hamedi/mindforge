@@ -3,10 +3,9 @@ import { IDE_DOC_PAGES, KEYBOARD_SHORTCUTS } from '../data/ideDocs';
 import { MARKETPLACE_PLUGINS } from '../data/plugins';
 import { COMMAND_CATALOG } from './commands';
 import { SETTINGS_SCHEMA_DOCS } from './vscodeImport';
-import { getAppConfig, setAppConfig } from './appConfigStore';
 
-const APPDATA_INDEX_KEY = 'mindforge_appdata_index_v1';
 const APPDATA_ROOT_DIR = '~/.mindforge/appData';
+let memoryIndexCache: AppDataIndexSnapshot | null = null;
 
 function extractKeywords(text: string): string[] {
   const words = text
@@ -175,11 +174,12 @@ export function buildAppDataIndex(settings: AppSettings): AppDataIndexSnapshot {
 }
 
 export function saveAppDataIndex(snapshot: AppDataIndexSnapshot): void {
-  setAppConfig(APPDATA_INDEX_KEY, snapshot);
+  // Derived index: keep strictly in memory (never bloat app_config.json with rebuildable docs!).
+  memoryIndexCache = snapshot;
 }
 
 export function loadAppDataIndex(): AppDataIndexSnapshot | null {
-  return getAppConfig<AppDataIndexSnapshot | null>(APPDATA_INDEX_KEY, null);
+  return memoryIndexCache;
 }
 
 export function syncAppDataIndex(settings: AppSettings): AppDataIndexSnapshot {

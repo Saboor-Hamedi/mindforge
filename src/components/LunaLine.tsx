@@ -11,6 +11,7 @@ import { hexWithAlpha } from '../data/themes';
 import { PythonEnvInfo } from '../utils/tauriBridge';
 import { NeovimQuickMenu } from '../features/statusbar/NeovimQuickMenu';
 import { PythonEnvDropdown } from '../features/statusbar/PythonEnvDropdown';
+import { useEditorStore } from '../stores/useEditorStore';
 import { Version } from './Version';
 
 interface LunaLineProps {
@@ -86,6 +87,10 @@ export const LunaLine: React.FC<LunaLineProps> = React.memo(
     onGoToLine,
     onResetZoom,
   }) => {
+    const liveRow = useEditorStore((s) => s.row);
+    const liveCol = useEditorStore((s) => s.col);
+    const effectiveRow = liveRow > 0 ? liveRow : row;
+    const effectiveCol = liveCol > 0 ? liveCol : col;
     const [modeMenuOpen, setModeMenuOpen] = useState(false);
     const [envMenuOpen, setEnvMenuOpen] = useState(false);
     const [copiedToast, setCopiedToast] = useState(false);
@@ -426,7 +431,7 @@ export const LunaLine: React.FC<LunaLineProps> = React.memo(
                     : { color: hexWithAlpha(palette.text, 0.8), ...chipSurfaceStyle }
                 }
               >
-                Ln {row}, Col {col}
+                Ln {effectiveRow}, Col {effectiveCol}
               </button>
             </>
           )}
