@@ -66,6 +66,9 @@ export interface ExplorerSidebarProps {
   onOpenExcludeSettings?: () => void;
   onToggleExcludePath?: (relPath: string, isCurrentlyExcluded: boolean) => void;
   workspaceRootPath?: string | null;
+  recentProjects?: string[];
+  onOpenRecentProject?: (projectPath: string) => void;
+  onSeeMoreRecent?: () => void;
   onChooseProjectFolder?: () => void;
   onRefreshFromDisk?: () => void;
   onOpenTerminal?: () => void;

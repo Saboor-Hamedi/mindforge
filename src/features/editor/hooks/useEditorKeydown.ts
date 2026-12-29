@@ -897,14 +897,21 @@ export function useEditorKeydown({
       // Live Insert-mode autocomplete trigger (debounced for 98+ WPM bursts so rapid typing
       // never serializes doc.toString() or forces coordsAtPos/getBoundingClientRect reflow mid-word)
       if (currentVim.subMode === 'insert' && !mod && !e.altKey) {
-        if (e.key.length === 1 && /[A-Za-z0-9_$.\/[\]<:-]/.test(e.key)) {
+        const isImmediateTrigger =
+          e.key === '!' ||
+          e.key === '.' ||
+          e.key === '<' ||
+          e.key === ':' ||
+          e.key === '*' ||
+          (e.key >= '0' && e.key <= '9');
+        if (e.key.length === 1 && /[A-Za-z0-9_$.\/[\]<:!#@*+>-]/.test(e.key)) {
           if (acTimerRef.current !== null) window.clearTimeout(acTimerRef.current);
           acTimerRef.current = window.setTimeout(() => {
             acTimerRef.current = null;
             const liveView = viewRef.current;
             if (!liveView) return;
             updateAutocompleteAt(liveView.state.doc.toString(), liveView.state.selection.main.head, false);
-          }, 180);
+          }, isImmediateTrigger ? 40 : 180);
         } else if (e.key === 'Backspace' && autocomplete) {
           if (acTimerRef.current !== null) window.clearTimeout(acTimerRef.current);
           acTimerRef.current = window.setTimeout(() => {

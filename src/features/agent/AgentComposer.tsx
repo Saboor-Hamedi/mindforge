@@ -5,7 +5,7 @@
  * Markdown blocks, or parent `RightInspector`—even while the Mentor is actively streaming.
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUp, AtSign, FileCode2, Square, X } from 'lucide-react';
+import { ArrowUp, AtSign, Square } from 'lucide-react';
 import type { FileWithPath, ThemePalette } from '../../types';
 import { hexWithAlpha } from '../../data/themes';
 import { getLanguageBadge } from '../../utils/workspace';
@@ -27,6 +27,26 @@ export interface AgentComposerProps {
   onStopStreaming: () => void;
 }
 
+const MENTION_RE = /(@[A-Za-z0-9_./-]+\.[A-Za-z0-9]+|@[A-Za-z0-9_./-]+)/g;
+
+function renderHighlightedPrompt(text: string, accent: string, accentBg: string): React.ReactNode {
+  if (!text) return null;
+  const parts = text.split(MENTION_RE);
+  return parts.map((part, idx) =>
+    idx % 2 === 1 ? (
+      <mark
+        key={idx}
+        className="rounded-[3px] px-0.5 font-medium"
+        style={{ backgroundColor: accentBg, color: accent }}
+      >
+        {part}
+      </mark>
+    ) : (
+      <React.Fragment key={idx}>{part}</React.Fragment>
+    )
+  );
+}
+
 export const AgentComposer: React.FC<AgentComposerProps> = React.memo(
   ({
     palette,
@@ -34,7 +54,7 @@ export const AgentComposer: React.FC<AgentComposerProps> = React.memo(
     accessibleFiles,
     pinnedPaths,
     onTogglePinFile,
-    onRemovePinnedFile,
+    onRemovePinnedFile: _onRemovePinnedFile,
     contextScope,
     onChangeContextScope,
     loading,
@@ -120,10 +140,28 @@ export const AgentComposer: React.FC<AgentComposerProps> = React.memo(
     };
 
     const pickMention = (filePath: string) => {
+      const fileName = filePath.split('/').pop() ?? filePath;
       onTogglePinFile(filePath);
+      setPrompt((prev) => {
+        const el = composerRef.current;
+        const pos = el ? el.selectionStart ?? prev.length : prev.length;
+        const before = prev.slice(0, pos);
+        const after = prev.slice(pos);
+        const replacedBefore = before.endsWith('@') ? before.slice(0, -1) : before;
+        const needsSpace = replacedBefore.length > 0 && !/\s$/.test(replacedBefore);
+        const token = `${needsSpace ? ' ' : ''}@${fileName} `;
+        return replacedBefore + token + after.replace(/^\s+/, '');
+      });
       setMentionPickerOpen(false);
       setMentionFilter('');
-      composerRef.current?.focus({ preventScroll: true });
+      window.requestAnimationFrame(() => {
+        const comp = composerRef.current;
+        if (!comp) return;
+        comp.focus({ preventScroll: true });
+        const len = comp.value.length;
+        comp.setSelectionRange(len, len);
+        scheduleResize();
+      });
     };
 
     return (
@@ -196,65 +234,16 @@ export const AgentComposer: React.FC<AgentComposerProps> = React.memo(
             boxShadow: '0 6px 20px rgba(0,0,0,0.16)',
           }}
         >
-          <div
-            className="flex flex-wrap items-center gap-1.5 px-2.5 pt-2 pb-1.5 text-[11px]"
-            style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.45)}` }}
-          >
-            <button
-              type="button"
-              onClick={() => {
-                setMentionPickerOpen((v) => !v);
-                setMentionFilter('');
-              }}
-              data-tooltip="Focus specific project files"
-              data-tooltip-pos="top"
-              className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-0.5 font-medium transition-colors"
-              style={{
-                backgroundColor: mentionPickerOpen
-                  ? hexWithAlpha(palette.accent, 0.16)
-                  : hexWithAlpha(palette.bg, 0.55),
-                color: mentionPickerOpen ? palette.accent : palette.muted,
-              }}
+          <div className="relative px-3.5 pt-3 pb-2">
+            {/* Inline highlight mirror behind transparent textarea */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-3.5 top-3 bottom-2 max-h-36 overflow-hidden whitespace-pre-wrap break-words text-[13px] leading-[1.58]"
+              style={{ color: palette.text }}
             >
-              <AtSign className="h-3 w-3" />
-              <span>Add file</span>
-            </button>
-
-            {activeFileAccessible && (
-              <span
-                className="inline-flex max-w-[170px] items-center gap-1 truncate rounded-md px-2 py-0.5 font-mono text-[10.5px]"
-                style={{
-                  backgroundColor: hexWithAlpha(palette.bg, 0.55),
-                  color: palette.text,
-                }}
-              >
-                <FileCode2 className="h-3 w-3 shrink-0" style={{ color: palette.accent }} />
-                <span className="truncate">{activeFileAccessible.name}</span>
-              </span>
-            )}
-
-            {pinnedPaths.map((p) => (
-              <span
-                key={p}
-                className="inline-flex max-w-[170px] items-center gap-1 rounded-md px-2 py-0.5 font-mono text-[10.5px]"
-                style={{
-                  backgroundColor: hexWithAlpha(palette.accent, 0.14),
-                  color: palette.accent,
-                }}
-              >
-                <span className="truncate">{p.split('/').pop()}</span>
-                <button
-                  type="button"
-                  onClick={() => onRemovePinnedFile(p)}
-                  className="cursor-pointer opacity-75 hover:opacity-100"
-                >
-                  <X className="h-2.5 w-2.5" />
-                </button>
-              </span>
-            ))}
-          </div>
-
-          <div className="px-3.5 pt-3 pb-2">
+              {renderHighlightedPrompt(prompt, palette.accent, hexWithAlpha(palette.accent, 0.16))}
+              {prompt.endsWith('\n') ? ' ' : ''}
+            </div>
             <textarea
               ref={composerRef}
               rows={2}
@@ -279,16 +268,35 @@ export const AgentComposer: React.FC<AgentComposerProps> = React.memo(
               }}
               placeholder={
                 activeFileAccessible
-                  ? `Ask Mentor about ${activeFileAccessible.name}...`
+                  ? `Ask Mentor (@ to mention a file)...`
                   : 'Ask Mentor about your code, bugs, or architecture...'
               }
-              className="max-h-36 w-full resize-none bg-transparent text-[13px] leading-[1.58] outline-none placeholder:opacity-50"
-              style={{ color: palette.text }}
+              className="relative max-h-36 w-full resize-none bg-transparent text-[13px] leading-[1.58] outline-none placeholder:opacity-50"
+              style={{
+                color: prompt.includes('@') ? 'transparent' : palette.text,
+                caretColor: palette.text,
+              }}
             />
           </div>
 
           <div className="flex items-center justify-between gap-2 px-2.5 pb-2">
             <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setMentionPickerOpen((v) => !v);
+                  setMentionFilter('');
+                }}
+                data-tooltip="Mention a project file (@)"
+                data-tooltip-pos="top"
+                className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-1 text-[11px] font-medium transition-colors"
+                style={{
+                  backgroundColor: mentionPickerOpen ? hexWithAlpha(palette.accent, 0.16) : 'transparent',
+                  color: mentionPickerOpen ? palette.accent : palette.muted,
+                }}
+              >
+                <AtSign className="h-3 w-3" />
+              </button>
               <button
                 type="button"
                 onClick={() => onChangeContextScope('project')}

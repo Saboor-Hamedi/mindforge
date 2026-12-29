@@ -110,9 +110,24 @@ export const Setting: React.FC<SettingProps> = ({
   }, []);
 
   useEffect(() => {
+    if (initialSection === 'keybindings') return;
+    const raf = window.requestAnimationFrame(() => {
+      searchRef.current?.focus();
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, []);
+
+  useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (recordingId) return;
       if (e.key === 'Escape') {
+        if (
+          document.querySelector(
+            '[data-keybinding-recorder="true"], [role="dialog"], [aria-modal="true"], [data-mf-dropdown="true"], [data-mf-submenu="true"]'
+          )
+        ) {
+          return;
+        }
         if (quickSearch) setQuickSearch('');
         else if (tab === 'keybindings' && kbFilter) setKbFilter('');
         else onClose();

@@ -590,12 +590,10 @@ export function useEditorIntelligence({
         file.path
       );
       if (codeRes && codeRes.items.length > 0) {
-        const matchWord = before.match(/[A-Za-z0-9_$-]*$/);
-        const query = matchWord ? matchWord[0] : '';
         setAutocomplete({
           mode: 'code',
-          triggerOffset: offset - query.length,
-          query,
+          triggerOffset: codeRes.triggerStart,
+          query: codeRes.query,
           selectedIdx: 0,
         });
         setAutocompletePos(getCoordsRelativeToContainer(offset));
@@ -752,8 +750,9 @@ export function useEditorIntelligence({
       const ac = autocompleteRef.current;
       if (!view || !ac) return;
       const docLen = view.state.doc.length;
+      const liveHead = view.state.selection.main.head;
       const from = Math.max(0, Math.min(docLen, ac.mode === 'wikilink' ? Math.max(0, ac.triggerOffset - 2) : ac.triggerOffset));
-      const to = Math.max(from, Math.min(docLen, ac.triggerOffset + ac.query.length));
+      const to = Math.max(from, Math.min(docLen, Math.max(ac.triggerOffset + ac.query.length, liveHead)));
       const lineBefore = view.state.doc.lineAt(from).text.slice(0, from - view.state.doc.lineAt(from).from);
       const isPyImport = file.language === 'python' && isPythonImportLine(lineBefore);
       const insertText = isPyImport ? item.insertText.replace(/\(\)$/, '') : item.insertText;

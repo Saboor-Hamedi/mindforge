@@ -66,6 +66,9 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
   onOpenExcludeSettings,
   onToggleExcludePath,
   workspaceRootPath,
+  recentProjects,
+  onOpenRecentProject,
+  onSeeMoreRecent,
   onChooseProjectFolder,
   onRefreshFromDisk,
   onOpenTerminal,
@@ -226,7 +229,11 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
 
   useEffect(() => {
     if (!contextMenu && !bodyContextMenu) return;
-    const close = () => {
+    const close = (e: Event) => {
+      const target = e.target;
+      if (target instanceof Element && (target.closest('[data-mf-dropdown="true"]') || target.closest('[data-mf-submenu="true"]'))) {
+        return;
+      }
       setContextMenu(null);
       setBodyContextMenu(null);
     };
@@ -594,10 +601,12 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
 
           <div
             data-explorer-drop-id="__root__"
-            className="group/tree mf-no-scrollbar flex-1 overflow-y-auto px-1 py-1 transition-colors"
+            className="group/tree mf-no-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto px-1 pt-1 pb-2 transition-colors"
             style={{
-              backgroundColor: dropTargetId === '__root__' ? hexWithAlpha(palette.accent, 0.06) : 'transparent',
-              outline: dropTargetId === '__root__' ? `1px dashed ${hexWithAlpha(palette.accent, 0.55)}` : 'none',
+              backgroundColor:
+                dropTargetId === '__root__' ? hexWithAlpha(palette.accent, 0.06) : 'transparent',
+              outline:
+                dropTargetId === '__root__' ? `1px dashed ${hexWithAlpha(palette.accent, 0.55)}` : 'none',
               outlineOffset: '-2px',
             }}
             onClick={(e) => {
@@ -687,6 +696,29 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
                 Drop here to move {pointerDrag.ids.length > 1 ? `${pointerDrag.ids.length} items` : 'item'} to root
               </div>
             )}
+
+            {/* Compact empty root drop/context area at bottom of tree */}
+            <div
+              data-explorer-drop-id="__root__"
+              onClick={() => setFocusedFolderId(null)}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                setContextMenu(null);
+                setBodyContextMenu({ x: e.clientX, y: e.clientY });
+              }}
+              className="mt-auto min-h-[28px] shrink-0 rounded-[4px] transition-colors"
+              style={{
+                borderTop: `1px solid ${hexWithAlpha(
+                  bodyContextMenu ? palette.accent : palette.border,
+                  bodyContextMenu ? 0.32 : 0.14
+                )}`,
+                backgroundColor: bodyContextMenu
+                  ? hexWithAlpha(palette.accent, 0.04)
+                  : 'transparent',
+              }}
+              aria-hidden="true"
+            />
           </div>
 
           <ExplorerMetadataFooter
@@ -719,6 +751,9 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
             contextMenu={contextMenu}
             setContextMenu={setContextMenu}
             workspaceRootPath={workspaceRootPath}
+            recentProjects={recentProjects}
+            onOpenRecentProject={onOpenRecentProject}
+            onSeeMoreRecent={onSeeMoreRecent}
             onChooseProjectFolder={onChooseProjectFolder}
             onRefreshFromDisk={onRefreshFromDisk}
             onOpenTerminal={onOpenTerminal}

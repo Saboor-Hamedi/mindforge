@@ -19,6 +19,26 @@ interface AgentMessageRowProps {
   onAskFollowUp?: (prompt: string) => void;
 }
 
+const USER_MENTION_RE = /(@[A-Za-z0-9_./-]+\.[A-Za-z0-9]+|@[A-Za-z0-9_./-]+)/g;
+
+function renderUserTextWithMentions(text: string, accent: string, accentBg: string): React.ReactNode {
+  if (!text.includes('@')) return text;
+  const parts = text.split(USER_MENTION_RE);
+  return parts.map((part, idx) =>
+    idx % 2 === 1 ? (
+      <span
+        key={idx}
+        className="rounded-[4px] px-1 py-px font-medium"
+        style={{ backgroundColor: accentBg, color: accent }}
+      >
+        {part}
+      </span>
+    ) : (
+      <React.Fragment key={idx}>{part}</React.Fragment>
+    )
+  );
+}
+
 const AgentMessageRow: React.FC<AgentMessageRowProps> = React.memo(
   ({ msg, palette, files, onOpenWikilink, onAskFollowUp }) => {
     const [copied, setCopied] = useState(false);
@@ -34,7 +54,7 @@ const AgentMessageRow: React.FC<AgentMessageRowProps> = React.memo(
               color: palette.text,
             }}
           >
-            {msg.content}
+            {renderUserTextWithMentions(msg.content, palette.accent, hexWithAlpha(palette.accent, 0.16))}
           </div>
         </div>
       );

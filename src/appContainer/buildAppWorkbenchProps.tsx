@@ -292,7 +292,7 @@ export function buildAppWorkbenchProps(a: BuildAppWorkbenchPropsArgs): AppWorkbe
     },
 
     explorerProps: {
-      open: a.settings.sidebarOpen && a.appMode !== 'settings',
+      open: a.settings.sidebarOpen,
       width: a.settings.sidebarWidth,
       view: a.sidebarView,
       nodes: a.deferredNodes,
@@ -316,6 +316,20 @@ export function buildAppWorkbenchProps(a: BuildAppWorkbenchPropsArgs): AppWorkbe
       onOpenInitLua: a.handleOpenInitLua,
       onOpenExcludeSettings: nodeOps.handleOpenExcludeSettings,
       onToggleExcludePath: bufferActions.handleToggleExcludePath,
+      recentProjects: a.recentProjects,
+      onOpenRecentProject: (projectPath: string) => {
+        void a
+          .loadDiskWorkspaceFromRoot(projectPath)
+          .then(() => {
+            const name = projectPath.split(/[\\/]/).filter(Boolean).pop() ?? projectPath;
+            a.showToast(`Opened ${name}`);
+          })
+          .catch((err) => a.showToast(err instanceof Error ? err.message : 'Failed to open project'));
+      },
+      onSeeMoreRecent: () => {
+        a.setActiveFileId(null);
+        a.setAppMode('normal');
+      },
       onRefreshFromDisk: () => {
         if (!a.workspaceRootPath) return;
         void a.loadDiskWorkspaceFromRoot(a.workspaceRootPath)

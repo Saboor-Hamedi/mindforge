@@ -9,14 +9,17 @@
 import React from 'react';
 import {
   AppWindow,
+  ArrowUpDown,
   ChevronsDownUp,
   ChevronsUpDown,
+  Clock,
   Copy,
   Edit3,
   Eye,
   EyeOff,
   FileCode2,
   FilePlus2,
+  Folder,
   FolderOpen,
   FolderPlus,
   FolderUp,
@@ -51,6 +54,9 @@ export interface ExplorerMenusProps {
   contextMenu: ContextMenuState | null;
   setContextMenu: (state: ContextMenuState | null) => void;
   workspaceRootPath?: string | null;
+  recentProjects?: string[];
+  onOpenRecentProject?: (projectPath: string) => void;
+  onSeeMoreRecent?: () => void;
   onChooseProjectFolder?: () => void;
   onRefreshFromDisk?: () => void;
   onOpenTerminal?: () => void;
@@ -83,6 +89,9 @@ export const ExplorerMenus: React.FC<ExplorerMenusProps> = ({
   contextMenu,
   setContextMenu,
   workspaceRootPath,
+  recentProjects = [],
+  onOpenRecentProject,
+  onSeeMoreRecent,
   onChooseProjectFolder,
   onRefreshFromDisk,
   onOpenTerminal,
@@ -96,27 +105,59 @@ export const ExplorerMenus: React.FC<ExplorerMenusProps> = ({
   onRequestDeleteNodes,
   onStatusToast,
 }) => {
-  const headerItems: MenuEntry[] = [];
-  if (activeFileId) {
-    headerItems.push({
-      id: 'reveal_active',
-      label: 'Reveal Active File',
-      icon: <LocateFixed className="h-3.5 w-3.5" />,
-      onSelect: onRevealActiveFile,
-    });
-  }
-  headerItems.push({
-    id: 'toggle_all',
-    label: anyFolderExpanded ? 'Collapse All Folders' : 'Expand All Folders',
-    icon: anyFolderExpanded ? (
-      <ChevronsDownUp className="h-3.5 w-3.5" />
-    ) : (
-      <ChevronsUpDown className="h-3.5 w-3.5" />
-    ),
-    onSelect: onToggleAllFolders,
-  });
-  headerItems.push({ kind: 'separator', id: 'sep_sort' });
-  headerItems.push({ kind: 'label', id: 'lbl_sort', label: 'Sort Order' });
+  const formatProjectParts = (fullPath: string): { name: string; parent: string } => {
+    const clean = fullPath.replace(/[\\/]+$/, '');
+    const parts = clean.split(/[\\/]/).filter(Boolean);
+    const name = parts.pop() ?? clean;
+    const parent = parts.slice(-2).join('/');
+    return { name, parent };
+  };
+
+  const recentSubmenuItems: MenuEntry[] = (() => {
+    const list: MenuEntry[] = [];
+    const shown = recentProjects.slice(0, 8);
+    if (shown.length === 0) {
+      list.push({
+        kind: 'label',
+        id: 'recent_empty',
+        label: 'No recent projects yet',
+      });
+    } else {
+      for (const projPath of shown) {
+        const { name, parent } = formatProjectParts(projPath);
+        const isCurrent =
+          Boolean(workspaceRootPath) &&
+          workspaceRootPath!.replace(/[\\/]+$/, '').toLowerCase() ===
+            projPath.replace(/[\\/]+$/, '').toLowerCase();
+        list.push({
+          id: `recent_${projPath}`,
+          label: name,
+          hint: parent || undefined,
+          icon: <Folder className="h-3.5 w-3.5" />,
+          checked: isCurrent,
+          onSelect: () => {
+            if (onOpenRecentProject) {
+              onOpenRecentProject(projPath);
+            } else {
+              void navigator.clipboard?.writeText(projPath);
+              onStatusToast(`Copied path: ${projPath}`);
+            }
+          },
+        });
+      }
+    }
+    if (shown.length > 0 && onSeeMoreRecent) {
+      list.push({ kind: 'separator', id: 'recent_sep_footer' });
+      list.push({
+        id: 'recent_see_more',
+        label: 'See More…',
+        icon: <Clock className="h-3.5 w-3.5" />,
+        onSelect: onSeeMoreRecent,
+      });
+    }
+    return list;
+  })();
+
   const sortOpts: Array<{ id: ExplorerSortOrder; label: string }> = [
     { id: 'default', label: 'Default (Folders first)' },
     { id: 'mixed', label: 'Mixed (A–Z)' },
@@ -124,25 +165,118 @@ export const ExplorerMenus: React.FC<ExplorerMenusProps> = ({
     { id: 'type', label: 'By type / extension' },
     { id: 'name-desc', label: 'Name (Z–A)' },
   ];
-  for (const opt of sortOpts) {
+
+  const headerItems: MenuEntry[] = [];
+  if (onChooseProjectFolder) {
     headerItems.push({
-      id: `sort_${opt.id}`,
-      label: opt.label,
-      checked: sortOrder === opt.id,
-      onSelect: () => setSortOrder(opt.id),
+      id: 'hdr_open_folder',
+      label: workspaceRootPath ? 'Open Folder…' : 'Open Project Folder…',
+      shortcut: 'Ctrl+O',
+      icon: <FolderOpen className="h-3.5 w-3.5" />,
+      onSelect: () => onChooseProjectFolder(),
     });
   }
+  headerItems.push(
+    {
+      id: 'hdr_recent',
+      label: 'Open Recent',
+      icon: <Clock className="h-3.5 w-3.5" />,
+      submenu: recentSubmenuItems,
+      submenuWidth: 272,
+    },
+    {
+      id: 'hdr_new_window',
+      label: 'New Window',
+      shortcut: 'Ctrl+Shift+N',
+      icon: <AppWindow className="h-3.5 w-3.5" />,
+      onSelect: () => {
+        const ok = openNewIdeWindow(createNewWindowUrl());
+        onStatusToast(ok ? 'Opened new window' : 'Popup blocked — allow popups for this site');
+      },
+    },
+    { kind: 'separator', id: 'hdr_sep_1' },
+    {
+      id: 'hdr_new_file',
+      label: 'New File…',
+      shortcut: 'Ctrl+N',
+      icon: <FilePlus2 className="h-3.5 w-3.5" />,
+      onSelect: () => onStartInlineCreate('file', null),
+    },
+    {
+      id: 'hdr_new_folder',
+      label: 'New Folder…',
+      shortcut: 'Ctrl+Shift+N',
+      icon: <FolderPlus className="h-3.5 w-3.5" />,
+      onSelect: () => onStartInlineCreate('folder', null),
+    }
+  );
+  if ((workspaceRootPath && onRefreshFromDisk) || onOpenTerminal) {
+    headerItems.push({ kind: 'separator', id: 'hdr_sep_2' });
+    if (workspaceRootPath && onRefreshFromDisk) {
+      headerItems.push({
+        id: 'hdr_refresh',
+        label: 'Refresh from Disk',
+        icon: <RefreshCw className="h-3.5 w-3.5" />,
+        onSelect: () => onRefreshFromDisk(),
+      });
+    }
+    if (onOpenTerminal) {
+      headerItems.push({
+        id: 'hdr_terminal',
+        label: 'Open Terminal',
+        shortcut: 'Ctrl+J',
+        icon: <Terminal className="h-3.5 w-3.5" />,
+        onSelect: () => onOpenTerminal(),
+      });
+    }
+  }
+  headerItems.push({ kind: 'separator', id: 'hdr_sep_3' });
+  if (activeFileId) {
+    headerItems.push({
+      id: 'reveal_active',
+      label: 'Reveal Active File',
+      shortcut: 'Alt+R',
+      icon: <LocateFixed className="h-3.5 w-3.5" />,
+      onSelect: onRevealActiveFile,
+    });
+  }
+  headerItems.push(
+    {
+      id: 'toggle_all',
+      label: anyFolderExpanded ? 'Collapse All' : 'Expand All',
+      icon: anyFolderExpanded ? (
+        <ChevronsDownUp className="h-3.5 w-3.5" />
+      ) : (
+        <ChevronsUpDown className="h-3.5 w-3.5" />
+      ),
+      onSelect: onToggleAllFolders,
+    },
+    {
+      id: 'hdr_sort',
+      label: 'Sort Order',
+      icon: <ArrowUpDown className="h-3.5 w-3.5" />,
+      submenu: sortOpts.map((opt) => ({
+        id: `sort_${opt.id}`,
+        label: opt.label,
+        checked: sortOrder === opt.id,
+        onSelect: () => setSortOrder(opt.id),
+      })),
+      submenuWidth: 216,
+    }
+  );
 
   const bodyItems: MenuEntry[] = [
     {
       id: 'root_new_file',
       label: 'New File…',
+      shortcut: 'Ctrl+N',
       icon: <FilePlus2 className="h-3.5 w-3.5" />,
       onSelect: () => onStartInlineCreate('file', null),
     },
     {
       id: 'root_new_folder',
       label: 'New Folder…',
+      shortcut: 'Ctrl+Shift+N',
       icon: <FolderPlus className="h-3.5 w-3.5" />,
       onSelect: () => onStartInlineCreate('folder', null),
     },
@@ -151,10 +285,33 @@ export const ExplorerMenus: React.FC<ExplorerMenusProps> = ({
   if (onChooseProjectFolder) {
     bodyItems.push({
       id: 'root_open_folder',
-      label: workspaceRootPath ? 'Change Project Folder…' : 'Open Project Folder…',
+      label: workspaceRootPath ? 'Open Folder…' : 'Open Project Folder…',
+      shortcut: 'Ctrl+O',
       icon: <FolderOpen className="h-3.5 w-3.5" />,
       onSelect: () => onChooseProjectFolder(),
     });
+  }
+  bodyItems.push(
+    {
+      id: 'root_recent',
+      label: 'Open Recent',
+      icon: <Clock className="h-3.5 w-3.5" />,
+      submenu: recentSubmenuItems,
+      submenuWidth: 272,
+    },
+    {
+      id: 'root_new_window',
+      label: 'New Window',
+      shortcut: 'Ctrl+Shift+N',
+      icon: <AppWindow className="h-3.5 w-3.5" />,
+      onSelect: () => {
+        const ok = openNewIdeWindow(createNewWindowUrl());
+        onStatusToast(ok ? 'Opened new window' : 'Popup blocked — allow popups for this site');
+      },
+    }
+  );
+  if ((workspaceRootPath && onRefreshFromDisk) || workspaceRootPath || onOpenTerminal) {
+    bodyItems.push({ kind: 'separator', id: 'root_sep_2' });
   }
   if (workspaceRootPath && onRefreshFromDisk) {
     bodyItems.push({
@@ -168,6 +325,7 @@ export const ExplorerMenus: React.FC<ExplorerMenusProps> = ({
     bodyItems.push({
       id: 'root_copy_path',
       label: 'Copy Project Path',
+      shortcut: 'Ctrl+Alt+C',
       icon: <Copy className="h-3.5 w-3.5" />,
       onSelect: () => {
         void navigator.clipboard?.writeText(workspaceRootPath);
@@ -175,16 +333,28 @@ export const ExplorerMenus: React.FC<ExplorerMenusProps> = ({
       },
     });
   }
-  bodyItems.push({ kind: 'separator', id: 'root_sep_2' });
-  bodyItems.push({
-    id: 'root_reveal',
-    label: 'Reveal Active File',
-    icon: <LocateFixed className="h-3.5 w-3.5" />,
-    onSelect: onRevealActiveFile,
-  });
+  if (onOpenTerminal) {
+    bodyItems.push({
+      id: 'root_terminal',
+      label: 'Open Terminal',
+      shortcut: 'Ctrl+J',
+      icon: <Terminal className="h-3.5 w-3.5" />,
+      onSelect: () => onOpenTerminal(),
+    });
+  }
+  bodyItems.push({ kind: 'separator', id: 'root_sep_3' });
+  if (activeFileId) {
+    bodyItems.push({
+      id: 'root_reveal',
+      label: 'Reveal Active File',
+      shortcut: 'Alt+R',
+      icon: <LocateFixed className="h-3.5 w-3.5" />,
+      onSelect: onRevealActiveFile,
+    });
+  }
   bodyItems.push({
     id: 'root_toggle_all',
-    label: anyFolderExpanded ? 'Collapse All Folders' : 'Expand All Folders',
+    label: anyFolderExpanded ? 'Collapse All' : 'Expand All',
     icon: anyFolderExpanded ? (
       <ChevronsDownUp className="h-3.5 w-3.5" />
     ) : (
@@ -192,23 +362,6 @@ export const ExplorerMenus: React.FC<ExplorerMenusProps> = ({
     ),
     onSelect: onToggleAllFolders,
   });
-  bodyItems.push({
-    id: 'root_new_window',
-    label: 'New Window',
-    icon: <AppWindow className="h-3.5 w-3.5" />,
-    onSelect: () => {
-      const ok = openNewIdeWindow(createNewWindowUrl());
-      onStatusToast(ok ? '✓ Opened new window' : 'Popup blocked — allow popups for this site');
-    },
-  });
-  if (onOpenTerminal) {
-    bodyItems.push({
-      id: 'root_terminal',
-      label: 'Open Terminal',
-      icon: <Terminal className="h-3.5 w-3.5" />,
-      onSelect: () => onOpenTerminal(),
-    });
-  }
 
   const nodeItems: MenuEntry[] = contextMenu
     ? (() => {
@@ -216,13 +369,10 @@ export const ExplorerMenus: React.FC<ExplorerMenusProps> = ({
         const isFolder = node.kind === 'folder';
         const targetParentId = isFolder ? node.id : node.parentId;
         const multiCount = selectedIds.has(node.id) ? selectedIds.size : 1;
-        const list: MenuEntry[] = [
-          {
-            kind: 'label',
-            id: 'node_lbl',
-            label: multiCount > 1 ? `${multiCount} selected items` : node.name,
-          },
-        ];
+        const list: MenuEntry[] =
+          multiCount > 1
+            ? [{ kind: 'label', id: 'node_lbl', label: `${multiCount} selected items` }]
+            : [];
         if (!isFolder && /\.html?$/i.test(node.name)) {
           list.push(
             {
@@ -278,6 +428,7 @@ export const ExplorerMenus: React.FC<ExplorerMenusProps> = ({
           {
             id: 'node_duplicate',
             label: 'Duplicate',
+            shortcut: 'Ctrl+D',
             icon: <Copy className="h-3.5 w-3.5" />,
             onSelect: () => onDuplicateNodes([node.id]),
           }
@@ -293,6 +444,7 @@ export const ExplorerMenus: React.FC<ExplorerMenusProps> = ({
         list.push({
           id: 'node_copy_path',
           label: 'Copy Path',
+          shortcut: 'Ctrl+Alt+C',
           icon: <FileCode2 className="h-3.5 w-3.5" />,
           onSelect: () => {
             const p = nodePathMap.get(node.id) ?? node.name;
@@ -318,6 +470,7 @@ export const ExplorerMenus: React.FC<ExplorerMenusProps> = ({
         list.push({
           id: 'node_delete',
           label: multiCount > 1 ? `Delete (${multiCount})` : 'Delete',
+          shortcut: 'Del',
           icon: <Trash2 className="h-3.5 w-3.5" />,
           danger: true,
           onSelect: () => {

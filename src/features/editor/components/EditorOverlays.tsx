@@ -22,6 +22,7 @@ import {
   RenameSymbolState,
 } from '../hooks/useEditorIntelligence';
 import { formatKeyComboDisplay } from '../../../utils/vscodeImport';
+import { getTokenColor, tokenizeDocument } from '../../../utils/syntaxHighlighter';
 
 interface EditorOverlaysProps {
   file: FileWithPath;
@@ -329,14 +330,32 @@ export const EditorOverlays: React.FC<EditorOverlaysProps> = ({
                   {activeItem.documentation && (
                     isCodeDoc ? (
                       <pre
-                        className="overflow-x-auto whitespace-pre rounded-[6px] px-2.5 py-2 font-mono text-[10.5px] leading-[1.48]"
-                        style={{
-                          color: hexWithAlpha(palette.text, 0.9),
-                          backgroundColor: hexWithAlpha(palette.bg, palette.isLight ? 0.9 : 0.65),
-                          border: `1px solid ${hexWithAlpha(palette.border, 0.5)}`,
-                        }}
+                        className="m-0 overflow-x-auto whitespace-pre bg-transparent p-0 font-mono text-[10.5px] leading-[1.52]"
+                        style={{ color: hexWithAlpha(palette.text, 0.9) }}
                       >
-                        <code>{activeItem.documentation}</code>
+                        <code>
+                          {(() => {
+                            const doc = activeItem.documentation;
+                            const inferredLang =
+                              doc.includes('<!DOCTYPE') || /^\s*<[a-zA-Z!]/.test(doc)
+                                ? 'html'
+                                : file.language;
+                            const lines = tokenizeDocument(doc, inferredLang, true);
+                            return lines.map((lineTokens, lIdx) => (
+                              <React.Fragment key={lIdx}>
+                                {lineTokens.map((tok, tIdx) => (
+                                  <span
+                                    key={tIdx}
+                                    style={{ color: getTokenColor(tok.kind, palette) }}
+                                  >
+                                    {tok.value}
+                                  </span>
+                                ))}
+                                {lIdx < lines.length - 1 ? '\n' : ''}
+                              </React.Fragment>
+                            ));
+                          })()}
+                        </code>
                       </pre>
                     ) : (
                       <div className="font-sans text-[11px] leading-relaxed" style={{ color: palette.muted }}>

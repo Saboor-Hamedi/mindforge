@@ -35,7 +35,7 @@ export function getPluginMonogram(plugin: PluginManifest): { text: string; color
   return { text: plugin.name.slice(0, 2).toUpperCase(), color: '#8A94A3' };
 }
 
-/** Resilient, compact Marketplace icon with graceful fallback monogram. */
+/** Resilient, polished Marketplace avatar/icon with soft gradient fallback monogram. */
 export const ExtensionIcon: React.FC<{
   url?: string | null;
   label: string;
@@ -50,28 +50,39 @@ export const ExtensionIcon: React.FC<{
   }, [url]);
   const cls =
     size === 'lg'
-      ? 'h-10 w-10 rounded-[5px] text-[13px]'
-      : 'h-5 w-5 rounded-[3px] text-[8.5px]';
+      ? 'h-11 w-11 rounded-[9px] text-[13.5px]'
+      : 'h-6 w-6 rounded-[6px] text-[9px]';
+  const resolvedBorder = borderColor ?? hexWithAlpha(color, 0.28);
   if (url && !failed) {
     return (
-      <img
-        src={url}
-        alt=""
-        loading="lazy"
-        referrerPolicy="no-referrer"
-        onError={() => setFailed(true)}
-        className={`${cls} shrink-0 object-cover`}
-        style={{ backgroundColor: bg ?? 'transparent' }}
-      />
+      <div
+        className={`${cls} flex shrink-0 items-center justify-center overflow-hidden`}
+        style={{
+          backgroundColor: bg ?? hexWithAlpha(color, 0.08),
+          border: `1px solid ${hexWithAlpha(color, 0.16)}`,
+        }}
+      >
+        <img
+          src={url}
+          alt=""
+          loading="lazy"
+          referrerPolicy="no-referrer"
+          onError={() => setFailed(true)}
+          className="h-full w-full object-cover"
+        />
+      </div>
     );
   }
   return (
     <div
       className={`${cls} flex shrink-0 items-center justify-center font-mono font-semibold tracking-tight select-none`}
       style={{
-        backgroundColor: bg ?? hexWithAlpha(color, 0.14),
+        background:
+          bg ??
+          `linear-gradient(145deg, ${hexWithAlpha(color, 0.22)} 0%, ${hexWithAlpha(color, 0.08)} 100%)`,
         color,
-        border: borderColor ? `1px solid ${borderColor}` : undefined,
+        border: `1px solid ${resolvedBorder}`,
+        boxShadow: `inset 0 1px 0 ${hexWithAlpha('#FFFFFF', 0.08)}`,
       }}
     >
       {label}

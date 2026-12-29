@@ -486,7 +486,18 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
                         />
                       )}
                       {streamingChunks.live && (
-                        <div className="mt-2 whitespace-pre-wrap break-words">{streamingChunks.live}</div>
+                        streamingChunks.live.includes('```') ? (
+                          <MarkdownRenderer
+                            content={streamingChunks.live}
+                            palette={palette}
+                            files={accessibleFiles}
+                            onOpenWikilink={onOpenWikilink}
+                            onAskFollowUp={(p) => void agent.sendAiPrompt(p)}
+                            fontSize={13.5}
+                          />
+                        ) : (
+                          <div className="mt-2 whitespace-pre-wrap break-words">{streamingChunks.live}</div>
+                        )
                       )}
                     </div>
                   </div>

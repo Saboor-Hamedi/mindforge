@@ -8,10 +8,11 @@
  * and refined danger tones.
  */
 import React, { useEffect, useRef, useState } from 'react';
-import { Check } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { Check, ChevronRight } from 'lucide-react';
 import { ThemePalette } from '../../types';
 import { hexWithAlpha } from '../../data/themes';
-import { DropdownContainer, DropdownPlacement } from './DropdownContainer';
+import { DropdownContainer, DropdownPlacement, getDropdownSurfaceStyle } from './DropdownContainer';
 
 export interface MenuSeparatorEntry {
   kind: 'separator';
@@ -35,7 +36,10 @@ export interface MenuActionEntry {
   danger?: boolean;
   disabled?: boolean;
   checked?: boolean;
-  onSelect: () => void;
+  /** Optional cascading submenu entries opened on hover, click, or ArrowRight. */
+  submenu?: MenuEntry[];
+  submenuWidth?: number;
+  onSelect?: () => void;
 }
 
 export type MenuEntry = MenuSeparatorEntry | MenuLabelEntry | MenuActionEntry;
@@ -90,9 +94,10 @@ export interface MenuItemProps {
   danger?: boolean;
   disabled?: boolean;
   checked?: boolean;
+  hasSubmenu?: boolean;
   active?: boolean;
-  onMouseEnter?: () => void;
-  onClick: () => void;
+  onMouseEnter?: (e: React.MouseEvent<HTMLButtonElement>) => void;
+  onClick: (e: React.MouseEvent<HTMLButtonElement>) => void;
 }
 
 export const MenuItem: React.FC<MenuItemProps> = ({
@@ -104,6 +109,7 @@ export const MenuItem: React.FC<MenuItemProps> = ({
   danger = false,
   disabled = false,
   checked,
+  hasSubmenu = false,
   active = false,
   onMouseEnter,
   onClick,
@@ -155,7 +161,7 @@ export const MenuItem: React.FC<MenuItemProps> = ({
       <span className="flex shrink-0 items-center gap-2">
         {hint && (
           <span
-            className="text-[10px] opacity-60"
+            className="max-w-[116px] truncate text-[10px] opacity-55"
             style={{ color: palette.muted }}
           >
             {hint}
@@ -174,6 +180,12 @@ export const MenuItem: React.FC<MenuItemProps> = ({
             className="h-3 w-3 shrink-0"
             strokeWidth={2.2}
             style={{ color: palette.accent }}
+          />
+        )}
+        {hasSubmenu && (
+          <ChevronRight
+            className="h-3 w-3 shrink-0 opacity-65"
+            style={{ color: palette.muted }}
           />
         )}
       </span>
@@ -198,7 +210,36 @@ export const MenuContainer: React.FC<MenuContainerProps> = ({
   onClose,
 }) => {
   const [activeIdx, setActiveIdx] = useState<number>(-1);
+  const [openSubmenu, setOpenSubmenu] = useState<{
+    id: string;
+    items: MenuEntry[];
+    rect: { top: number; right: number; left: number; bottom: number };
+    width: number;
+  } | null>(null);
+  const submenuCloseTimerRef = useRef<number | null>(null);
   const actionsRef = useRef<MenuActionEntry[]>([]);
+
+  const clearSubmenuCloseTimer = () => {
+    if (submenuCloseTimerRef.current !== null) {
+      window.clearTimeout(submenuCloseTimerRef.current);
+      submenuCloseTimerRef.current = null;
+    }
+  };
+
+  const scheduleCloseSubmenu = () => {
+    clearSubmenuCloseTimer();
+    submenuCloseTimerRef.current = window.setTimeout(() => {
+      setOpenSubmenu(null);
+    }, 110);
+  };
+
+  useEffect(() => {
+    if (!open) {
+      clearSubmenuCloseTimer();
+      setOpenSubmenu(null);
+    }
+    return () => clearSubmenuCloseTimer();
+  }, [open]);
 
   const actionableItems: MenuActionEntry[] = items
     ? items.filter(
@@ -216,6 +257,13 @@ export const MenuContainer: React.FC<MenuContainerProps> = ({
     const onKeyDown = (e: KeyboardEvent) => {
       const list = actionsRef.current;
       if (list.length === 0) return;
+
+      if (e.key === 'ArrowLeft' && openSubmenu) {
+        e.preventDefault();
+        e.stopPropagation();
+        setOpenSubmenu(null);
+        return;
+      }
 
       if (e.key === 'ArrowDown') {
         e.preventDefault();
@@ -238,8 +286,8 @@ export const MenuContainer: React.FC<MenuContainerProps> = ({
           e.preventDefault();
           e.stopPropagation();
           const chosen = list[activeIdx];
-          if (chosen && !chosen.disabled) {
-            chosen.onSelect();
+          if (chosen && !chosen.disabled && !chosen.submenu) {
+            chosen.onSelect?.();
             onClose();
           }
         }
@@ -248,11 +296,82 @@ export const MenuContainer: React.FC<MenuContainerProps> = ({
 
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [open, items, activeIdx, onClose]);
+  }, [open, items, activeIdx, openSubmenu, onClose]);
 
   let actionCounter = 0;
 
+  const submenuPortal =
+    open && openSubmenu && typeof document !== 'undefined'
+      ? createPortal(
+          (() => {
+            const subW = openSubmenu.width;
+            const pad = 8;
+            const fitsRight = openSubmenu.rect.right + 4 + subW <= window.innerWidth - pad;
+            const left = fitsRight
+              ? openSubmenu.rect.right + 2
+              : Math.max(pad, openSubmenu.rect.left - subW - 2);
+            const maxH = Math.min(360, window.innerHeight - pad * 2);
+            const top = Math.max(
+              pad,
+              Math.min(openSubmenu.rect.top - 4, window.innerHeight - Math.min(maxH, 260) - pad)
+            );
+            return (
+              <div
+                role="menu"
+                data-dropdown="true"
+                data-mf-submenu="true"
+                onMouseEnter={clearSubmenuCloseTimer}
+                onMouseLeave={scheduleCloseSubmenu}
+                onMouseDown={(e) => e.stopPropagation()}
+                className="mf-popover-down fixed z-[10050] overflow-y-auto rounded-[6px] p-1"
+                style={{
+                  ...getDropdownSurfaceStyle(palette),
+                  left,
+                  top,
+                  width: subW,
+                  maxHeight: maxH,
+                }}
+              >
+                {openSubmenu.items.map((sub, sIdx) => {
+                  if (sub.kind === 'separator') {
+                    return <MenuSeparator key={sub.id ?? `sub_sep_${sIdx}`} palette={palette} />;
+                  }
+                  if (sub.kind === 'label') {
+                    return (
+                      <MenuLabel key={sub.id ?? `sub_lbl_${sIdx}`} palette={palette} icon={sub.icon}>
+                        {sub.label}
+                      </MenuLabel>
+                    );
+                  }
+                  return (
+                    <MenuItem
+                      key={sub.id}
+                      palette={palette}
+                      label={sub.label}
+                      icon={sub.icon}
+                      shortcut={sub.shortcut}
+                      hint={sub.hint}
+                      danger={sub.danger}
+                      disabled={sub.disabled}
+                      checked={sub.checked}
+                      onClick={() => {
+                        if (sub.disabled) return;
+                        sub.onSelect?.();
+                        setOpenSubmenu(null);
+                        onClose();
+                      }}
+                    />
+                  );
+                })}
+              </div>
+            );
+          })(),
+          document.body
+        )
+      : null;
+
   return (
+    <>
     <DropdownContainer
       open={open}
       palette={palette}
@@ -268,7 +387,10 @@ export const MenuContainer: React.FC<MenuContainerProps> = ({
       header={header}
       footer={footer}
       onClose={onClose}
-      onMouseLeave={() => setActiveIdx(-1)}
+      onMouseLeave={() => {
+        setActiveIdx(-1);
+        scheduleCloseSubmenu();
+      }}
     >
       {items
         ? items.map((entry, idx) => {
@@ -283,6 +405,18 @@ export const MenuContainer: React.FC<MenuContainerProps> = ({
               );
             }
             const myActionIdx = entry.disabled ? -1 : actionCounter++;
+            const hasSub = Boolean(entry.submenu && entry.submenu.length > 0);
+            const openEntrySubmenu = (el: HTMLButtonElement) => {
+              if (!entry.submenu || entry.submenu.length === 0) return;
+              clearSubmenuCloseTimer();
+              const r = el.getBoundingClientRect();
+              setOpenSubmenu({
+                id: entry.id,
+                items: entry.submenu,
+                rect: { top: r.top, right: r.right, left: r.left, bottom: r.bottom },
+                width: entry.submenuWidth ?? 252,
+              });
+            };
             return (
               <MenuItem
                 key={entry.id}
@@ -294,13 +428,30 @@ export const MenuContainer: React.FC<MenuContainerProps> = ({
                 danger={entry.danger}
                 disabled={entry.disabled}
                 checked={entry.checked}
-                active={myActionIdx >= 0 && myActionIdx === activeIdx}
-                onMouseEnter={() => {
+                hasSubmenu={hasSub}
+                active={
+                  (myActionIdx >= 0 && myActionIdx === activeIdx) ||
+                  openSubmenu?.id === entry.id
+                }
+                onMouseEnter={(e) => {
                   if (myActionIdx >= 0) setActiveIdx(myActionIdx);
+                  if (hasSub && !entry.disabled) {
+                    openEntrySubmenu(e.currentTarget);
+                  } else {
+                    scheduleCloseSubmenu();
+                  }
                 }}
-                onClick={() => {
+                onClick={(e) => {
                   if (entry.disabled) return;
-                  entry.onSelect();
+                  if (hasSub) {
+                    if (openSubmenu?.id === entry.id) {
+                      setOpenSubmenu(null);
+                    } else {
+                      openEntrySubmenu(e.currentTarget);
+                    }
+                    return;
+                  }
+                  entry.onSelect?.();
                   onClose();
                 }}
               />
@@ -308,6 +459,8 @@ export const MenuContainer: React.FC<MenuContainerProps> = ({
           })
         : children}
     </DropdownContainer>
+    {submenuPortal}
+    </>
   );
 };
 

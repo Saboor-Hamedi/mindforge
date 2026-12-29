@@ -206,6 +206,7 @@ export const DropdownContainer: React.FC<DropdownContainerProps> = ({
       if (!target) return;
       if (internalRef.current?.contains(target)) return;
       if (anchorRef?.current?.contains(target)) return;
+      if (target instanceof Element && target.closest('[data-mf-submenu="true"]')) return;
       onCloseRef.current();
     };
 

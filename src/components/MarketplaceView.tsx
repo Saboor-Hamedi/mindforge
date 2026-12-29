@@ -215,15 +215,41 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
   activeQueryRef.current = cleanQuery;
 
   useEffect(() => {
+    const focusSearch = () => {
+      const el = searchInputRef.current;
+      if (el && document.activeElement !== el) el.focus();
+    };
+    const raf = window.requestAnimationFrame(focusSearch);
+    const timer = window.setTimeout(focusSearch, 70);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.clearTimeout(timer);
+    };
+  }, []);
+
+  useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (
+          document.querySelector(
+            '[data-keybinding-recorder="true"], [role="dialog"], [aria-modal="true"], [data-mf-dropdown="true"], [data-mf-submenu="true"]'
+          )
+        ) {
+          return;
+        }
         if (query) setQuery('');
         else onClose();
         return;
       }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
+        return;
+      }
       if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey) return;
       const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
       e.preventDefault();
       searchInputRef.current?.focus();
     };
@@ -695,24 +721,41 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
       contentClassName="mf-no-scrollbar min-h-0 flex-1 overflow-y-auto px-7 py-6 sm:px-9"
       sidebarSubHeader={
         <div className="flex w-full items-center gap-1.5 px-1">
-          <Search className="h-3 w-3 shrink-0 opacity-50" style={{ color: palette.muted }} />
+          <Search className="h-3 w-3 shrink-0 opacity-60" style={{ color: palette.muted }} />
           <input
             ref={searchInputRef}
+            autoFocus
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search extensions & themes..."
+            aria-label="Search extensions and themes"
             className="min-w-0 flex-1 bg-transparent text-[11px] outline-none"
             style={{ color: palette.text }}
           />
-          {query && (
+          {query ? (
             <button
               type="button"
-              onClick={() => setQuery('')}
+              onClick={() => {
+                setQuery('');
+                searchInputRef.current?.focus();
+              }}
+              aria-label="Clear search"
               className="cursor-pointer opacity-60 hover:opacity-100"
               style={{ color: palette.muted }}
             >
               <X className="h-3 w-3" />
             </button>
+          ) : (
+            <kbd
+              aria-hidden="true"
+              className="hidden rounded-[4px] px-1 py-px text-[9.5px] font-medium opacity-55 sm:inline-block"
+              style={{
+                border: `1px solid ${hexWithAlpha(palette.border, 0.45)}`,
+                color: palette.muted,
+              }}
+            >
+              /
+            </kbd>
           )}
         </div>
       }

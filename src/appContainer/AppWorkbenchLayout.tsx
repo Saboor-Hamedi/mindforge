@@ -83,7 +83,7 @@ export const AppWorkbenchLayout: React.FC<AppWorkbenchLayoutProps> = ({
   onLoadDiskRoot,
   showToast,
 }) => {
-  const usesDedicatedSidebar = studioSurfaceProps.appMode === 'settings';
+  const usesDedicatedSidebar = false;
 
   return (
     <div

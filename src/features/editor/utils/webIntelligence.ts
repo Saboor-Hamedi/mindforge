@@ -670,6 +670,18 @@ export function getHtmlCompletions(
     query = emmet.query;
   }
 
+  // Typing `html` (or `ht` / `htm`) should also offer the full HTML5 boilerplate right at the top
+  if (word && 'html'.startsWith(word.toLowerCase()) && !items.some((i) => i.id === 'emmet_html:5' || i.id === 'emmet_!')) {
+    const bp = getEmmetCompletion('html:5', cursor, 'html');
+    if (bp) {
+      items.unshift({
+        ...bp.item,
+        id: 'emmet_html5_boiler',
+        label: 'html:5',
+      });
+    }
+  }
+
   if (word.length >= 1 || forceManual) {
     const tagPool: CompletionItem[] = HTML_TAG_SPECS.map((spec) => ({
       id: `html_bare_${spec.tag}`,
