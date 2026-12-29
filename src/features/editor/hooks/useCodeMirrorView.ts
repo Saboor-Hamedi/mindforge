@@ -776,18 +776,31 @@ export function useCodeMirrorView({
     const cursorIt = query.getCursor(view.state.doc);
     let count = 0;
     let active = 0;
+    let firstMatch: { from: number; to: number } | null = null;
+    let targetMatch: { from: number; to: number } | null = null;
     const selFrom = view.state.selection.main.from;
     let step = cursorIt.next();
     while (!step.done && count < 5000) {
       count++;
-      if (active === 0 && step.value.from >= selFrom) active = count;
+      if (!firstMatch) firstMatch = { from: step.value.from, to: step.value.to };
+      if (!targetMatch && step.value.from >= selFrom) {
+        active = count;
+        targetMatch = { from: step.value.from, to: step.value.to };
+      }
       step = cursorIt.next();
+    }
+    const chosen = targetMatch ?? firstMatch;
+    if (chosen) {
+      view.dispatch({
+        selection: EditorSelection.single(chosen.from, chosen.to),
+        effects: EditorView.scrollIntoView(chosen.from, { y: 'center' }),
+      });
     }
     setMatchStats({ count, active: active || (count > 0 ? 1 : 0), error: null });
   }, [searchOpen, searchInput, replaceInput, searchCaseSensitive, searchWholeWord, searchRegex, file.content, viewRef, setMatchStats]);
 
   const handleJumpMatch = useCallback(
-    (dir: 1 | -1) => {
+    (dir: 1 | -1, keepFocus = false) => {
       const view = viewRef.current;
       if (!view) return;
       if (dir === 1) findNext(view);
@@ -804,9 +817,12 @@ export function useCodeMirrorView({
           if (step.value.from === selFrom) active = count;
           step = it.next();
         }
+        view.dispatch({
+          effects: EditorView.scrollIntoView(selFrom, { y: 'center' }),
+        });
         setMatchStats((prev) => ({ ...prev, count, active: active || prev.active }));
       }
-      view.focus();
+      if (!keepFocus) view.focus();
     },
     [viewRef, setMatchStats]
   );

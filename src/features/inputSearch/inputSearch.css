@@ -1,0 +1,57 @@
+/* Scoped styles for the floating editor InputSearch bar */
+.mf-input-search {
+  display: grid;
+  grid-template-columns: 18px 1fr auto;
+  align-items: center;
+  column-gap: 0.375rem;
+  row-gap: 0.25rem;
+  width: 372px;
+  max-width: calc(100% - 1.5rem);
+  padding: 0.375rem;
+  border-radius: 7px;
+}
+
+.mf-input-search__field {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  height: 26px;
+  min-width: 0;
+  padding: 0 0.5rem;
+  border-radius: 4px;
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.mf-input-search__field:focus-within {
+  border-color: var(--mf-search-focus, currentColor) !important;
+  box-shadow: 0 0 0 1px var(--mf-search-focus-ring, transparent);
+}
+
+.mf-input-search__input {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  font-size: 11.5px;
+  line-height: 1;
+  outline: none;
+}
+
+.mf-input-search__flag {
+  cursor: pointer;
+  border-radius: 3px;
+  padding: 2px 4px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 9.5px;
+  font-weight: 600;
+  line-height: 1;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.mf-input-search__counter {
+  min-width: 34px;
+  padding-right: 2px;
+  text-align: right;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}

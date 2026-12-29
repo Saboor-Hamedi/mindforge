@@ -696,7 +696,7 @@ export function useCommandExecutor({
           setAppMode('stats');
           break;
         case 'zen':
-          updateSettings({ zenMode: !settings.zenMode });
+          updateSettings(!settings.zenMode ? { zenMode: true, sidebarOpen: false } : { zenMode: false });
           break;
         case 'raw':
           updateSettings({ inlineMode: false });

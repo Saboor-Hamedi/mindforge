@@ -492,7 +492,7 @@ const AppTitleBarInner: React.FC<AppTitleBarProps> = ({
                 label: 'Zen Focus Mode',
                 shortcut: getShortcutLabel('toggleZen') ?? 'Ctrl+K Z',
                 icon: <Maximize2 className="h-3.5 w-3.5" />,
-                onClick: () => updateSettings({ zenMode: true }),
+                onClick: () => updateSettings({ zenMode: true, sidebarOpen: false }),
               },
               {
                 id: 'init-lua',

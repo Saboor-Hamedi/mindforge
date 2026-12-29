@@ -3,8 +3,8 @@
  * @description Shortcuts tab inside SettingPanel. Clicking any shortcut row opens the
  * centered KeybindingRecorderModal for clean rebinding, swapping, and conflict resolution.
  */
-import React from 'react';
-import { Keyboard, RotateCcw, Search, X } from 'lucide-react';
+import React, { useEffect, useRef } from 'react';
+import { RotateCcw, Search, X } from 'lucide-react';
 import { IdeKeybinding, KeybindingActionId, ThemePalette } from '../../../types';
 import { hexWithAlpha } from '../../../data/themes';
 import { DEFAULT_KEYBINDINGS, formatKeyComboDisplay } from '../../../utils/vscodeImport';
@@ -36,6 +36,28 @@ export const SettingKeybindings: React.FC<SettingKeybindingsProps> = ({
   onResetDefaults,
 }) => {
   const [scopeFilter, setScopeFilter] = React.useState<string>('all');
+  const filterInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    const focusFilter = () => {
+      const el = filterInputRef.current;
+      if (!el) return;
+      el.focus();
+      el.select();
+    };
+    const raf = window.requestAnimationFrame(focusFilter);
+    const onSwitchTab = (ev: Event) => {
+      const section = (ev as CustomEvent<{ section?: string }>).detail?.section;
+      if (section === 'keybindings') {
+        window.requestAnimationFrame(focusFilter);
+      }
+    };
+    window.addEventListener('mindforge:open-settings-tab', onSwitchTab);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.removeEventListener('mindforge:open-settings-tab', onSwitchTab);
+    };
+  }, []);
 
   const modifiedCount = React.useMemo(
     () =>
@@ -65,31 +87,6 @@ export const SettingKeybindings: React.FC<SettingKeybindingsProps> = ({
 
   return (
   <div>
-    <div
-      className="mb-3 flex items-center justify-between gap-3 rounded-[8px] px-4 py-2.5 text-[11.5px]"
-      style={{
-        backgroundColor: hexWithAlpha(palette.accent, 0.08),
-        border: `1px solid ${hexWithAlpha(palette.accent, 0.24)}`,
-        color: hexWithAlpha(palette.text, 0.85),
-      }}
-    >
-      <div className="flex flex-wrap items-center gap-2">
-        <Keyboard className="h-3.5 w-3.5 shrink-0" style={{ color: palette.accent }} />
-        <span>Click any shortcut to edit it in the recorder modal. Press</span>
-        <kbd
-          className="rounded px-1.5 py-0.5 font-mono text-[10.5px] font-semibold"
-          style={{
-            backgroundColor: palette.bg,
-            border: `1px solid ${hexWithAlpha(palette.border, 0.45)}`,
-            color: palette.accent,
-          }}
-        >
-          Ctrl+?
-        </kbd>
-        <span>anywhere to jump here.</span>
-      </div>
-    </div>
-
     <div className="mb-2.5 flex items-center gap-2">
       <div
         className="flex flex-1 items-center gap-2 rounded-[6px] px-3 py-2"
@@ -102,9 +99,18 @@ export const SettingKeybindings: React.FC<SettingKeybindingsProps> = ({
       >
         <Search className="h-3.5 w-3.5 opacity-60" style={{ color: palette.muted }} />
         <input
+          ref={filterInputRef}
           value={kbFilter}
           onChange={(e) => onFilterChange(e.target.value)}
-          placeholder="Filter commands or keys..."
+          onKeyDown={(e) => {
+            if (e.key === 'Escape' && kbFilter) {
+              e.preventDefault();
+              e.stopPropagation();
+              onFilterChange('');
+            }
+          }}
+          placeholder="Search shortcuts or keys..."
+          aria-label="Search keyboard shortcuts"
           className="w-full bg-transparent text-[12.5px] outline-none"
           style={{ color: palette.text }}
         />
@@ -194,22 +200,19 @@ export const SettingKeybindings: React.FC<SettingKeybindingsProps> = ({
                   : `1px solid ${hexWithAlpha(palette.border, 0.28)}`,
               }}
             >
-              <div className="flex min-w-0 items-center gap-2.5">
-                <span className="truncate text-[12.5px] font-semibold" style={{ color: palette.text }}>
+              <div className="flex min-w-0 items-center gap-2">
+                <span className="truncate text-[12.5px] font-medium" style={{ color: palette.text }}>
                   {kb.label}
                 </span>
                 <span
-                  className="rounded-[4px] px-1.5 py-0.5 text-[10px] font-medium"
-                  style={{
-                    backgroundColor: hexWithAlpha(palette.surface, 0.65),
-                    color: hexWithAlpha(palette.text, 0.62),
-                  }}
+                  className="shrink-0 text-[10.5px]"
+                  style={{ color: hexWithAlpha(palette.muted, 0.72) }}
                 >
                   {kb.category}
                 </span>
                 {isModified && (
                   <span
-                    className="h-1.5 w-1.5 rounded-full"
+                    className="h-1.5 w-1.5 shrink-0 rounded-full"
                     title={`Modified (default: ${defaultKey ? formatKeyComboDisplay(defaultKey) : 'Unbound'})`}
                     style={{ backgroundColor: palette.accent }}
                   />

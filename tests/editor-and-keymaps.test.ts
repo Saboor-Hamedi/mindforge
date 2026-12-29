@@ -25,6 +25,8 @@ import {
   normalizeKeyCombo,
 } from '../src/features/settings/utils/settingsKeybindings';
 import { COMMAND_CATALOG } from '../src/utils/commands';
+import { getCodeCompletions, isPythonImportLine } from '../src/utils/completionEngine';
+import { getEmmetCompletion } from '../src/features/editor/utils/smartIntelligence';
 
 describe('CM6 minimal diff-hunk helper', () => {
   it('returns null when previous and next text are identical', () => {
@@ -201,5 +203,80 @@ describe('Folded Visual-Line selection and deletion', () => {
     assert.ok(Array.isArray(decosEmpty));
     state = state.update({ changes: { from: 0, to: 0, insert: 'a' } }).state;
     assert.equal(state.doc.toString(), 'a');
+  });
+});
+
+describe('Autocomplete & snippet polish', () => {
+  it('never inserts autoImportText or trailing () on Python import lines', () => {
+    assert.equal(isPythonImportLine('from db.Database'), true);
+    assert.equal(isPythonImportLine('from db import Dat'), true);
+    assert.equal(isPythonImportLine('import os'), true);
+    assert.equal(isPythonImportLine('db = Database'), false);
+
+    const files = [
+      {
+        id: 'db_py',
+        name: 'db.py',
+        path: 'db.py',
+        kind: 'file' as const,
+        parentId: null,
+        language: 'python' as const,
+        content: 'class Database:\n    pass\n\ndef connect():\n    pass\n',
+        createdAt: '2026-01-01T00:00:00Z',
+        updatedAt: '2026-01-01T00:00:00Z',
+      },
+      {
+        id: 'main_py',
+        name: 'main.py',
+        path: 'main.py',
+        kind: 'file' as const,
+        parentId: null,
+        language: 'python' as const,
+        content: 'from db.Database',
+        createdAt: '2026-01-01T00:00:00Z',
+        updatedAt: '2026-01-01T00:00:00Z',
+      },
+    ];
+
+    const dotRes = getCodeCompletions(
+      'from db.Database',
+      'from db.Database'.length,
+      'python',
+      files,
+      new Set(['ms-python.python']),
+      true,
+      'postgresql',
+      'main.py'
+    );
+    assert.ok(dotRes && dotRes.items.length > 0);
+    const dbItem = dotRes.items.find((i) => i.label === 'Database');
+    assert.ok(dbItem);
+    assert.equal(dbItem.insertText, 'Database');
+    assert.equal(dbItem.autoImportText, undefined);
+
+    const fromRes = getCodeCompletions(
+      'from db import Database',
+      'from db import Database'.length,
+      'python',
+      files,
+      new Set(['ms-python.python']),
+      true,
+      'postgresql',
+      'main.py'
+    );
+    assert.ok(fromRes && fromRes.items.length > 0);
+    const dbFromItem = fromRes.items.find((i) => i.label === 'Database');
+    assert.ok(dbFromItem);
+    assert.equal(dbFromItem.insertText, 'Database');
+    assert.equal(dbFromItem.autoImportText, undefined);
+  });
+
+  it('formats HTML5 ! boilerplate completion with clear detail and multiline preview', () => {
+    const res = getEmmetCompletion('!', 1, 'html');
+    assert.ok(res);
+    assert.equal(res.item.label, '!');
+    assert.equal(res.item.detail, 'HTML5 document boilerplate');
+    assert.ok(res.item.documentation?.includes('<!DOCTYPE html>\n<html lang="en">'));
+    assert.ok(res.item.insertText.includes('</body>\n</html>'));
   });
 });

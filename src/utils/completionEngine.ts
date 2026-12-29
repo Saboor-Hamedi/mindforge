@@ -5,7 +5,9 @@
 export {
   getCodeCompletions,
   insertAutoImportIntoPython,
+  isPythonImportLine,
   parseActivePythonImports,
+  stripCompletionForImport,
 } from '../features/editor/utils/completionEngine';
 export {
   computeRelativeModulePath,

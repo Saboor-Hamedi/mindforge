@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import {
   AppMode,
   AppSettings,
@@ -72,93 +72,99 @@ interface UseIdeKeybindingsOptions {
   showToast: (msg: string) => void;
 }
 
-export function useIdeKeybindings({
-  nodes,
-  settings,
-  appMode,
-  activeFile,
-  activeFileId,
-  splitFile,
-  activePane = 'primary',
-  setActivePane,
-  setEditorFocusSignal,
-  setSplitFocusSignal,
-  tabs,
-  workspaceRootPath,
-  debugSession,
-  navHistoryRef,
-  setPaletteModal,
-  sidebarView,
-  setSidebarView,
-  setSavedBaselines,
-  setCreateRequest,
-  setAppMode,
-  setSettingsInitialSection,
-  setRightPaneOpen,
-  setRightPaneTab,
-  setSplitFileId,
-  setTerminalOpen,
-  setRenameTarget,
-  setCommandDockOpen,
-  applyLuaConfig,
-  updateSettings,
-  handleAdjustZoom,
-  closeTab,
-  reopenClosedTab,
-  openFileById,
-  executeCommand,
-  runActiveCodeFile,
-  runQuickSql,
-  cursor = 0,
-  toggleSplitEditor,
-  recordFileSnapshot,
-  startPythonDebug,
-  debugContinue,
-  debugStepOver,
-  debugStepInto,
-  debugStepOut,
-  handleGoToDefinition,
-  handleFindReferences,
-  handleNavigateBack,
-  showToast,
-}: UseIdeKeybindingsOptions) {
-  useEffect(() => {
-    const comboToAction = new Map<string, KeybindingActionId>();
-    for (const kb of settings.keybindings) {
+export function useIdeKeybindings(options: UseIdeKeybindingsOptions) {
+  const latestRef = useRef(options);
+  latestRef.current = options;
+
+  const comboToAction = useMemo(() => {
+    const map = new Map<string, KeybindingActionId>();
+    for (const kb of options.settings.keybindings) {
       const norm = normalizeKeyCombo(kb.keys);
-      if (norm && !comboToAction.has(norm)) {
-        comboToAction.set(norm, kb.id);
+      if (norm && !map.has(norm)) {
+        map.set(norm, kb.id);
       }
     }
+    return map;
+  }, [options.settings.keybindings]);
 
-    const focusActiveEditor = () => {
-      if (activePane === 'split' && splitFile) {
-        setSplitFocusSignal?.((s) => s + 1);
-      } else {
-        setEditorFocusSignal?.((s) => s + 1);
-      }
-    };
+  const comboToActionRef = useRef(comboToAction);
+  comboToActionRef.current = comboToAction;
 
-    const toggleSidebarView = (view: SidebarView) => {
-      if (settings.zenMode) {
-        setAppMode('normal');
-        setSidebarView(view);
-        updateSettings({ zenMode: false, sidebarOpen: true });
-        return;
-      }
-      if (appMode === 'normal' && settings.sidebarOpen && sidebarView === view) {
-        updateSettings({ sidebarOpen: false });
-        focusActiveEditor();
-      } else {
-        setAppMode('normal');
-        setSidebarView(view);
-        updateSettings({ sidebarOpen: true });
-      }
-    };
-
+  useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       // Never fire IDE shortcuts while the centered Keybinding Recorder Modal is capturing keys
       if (document.querySelector('[data-keybinding-recorder="true"]')) return;
+
+      const {
+        nodes,
+        settings,
+        appMode,
+        activeFile,
+        activeFileId,
+        splitFile,
+        activePane = 'primary',
+        setActivePane,
+        setEditorFocusSignal,
+        setSplitFocusSignal,
+        tabs,
+        workspaceRootPath,
+        debugSession,
+        navHistoryRef,
+        setPaletteModal,
+        sidebarView,
+        setSidebarView,
+        setSavedBaselines,
+        setCreateRequest,
+        setAppMode,
+        setSettingsInitialSection,
+        setRightPaneOpen,
+        setRightPaneTab,
+        setSplitFileId,
+        setTerminalOpen,
+        setRenameTarget,
+        setCommandDockOpen,
+        applyLuaConfig,
+        updateSettings,
+        handleAdjustZoom,
+        closeTab,
+        reopenClosedTab,
+        openFileById,
+        executeCommand,
+        runActiveCodeFile,
+        runQuickSql,
+        cursor = 0,
+        toggleSplitEditor,
+        recordFileSnapshot,
+        startPythonDebug,
+        debugContinue,
+        debugStepOver,
+        debugStepInto,
+        debugStepOut,
+        handleGoToDefinition,
+        handleFindReferences,
+        handleNavigateBack,
+        showToast,
+      } = latestRef.current;
+      const comboToAction = comboToActionRef.current;
+
+      const focusActiveEditor = () => {
+        if (activePane === 'split' && splitFile) {
+          setSplitFocusSignal?.((s) => s + 1);
+        } else {
+          setEditorFocusSignal?.((s) => s + 1);
+        }
+      };
+
+      const toggleSidebarView = (view: SidebarView) => {
+        if (appMode === 'normal' && settings.sidebarOpen && sidebarView === view) {
+          updateSettings({ sidebarOpen: false });
+          focusActiveEditor();
+        } else {
+          setAppMode('normal');
+          setSidebarView(view);
+          updateSettings({ sidebarOpen: true });
+        }
+      };
 
       const mod = e.ctrlKey || e.metaKey;
       const key = e.key.toLowerCase();
@@ -352,9 +358,7 @@ export function useIdeKeybindings({
             );
             return;
           case 'toggleSidebar':
-            if (settings.zenMode) {
-              updateSettings({ zenMode: false, sidebarOpen: true });
-            } else if (appMode !== 'normal') {
+            if (appMode !== 'normal') {
               setAppMode('normal');
               updateSettings({ sidebarOpen: true });
             } else {
@@ -379,7 +383,7 @@ export function useIdeKeybindings({
             if (e.repeat) return;
             {
               const nextZen = !settings.zenMode;
-              updateSettings({ zenMode: nextZen });
+              updateSettings(nextZen ? { zenMode: true, sidebarOpen: false } : { zenMode: false });
               showToast(nextZen ? 'Zen Mode enabled' : 'Zen Mode disabled');
             }
             return;
@@ -701,54 +705,39 @@ export function useIdeKeybindings({
         }
       }
     };
+    const onEscapeZenFallback = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+      const { settings, appMode, updateSettings, showToast } = latestRef.current;
+      if (!settings.zenMode) return;
+      // Never exit Zen Mode if any modal, dialog, find bar, popover, or non-editor input is open
+      if (
+        document.querySelector(
+          '[data-keybinding-recorder="true"], [data-mindforge-find-bar="true"], [role="dialog"], [aria-modal="true"], [data-modal-open="true"], .mf-tooltip-pop, [data-command-dock="true"]'
+        )
+      ) {
+        return;
+      }
+      if (appMode !== 'normal') return;
+      const active = document.activeElement as HTMLElement | null;
+      if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.tagName === 'SELECT')) {
+        return;
+      }
+      // Close sidebar first while staying in Zen Mode; next Escape exits Zen Mode
+      if (settings.sidebarOpen) {
+        e.preventDefault();
+        updateSettings({ sidebarOpen: false });
+        return;
+      }
+      e.preventDefault();
+      updateSettings({ zenMode: false });
+      showToast('Zen Mode disabled');
+    };
+
     window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [
-    nodes,
-    settings,
-    appMode,
-    activeFile,
-    activeFileId,
-    splitFile,
-    activePane,
-    setActivePane,
-    setEditorFocusSignal,
-    setSplitFocusSignal,
-    tabs,
-    workspaceRootPath,
-    debugSession,
-    navHistoryRef,
-    setPaletteModal,
-    sidebarView,
-    setSidebarView,
-    setSavedBaselines,
-    setCreateRequest,
-    setAppMode,
-    setSettingsInitialSection,
-    setRightPaneOpen,
-    setRightPaneTab,
-    setSplitFileId,
-    setTerminalOpen,
-    setRenameTarget,
-    setCommandDockOpen,
-    applyLuaConfig,
-    updateSettings,
-    handleAdjustZoom,
-    closeTab,
-    reopenClosedTab,
-    openFileById,
-    executeCommand,
-    runActiveCodeFile,
-    toggleSplitEditor,
-    recordFileSnapshot,
-    startPythonDebug,
-    debugContinue,
-    debugStepOver,
-    debugStepInto,
-    debugStepOut,
-    handleGoToDefinition,
-    handleFindReferences,
-    handleNavigateBack,
-    showToast,
-  ]);
+    window.addEventListener('keydown', onEscapeZenFallback, false);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('keydown', onEscapeZenFallback, false);
+    };
+  }, []);
 }

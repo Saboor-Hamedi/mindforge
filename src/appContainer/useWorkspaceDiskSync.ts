@@ -10,7 +10,6 @@ import type { AppMode, OpenTab, WorkspaceNode } from '../types';
 import { SEED_WORKSPACE } from '../data/seedWorkspace';
 import { inferLanguageFromName } from '../utils/workspace';
 import {
-  loadActiveFileId,
   loadRecentProjects,
   loadWorkspaceSessionTabs,
   saveWorkspaceRootPath,
@@ -183,7 +182,6 @@ export function useWorkspaceDiskSync({
 
         if (opts?.restoreSession !== false) {
           const session = loadWorkspaceSessionTabs(rootPath);
-          const lastActiveId = loadActiveFileId(tabs);
           if (session) {
             const seen = new Set<string>();
             for (const relPath of session.openTabPaths) {
@@ -213,26 +211,6 @@ export function useWorkspaceDiskSync({
                   });
                 }
                 restoredActiveCursor = cursorByFileRef.current[activeTarget.id] ?? 0;
-              }
-            }
-            // If the user closed the app while actively viewing a valid file (e.g. `.mindforge/init.lua`)
-            // and the per-workspace session hadn't flushed yet, honor that last active file so boot
-            // never flashes init.lua and then yanks the user back to an older file.
-            if (lastActiveId && byId.has(lastActiveId)) {
-              const lastNode = byId.get(lastActiveId)!;
-              if (lastNode.kind === 'file' && lastActiveId !== restoredActiveId && lastActiveId === 'file_init_lua') {
-                const initPath = '.mindforge/init.lua';
-                restoredActiveId = lastActiveId;
-                if (!seen.has(lastActiveId)) {
-                  seen.add(lastActiveId);
-                  restoredTabs.push({
-                    fileId: lastActiveId,
-                    title: lastNode.name,
-                    path: initPath,
-                    isDirty: false,
-                  });
-                }
-                restoredActiveCursor = cursorByFileRef.current[lastActiveId] ?? 0;
               }
             }
             if (!restoredActiveId && restoredTabs.length > 0) {

@@ -114,6 +114,7 @@ export const Setting: React.FC<SettingProps> = ({
       if (recordingId) return;
       if (e.key === 'Escape') {
         if (quickSearch) setQuickSearch('');
+        else if (tab === 'keybindings' && kbFilter) setKbFilter('');
         else onClose();
         return;
       }
@@ -132,7 +133,7 @@ export const Setting: React.FC<SettingProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [recordingId, quickSearch, onClose]);
+  }, [recordingId, quickSearch, tab, kbFilter, onClose]);
 
   const handleResetSection = () => {
     if (tab === 'appearance') {

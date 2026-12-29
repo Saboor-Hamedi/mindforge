@@ -1,20 +1,18 @@
 /**
- * @file src/features/editor/EditorFindBar.tsx
+ * @file src/features/inputSearch/InputSearch.tsx
  * @description Compact, aligned floating Find & Replace bar for CodeEditor.
- * Uses a shared CSS grid column so the Find and Replace inputs always share the
- * exact same width and vertical alignment with tight spacing.
- * @calledBy src/components/CodeEditor.tsx
- * @collaborators
- *  - src/data/themes.ts (hexWithAlpha)
+ * Lives in its own modular folder (`src/features/inputSearch/`) with dedicated utils and CSS.
  */
 import React, { useEffect, useMemo, useRef } from 'react';
 import { ChevronDown, ChevronRight, ChevronUp, Search, X } from 'lucide-react';
-import { IdeKeybinding, KeybindingActionId, ThemePalette } from '../../types';
+import type { IdeKeybinding, ThemePalette } from '../../types';
 import { hexWithAlpha } from '../../data/themes';
 import { getDropdownSurfaceStyle } from '../../components/ui';
-import { eventToKeyCombo, formatKeyComboDisplay, normalizeKeyCombo } from '../../utils/vscodeImport';
+import { eventToKeyCombo } from '../../utils/vscodeImport';
+import { formatMatchCounter, resolveSearchShortcuts } from './utils/searchUtils';
+import './inputSearch.css';
 
-interface EditorFindBarProps {
+export interface InputSearchProps {
   palette: ThemePalette;
   keybindings?: IdeKeybinding[];
   searchInput: string;
@@ -33,13 +31,13 @@ interface EditorFindBarProps {
   activeMatchIdx: number;
   regexError: string | null;
   focusSignal: number;
-  onJumpMatch: (dir: 1 | -1) => void;
+  onJumpMatch: (dir: 1 | -1, keepFocus?: boolean) => void;
   onReplaceCurrent: () => void;
   onReplaceAll: () => void;
   onClose: () => void;
 }
 
-export const EditorFindBar: React.FC<EditorFindBarProps> = ({
+export const InputSearch: React.FC<InputSearchProps> = ({
   palette,
   keybindings,
   searchInput,
@@ -66,28 +64,7 @@ export const EditorFindBar: React.FC<EditorFindBarProps> = ({
   const inputRef = useRef<HTMLInputElement | null>(null);
   const replaceInputRef = useRef<HTMLInputElement | null>(null);
 
-  const shortcuts = useMemo(() => {
-    const findCombo = (id: KeybindingActionId, fallback: string) => {
-      const kb = keybindings?.find((k) => k.id === id);
-      return normalizeKeyCombo(kb?.keys ?? fallback);
-    };
-    const findInFileCombo = findCombo('findInFile', 'ctrl+f');
-    const closeCombo = findCombo('closeFindBar', 'escape');
-    const nextCombo = findCombo('findNext', 'f3');
-    const prevCombo = findCombo('findPrev', 'shift+f3');
-    const replaceCombo = findCombo('replaceInFile', 'ctrl+h');
-    return {
-      findInFileCombo,
-      closeCombo,
-      nextCombo,
-      prevCombo,
-      replaceCombo,
-      closeLabel: formatKeyComboDisplay(closeCombo || 'escape'),
-      nextLabel: formatKeyComboDisplay(nextCombo || 'f3'),
-      prevLabel: formatKeyComboDisplay(prevCombo || 'shift+f3'),
-      replaceLabel: formatKeyComboDisplay(replaceCombo || 'ctrl+h'),
-    };
-  }, [keybindings]);
+  const shortcuts = useMemo(() => resolveSearchShortcuts(keybindings), [keybindings]);
 
   const focusAndSelectFind = () => {
     const el = inputRef.current;
@@ -103,7 +80,7 @@ export const EditorFindBar: React.FC<EditorFindBarProps> = ({
   }, [focusSignal]);
 
   // Capture-phase listener guarantees Escape closes the Find bar from anywhere,
-  // and re-pressing Ctrl+F (or custom findInFile key) selects the entire query for instant re-search.
+  // re-pressing Ctrl+F selects the query for instant re-search, and F3 / Shift+F3 step matches.
   useEffect(() => {
     const onWindowKeyDown = (e: KeyboardEvent) => {
       const combo = eventToKeyCombo(e);
@@ -141,13 +118,13 @@ export const EditorFindBar: React.FC<EditorFindBarProps> = ({
       if (combo && shortcuts.nextCombo && combo === shortcuts.nextCombo) {
         e.preventDefault();
         e.stopPropagation();
-        onJumpMatch(1);
+        onJumpMatch(1, document.activeElement === inputRef.current);
         return;
       }
       if (combo && shortcuts.prevCombo && combo === shortcuts.prevCombo) {
         e.preventDefault();
         e.stopPropagation();
-        onJumpMatch(-1);
+        onJumpMatch(-1, document.activeElement === inputRef.current);
       }
     };
     window.addEventListener('keydown', onWindowKeyDown, true);
@@ -156,16 +133,19 @@ export const EditorFindBar: React.FC<EditorFindBarProps> = ({
 
   const hasNeedle = searchInput.length > 0;
   const noMatches = hasNeedle && (Boolean(regexError) || matchCount === 0);
+  const counterText = formatMatchCounter(hasNeedle, matchCount, activeMatchIdx, regexError);
 
   return (
     <div
       data-no-drag="true"
       data-mindforge-find-bar="true"
-      className="mf-popover-down absolute top-9 right-3 z-30 grid w-[364px] max-w-[calc(100%-1.5rem)] grid-cols-[18px_1fr_auto] items-center gap-x-1.5 gap-y-1 rounded-[7px] p-1.5"
+      className="mf-input-search mf-popover-down absolute top-9 right-3 z-30"
       style={{
         ...getDropdownSurfaceStyle(palette),
+        '--mf-search-focus': noMatches ? '#D47B84' : hexWithAlpha(palette.accent, 0.72),
+        '--mf-search-focus-ring': hexWithAlpha(noMatches ? '#D47B84' : palette.accent, 0.2),
         ...(regexError ? { border: `1px solid ${hexWithAlpha('#D47B84', 0.6)}` } : undefined),
-      }}
+      } as React.CSSProperties}
     >
       {/* Row 1, Col 1: Expand Replace Chevron */}
       <button
@@ -178,9 +158,9 @@ export const EditorFindBar: React.FC<EditorFindBarProps> = ({
         {replaceOpen ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
       </button>
 
-      {/* Row 1, Col 2: Find Input (Exact same 1fr column as Replace Input) */}
+      {/* Row 1, Col 2: Find Input */}
       <div
-        className="flex h-[26px] min-w-0 items-center gap-1 rounded-[4px] px-2"
+        className="mf-input-search__field"
         style={{
           backgroundColor: hexWithAlpha(palette.bg, 0.65),
           border: `1px solid ${hexWithAlpha(noMatches ? '#D47B84' : palette.border, 0.36)}`,
@@ -194,14 +174,15 @@ export const EditorFindBar: React.FC<EditorFindBarProps> = ({
           onKeyDown={(e) => {
             if (e.key === 'Enter') {
               e.preventDefault();
-              onJumpMatch(e.shiftKey ? -1 : 1);
+              onJumpMatch(e.shiftKey ? -1 : 1, true);
             } else if (e.key === 'Escape') {
               e.preventDefault();
               onClose();
             }
           }}
           placeholder="Find"
-          className="min-w-0 flex-1 bg-transparent text-[11.5px] leading-none outline-none"
+          aria-label="Find in file"
+          className="mf-input-search__input"
           style={{ color: palette.text }}
         />
         {searchInput && (
@@ -229,7 +210,7 @@ export const EditorFindBar: React.FC<EditorFindBarProps> = ({
               type="button"
               onClick={flag.onClick}
               data-tooltip={flag.tip}
-              className="cursor-pointer rounded px-1 py-0.5 font-mono text-[9.5px] font-semibold leading-none transition-colors"
+              className="mf-input-search__flag"
               style={{
                 backgroundColor: flag.active ? hexWithAlpha(palette.accent, 0.2) : 'transparent',
                 color: flag.active ? palette.accent : hexWithAlpha(palette.muted, 0.75),
@@ -244,16 +225,16 @@ export const EditorFindBar: React.FC<EditorFindBarProps> = ({
       {/* Row 1, Col 3: Counter + Prev/Next/Close */}
       <div className="flex shrink-0 items-center gap-0.5">
         <span
-          className="min-w-[30px] pr-0.5 text-right font-mono text-[10px] tabular-nums"
+          className="mf-input-search__counter"
           style={{ color: noMatches ? '#FB7185' : palette.muted }}
           title={regexError ?? undefined}
         >
-          {!hasNeedle ? '' : regexError ? 'err' : matchCount > 0 ? `${activeMatchIdx + 1}/${matchCount}` : '0/0'}
+          {counterText}
         </span>
         <button
           type="button"
           disabled={matchCount === 0}
-          onClick={() => onJumpMatch(-1)}
+          onClick={() => onJumpMatch(-1, true)}
           data-tooltip={`Previous (${shortcuts.prevLabel} / Shift+Enter)`}
           className="flex h-6 w-5 cursor-pointer items-center justify-center rounded hover:bg-[var(--mf-hover)] disabled:opacity-30"
           style={{ color: palette.muted }}
@@ -263,7 +244,7 @@ export const EditorFindBar: React.FC<EditorFindBarProps> = ({
         <button
           type="button"
           disabled={matchCount === 0}
-          onClick={() => onJumpMatch(1)}
+          onClick={() => onJumpMatch(1, true)}
           data-tooltip={`Next (${shortcuts.nextLabel} / Enter)`}
           className="flex h-6 w-5 cursor-pointer items-center justify-center rounded hover:bg-[var(--mf-hover)] disabled:opacity-30"
           style={{ color: palette.muted }}
@@ -281,12 +262,12 @@ export const EditorFindBar: React.FC<EditorFindBarProps> = ({
         </button>
       </div>
 
-      {/* Row 2: Replace (Exact same 3-column grid so input matches Find width 1:1) */}
+      {/* Row 2: Replace */}
       {replaceOpen && (
         <>
           <div aria-hidden="true" />
           <div
-            className="flex h-7 min-w-0 items-center rounded-md px-2"
+            className="mf-input-search__field"
             style={{
               backgroundColor: hexWithAlpha(palette.bg, 0.78),
               border: `1px solid ${hexWithAlpha(palette.border, 0.52)}`,
@@ -306,7 +287,8 @@ export const EditorFindBar: React.FC<EditorFindBarProps> = ({
                 }
               }}
               placeholder="Replace"
-              className="min-w-0 flex-1 bg-transparent text-[11.5px] leading-none outline-none"
+              aria-label="Replace in file"
+              className="mf-input-search__input"
               style={{ color: palette.text }}
             />
           </div>
@@ -328,8 +310,12 @@ export const EditorFindBar: React.FC<EditorFindBarProps> = ({
               type="button"
               onClick={onReplaceAll}
               disabled={matchCount === 0}
-              className="h-7 cursor-pointer rounded-md px-2 text-[10.5px] font-semibold transition-opacity hover:opacity-90 disabled:opacity-35"
-              style={{ backgroundColor: palette.accent, color: palette.bg }}
+              className="h-7 cursor-pointer rounded-md px-2 text-[10.5px] font-medium transition-opacity hover:opacity-90 disabled:opacity-35"
+              style={{
+                backgroundColor: hexWithAlpha(palette.accent, 0.18),
+                border: `1px solid ${hexWithAlpha(palette.accent, 0.45)}`,
+                color: palette.accent,
+              }}
             >
               All
             </button>

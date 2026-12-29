@@ -8,7 +8,7 @@
  *  - src/features/editor/hooks/useEditorKeydown.ts (Modal Vim motions, IDE chords, and editor actions)
  *  - src/features/editor/components/EditorOverlays.tsx (Autocomplete, Quick Fix, Hover, Wikilink, Diff, Peek, HUD)
  */
-import React, { useCallback, useDeferredValue, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, AlertTriangle, Info } from 'lucide-react';
 import { EditorSelection } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
@@ -29,7 +29,7 @@ import { FileSnapshot } from '../utils/fileHistory';
 import { SymbolLocation } from '../utils/symbolNav';
 import { BreadcrumbBar } from '../features/breadcrumb';
 import { EditorActionBar } from '../features/editorActions';
-import { EditorFindBar } from '../features/editor/EditorFindBar';
+import { InputSearch } from '../features/inputSearch';
 import { ActivePopoverState } from './WikilinkPopover';
 import {
   BreadcrumbSymbol,
@@ -483,6 +483,55 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     scheduleHidePopover,
   });
 
+  // Wire global keybinding events (Ctrl+F, Ctrl+H, F3, Shift+F3, Esc) dispatched by useIdeKeybindings
+  // so Find & Replace always opens, steps, and closes reliably even though window capture intercepts first.
+  useEffect(() => {
+    const isTargetPane = () => {
+      const container = containerRef.current;
+      if (!container) return false;
+      const allEditors = document.querySelectorAll('.cm-editor');
+      if (allEditors.length <= 1) return true;
+      const active = document.activeElement;
+      return Boolean(active && container.contains(active));
+    };
+
+    const onFindInFile = (ev: Event) => {
+      if (!isTargetPane()) return;
+      const wantReplace = Boolean((ev as CustomEvent<{ replace?: boolean }>).detail?.replace);
+      const view = viewRef.current;
+      if (view) {
+        const sel = view.state.sliceDoc(view.state.selection.main.from, view.state.selection.main.to);
+        if (sel && !sel.includes('\n')) setSearchInput(sel);
+      }
+      setSearchOpen(true);
+      if (wantReplace) setReplaceOpen(true);
+      setSearchFocusSignal((s) => s + 1);
+    };
+
+    const onFindStep = (ev: Event) => {
+      if (!searchOpen) return;
+      if (!isTargetPane()) return;
+      const dir = (ev as CustomEvent<{ dir?: number }>).detail?.dir === -1 ? -1 : 1;
+      handleJumpMatch(dir);
+    };
+
+    const onCloseFindBar = () => {
+      if (!searchOpen) return;
+      if (!isTargetPane()) return;
+      setSearchOpen(false);
+      focusEditor();
+    };
+
+    window.addEventListener('mindforge:find-in-file', onFindInFile);
+    window.addEventListener('mindforge:find-step', onFindStep);
+    window.addEventListener('mindforge:close-find-bar', onCloseFindBar);
+    return () => {
+      window.removeEventListener('mindforge:find-in-file', onFindInFile);
+      window.removeEventListener('mindforge:find-step', onFindStep);
+      window.removeEventListener('mindforge:close-find-bar', onCloseFindBar);
+    };
+  }, [searchOpen, handleJumpMatch, focusEditor]);
+
   const handleContainerKeyDown = useEditorKeydown({
     file,
     diagnostics,
@@ -624,7 +673,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       />
 
       {searchOpen && (
-        <EditorFindBar
+        <InputSearch
           palette={palette}
           keybindings={settings.keybindings}
           searchInput={searchInput}

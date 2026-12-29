@@ -257,6 +257,22 @@ function scoreCompletion(query: string, item: CompletionItem, forceManual: boole
   return forceManual ? Math.min(260, fz) : null;
 }
 
+export function isPythonImportLine(lineBefore: string): boolean {
+  return /^\s*(?:from\s+\S|import\s+)/.test(lineBefore);
+}
+
+export function stripCompletionForImport(item: CompletionItem): CompletionItem {
+  const cleanInsert = item.insertText.replace(/\(\)$/, '');
+  const cleanDetail = item.detail ? item.detail.replace(/^auto-import\s*·\s*/i, '') : '';
+  return {
+    ...item,
+    insertText: cleanInsert,
+    cursorBack: cleanInsert !== item.insertText ? undefined : item.cursorBack,
+    autoImportText: undefined,
+    detail: cleanDetail,
+  };
+}
+
 export function getCodeCompletions(
   content: string,
   cursor: number,
@@ -398,6 +414,7 @@ export function getCodeCompletions(
         pool = [...extractBufferSymbols(wsFile.content, 'python', wsFile.path), ...pool];
       }
       const scored = pool
+        .map(stripCompletionForImport)
         .map((item) => ({ item, score: scoreCompletion(prefix, item, true) }))
         .filter((x): x is { item: CompletionItem; score: number } => x.score !== null)
         .sort((a, b) => b.score - a.score)
@@ -454,8 +471,18 @@ export function getCodeCompletions(
         insertText: c.insertText.slice(owner.length + 1),
       }));
     } else if (language === 'python') {
+      const onImportLine = isPythonImportLine(lineBefore);
       const ownerLastRaw = rawOwner.split('.').pop() ?? '';
       const ownerBase = ownerLastRaw.toLowerCase();
+      if (onImportLine) {
+        const wsMod = files.find(
+          (f) => f.language === 'python' && f.name.replace(/\.py$/i, '').toLowerCase() === ownerBase
+        );
+        const modMembers = wsMod
+          ? extractBufferSymbols(wsMod.content, 'python', wsMod.path)
+          : PYTHON_TYPE_MEMBERS[ownerBase] ?? [];
+        pool = modMembers.map(stripCompletionForImport);
+      } else {
       const bufferClasses = parsePythonClasses(content);
       for (const f of files) {
         if (f.language === 'python' && f.content !== content) {
@@ -510,6 +537,7 @@ export function getCodeCompletions(
           );
           pool = wsMod ? extractBufferSymbols(wsMod.content, 'python', wsMod.path) : PYTHON_DEFAULT_MEMBERS;
         }
+      }
       }
     } else if (
       language === 'typescript' ||
@@ -677,6 +705,9 @@ export function getCodeCompletions(
       ...pyFiles,
       ...(activePlugins.has('ms-python.python-snippets') ? PYTHON_PLUGIN_SNIPPETS : []),
     ];
+    if (isPythonImportLine(lineBefore)) {
+      pool = pool.map(stripCompletionForImport);
+    }
   } else if (language === 'typescript' || language === 'javascript' || language === 'html') {
     const activeImports = parseActiveTsJsImports(content);
     const bufferSyms = extractBufferSymbols(content, language);

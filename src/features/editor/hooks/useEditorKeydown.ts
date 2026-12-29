@@ -43,7 +43,6 @@ import {
   recordCursorEchoEntry,
   recordDocEchoEntry,
 } from '../cm6/editorEchoGuard';
-import { computeFastNavTarget, keyToFastNavDirection } from './editorKeydownMotion';
 
 function writeToSystemClipboard(text: string): void {
   if (!text) return;

@@ -21,6 +21,7 @@ import {
   getCodeCompletions,
   insertAutoImportIntoPython,
   insertAutoImportIntoTsJs,
+  isPythonImportLine,
   QuickFixAction,
 } from '../../../utils/completionEngine';
 import { analyzePythonCode } from '../../../utils/pythonEngine';
@@ -753,15 +754,18 @@ export function useEditorIntelligence({
       const docLen = view.state.doc.length;
       const from = Math.max(0, Math.min(docLen, ac.mode === 'wikilink' ? Math.max(0, ac.triggerOffset - 2) : ac.triggerOffset));
       const to = Math.max(from, Math.min(docLen, ac.triggerOffset + ac.query.length));
-      const insertText = item.insertText;
-      const cursorOffset = insertText.length - (item.cursorBack ?? 0);
+      const lineBefore = view.state.doc.lineAt(from).text.slice(0, from - view.state.doc.lineAt(from).from);
+      const isPyImport = file.language === 'python' && isPythonImportLine(lineBefore);
+      const insertText = isPyImport ? item.insertText.replace(/\(\)$/, '') : item.insertText;
+      const effectiveCursorBack = isPyImport && insertText !== item.insertText ? 0 : (item.cursorBack ?? 0);
+      const cursorOffset = insertText.length - effectiveCursorBack;
 
       view.dispatch({
         changes: { from, to, insert: insertText },
         selection: EditorSelection.cursor(Math.min(from + Math.max(0, cursorOffset), docLen - (to - from) + insertText.length)),
       });
 
-      if (item.autoImportText) {
+      if (item.autoImportText && !isPyImport) {
         const curDoc = view.state.doc.toString();
         const rawCur = from + Math.max(0, cursorOffset);
         const patched =

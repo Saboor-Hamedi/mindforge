@@ -292,7 +292,7 @@ export function buildAppWorkbenchProps(a: BuildAppWorkbenchPropsArgs): AppWorkbe
     },
 
     explorerProps: {
-      open: a.settings.sidebarOpen && !a.settings.zenMode && a.appMode !== 'settings',
+      open: a.settings.sidebarOpen && a.appMode !== 'settings',
       width: a.settings.sidebarWidth,
       view: a.sidebarView,
       nodes: a.deferredNodes,

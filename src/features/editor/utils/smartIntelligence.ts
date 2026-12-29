@@ -434,6 +434,7 @@ export function getEmmetCompletion(
   const res = expandEmmetAbbreviation(abbr, language);
   if (!res) return null;
 
+  const preset = EMMET_TAG_PRESETS[abbr];
   return {
     triggerStart: cursor - abbr.length,
     query: abbr,
@@ -443,7 +444,7 @@ export function getEmmetCompletion(
       insertText: res.expanded,
       cursorBack: res.cursorBack,
       kind: 'snippet',
-      detail: 'Emmet',
+      detail: preset ? preset.desc : 'Emmet',
       documentation: res.expanded,
     },
   };

@@ -211,6 +211,12 @@ export const EditorOverlays: React.FC<EditorOverlaysProps> = ({
             activeItem.autoImportText ||
             (activeItem.detail && activeItem.detail.length > 18)
         );
+        const isCodeDoc = Boolean(
+          activeItem.documentation &&
+            (activeItem.kind === 'snippet' ||
+              activeItem.documentation.includes('\n') ||
+              activeItem.documentation.includes('<!DOCTYPE'))
+        );
         return (
           <div
             onMouseDown={(e) => e.preventDefault()}
@@ -285,7 +291,7 @@ export const EditorOverlays: React.FC<EditorOverlaysProps> = ({
 
               {showPreview && (
                 <div
-                  className="hidden max-h-60 w-64 flex-col gap-1.5 overflow-y-auto px-3 py-2.5 sm:flex"
+                  className={`hidden max-h-64 flex-col gap-1.5 overflow-y-auto px-3 py-2.5 sm:flex ${isCodeDoc ? 'w-80' : 'w-64'}`}
                   style={{
                     borderLeft: `1px solid ${hexWithAlpha(palette.border, 0.45)}`,
                     backgroundColor: hexWithAlpha(palette.bg, palette.isLight ? 0.55 : 0.35),
@@ -321,9 +327,22 @@ export const EditorOverlays: React.FC<EditorOverlaysProps> = ({
                     </div>
                   )}
                   {activeItem.documentation && (
-                    <div className="font-sans text-[11px] leading-relaxed" style={{ color: palette.muted }}>
-                      {activeItem.documentation}
-                    </div>
+                    isCodeDoc ? (
+                      <pre
+                        className="overflow-x-auto whitespace-pre rounded-[6px] px-2.5 py-2 font-mono text-[10.5px] leading-[1.48]"
+                        style={{
+                          color: hexWithAlpha(palette.text, 0.9),
+                          backgroundColor: hexWithAlpha(palette.bg, palette.isLight ? 0.9 : 0.65),
+                          border: `1px solid ${hexWithAlpha(palette.border, 0.5)}`,
+                        }}
+                      >
+                        <code>{activeItem.documentation}</code>
+                      </pre>
+                    ) : (
+                      <div className="font-sans text-[11px] leading-relaxed" style={{ color: palette.muted }}>
+                        {activeItem.documentation}
+                      </div>
+                    )
                   )}
                   {activeItem.autoImportText && (
                     <div
