@@ -27,6 +27,7 @@ import {
 import { COMMAND_CATALOG } from '../src/utils/commands';
 import { getCodeCompletions, isPythonImportLine } from '../src/utils/completionEngine';
 import { getEmmetCompletion } from '../src/features/editor/utils/smartIntelligence';
+import { computeFrecencyScore } from '../src/utils/frecency';
 import {
   getOverlayDepth,
   hasOpenOverlay,
@@ -298,5 +299,13 @@ describe('Autocomplete & snippet polish', () => {
     assert.equal(isTopOverlay(a), true);
     popOverlay(a);
     assert.equal(hasOpenOverlay(), false);
+  });
+
+  it('scores recent frequent items higher in frecency Quick Open', () => {
+    const now = 1_700_000_000_000;
+    const recent = computeFrecencyScore({ hits: 3, lastUsed: now - 10 * 60_000 }, now);
+    const old = computeFrecencyScore({ hits: 3, lastUsed: now - 10 * 24 * 3_600_000 }, now);
+    assert.ok(recent > old);
+    assert.equal(computeFrecencyScore(undefined, now), 0);
   });
 });

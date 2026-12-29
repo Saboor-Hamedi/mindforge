@@ -108,9 +108,11 @@ export const GitHubProfileCard: React.FC<GitHubProfileCardProps> = ({ palette })
       await openExternalUrl(started.verificationUri);
 
       let delayMs = Math.max(5, started.interval) * 1000;
+      let transientErrors = 0;
       const tick = async () => {
         try {
           const res = await pollGitHubDeviceFlow(started.deviceCode);
+          transientErrors = 0;
           if (res.status === 'authorized' && res.accessToken) {
             saveGitHubToken(res.accessToken);
             setDevice(null);
@@ -126,6 +128,11 @@ export const GitHubProfileCard: React.FC<GitHubProfileCardProps> = ({ palette })
           }
           pollTimerRef.current = window.setTimeout(() => void tick(), delayMs);
         } catch (err) {
+          transientErrors++;
+          if (transientErrors < 4) {
+            pollTimerRef.current = window.setTimeout(() => void tick(), Math.max(delayMs, 5000));
+            return;
+          }
           setDevice(null);
           setError(err instanceof Error ? err.message : 'Authorization polling failed');
         }

@@ -224,7 +224,7 @@ const AppTitleBarInner: React.FC<AppTitleBarProps> = ({
         <button
           type="button"
           onClick={() => {
-            if (appMode !== 'normal') {
+            if (appMode !== 'normal' && appMode !== 'stats') {
               setAppMode('normal');
               updateSettings({ sidebarOpen: true });
             } else {

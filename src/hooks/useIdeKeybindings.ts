@@ -358,13 +358,13 @@ export function useIdeKeybindings(options: UseIdeKeybindingsOptions) {
             );
             return;
           case 'toggleSidebar':
-            if (appMode !== 'normal') {
+            if (appMode !== 'normal' && appMode !== 'stats') {
               setAppMode('normal');
               updateSettings({ sidebarOpen: true });
             } else {
               const nextOpen = !settings.sidebarOpen;
               updateSettings({ sidebarOpen: nextOpen });
-              if (!nextOpen) focusActiveEditor();
+              if (!nextOpen && appMode === 'normal') focusActiveEditor();
             }
             return;
           case 'toggleInspector':

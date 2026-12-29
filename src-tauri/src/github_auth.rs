@@ -63,6 +63,26 @@ pub struct GitHubProfile {
     pub weeks: Vec<Vec<GitHubContributionDay>>,
 }
 
+fn parse_github_response(stdout: &str) -> Result<Value, String> {
+    if let Ok(val) = serde_json::from_str::<Value>(stdout) {
+        return Ok(val);
+    }
+    // Fallback if GitHub responds with `application/x-www-form-urlencoded` (e.g. access_token=...&error=...)
+    let mut map = serde_json::Map::new();
+    for pair in stdout.trim().split('&') {
+        if let Some((k, v)) = pair.split_once('=') {
+            map.insert(k.to_string(), Value::String(v.replace('+', " ")));
+        }
+    }
+    if map.contains_key("access_token") || map.contains_key("error") || map.contains_key("device_code") {
+        return Ok(Value::Object(map));
+    }
+    Err(format!(
+        "Unexpected response from GitHub: {}",
+        stdout.trim().chars().take(160).collect::<String>()
+    ))
+}
+
 fn curl_post_json(url: &str, body: &str, bearer: Option<&str>) -> Result<Value, String> {
     let mut cmd = hidden_command("curl");
     cmd.args([
@@ -96,8 +116,7 @@ fn curl_post_json(url: &str, body: &str, bearer: Option<&str>) -> Result<Value, 
             stderr
         });
     }
-    serde_json::from_str::<Value>(&stdout)
-        .map_err(|e| format!("Invalid JSON from GitHub: {e}"))
+    parse_github_response(&stdout)
 }
 
 #[tauri::command]

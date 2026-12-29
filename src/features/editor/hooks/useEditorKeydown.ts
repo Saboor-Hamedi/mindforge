@@ -910,7 +910,17 @@ export function useEditorKeydown({
             acTimerRef.current = null;
             const liveView = viewRef.current;
             if (!liveView) return;
-            updateAutocompleteAt(liveView.state.doc.toString(), liveView.state.selection.main.head, false);
+            const head = liveView.state.selection.main.head;
+            // Fast active-line check avoids serializing doc.toString() on single-char bursts
+            if (!isImmediateTrigger) {
+              const line = liveView.state.doc.lineAt(head);
+              const lineBefore = line.text.slice(0, head - line.from);
+              if (!/[A-Za-z0-9_]{2,}$|[!.<:*\/[\]-]$/.test(lineBefore)) {
+                if (autocomplete) setAutocomplete(null);
+                return;
+              }
+            }
+            updateAutocompleteAt(liveView.state.doc.toString(), head, false);
           }, isImmediateTrigger ? 40 : 180);
         } else if (e.key === 'Backspace' && autocomplete) {
           if (acTimerRef.current !== null) window.clearTimeout(acTimerRef.current);
