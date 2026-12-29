@@ -349,11 +349,12 @@ export function useAppFocusAndWindow({
     }
   }, [palette.bg, palette.text, palette.accent, palette.isLight]);
 
-  // Sync native Tauri desktop window title with active file
+  // Sync native Tauri desktop window title with active file path (never on every typed character!)
+  const activeFilePath = activeFile?.path ?? null;
   useEffect(() => {
     if (!isTauriRuntime()) return;
-    void tauriSetWindowTitle(activeFile ? `${activeFile.path} — MF IDE` : 'MF IDE');
-  }, [activeFile]);
+    void tauriSetWindowTitle(activeFilePath ? `${activeFilePath} — MF IDE` : 'MF IDE');
+  }, [activeFilePath]);
 
   // Sync native desktop maximize button state
   useEffect(() => {

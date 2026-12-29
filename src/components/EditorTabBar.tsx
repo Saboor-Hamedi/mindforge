@@ -54,7 +54,7 @@ interface EditorTabBarProps {
   onCopyPath: (path: string) => void;
 }
 
-export const EditorTabBar: React.FC<EditorTabBarProps> = ({
+export const EditorTabBar: React.FC<EditorTabBarProps> = React.memo(({
   tabs,
   files,
   activeFileId,
@@ -734,4 +734,5 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = ({
         )}
     </div>
   );
-};
+});
+EditorTabBar.displayName = 'EditorTabBar';

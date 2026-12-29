@@ -628,18 +628,22 @@ fn read_file_history(app: tauri::AppHandle) -> Result<String, String> {
 }
 
 #[tauri::command]
-fn write_file_history(app: tauri::AppHandle, json: String) -> Result<String, String> {
+async fn write_file_history(app: tauri::AppHandle, json: String) -> Result<String, String> {
     let path = get_mindforge_history_path(&app);
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("Failed creating history dir: {}", e))?;
-    }
-    let tmp = path.with_extension("json.tmp");
-    fs::write(&tmp, json.as_bytes()).map_err(|e| format!("Failed writing history temp: {}", e))?;
-    if fs::rename(&tmp, &path).is_err() {
-        fs::write(&path, json.as_bytes()).map_err(|e| format!("Failed writing history: {}", e))?;
-        let _ = fs::remove_file(&tmp);
-    }
-    Ok(path.to_string_lossy().to_string())
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("Failed creating history dir: {}", e))?;
+        }
+        let tmp = path.with_extension("json.tmp");
+        fs::write(&tmp, json.as_bytes()).map_err(|e| format!("Failed writing history temp: {}", e))?;
+        if fs::rename(&tmp, &path).is_err() {
+            fs::write(&path, json.as_bytes()).map_err(|e| format!("Failed writing history: {}", e))?;
+            let _ = fs::remove_file(&tmp);
+        }
+        Ok(path.to_string_lossy().to_string())
+    })
+    .await
+    .map_err(|e| format!("History write task failed: {}", e))?
 }
 
 #[tauri::command]
@@ -651,20 +655,155 @@ fn read_app_config(app: tauri::AppHandle) -> Result<String, String> {
     }
 }
 
-#[tauri::command]
-fn write_app_config(app: tauri::AppHandle, json: String) -> Result<String, String> {
-    let path = get_mindforge_app_config_path(&app);
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("Failed creating appData dir: {}", e))?;
+fn get_mindforge_home(app: &tauri::AppHandle) -> PathBuf {
+    if let Ok(home) = app.path().home_dir() {
+        return home.join(".mindforge");
     }
-    let tmp = path.with_extension("json.tmp");
-    fs::write(&tmp, json.as_bytes()).map_err(|e| format!("Failed writing app_config temp: {}", e))?;
-    if fs::rename(&tmp, &path).is_err() {
-        // Windows fallback if destination exists and rename fails
-        fs::write(&path, json.as_bytes()).map_err(|e| format!("Failed writing app_config: {}", e))?;
+    app.path()
+        .app_data_dir()
+        .unwrap_or_else(|_| PathBuf::from(".mindforge"))
+}
+
+fn safe_storage_segment(raw: &str) -> String {
+    let cleaned: String = raw
+        .trim()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        .collect();
+    if cleaned.is_empty() || cleaned == "." || cleaned == ".." {
+        String::from("default")
+    } else {
+        cleaned.chars().take(96).collect()
+    }
+}
+
+fn atomic_write_bytes(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("Failed creating dir {:?}: {}", parent, e))?;
+    }
+    let tmp = path.with_extension("tmp");
+    fs::write(&tmp, bytes).map_err(|e| format!("Failed writing temp {:?}: {}", tmp, e))?;
+    if fs::rename(&tmp, path).is_err() {
+        fs::write(path, bytes).map_err(|e| format!("Failed writing {:?}: {}", path, e))?;
         let _ = fs::remove_file(&tmp);
     }
-    Ok(path.to_string_lossy().to_string())
+    Ok(())
+}
+
+#[tauri::command]
+async fn read_workspace_state(app: tauri::AppHandle, workspace_hash: String) -> Result<String, String> {
+    let path = get_mindforge_home(&app)
+        .join("workspaceStorage")
+        .join(safe_storage_segment(&workspace_hash))
+        .join("state.json");
+    tauri::async_runtime::spawn_blocking(move || match fs::read_to_string(&path) {
+        Ok(raw) => Ok(raw),
+        Err(_) => Ok(String::from("{}")),
+    })
+    .await
+    .map_err(|e| format!("Workspace state read failed: {}", e))?
+}
+
+#[tauri::command]
+async fn write_workspace_state(
+    app: tauri::AppHandle,
+    workspace_hash: String,
+    json: String,
+) -> Result<String, String> {
+    let path = get_mindforge_home(&app)
+        .join("workspaceStorage")
+        .join(safe_storage_segment(&workspace_hash))
+        .join("state.json");
+    tauri::async_runtime::spawn_blocking(move || {
+        atomic_write_bytes(&path, json.as_bytes())?;
+        Ok(path.to_string_lossy().to_string())
+    })
+    .await
+    .map_err(|e| format!("Workspace state write failed: {}", e))?
+}
+
+#[tauri::command]
+async fn read_extensions_manifest(app: tauri::AppHandle) -> Result<String, String> {
+    let path = get_mindforge_home(&app)
+        .join("extensions")
+        .join("extensions.json");
+    tauri::async_runtime::spawn_blocking(move || match fs::read_to_string(&path) {
+        Ok(raw) => Ok(raw),
+        Err(_) => Ok(String::from("[]")),
+    })
+    .await
+    .map_err(|e| format!("Extensions manifest read failed: {}", e))?
+}
+
+#[tauri::command]
+async fn write_extensions_manifest(app: tauri::AppHandle, json: String) -> Result<String, String> {
+    let path = get_mindforge_home(&app)
+        .join("extensions")
+        .join("extensions.json");
+    tauri::async_runtime::spawn_blocking(move || {
+        atomic_write_bytes(&path, json.as_bytes())?;
+        Ok(path.to_string_lossy().to_string())
+    })
+    .await
+    .map_err(|e| format!("Extensions manifest write failed: {}", e))?
+}
+
+#[tauri::command]
+async fn remove_extension_dir(app: tauri::AppHandle, extension_id: String) -> Result<(), String> {
+    let path = get_mindforge_home(&app)
+        .join("extensions")
+        .join(safe_storage_segment(&extension_id));
+    tauri::async_runtime::spawn_blocking(move || {
+        if path.is_dir() {
+            fs::remove_dir_all(&path)
+                .map_err(|e| format!("Failed removing extension dir {:?}: {}", path, e))?;
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("Extension remove failed: {}", e))?
+}
+
+#[tauri::command]
+async fn read_user_init_lua(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    let path = get_mindforge_home(&app).join("init.lua");
+    tauri::async_runtime::spawn_blocking(move || match fs::read_to_string(&path) {
+        Ok(raw) => Ok(Some(raw)),
+        Err(_) => Ok(None),
+    })
+    .await
+    .map_err(|e| format!("init.lua read failed: {}", e))?
+}
+
+#[tauri::command]
+async fn write_user_init_lua(app: tauri::AppHandle, content: String) -> Result<String, String> {
+    let path = get_mindforge_home(&app).join("init.lua");
+    tauri::async_runtime::spawn_blocking(move || {
+        atomic_write_bytes(&path, content.as_bytes())?;
+        Ok(path.to_string_lossy().to_string())
+    })
+    .await
+    .map_err(|e| format!("init.lua write failed: {}", e))?
+}
+
+#[tauri::command]
+async fn write_app_config(app: tauri::AppHandle, json: String) -> Result<String, String> {
+    let path = get_mindforge_app_config_path(&app);
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("Failed creating appData dir: {}", e))?;
+        }
+        let tmp = path.with_extension("json.tmp");
+        fs::write(&tmp, json.as_bytes()).map_err(|e| format!("Failed writing app_config temp: {}", e))?;
+        if fs::rename(&tmp, &path).is_err() {
+            // Windows fallback if destination exists and rename fails
+            fs::write(&path, json.as_bytes()).map_err(|e| format!("Failed writing app_config: {}", e))?;
+            let _ = fs::remove_file(&tmp);
+        }
+        Ok(path.to_string_lossy().to_string())
+    })
+    .await
+    .map_err(|e| format!("Config write task failed: {}", e))?
 }
 
 #[tauri::command]
@@ -1183,6 +1322,13 @@ pub fn run() {
             get_system_info,
             read_app_config,
             write_app_config,
+            read_workspace_state,
+            write_workspace_state,
+            read_extensions_manifest,
+            write_extensions_manifest,
+            remove_extension_dir,
+            read_user_init_lua,
+            write_user_init_lua,
             read_file_history,
             write_file_history,
             download_update_installer,

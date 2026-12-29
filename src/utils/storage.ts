@@ -13,6 +13,7 @@ import { deduplicateWorkspaceNodes, getAllFilesWithPaths } from './workspace';
 import { DEFAULT_KEYBINDINGS } from './vscodeImport';
 import { DEFAULT_EXCLUDE_PATTERNS } from './excludeFilter';
 import { getAppConfig, getAppConfigString, persistAppConfigNow, removeAppConfig, setAppConfig } from './appConfigStore';
+import { writeStandaloneInitLua, writeWorkspaceStorage } from './workspaceStorage';
 
 export function getCurrentWindowId(): string | null {
   if (typeof window === 'undefined') return null;
@@ -313,6 +314,8 @@ export function loadWorkspaceSessionTabs(rootPath: string): WorkspaceSessionTabs
 export function saveWorkspaceSessionTabs(rootPath: string, session: WorkspaceSessionTabs): void {
   if (!rootPath) return;
   try {
+    // Mirror to isolated `~/.mindforge/workspaceStorage/<hash>/state.json` in Tauri desktop
+    void writeWorkspaceStorage(rootPath, { rootPath, ...session });
     setAppConfig(sessionKeyForRoot(rootPath), JSON.stringify(session));
   } catch {
     // ignore quota errors
@@ -321,10 +324,11 @@ export function saveWorkspaceSessionTabs(rootPath: string, session: WorkspaceSes
 
 export function saveWorkspace(nodes: WorkspaceNode[]): void {
   // Never store project files inside app_config.json — project files live directly on disk.
-  // Only persist the user's compact `.mindforge/init.lua` config string.
+  // Only persist the user's compact `.mindforge/init.lua` config string (and mirror to `~/.mindforge/init.lua`).
   const initLua = nodes.find((n) => n.id === 'file_init_lua');
   if (initLua && typeof initLua.content === 'string') {
     safeWrite(KEYS.initLua, initLua.content);
+    void writeStandaloneInitLua(initLua.content);
   }
 }
 

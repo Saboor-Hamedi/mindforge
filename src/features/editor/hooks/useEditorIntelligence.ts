@@ -694,6 +694,16 @@ export function useEditorIntelligence({
     if (lspCompletions.length === 0) return localItems;
 
     const queryLower = autocomplete.query.trim().toLowerCase();
+    const rankLabel = (label: string, isLsp: boolean): number => {
+      const low = label.toLowerCase();
+      if (!queryLower) return isLsp ? 10 : 5;
+      if (low === queryLower) return 100 + (isLsp ? 2 : 0);
+      if (low.startsWith(queryLower)) return 80 + (isLsp ? 2 : 0) - Math.min(20, low.length - queryLower.length) * 0.1;
+      const idx = low.indexOf(queryLower);
+      if (idx !== -1) return 40 + (isLsp ? 2 : 0) - Math.min(20, idx) * 0.2;
+      return 0;
+    };
+
     const seen = new Set(localItems.map((i) => i.label));
     const validKinds = new Set<CompletionKind>([
       'keyword', 'function', 'class', 'method', 'module',
@@ -719,9 +729,20 @@ export function useEditorIntelligence({
         detail: item.detail || 'LSP',
         documentation: item.documentation,
       });
-      if (mappedLsp.length >= 24) break;
+      if (mappedLsp.length >= 32) break;
     }
-    return [...mappedLsp, ...localItems].slice(0, 40);
+
+    const combined = [...mappedLsp, ...localItems];
+    if (queryLower) {
+      combined.sort((a, b) => {
+        const scoreDiff =
+          rankLabel(b.label, b.id.startsWith('lsp_')) -
+          rankLabel(a.label, a.id.startsWith('lsp_'));
+        if (scoreDiff !== 0) return scoreDiff;
+        return a.label.length - b.label.length;
+      });
+    }
+    return combined.slice(0, 40);
   }, [autocomplete, files, file.content, file.language, file.path, activePlugins, settings.sqlDialect, lspCompletions]);
 
   const applyAutocompleteItem = useCallback(
@@ -760,10 +781,20 @@ export function useEditorIntelligence({
         }
       }
 
+      if (item.retriggerCompletion) {
+        view.focus();
+        window.requestAnimationFrame(() => {
+          const liveView = viewRef.current;
+          if (!liveView) return;
+          updateAutocompleteAt(liveView.state.doc.toString(), liveView.state.selection.main.head, true);
+        });
+        return;
+      }
+
       setAutocomplete(null);
       view.focus();
     },
-    [file.language, viewRef, isApplyingExternalRef, onChangeContentRef]
+    [file.language, viewRef, isApplyingExternalRef, onChangeContentRef, updateAutocompleteAt]
   );
 
   const applyQuickFix = useCallback(

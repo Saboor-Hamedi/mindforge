@@ -22,25 +22,18 @@ export interface CmThemeOptions {
 }
 
 export function buildMfEditorTheme(opts: CmThemeOptions): Extension {
-  const { palette, settings, effectiveFontSize, vimSubMode } = opts;
+  const { palette, settings, effectiveFontSize } = opts;
   const isLight = Boolean(palette.isLight);
   const selectionBg = settings.selectionBackground
     ? hexWithAlpha(settings.selectionBackground, isLight ? 0.28 : 0.34)
     : hexWithAlpha(palette.accent, isLight ? 0.22 : 0.28);
-  const isVisualMode = vimSubMode === 'visual' || vimSubMode === 'visual_line';
-  const activeLineBg =
-    settings.highlightActiveLine && !isVisualMode
-      ? hexWithAlpha(palette.surface, isLight ? 0.56 : 0.42)
-      : 'transparent';
+  const activeLineBg = settings.highlightActiveLine
+    ? hexWithAlpha(palette.surface, isLight ? 0.56 : 0.42)
+    : 'transparent';
   const activeGutterBg = settings.highlightActiveLine
     ? hexWithAlpha(palette.surface, isLight ? 0.48 : 0.32)
     : 'transparent';
   const fontStack = `"${settings.fontFamily}", "JetBrains Mono", "Fira Code", Menlo, Consolas, monospace`;
-
-  const isBlockCaret =
-    vimSubMode === 'normal' ||
-    (vimSubMode === 'insert' && settings.caretKind === 'block');
-  const isUnderlineCaret = vimSubMode === 'insert' && settings.caretKind === 'underline';
 
   const baseTheme = EditorView.theme(
     {
@@ -104,6 +97,9 @@ export function buildMfEditorTheme(opts: CmThemeOptions): Extension {
       '.cm-activeLine': {
         backgroundColor: activeLineBg,
       },
+      '&.mf-vim-visual .cm-activeLine, &.mf-vim-visual_line .cm-activeLine': {
+        backgroundColor: 'transparent',
+      },
       '.cm-activeLineGutter': {
         backgroundColor: activeGutterBg,
         color: palette.text,
@@ -158,14 +154,10 @@ export function buildMfEditorTheme(opts: CmThemeOptions): Extension {
         backgroundColor: `${selectionBg} !important`,
       },
       '.cm-cursor, .cm-dropCursor': {
-        borderLeft: isBlockCaret
-          ? `0.62em solid ${hexWithAlpha(palette.accent, isLight ? 0.42 : 0.48)}`
-          : isUnderlineCaret
-            ? 'none'
-            : `2px solid ${palette.accent}`,
-        borderBottom: isUnderlineCaret ? `2px solid ${palette.accent}` : 'none',
-        width: isUnderlineCaret ? '0.62em' : 'auto',
-        marginLeft: isBlockCaret ? '0' : '-1px',
+        borderLeft: `var(--mf-cursor-bl, 2px solid ${palette.accent})`,
+        borderBottom: 'var(--mf-cursor-bb, none)',
+        width: 'var(--mf-cursor-w, auto)',
+        marginLeft: 'var(--mf-cursor-ml, -1px)',
       },
       '&.cm-focused .cm-matchingBracket': {
         backgroundColor: hexWithAlpha(palette.accent, isLight ? 0.14 : 0.18),
@@ -299,7 +291,8 @@ export function buildMfEditorTheme(opts: CmThemeOptions): Extension {
         padding: '0 2px',
       },
       '.mf-indent-guide': {
-        boxShadow: `inset 1px 0 0 ${hexWithAlpha(palette.border, isLight ? 0.58 : 0.4)}`,
+        borderLeft: `1px solid ${hexWithAlpha(palette.border, isLight ? 0.58 : 0.4)}`,
+        marginLeft: '-1px',
       },
       '.cm-lintRange-error': {
         textDecoration: 'wavy underline #FB7185',

@@ -5,7 +5,7 @@
  * and Insert-mode completion triggers.
  * @calledBy src/components/CodeEditor.tsx
  */
-import React, { useCallback } from 'react';
+import React, { useCallback, useEffect, useRef } from 'react';
 import { EditorSelection } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { foldAll, foldCode, unfoldAll, unfoldCode } from '@codemirror/language';
@@ -28,6 +28,8 @@ import {
   getFoldedBlockAtLine,
   getLinewiseDeleteRange,
 } from '../cm6/editorDiff';
+import { computeFastNavTarget, keyToFastNavDirection } from './editorKeydownMotion';
+import { useEditorStore } from '../../../stores/useEditorStore';
 import { KeySoundKind } from '../../../utils/soundEngine';
 import { getIdentifierAtOffset } from '../../../utils/symbolNav';
 import {
@@ -147,6 +149,13 @@ export function useEditorKeydown({
   applyAutocompleteItem,
   applyQuickFix,
 }: UseEditorKeydownArgs) {
+  const acTimerRef = useRef<number | null>(null);
+  useEffect(() => {
+    return () => {
+      if (acTimerRef.current !== null) window.clearTimeout(acTimerRef.current);
+    };
+  }, []);
+
   return useCallback(
     (e: React.KeyboardEvent<HTMLDivElement>) => {
       const view = viewRef.current;
@@ -440,6 +449,18 @@ export function useEditorKeydown({
         const scheduleCursorSync = (nextCur: number) => {
           cursorRef.current = nextCur;
           lastReportedCursorRef.current = nextCur;
+          const liveDoc = view.state.doc;
+          const safePos = Math.max(0, Math.min(nextCur, liveDoc.length));
+          const fastLine = liveDoc.lineAt(safePos);
+          const fastPct = liveDoc.lines <= 1 ? 0 : Math.round(((fastLine.number - 1) / (liveDoc.lines - 1)) * 100);
+          useEditorStore.getState().setCursorMetrics({
+            cursorOffset: safePos,
+            row: fastLine.number,
+            col: safePos - fastLine.from + 1,
+            scrollPct: fastPct,
+            lineCount: liveDoc.lines,
+            charCount: liveDoc.length,
+          });
           if (cursorSyncRafRef.current === null) {
             cursorSyncRafRef.current = window.setTimeout(() => {
               cursorSyncRafRef.current = null;
@@ -452,7 +473,7 @@ export function useEditorKeydown({
               lastReportedCursorRef.current = safeCur;
               recordCursorEchoEntry(pendingCursorEchoesRef.current, safeCur);
               onCursorChangeRef.current(safeCur, pct);
-            }, 80);
+            }, 250);
           }
         };
 
@@ -874,21 +895,30 @@ export function useEditorKeydown({
         }
       }
 
-      // Live Insert-mode autocomplete trigger after typing identifier chars / dot / slash
+      // Live Insert-mode autocomplete trigger (debounced for 98+ WPM bursts so rapid typing
+      // never serializes doc.toString() or forces coordsAtPos/getBoundingClientRect reflow mid-word)
       if (currentVim.subMode === 'insert' && !mod && !e.altKey) {
         if (e.key.length === 1 && /[A-Za-z0-9_$.\/[\]<:-]/.test(e.key)) {
-          window.requestAnimationFrame(() => {
+          if (acTimerRef.current !== null) window.clearTimeout(acTimerRef.current);
+          acTimerRef.current = window.setTimeout(() => {
+            acTimerRef.current = null;
             const liveView = viewRef.current;
             if (!liveView) return;
             updateAutocompleteAt(liveView.state.doc.toString(), liveView.state.selection.main.head, false);
-          });
+          }, 180);
         } else if (e.key === 'Backspace' && autocomplete) {
-          window.requestAnimationFrame(() => {
+          if (acTimerRef.current !== null) window.clearTimeout(acTimerRef.current);
+          acTimerRef.current = window.setTimeout(() => {
+            acTimerRef.current = null;
             const liveView = viewRef.current;
             if (!liveView) return;
             updateAutocompleteAt(liveView.state.doc.toString(), liveView.state.selection.main.head, false);
-          });
+          }, 120);
         } else if (e.key === ' ' || e.key === ';' || e.key === ',') {
+          if (acTimerRef.current !== null) {
+            window.clearTimeout(acTimerRef.current);
+            acTimerRef.current = null;
+          }
           if (autocomplete) setAutocomplete(null);
         }
       }

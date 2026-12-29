@@ -1,4 +1,5 @@
-import { getAppConfig, setAppConfig } from './appConfigStore';
+import { getAppConfig } from './appConfigStore';
+import { idbGet, idbSet } from './indexedStorage';
 import { FileWithPath } from '../types';
 
 export interface GitCommit {
@@ -69,6 +70,19 @@ export interface GitFileStatus {
 }
 
 const STORAGE_KEY = 'mf_local_git_state_v1';
+const MAX_SNAPSHOT_BYTES = 2 * 1024 * 1024;
+let localGitMemoryCache: LocalGitState | null = null;
+let localGitHydrated = false;
+
+function hydrateLocalGitFromIdb(): void {
+  if (localGitHydrated || typeof window === 'undefined') return;
+  localGitHydrated = true;
+  void idbGet<Partial<LocalGitState> | null>(STORAGE_KEY).then((cached) => {
+    if (cached && cached.headSnapshot && Array.isArray(cached.commits)) {
+      localGitMemoryCache = cached as LocalGitState;
+    }
+  });
+}
 
 function makeHash(seed: string): string {
   let h = 2166136261;
@@ -137,7 +151,10 @@ export function initLocalRepo(
 }
 
 export function loadLocalGitState(initialFiles: FileWithPath[]): LocalGitState {
-  const parsed = getAppConfig<Partial<LocalGitState> | null>(STORAGE_KEY, null);
+  hydrateLocalGitFromIdb();
+  const parsed =
+    localGitMemoryCache ??
+    getAppConfig<Partial<LocalGitState> | null>(STORAGE_KEY, null);
   if (parsed && parsed.headSnapshot && Array.isArray(parsed.commits)) {
     const branch = parsed.branch || 'main';
     return {
@@ -171,12 +188,22 @@ export function loadLocalGitState(initialFiles: FileWithPath[]): LocalGitState {
 }
 
 export function saveLocalGitState(state: LocalGitState): void {
+  // Never store multi-megabyte workspace snapshots inside `app_config.json`!
+  // Store bounded local git state asynchronously in IndexedDB so config writes stay <100KB and <1ms.
   const trimmed: LocalGitState = {
     ...state,
-    commits: state.commits.slice(0, 40),
-    stashes: state.stashes.slice(0, 15),
+    commits: state.commits.slice(0, 20),
+    stashes: state.stashes.slice(0, 8),
   };
-  setAppConfig(STORAGE_KEY, trimmed);
+  localGitMemoryCache = trimmed;
+  try {
+    const approxBytes = JSON.stringify(trimmed).length;
+    if (approxBytes <= MAX_SNAPSHOT_BYTES) {
+      void idbSet(STORAGE_KEY, trimmed);
+    }
+  } catch {
+    // Non-fatal in headless/restricted contexts
+  }
 }
 
 export function setGitRemote(

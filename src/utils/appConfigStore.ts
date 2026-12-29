@@ -21,10 +21,15 @@ function serializeStore(): string {
   return `${JSON.stringify(obj, null, 2)}\n`;
 }
 
+export const MAX_CONFIG_KEY_BYTES = 64 * 1024;
+
 function isBloatedLegacyKey(key: string): boolean {
   return (
     key.startsWith('mindforge_ide_workspace_v3') ||
-    key.startsWith('mf_file_history')
+    key.startsWith('mf_file_history') ||
+    key.startsWith('mf_local_git_state_v1') ||
+    key.startsWith('mindforge_appdata_index_v1') ||
+    key.includes('__win_')
   );
 }
 
@@ -192,6 +197,19 @@ export function getAppConfigString(key: string): string | null {
 }
 
 export function setAppConfig(key: string, value: unknown): void {
+  try {
+    const encoded = typeof value === 'string' ? value : JSON.stringify(value);
+    if (encoded && byteLengthUtf8(encoded) > MAX_CONFIG_KEY_BYTES) {
+      if (typeof console !== 'undefined') {
+        console.warn(
+          `[appConfigStore] Refusing to persist oversized key "${key}" (${encoded.length} bytes > ${MAX_CONFIG_KEY_BYTES}). Store large data in workspaceStorage, IndexedDB, or SQLite.`
+        );
+      }
+      return;
+    }
+  } catch {
+    // Allow fallback for non-serializable edge values in tests
+  }
   store.set(key, value);
   scheduleFlush();
 }
