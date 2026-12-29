@@ -23,6 +23,7 @@ import {
 import { extractFileWikilinks } from '../utils/workspace';
 import { formatPythonCode } from '../utils/pythonEngine';
 import { formatSqlCode } from '../utils/sqlEngine';
+import { formatCss, formatHtml, formatJson } from '../features/editor/utils/webFormatter';
 import { VimState } from '../utils/vimEngine';
 import { KeySoundKind, soundEngine } from '../utils/soundEngine';
 import { FileSnapshot } from '../utils/fileHistory';
@@ -30,6 +31,20 @@ import { SymbolLocation } from '../utils/symbolNav';
 import { BreadcrumbBar } from '../features/breadcrumb';
 import { EditorActionBar } from '../features/editorActions';
 import { InputSearch } from '../features/inputSearch';
+import { fsWriteTextFile, joinDiskPath } from '../utils/tauriBridge';
+import { MenuContainer, MenuEntry } from './ui';
+import { formatKeyComboDisplay } from '../utils/vscodeImport';
+import {
+  Code2,
+  History,
+  Keyboard,
+  Play,
+  Replace,
+  Search,
+  Sparkles,
+  SplitSquareHorizontal,
+  Wand2,
+} from 'lucide-react';
 import { ActivePopoverState } from './WikilinkPopover';
 import {
   BreadcrumbSymbol,
@@ -219,6 +234,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     error: null,
   });
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [editorCtxMenu, setEditorCtxMenu] = useState<{ x: number; y: number } | null>(null);
   const [popover, setPopover] = useState<ActivePopoverState | null>(null);
 
   const hoverTimerRef = useRef<number | null>(null);
@@ -532,6 +548,24 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     };
   }, [searchOpen, handleJumpMatch, focusEditor]);
 
+  useEffect(() => {
+    const onOpenEditorMenu = () => {
+      const container = containerRef.current;
+      if (!container) return;
+      const allEditors = document.querySelectorAll('.cm-editor');
+      if (allEditors.length > 1 && !container.contains(document.activeElement)) return;
+      const view = viewRef.current;
+      const coords = view?.coordsAtPos(view.state.selection.main.head);
+      const rect = cmHostRef.current?.getBoundingClientRect();
+      setEditorCtxMenu({
+        x: coords ? coords.left : rect ? rect.left + 80 : 120,
+        y: coords ? coords.bottom + 4 : rect ? rect.top + 80 : 120,
+      });
+    };
+    window.addEventListener('mindforge:open-editor-menu', onOpenEditorMenu);
+    return () => window.removeEventListener('mindforge:open-editor-menu', onOpenEditorMenu);
+  }, []);
+
   const handleContainerKeyDown = useEditorKeydown({
     file,
     diagnostics,
@@ -609,16 +643,36 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
         trailingActions={
           <EditorActionBar
             palette={palette}
-            canFormat={(isPythonFile && blackFormatterActive) || isSqlFile}
+            canFormat={
+              (isPythonFile && blackFormatterActive) ||
+              isSqlFile ||
+              file.language === 'html' ||
+              file.language === 'css' ||
+              file.language === 'json'
+            }
             onFormat={() => {
+              const tabSz = settings.tabSize || 2;
               const formatted = isSqlFile
                 ? formatSqlCode(file.content, settings.sqlFormatUppercase ?? true)
-                : formatPythonCode(file.content);
+                : file.language === 'html'
+                  ? formatHtml(file.content, tabSz)
+                  : file.language === 'css'
+                    ? formatCss(file.content, tabSz)
+                    : file.language === 'json'
+                      ? formatJson(file.content, tabSz)
+                      : formatPythonCode(file.content);
               if (formatted === file.content) {
-                onStatusToast(isSqlFile ? 'SQL already formatted' : 'Already formatted');
+                onStatusToast('Already formatted');
               } else {
                 onChangeContent(formatted, Math.min(cursor, formatted.length));
-                onStatusToast(isSqlFile ? `Formatted SQL (${settings.sqlDialect})` : 'Formatted Python');
+                if (workspaceRootPath && !file.path.startsWith('.mindforge/')) {
+                  void fsWriteTextFile(joinDiskPath(workspaceRootPath, file.path), formatted);
+                }
+                onStatusToast(
+                  isSqlFile
+                    ? `Formatted & saved SQL (${settings.sqlDialect})`
+                    : `Formatted & saved ${file.language.toUpperCase()}`
+                );
               }
             }}
             canShowHistory={Boolean(onRestoreSnapshot)}
@@ -703,7 +757,28 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       )}
 
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
-        <div ref={cmHostRef} className="h-full min-h-0 min-w-0 flex-1 overflow-hidden" />
+        <div
+          ref={cmHostRef}
+          onKeyDownCapture={(e) => {
+            if ((e.shiftKey && e.key === 'F10') || e.key === 'ContextMenu') {
+              e.preventDefault();
+              e.stopPropagation();
+              const view = viewRef.current;
+              const coords = view?.coordsAtPos(view.state.selection.main.head);
+              const rect = cmHostRef.current?.getBoundingClientRect();
+              setEditorCtxMenu({
+                x: coords ? coords.left : rect ? rect.left + 80 : 120,
+                y: coords ? coords.bottom + 4 : rect ? rect.top + 80 : 120,
+              });
+            }
+          }}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            setEditorCtxMenu({ x: e.clientX, y: e.clientY });
+          }}
+          className="h-full min-h-0 min-w-0 flex-1 overflow-hidden"
+        />
         {showMinimap && !livePreviewOpen && (
           <MemoizedMinimap
             lines={lines}
@@ -763,6 +838,126 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
         onJumpToSymbolLocation={onJumpToSymbolLocation}
         onCloseReferencesPeek={onCloseReferencesPeek}
         onFocusEditor={focusEditor}
+      />
+
+      <MenuContainer
+        open={Boolean(editorCtxMenu)}
+        point={editorCtxMenu}
+        palette={palette}
+        width={236}
+        onClose={() => setEditorCtxMenu(null)}
+        items={(() => {
+          const kb = (id: string, fallback: string) => {
+            const found = settings.keybindings.find((k) => k.id === id);
+            return formatKeyComboDisplay(found?.keys || fallback);
+          };
+          const items: MenuEntry[] = [];
+          if (isHtmlFile || isPythonFile || isSqlFile || file.language === 'javascript' || file.language === 'typescript') {
+            items.push({
+              id: 'ctx_run',
+              label: isHtmlFile ? 'Preview in Browser' : 'Run File',
+              shortcut: isSqlFile ? kb('runCode', 'ctrl+enter') : 'F5',
+              icon: <Play className="h-3.5 w-3.5" />,
+              onSelect: () => onRunCodeFile?.(),
+            });
+          }
+          if (isPythonFile || isSqlFile || file.language === 'html' || file.language === 'css' || file.language === 'json') {
+            items.push({
+              id: 'ctx_format',
+              label: 'Format Document',
+              shortcut: kb('formatCode', 'ctrl+alt+l'),
+              icon: <Wand2 className="h-3.5 w-3.5" />,
+              onSelect: () => {
+                const tabSz = settings.tabSize || 2;
+                const formatted = isSqlFile
+                  ? formatSqlCode(file.content, settings.sqlFormatUppercase ?? true)
+                  : file.language === 'html'
+                    ? formatHtml(file.content, tabSz)
+                    : file.language === 'css'
+                      ? formatCss(file.content, tabSz)
+                      : file.language === 'json'
+                        ? formatJson(file.content, tabSz)
+                        : formatPythonCode(file.content);
+                if (formatted !== file.content) {
+                  onChangeContent(formatted, Math.min(cursor, formatted.length));
+                  if (workspaceRootPath && !file.path.startsWith('.mindforge/')) {
+                    void fsWriteTextFile(joinDiskPath(workspaceRootPath, file.path), formatted);
+                  }
+                  onStatusToast(`Formatted & saved ${file.language.toUpperCase()}`);
+                } else {
+                  onStatusToast('Already formatted');
+                }
+              },
+            });
+          }
+          if (items.length > 0) items.push({ kind: 'separator', id: 'ctx_sep_1' });
+          items.push(
+            {
+              id: 'ctx_find',
+              label: 'Find in File',
+              shortcut: kb('findInFile', 'ctrl+f'),
+              icon: <Search className="h-3.5 w-3.5" />,
+              onSelect: () => {
+                setSearchOpen(true);
+                setSearchFocusSignal((s) => s + 1);
+              },
+            },
+            {
+              id: 'ctx_replace',
+              label: 'Replace in File',
+              shortcut: kb('replaceInFile', 'ctrl+h'),
+              icon: <Replace className="h-3.5 w-3.5" />,
+              onSelect: () => {
+                setSearchOpen(true);
+                setReplaceOpen(true);
+                setSearchFocusSignal((s) => s + 1);
+              },
+            },
+            {
+              id: 'ctx_def',
+              label: 'Go to Definition',
+              shortcut: kb('goToDefinition', 'f12'),
+              icon: <Code2 className="h-3.5 w-3.5" />,
+              onSelect: () => {
+                const view = viewRef.current;
+                if (!view) return;
+                void handleLspJumpToDefinition(view.state.selection.main.head);
+              },
+            },
+            {
+              id: 'ctx_rename',
+              label: 'Rename Symbol',
+              shortcut: kb('renameSymbol', 'f2'),
+              icon: <Sparkles className="h-3.5 w-3.5" />,
+              onSelect: () => openRenameAtCursor(),
+            },
+            { kind: 'separator', id: 'ctx_sep_2' },
+            {
+              id: 'ctx_history',
+              label: 'File History & Diff',
+              icon: <History className="h-3.5 w-3.5" />,
+              onSelect: () => setHistoryOpen(true),
+            },
+            {
+              id: 'ctx_split',
+              label: 'Split Editor',
+              icon: <SplitSquareHorizontal className="h-3.5 w-3.5" />,
+              onSelect: () => onSplitFile(file),
+            },
+            {
+              id: 'ctx_shortcuts',
+              label: 'Customize Shortcuts…',
+              shortcut: kb('openShortcuts', 'ctrl+?'),
+              icon: <Keyboard className="h-3.5 w-3.5" />,
+              onSelect: () => {
+                window.dispatchEvent(
+                  new CustomEvent('mindforge:open-settings-tab', { detail: { section: 'keybindings' } })
+                );
+              },
+            }
+          );
+          return items;
+        })()}
       />
     </div>
   );

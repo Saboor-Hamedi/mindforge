@@ -127,12 +127,22 @@ export type KeybindingActionId =
   | 'findNext'
   | 'findPrev'
   | 'closeFindBar'
-  | 'newWindow';
+  | 'newWindow'
+  | 'openEditorMenu'
+  | 'foldBlock'
+  | 'unfoldBlock'
+  | 'foldAll'
+  | 'unfoldAll'
+  | 'reopenTab'
+  | 'splitEditor'
+  | 'openGitProfile'
+  | 'openDocs'
+  | 'openGraph';
 
 export interface IdeKeybinding {
   id: KeybindingActionId;
   label: string;
-  category: 'Navigation' | 'Files' | 'View' | 'Editor' | 'Tools';
+  category: 'Navigation' | 'Files' | 'View' | 'Editor' | 'Git' | 'Tools';
   keys: string;
   vscodeCommand: string;
 }
@@ -455,6 +465,8 @@ export interface AppSettings {
   sqlDialect: SqlDialect;
   sqlAutoLimit: number;
   sqlFormatUppercase: boolean;
+  /** Automatically save dirty disk files after 5s idle or tab switch (default true). */
+  autoSave?: boolean;
   databaseConnections: DatabaseConnection[];
   activeDatabaseId: string | null;
   excludePatterns: string[];

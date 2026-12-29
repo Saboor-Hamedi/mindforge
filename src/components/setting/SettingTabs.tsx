@@ -68,7 +68,7 @@ export const SettingTabs: React.FC<SettingTabsProps> = ({
             >
               {group}
             </div>
-            <div className="space-y-0.5 px-1.5 pb-1">
+            <div className="space-y-0.5 px-2 pb-1">
               {groupItems.map((item) => {
                 const active = !quickSearch.trim() && activeTab === item.id;
                 return (
@@ -77,48 +77,33 @@ export const SettingTabs: React.FC<SettingTabsProps> = ({
                     type="button"
                     aria-current={active ? 'page' : undefined}
                     onClick={() => onSelectTab(item.id)}
-                    className="relative flex w-full cursor-pointer items-center gap-2.5 rounded-[5px] px-2.5 py-2 text-left transition-colors hover:bg-[var(--mf-hover)]"
+                    title={getSummary(item.id)}
+                    className="relative flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-[5px] px-2.5 text-left transition-colors hover:bg-[var(--mf-hover)]"
                     style={{
                       backgroundColor: active
-                        ? hexWithAlpha(palette.surface, palette.isLight ? 0.72 : 0.56)
+                        ? hexWithAlpha(palette.text, palette.isLight ? 0.06 : 0.07)
                         : 'transparent',
-                      boxShadow: active
-                        ? `inset 0 0 0 1px ${hexWithAlpha(palette.border, 0.32)}`
-                        : 'none',
+                      color: active ? palette.text : hexWithAlpha(palette.text, 0.72),
                     }}
                   >
                     {active && (
                       <span
                         aria-hidden="true"
-                        className="absolute top-2 bottom-2 left-0 w-[2px] rounded-full opacity-75"
-                        style={{ backgroundColor: palette.muted }}
+                        className="absolute top-1.5 bottom-1.5 left-0 w-[2px] rounded-full"
+                        style={{ backgroundColor: palette.accent }}
                       />
                     )}
-                    <div
-                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[5px] transition-colors"
+                    <span
+                      className="flex h-4 w-4 shrink-0 items-center justify-center transition-colors"
                       style={{
-                        backgroundColor: active
-                          ? hexWithAlpha(palette.text, palette.isLight ? 0.08 : 0.1)
-                          : hexWithAlpha(palette.surface, palette.isLight ? 0.75 : 0.45),
-                        color: active ? palette.text : hexWithAlpha(palette.text, 0.62),
+                        color: active ? palette.accent : hexWithAlpha(palette.muted, 0.8),
                       }}
                     >
                       {item.icon}
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <div
-                        className="truncate text-[12px] font-semibold"
-                        style={{ color: active ? palette.text : hexWithAlpha(palette.text, 0.88) }}
-                      >
-                        {item.label}
-                      </div>
-                      <div
-                        className="truncate text-[10.5px]"
-                        style={{ color: hexWithAlpha(palette.muted, 0.88) }}
-                      >
-                        {getSummary(item.id)}
-                      </div>
-                    </div>
+                    </span>
+                    <span className="min-w-0 flex-1 truncate text-[12.5px] font-medium">
+                      {item.label}
+                    </span>
                   </button>
                 );
               })}

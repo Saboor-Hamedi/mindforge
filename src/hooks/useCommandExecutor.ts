@@ -18,6 +18,7 @@ import { parseSoundProfile } from '../utils/soundEngine';
 import { serializeSettingsToLua } from '../utils/luaEngine';
 import { formatPythonCode } from '../utils/pythonEngine';
 import { formatSqlCode } from '../utils/sqlEngine';
+import { formatCss, formatHtml, formatJson } from '../features/editor/utils/webFormatter';
 import { createNewWindowUrl, saveSettings, saveWorkspace } from '../utils/storage';
 import { openNewIdeWindow } from '../utils/tauriBridge';
 import { fsPickFolder, fsWriteTextFile, joinDiskPath } from '../utils/tauriBridge';
@@ -514,13 +515,25 @@ export function useCommandExecutor({
           if (activeFile?.language === 'python') {
             const formatted = formatPythonCode(activeFile.content);
             handleChangeContent(formatted, Math.min(cursor, formatted.length));
-            showToast('Formatted Python with Black Formatter (PEP 8)');
+            showToast('Formatted Python (PEP 8)');
           } else if (activeFile?.language === 'sql') {
             const formatted = formatSqlCode(activeFile.content, settings.sqlFormatUppercase ?? true);
             handleChangeContent(formatted, Math.min(cursor, formatted.length));
             showToast(`Formatted SQL (${(settings.sqlDialect ?? 'postgresql').toUpperCase()})`);
+          } else if (activeFile?.language === 'html') {
+            const formatted = formatHtml(activeFile.content, settings.tabSize || 2);
+            handleChangeContent(formatted, Math.min(cursor, formatted.length));
+            showToast('Formatted HTML');
+          } else if (activeFile?.language === 'css') {
+            const formatted = formatCss(activeFile.content, settings.tabSize || 2);
+            handleChangeContent(formatted, Math.min(cursor, formatted.length));
+            showToast('Formatted CSS');
+          } else if (activeFile?.language === 'json') {
+            const formatted = formatJson(activeFile.content, settings.tabSize || 2);
+            handleChangeContent(formatted, Math.min(cursor, formatted.length));
+            showToast('Formatted JSON');
           } else {
-            showToast('Open a .py or .sql file to format');
+            showToast('Built-in format supports HTML, CSS, JSON, Python & SQL');
           }
           break;
         case 'db':
@@ -748,6 +761,12 @@ export function useCommandExecutor({
           } else {
             showToast('Usage: :set nu | nonu | rnu | nornu | wrap | nowrap | showcmd | noshowcmd');
           }
+          break;
+        case 'changelog':
+        case 'release':
+        case 'whatsnew':
+        case 'notes':
+          setAppMode('changelog');
           break;
         case 'scans':
           setAppMode('scan_history');

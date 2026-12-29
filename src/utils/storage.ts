@@ -83,6 +83,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   sqlDialect: 'postgresql',
   sqlAutoLimit: 250,
   sqlFormatUppercase: true,
+  autoSave: true,
   databaseConnections: [
     {
       id: 'db_pg_local',

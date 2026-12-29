@@ -128,32 +128,12 @@ export const SettingPanel: React.FC<SettingPanelProps> = ({
       ) : (
         <div>
           <header
-            className="mb-5 flex items-start justify-between gap-4 pb-4"
-            style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.42)}` }}
+            className="mb-4 flex items-center justify-between gap-4 pb-3"
+            style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.28)}` }}
           >
-            <div className="flex min-w-0 items-start gap-3.5">
-              <div
-                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[5px]"
-                style={{
-                  backgroundColor: hexWithAlpha(palette.accent, 0.14),
-                  border: `1px solid ${hexWithAlpha(palette.accent, 0.3)}`,
-                  color: palette.accent,
-                }}
-              >
-                {activeNav.icon}
-              </div>
-              <div className="min-w-0">
-                <h2 className="text-[19px] font-bold tracking-tight" style={{ color: palette.text }}>
-                  {activeNav.label}
-                </h2>
-                <p
-                  className="mt-0.5 text-[12.5px] leading-relaxed"
-                  style={{ color: hexWithAlpha(palette.text, 0.72) }}
-                >
-                  {activeNav.subtitle}
-                </p>
-              </div>
-            </div>
+            <h2 className="text-[17px] font-semibold tracking-tight" style={{ color: palette.text }}>
+              {activeNav.label}
+            </h2>
             <div className="hidden shrink-0 items-center gap-2 sm:flex">
               {onResetSection && (
                 <button
@@ -161,9 +141,8 @@ export const SettingPanel: React.FC<SettingPanelProps> = ({
                   onClick={onResetSection}
                   className="inline-flex cursor-pointer items-center gap-1.5 rounded-[5px] px-2.5 py-1 text-[11px] font-medium transition-colors hover:bg-[var(--mf-hover)]"
                   style={{
-                    backgroundColor: hexWithAlpha(palette.surface, 0.45),
-                    border: `1px solid ${hexWithAlpha(palette.border, 0.36)}`,
-                    color: hexWithAlpha(palette.text, 0.82),
+                    color: hexWithAlpha(palette.muted, 0.9),
+                    border: `1px solid ${hexWithAlpha(palette.border, 0.28)}`,
                   }}
                 >
                   <RotateCcw className="h-3 w-3 opacity-75" />
@@ -171,23 +150,11 @@ export const SettingPanel: React.FC<SettingPanelProps> = ({
                 </button>
               )}
               <span
-                className="inline-flex items-center gap-1.5 rounded-[5px] px-2 py-1 text-[10.5px]"
-                style={{
-                  color: hexWithAlpha(palette.muted, 0.9),
-                }}
+                className="inline-flex items-center gap-1.5 text-[10.5px]"
+                style={{ color: hexWithAlpha(palette.muted, 0.78) }}
               >
                 <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
                 Auto-saved
-              </span>
-              <span
-                className="inline-flex items-center gap-1 rounded-[5px] px-2 py-1 text-[10.5px] font-medium"
-                style={{
-                  backgroundColor: hexWithAlpha(palette.surface, 0.42),
-                  border: `1px solid ${hexWithAlpha(palette.border, 0.3)}`,
-                  color: hexWithAlpha(palette.muted, 0.85),
-                }}
-              >
-                Esc to close
               </span>
             </div>
           </header>

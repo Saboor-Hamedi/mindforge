@@ -15,7 +15,7 @@
  *  - src/data/themes.ts (hexWithAlpha)
  */
 import React, { useCallback, useState } from 'react';
-import { ArrowLeft, ChevronRight, X } from 'lucide-react';
+import { ChevronRight, X } from 'lucide-react';
 import { ThemePalette } from '../types';
 import { hexWithAlpha } from '../data/themes';
 
@@ -112,42 +112,29 @@ export const WorkbenchSplitView: React.FC<WorkbenchSplitViewProps> = ({
           backgroundColor: 'transparent',
         }}
       >
-        {/* Row 1 (h-9 = 36px): matches ExplorerSidebar Row 1 & EditorTabBar rhythm */}
-        <div className="flex h-9 shrink-0 items-center justify-between gap-2 px-2.5">
-          <div className="flex min-w-0 items-center gap-1.5">
-            <button
-              type="button"
-              onClick={onClose}
-              data-tooltip="Back to Editor (Esc)"
-              className="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-[4px] opacity-65 transition-all hover:bg-[var(--mf-hover)] hover:opacity-100"
-              style={{ color: palette.text }}
-            >
-              <ArrowLeft className="h-3.5 w-3.5" />
-            </button>
-            <span
-              className="truncate text-[11.5px] font-semibold tracking-tight"
-              style={{ color: hexWithAlpha(palette.text, 0.9) }}
-            >
-              {sidebarTitle}
-            </span>
-          </div>
+        {/* Row 1 (h-9 = 36px): Calm section title without redundant back button */}
+        <div className="flex h-9 shrink-0 items-center justify-between gap-2 px-3">
+          <span
+            className="truncate text-[11px] font-semibold tracking-[0.04em] uppercase"
+            style={{ color: hexWithAlpha(palette.muted, 0.9) }}
+          >
+            {sidebarTitle}
+          </span>
           {sidebarHeaderActions && (
             <div className="flex shrink-0 items-center gap-0.5">{sidebarHeaderActions}</div>
           )}
         </div>
 
-        {/* Row 2: Subtle search input well aligned cleanly */}
+        {/* Row 2: Unified flat search input well aligned pixel-for-pixel across Settings & Extensions */}
         {sidebarSubHeader && (
-          <div
-            className="flex h-8 shrink-0 items-center px-2.5 pb-1.5"
-            style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.24)}` }}
-          >
+          <div className="flex shrink-0 items-center px-2.5 pb-2">
             <div
-              className="flex h-[26px] w-full items-center rounded-[4px] px-2 transition-colors"
+              className="flex h-[28px] w-full items-center rounded-[5px] px-2 transition-colors focus-within:ring-1"
               style={{
-                backgroundColor: hexWithAlpha(palette.bg, 0.5),
-                border: `1px solid ${hexWithAlpha(palette.border, 0.32)}`,
-              }}
+                backgroundColor: hexWithAlpha(palette.bg, palette.isLight ? 0.78 : 0.45),
+                border: `1px solid ${hexWithAlpha(palette.border, palette.isLight ? 0.55 : 0.36)}`,
+                '--tw-ring-color': hexWithAlpha(palette.accent, 0.45),
+              } as React.CSSProperties}
             >
               {sidebarSubHeader}
             </div>
@@ -182,61 +169,45 @@ export const WorkbenchSplitView: React.FC<WorkbenchSplitViewProps> = ({
         )}
       </aside>
 
-      {/* ── RIGHT MAIN CARD (Single-elevation subtle hairline surface) ── */}
+      {/* ── RIGHT MAIN PANE (Single flat unified header + clean canvas) ── */}
       <section
         className="relative flex min-w-0 flex-1 flex-col overflow-hidden rounded-[6px]"
         style={{
           backgroundColor: palette.bg,
-          border: `1px solid ${hexWithAlpha(palette.border, palette.isLight ? 0.55 : 0.34)}`,
+          border: `1px solid ${hexWithAlpha(palette.border, palette.isLight ? 0.42 : 0.24)}`,
         }}
       >
-        {/* Row 1 (h-9 = 36px): Calm tab bar */}
+        {/* Single unified h-9 header: Breadcrumb on left, actions + Close on right */}
         <header
-          className="flex h-9 shrink-0 items-center justify-between gap-3 px-2 select-none"
+          className="flex h-9 shrink-0 items-center justify-between gap-3 px-4 select-none"
           style={{
-            backgroundColor: palette.sidebarBg,
-            borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.28)}`,
+            borderBottom: `1px solid ${hexWithAlpha(palette.border, palette.isLight ? 0.32 : 0.2)}`,
           }}
         >
-          <div
-            className="relative flex h-[26px] items-center gap-2 rounded-[4px] px-2.5 text-[11.5px] font-medium"
-            style={{
-              backgroundColor: palette.bg,
-              color: palette.text,
-              border: `1px solid ${hexWithAlpha(palette.border, 0.32)}`,
-            }}
-          >
-            <span>{sidebarTitle}</span>
+          <div className="flex min-w-0 items-center gap-1.5 text-[12px]">
+            <span className="shrink-0" style={{ color: hexWithAlpha(palette.muted, 0.78) }}>
+              {sidebarTitle}
+            </span>
+            <ChevronRight className="h-3 w-3 shrink-0 opacity-40" style={{ color: palette.muted }} />
+            <span className="truncate font-medium" style={{ color: palette.text }}>
+              {activeBreadcrumb}
+            </span>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1.5">
+            {topBarActions}
             <button
               type="button"
               onClick={onClose}
               aria-label={`Close ${sidebarTitle}`}
-              data-tooltip="Back to Editor (Esc)"
-              className="ml-0.5 flex h-4 w-4 cursor-pointer items-center justify-center rounded opacity-55 transition-all hover:bg-[var(--mf-hover-strong)] hover:opacity-100"
+              data-tooltip="Close (Esc)"
+              className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[5px] opacity-60 transition-all hover:bg-[var(--mf-hover-strong)] hover:opacity-100"
               style={{ color: palette.text }}
             >
-              <X className="h-3 w-3" />
+              <X className="h-3.5 w-3.5" />
             </button>
           </div>
-
-          <div className="flex shrink-0 items-center gap-1.5 pr-1">
-            {topBarActions}
-          </div>
         </header>
-
-        {/* Row 2 (h-7 = 28px): Quiet BreadcrumbBar */}
-        <div
-          className="flex h-7 shrink-0 items-center gap-1 px-4 text-[11px] select-none"
-          style={{
-            borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.22)}`,
-          }}
-        >
-          <span style={{ color: hexWithAlpha(palette.muted, 0.8) }}>{sidebarTitle}</span>
-          <ChevronRight className="h-3 w-3 shrink-0 opacity-45" style={{ color: palette.muted }} />
-          <span className="truncate font-medium" style={{ color: hexWithAlpha(palette.text, 0.88) }}>
-            {activeBreadcrumb}
-          </span>
-        </div>
 
         {/* Scrollable Content */}
         <div ref={contentRef} className={contentClassName}>{children}</div>

@@ -192,13 +192,13 @@ export function buildMfEditorTheme(opts: CmThemeOptions): Extension {
       '.mf-fold-badge': {
         display: 'inline-flex',
         alignItems: 'center',
-        padding: '0 4px',
-        borderRadius: '3px',
+        padding: '0 2px',
+        borderRadius: '2px',
         fontSize: '0.9em',
         lineHeight: '1.35',
         color: palette.accent,
-        backgroundColor: hexWithAlpha(palette.accent, isLight ? 0.13 : 0.17),
-        boxShadow: `inset 0 0 0 1px ${hexWithAlpha(palette.accent, isLight ? 0.32 : 0.36)}`,
+        backgroundColor: 'transparent',
+        boxShadow: 'none',
         contain: 'layout style',
       },
       '.mf-fold-count': {

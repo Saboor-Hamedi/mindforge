@@ -188,11 +188,11 @@ export function useIdeKeybindings(options: UseIdeKeybindingsOptions) {
       if (
         mod &&
         !e.altKey &&
-        (e.key === '?' || (e.shiftKey && (e.key === '/' || e.code === 'Slash'))) &&
-        (!comboToAction.has('ctrl+?') || comboToAction.get('ctrl+?') === 'openShortcuts')
+        (e.key === '?' || (e.shiftKey && (e.key === '/' || e.code === 'Slash')))
       ) {
         e.preventDefault();
         e.stopPropagation();
+        e.stopImmediatePropagation();
         if (e.repeat) return;
         setSettingsInitialSection('keybindings');
         setAppMode('settings');
@@ -406,6 +406,9 @@ export function useIdeKeybindings(options: UseIdeKeybindingsOptions) {
               focusActiveEditor();
             } else {
               setAppMode('marketplace');
+              window.setTimeout(() => {
+                window.dispatchEvent(new CustomEvent('mindforge:focus-marketplace-search'));
+              }, 80);
             }
             return;
           case 'toggleInlineMd':
@@ -437,6 +440,24 @@ export function useIdeKeybindings(options: UseIdeKeybindingsOptions) {
             return;
           case 'navigateBack':
             handleNavigateBack();
+            return;
+          case 'openEditorMenu':
+            window.dispatchEvent(new CustomEvent('mindforge:open-editor-menu'));
+            return;
+          case 'openGitProfile':
+            setAppMode((m) => (m === 'stats' ? 'normal' : 'stats'));
+            return;
+          case 'openDocs':
+            setAppMode((m) => (m === 'doc' ? 'normal' : 'doc'));
+            return;
+          case 'openGraph':
+            setAppMode((m) => (m === 'graph' ? 'normal' : 'graph'));
+            return;
+          case 'reopenTab':
+            reopenClosedTab();
+            return;
+          case 'splitEditor':
+            toggleSplitEditor();
             return;
           case 'nextTab':
             if (tabs.length > 1) {
@@ -520,7 +541,7 @@ export function useIdeKeybindings(options: UseIdeKeybindingsOptions) {
         return;
       }
 
-      if (mod && !e.shiftKey && key === 'g') {
+      if (mod && !e.shiftKey && !e.altKey && key === 'g') {
         e.preventDefault();
         setPaletteModal({ open: true, mode: 'line' });
         return;

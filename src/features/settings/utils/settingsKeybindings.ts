@@ -33,7 +33,7 @@ export const DEFAULT_KEYBINDINGS: IdeKeybinding[] = [
   { id: 'findNext', label: 'Find Next Match', category: 'Editor', keys: 'f3', vscodeCommand: 'editor.action.nextMatchFindAction' },
   { id: 'findPrev', label: 'Find Previous Match', category: 'Editor', keys: 'shift+f3', vscodeCommand: 'editor.action.previousMatchFindAction' },
   { id: 'closeFindBar', label: 'Close Find / Replace Bar', category: 'Editor', keys: 'escape', vscodeCommand: 'closeFindWidget' },
-  { id: 'formatCode', label: 'Format Python / SQL File', category: 'Editor', keys: 'alt+shift+f', vscodeCommand: 'editor.action.formatDocument' },
+  { id: 'formatCode', label: 'Format Document', category: 'Editor', keys: 'ctrl+alt+l', vscodeCommand: 'editor.action.formatDocument' },
   { id: 'runCode', label: 'Run Active Python / JS / SQL', category: 'Tools', keys: 'ctrl+enter', vscodeCommand: 'python.execInTerminal' },
   { id: 'zoomIn', label: 'Zoom In Editor', category: 'View', keys: 'ctrl+=', vscodeCommand: 'workbench.action.zoomIn' },
   { id: 'zoomOut', label: 'Zoom Out Editor', category: 'View', keys: 'ctrl+-', vscodeCommand: 'workbench.action.zoomOut' },
@@ -44,6 +44,16 @@ export const DEFAULT_KEYBINDINGS: IdeKeybinding[] = [
   { id: 'renameSymbol', label: 'Rename Symbol (LSP)', category: 'Editor', keys: 'f2', vscodeCommand: 'editor.action.rename' },
   { id: 'navigateBack', label: 'Navigate Back', category: 'Navigation', keys: 'alt+arrowleft', vscodeCommand: 'workbench.action.navigateBack' },
   { id: 'newWindow', label: 'Open New Window', category: 'View', keys: 'ctrl+alt+n', vscodeCommand: 'workbench.action.newWindow' },
+  { id: 'openEditorMenu', label: 'Open Editor Context Menu', category: 'Editor', keys: 'shift+f10', vscodeCommand: 'editor.action.showContextMenu' },
+  { id: 'foldBlock', label: 'Fold Code Block', category: 'Editor', keys: 'ctrl+shift+[', vscodeCommand: 'editor.fold' },
+  { id: 'unfoldBlock', label: 'Unfold Code Block', category: 'Editor', keys: 'ctrl+shift+]', vscodeCommand: 'editor.unfold' },
+  { id: 'foldAll', label: 'Fold All Blocks', category: 'Editor', keys: 'ctrl+alt+[', vscodeCommand: 'editor.foldAll' },
+  { id: 'unfoldAll', label: 'Unfold All Blocks', category: 'Editor', keys: 'ctrl+alt+]', vscodeCommand: 'editor.unfoldAll' },
+  { id: 'reopenTab', label: 'Reopen Closed Tab', category: 'Files', keys: 'ctrl+shift+t', vscodeCommand: 'workbench.action.reopenClosedEditor' },
+  { id: 'splitEditor', label: 'Split Editor Right', category: 'View', keys: 'ctrl+alt+\\', vscodeCommand: 'workbench.action.splitEditor' },
+  { id: 'openGitProfile', label: 'Open Git & Profile', category: 'Git', keys: 'ctrl+shift+g', vscodeCommand: 'workbench.view.scm' },
+  { id: 'openDocs', label: 'Open Documentation Hub', category: 'View', keys: 'ctrl+alt+d', vscodeCommand: 'mindforge.openDocs' },
+  { id: 'openGraph', label: 'Open Project Graph', category: 'View', keys: 'ctrl+alt+g', vscodeCommand: 'mindforge.openGraph' },
 ];
 
 export function normalizeKeyCombo(raw: string): string {

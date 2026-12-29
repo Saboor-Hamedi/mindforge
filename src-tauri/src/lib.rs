@@ -1,6 +1,7 @@
 mod github_auth;
 mod lsp;
 mod pty;
+mod watcher;
 
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -1319,6 +1320,7 @@ pub fn run() {
     let app = tauri::Builder::default()
         .manage(pty::PtyState::default())
         .manage(lsp::LspState::default())
+        .manage(watcher::WatcherState::default())
         .invoke_handler(tauri::generate_handler![
             get_system_info,
             read_app_config,
@@ -1367,7 +1369,9 @@ pub fn run() {
             github_auth::github_device_poll,
             github_auth::github_try_gh_cli_token,
             github_auth::github_fetch_profile,
-            github_auth::github_list_repos
+            github_auth::github_list_repos,
+            watcher::watch_workspace_start,
+            watcher::watch_workspace_stop
         ])
         .build(tauri::generate_context!())
         .expect("error while building MF IDE Tauri desktop application");
@@ -1382,6 +1386,9 @@ pub fn run() {
             }
             if let Some(lsp_state) = app_handle.try_state::<lsp::LspState>() {
                 lsp_state.kill_all();
+            }
+            if let Some(watcher_state) = app_handle.try_state::<watcher::WatcherState>() {
+                watcher_state.stop();
             }
         }
     });

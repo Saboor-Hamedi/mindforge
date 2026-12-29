@@ -315,6 +315,9 @@ export function useCodeMirrorView({
         ),
         keymap.of([
           { key: 'Mod-d', run: selectNextOccurrence, preventDefault: true },
+          // Reserve Ctrl+? (Ctrl+Shift+/) strictly for Keyboard Shortcuts — never comment
+          { key: 'Mod-Shift-/', run: () => true, preventDefault: true },
+          { key: 'Mod-?', run: () => true, preventDefault: true },
           ...closeBracketsKeymap,
           ...historyKeymap,
           indentWithTab,
@@ -747,6 +750,27 @@ export function useCodeMirrorView({
       window.requestAnimationFrame(() => viewRef.current?.focus());
     }
   }, [editorFocusSignal, viewRef]);
+
+  // Restore CM6 focus & caret when returning from external browser preview (e.g. HTML Run)
+  useEffect(() => {
+    const onWinFocus = () => {
+      const view = viewRef.current;
+      const container = containerRef.current;
+      if (!view || !container) return;
+      const active = document.activeElement as HTMLElement | null;
+      if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.tagName === 'SELECT')) {
+        return;
+      }
+      if (!active || active === document.body || container.contains(active)) {
+        window.requestAnimationFrame(() => {
+          view.focus();
+          view.requestMeasure();
+        });
+      }
+    };
+    window.addEventListener('focus', onWinFocus);
+    return () => window.removeEventListener('focus', onWinFocus);
+  }, [viewRef, containerRef]);
 
   // Sync Find Bar -> native @codemirror/search SearchQuery
   const wasSearchActiveRef = useRef(false);

@@ -14,34 +14,24 @@ export const SettingGroup: React.FC<{
   palette: ThemePalette;
   children: React.ReactNode;
 }> = ({ label, description, palette, children }) => (
-  <section className="pt-5 first:pt-1">
-    <div className="mb-2.5 flex items-baseline justify-between gap-4 px-0.5">
+  <section className="pt-6 first:pt-1">
+    <div
+      className="mb-1 flex items-baseline justify-between gap-4 pb-2"
+      style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, palette.isLight ? 0.34 : 0.22)}` }}
+    >
       <h3
-        className="text-[11px] font-bold tracking-[0.06em] uppercase"
-        style={{ color: hexWithAlpha(palette.text, 0.85) }}
+        className="text-[11px] font-semibold tracking-[0.05em] uppercase"
+        style={{ color: hexWithAlpha(palette.muted, 0.92) }}
       >
         {label}
       </h3>
       {description && (
-        <span className="text-[11px]" style={{ color: hexWithAlpha(palette.muted, 0.85) }}>
+        <span className="text-[11px]" style={{ color: hexWithAlpha(palette.muted, 0.72) }}>
           {description}
         </span>
       )}
     </div>
-    <div
-      className="overflow-hidden rounded-[5px]"
-      style={{
-        backgroundColor: palette.isLight
-          ? hexWithAlpha('#FFFFFF', 0.9)
-          : hexWithAlpha(palette.sidebarBg, 0.72),
-        border: `1px solid ${hexWithAlpha(palette.border, palette.isLight ? 0.62 : 0.45)}`,
-        boxShadow: palette.isLight
-          ? '0 1px 2px rgba(15, 23, 42, 0.04)'
-          : '0 2px 10px rgba(0, 0, 0, 0.18)',
-      }}
-    >
-      {children}
-    </div>
+    <div>{children}</div>
   </section>
 );
 
@@ -53,21 +43,21 @@ export const SettingRow: React.FC<{
   children: React.ReactNode;
 }> = ({ label, hint, palette, last, children }) => (
   <div
-    className="flex flex-wrap items-center justify-between gap-4 px-4 py-3.5 transition-colors hover:bg-[var(--mf-hover)]"
+    className="flex flex-wrap items-center justify-between gap-4 rounded-[4px] px-1.5 py-3 transition-colors hover:bg-[var(--mf-hover)]"
     style={{
       borderBottom: last
         ? undefined
-        : `1px solid ${hexWithAlpha(palette.border, palette.isLight ? 0.38 : 0.28)}`,
+        : `1px solid ${hexWithAlpha(palette.border, palette.isLight ? 0.24 : 0.16)}`,
     }}
   >
     <div className="min-w-[180px] flex-1">
-      <div className="text-[13px] font-semibold leading-snug" style={{ color: palette.text }}>
+      <div className="text-[13px] font-medium leading-snug" style={{ color: palette.text }}>
         {label}
       </div>
       {hint && (
         <div
           className="mt-0.5 text-[11.5px] leading-relaxed"
-          style={{ color: hexWithAlpha(palette.text, 0.62) }}
+          style={{ color: hexWithAlpha(palette.muted, 0.85) }}
         >
           {hint}
         </div>
@@ -89,20 +79,17 @@ export const SettingSwitch: React.FC<{
     aria-checked={checked}
     aria-label={ariaLabel}
     onClick={() => onChange(!checked)}
-    className="relative inline-flex h-[22px] w-[40px] shrink-0 cursor-pointer items-center rounded-full transition-all duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 active:scale-[0.96]"
+    className="relative inline-flex h-[20px] w-[36px] shrink-0 cursor-pointer items-center rounded-full transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 active:scale-[0.96]"
     style={{
       backgroundColor: checked
         ? palette.accent
-        : hexWithAlpha(palette.surface, palette.isLight ? 0.95 : 1),
-      boxShadow: checked
-        ? `0 0 10px ${hexWithAlpha(palette.accent, 0.34)}, inset 0 1px 0 rgba(255,255,255,0.22)`
-        : `inset 0 0 0 1.5px ${hexWithAlpha(palette.border, palette.isLight ? 0.9 : 0.72)}`,
+        : hexWithAlpha(palette.muted, palette.isLight ? 0.3 : 0.24),
       outlineColor: palette.accent,
     }}
   >
     <span
-      className="inline-block h-4 w-4 rounded-full bg-white shadow-sm transition-transform duration-150"
-      style={{ transform: checked ? 'translateX(21px)' : 'translateX(3px)' }}
+      className="inline-block h-3.5 w-3.5 rounded-full bg-white shadow-xs transition-transform duration-150"
+      style={{ transform: checked ? 'translateX(19px)' : 'translateX(3px)' }}
     />
   </button>
 );

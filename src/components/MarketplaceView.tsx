@@ -219,11 +219,24 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
       const el = searchInputRef.current;
       if (el && document.activeElement !== el) el.focus();
     };
+    const onFocusEvent = () => {
+      focusSearch();
+      window.requestAnimationFrame(focusSearch);
+    };
     const raf = window.requestAnimationFrame(focusSearch);
-    const timer = window.setTimeout(focusSearch, 70);
+    const t1 = window.setTimeout(focusSearch, 70);
+    const t2 = window.setTimeout(() => {
+      const active = document.activeElement as HTMLElement | null;
+      if (!active || active === document.body || active.closest('.cm-editor')) {
+        focusSearch();
+      }
+    }, 180);
+    window.addEventListener('mindforge:focus-marketplace-search', onFocusEvent);
     return () => {
       window.cancelAnimationFrame(raf);
-      window.clearTimeout(timer);
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+      window.removeEventListener('mindforge:focus-marketplace-search', onFocusEvent);
     };
   }, []);
 

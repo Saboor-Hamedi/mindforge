@@ -265,6 +265,12 @@ export function useEditorKeydown({
         return;
       }
 
+      // Never let Ctrl+? (Ctrl+Shift+/) fall through to CM6's Mod-/ comment toggle
+      if (mod && !e.altKey && (e.key === '?' || (e.shiftKey && (e.key === '/' || e.code === 'Slash')))) {
+        e.preventDefault();
+        return;
+      }
+
       // Ctrl+Space manual autocomplete
       if (mod && e.code === 'Space') {
         e.preventDefault();

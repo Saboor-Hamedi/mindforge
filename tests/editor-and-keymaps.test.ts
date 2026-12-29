@@ -28,6 +28,8 @@ import { COMMAND_CATALOG } from '../src/utils/commands';
 import { getCodeCompletions, isPythonImportLine } from '../src/utils/completionEngine';
 import { getEmmetCompletion } from '../src/features/editor/utils/smartIntelligence';
 import { computeFrecencyScore } from '../src/utils/frecency';
+import { resolveSignatureAtLine } from '../src/features/editor/utils/signatureHelp';
+import { formatCss, formatHtml, formatJson } from '../src/features/editor/utils/webFormatter';
 import {
   getOverlayDepth,
   hasOpenOverlay,
@@ -307,5 +309,29 @@ describe('Autocomplete & snippet polish', () => {
     const old = computeFrecencyScore({ hits: 3, lastUsed: now - 10 * 24 * 3_600_000 }, now);
     assert.ok(recent > old);
     assert.equal(computeFrecencyScore(undefined, now), 0);
+  });
+
+  it('resolves active signature help and parameter index on ( and ,', () => {
+    const r1 = resolveSignatureAtLine('range(0, ');
+    assert.ok(r1);
+    assert.equal(r1.name, 'range');
+    assert.equal(r1.activeParam, 1);
+
+    const r2 = resolveSignatureAtLine('setTimeout(fn, 100, ');
+    assert.ok(r2);
+    assert.equal(r2.activeParam, 2);
+
+    assert.equal(resolveSignatureAtLine('foo(1, 2)'), null);
+  });
+
+  it('formats HTML, CSS, and JSON cleanly with proper indentation', () => {
+    const html = formatHtml('<div><link rel="stylesheet" href="a.css"><link rel="stylesheet" href="b.css"><p>Hello</p></div>', 2);
+    assert.ok(html.includes('<div>\n  <link rel="stylesheet" href="a.css">\n  <link rel="stylesheet" href="b.css">\n  <p>\n    Hello\n  </p>\n</div>'));
+
+    const css = formatCss('body{margin:0;color:red;}', 2);
+    assert.ok(css.includes('body {\n  margin:0;\n  color:red;\n}'));
+
+    const json = formatJson('{"a":1,"b":[2,3]}', 2);
+    assert.ok(json.includes('\n  "a": 1,'));
   });
 });

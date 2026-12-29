@@ -19,9 +19,9 @@ export const FormatButton: React.FC<FormatButtonProps> = ({ palette, onFormat })
   <button
     type="button"
     onClick={onFormat}
-    data-tooltip="Format file"
+    data-tooltip="Format file (Ctrl+Alt+L)"
     data-shortcut-action="formatDocument"
-    data-shortcut="Alt+Shift+F"
+    data-shortcut="Ctrl+Alt+L"
     aria-label="Format file"
     className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[5px] opacity-65 transition-all hover:bg-[var(--mf-hover-strong)] hover:opacity-100"
     style={{ color: palette.muted }}

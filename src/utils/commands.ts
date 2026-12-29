@@ -619,6 +619,15 @@ export const COMMAND_CATALOG: CommandCatalogItem[] = [
     details: 'Checks GitHub Releases for a newer version of MF IDE.',
     examples: [':update'],
   },
+  {
+    cmd: ':changelog',
+    aliases: [':release', ':whatsnew', ':notes'],
+    category: 'Views',
+    usage: ':changelog',
+    description: 'Open Release Notes (Preview Tab)',
+    details: 'Opens the MindForge Release Notes and version changelog in a dedicated preview tab.',
+    examples: [':changelog', ':release'],
+  },
 ];
 
 export interface CommandSuggestion {

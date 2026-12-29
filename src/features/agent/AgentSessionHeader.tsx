@@ -79,7 +79,10 @@ export const AgentSessionHeader: React.FC<AgentSessionHeaderProps> = React.memo(
   const sessionDropdownRef = useRef<HTMLDivElement | null>(null);
 
   return (
-    <div className="relative flex shrink-0 items-center justify-between gap-2 px-3 py-1.5 text-[11px]">
+    <div
+      className="relative flex shrink-0 items-center justify-between gap-2 px-3 py-1.5 text-[11px]"
+      style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, palette.isLight ? 0.3 : 0.2)}` }}
+    >
       <div ref={sessionDropdownRef} className="relative flex min-w-0 flex-1 items-center gap-1.5">
         <button
           type="button"

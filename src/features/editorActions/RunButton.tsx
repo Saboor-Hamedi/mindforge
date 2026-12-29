@@ -72,9 +72,9 @@ export const RunButton: React.FC<RunButtonProps> = ({
       className="inline-flex h-[22px] shrink-0 cursor-pointer items-center gap-1 rounded-[5px] px-2 text-[10.5px] font-medium transition-all duration-150 active:scale-[0.96]"
       style={{
         color: accentColor,
-        backgroundColor: hexWithAlpha(accentColor, hovered ? 0.2 : justTriggered ? 0.16 : 0.11),
-        border: `1px solid ${hexWithAlpha(accentColor, hovered ? 0.48 : 0.24)}`,
-        boxShadow: hovered ? `0 0 0 1px ${hexWithAlpha(accentColor, 0.16)}` : 'none',
+        backgroundColor: hovered ? hexWithAlpha(palette.text, 0.06) : 'transparent',
+        border: `1px solid ${hexWithAlpha(accentColor, hovered ? 0.4 : 0.18)}`,
+        boxShadow: 'none',
       }}
     >
       {justTriggered ? (

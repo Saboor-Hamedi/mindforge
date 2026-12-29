@@ -323,7 +323,8 @@ export function createMfFolding(): Extension {
         svg.setAttribute('stroke-linecap', 'round');
         svg.setAttribute('stroke-linejoin', 'round');
         const pathEl = document.createElementNS(svgNs, 'path');
-        pathEl.setAttribute('d', open ? 'M4 6l4 4 4-4' : 'M6 4l4 4-4 4');
+        // Minimal +/- fold icons (minus = expanded/foldable, plus = collapsed/expandable)
+        pathEl.setAttribute('d', open ? 'M3.5 8h9' : 'M8 3.5v9M3.5 8h9');
         svg.appendChild(pathEl);
         el.appendChild(svg);
         return el;

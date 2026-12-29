@@ -753,10 +753,17 @@ export function useEditorIntelligence({
       const liveHead = view.state.selection.main.head;
       const from = Math.max(0, Math.min(docLen, ac.mode === 'wikilink' ? Math.max(0, ac.triggerOffset - 2) : ac.triggerOffset));
       const to = Math.max(from, Math.min(docLen, Math.max(ac.triggerOffset + ac.query.length, liveHead)));
-      const lineBefore = view.state.doc.lineAt(from).text.slice(0, from - view.state.doc.lineAt(from).from);
+      const lineObj = view.state.doc.lineAt(from);
+      const lineBefore = lineObj.text.slice(0, from - lineObj.from);
+      const lineIndent = lineObj.text.match(/^\s*/)?.[0] ?? '';
       const isPyImport = file.language === 'python' && isPythonImportLine(lineBefore);
-      const insertText = isPyImport ? item.insertText.replace(/\(\)$/, '') : item.insertText;
-      const effectiveCursorBack = isPyImport && insertText !== item.insertText ? 0 : (item.cursorBack ?? 0);
+      const rawInsert = isPyImport ? item.insertText.replace(/\(\)$/, '') : item.insertText;
+      // Preserve current line indentation on lines 2..N of multi-line Emmet/snippet insertions (e.g. link*2, div*2)
+      const insertText =
+        lineIndent && rawInsert.includes('\n')
+          ? rawInsert.replace(/\n/g, `\n${lineIndent}`)
+          : rawInsert;
+      const effectiveCursorBack = isPyImport && rawInsert !== item.insertText ? 0 : (item.cursorBack ?? 0);
       const cursorOffset = insertText.length - effectiveCursorBack;
 
       view.dispatch({

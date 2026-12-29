@@ -133,6 +133,18 @@ export const SettingEditor: React.FC<SettingEditorProps> = ({
         />
       </SettingRow>
 
+      <SettingRow
+        label="Auto-save files"
+        hint="Automatically save modified files after 5s idle or when switching tabs"
+        palette={palette}
+      >
+        <SettingSwitch
+          checked={settings.autoSave !== false}
+          palette={palette}
+          onChange={(next) => onUpdateSettings({ autoSave: next })}
+        />
+      </SettingRow>
+
       <SettingRow label="Word wrap" palette={palette}>
         <SettingSwitch
           checked={settings.wordWrap}
