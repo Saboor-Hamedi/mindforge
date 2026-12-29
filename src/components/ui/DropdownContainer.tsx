@@ -10,6 +10,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ThemePalette } from '../../types';
 import { hexWithAlpha } from '../../data/themes';
+import { isTopOverlay, popOverlay, pushOverlay } from '../../utils/overlayStack';
 
 export type DropdownPlacement =
   | 'bottom-start'
@@ -200,6 +201,8 @@ export const DropdownContainer: React.FC<DropdownContainerProps> = ({
   useEffect(() => {
     if (!open || (!closeOnOutsideClick && !closeOnEscape)) return;
 
+    const overlayId = pushOverlay('dropdown');
+
     const onPointerDown = (e: MouseEvent) => {
       if (!closeOnOutsideClick) return;
       const target = e.target as Node | null;
@@ -212,6 +215,7 @@ export const DropdownContainer: React.FC<DropdownContainerProps> = ({
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (!closeOnEscape || e.key !== 'Escape') return;
+      if (!isTopOverlay(overlayId)) return;
       e.preventDefault();
       e.stopPropagation();
       onCloseRef.current();
@@ -220,6 +224,7 @@ export const DropdownContainer: React.FC<DropdownContainerProps> = ({
     window.addEventListener('mousedown', onPointerDown, true);
     window.addEventListener('keydown', onKeyDown, true);
     return () => {
+      popOverlay(overlayId);
       window.removeEventListener('mousedown', onPointerDown, true);
       window.removeEventListener('keydown', onKeyDown, true);
     };

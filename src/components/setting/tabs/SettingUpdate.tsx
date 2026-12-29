@@ -60,8 +60,8 @@ export const SettingUpdate: React.FC<SettingUpdateProps> = ({
 
   const hasUpdate = Boolean(release?.hasUpdate);
   const updateLabel = hasUpdate && release?.version
-    ? `Update to v${release.version}`
-    : 'Update';
+    ? `What's New (v${release.version})`
+    : `Release Notes`;
 
   return (
     <div>
@@ -128,8 +128,8 @@ export const SettingUpdate: React.FC<SettingUpdateProps> = ({
               onClick={onOpenUpdateWizard}
               data-tooltip={
                 hasUpdate && release
-                  ? `Update to MF IDE v${release.version}`
-                  : `Installed v${getAppVersion()} — open updater`
+                  ? `View release notes for MF IDE v${release.version}`
+                  : `View release notes & changelog (v${getAppVersion()})`
               }
               data-tooltip-pos="top"
               className="flex cursor-pointer items-center gap-1.5 rounded-[5px] px-3 py-1.5 text-[11.5px] font-semibold transition-opacity hover:opacity-90"

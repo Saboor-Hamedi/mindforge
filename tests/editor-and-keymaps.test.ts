@@ -27,6 +27,13 @@ import {
 import { COMMAND_CATALOG } from '../src/utils/commands';
 import { getCodeCompletions, isPythonImportLine } from '../src/utils/completionEngine';
 import { getEmmetCompletion } from '../src/features/editor/utils/smartIntelligence';
+import {
+  getOverlayDepth,
+  hasOpenOverlay,
+  isTopOverlay,
+  popOverlay,
+  pushOverlay,
+} from '../src/utils/overlayStack';
 
 describe('CM6 minimal diff-hunk helper', () => {
   it('returns null when previous and next text are identical', () => {
@@ -278,5 +285,18 @@ describe('Autocomplete & snippet polish', () => {
     assert.equal(res.item.detail, 'HTML5 document boilerplate');
     assert.ok(res.item.documentation?.includes('<!DOCTYPE html>\n<html lang="en">'));
     assert.ok(res.item.insertText.includes('</body>\n</html>'));
+  });
+
+  it('tracks overlays in strict LIFO order for Escape dismissal', () => {
+    assert.equal(hasOpenOverlay(), false);
+    const a = pushOverlay('settings');
+    const b = pushOverlay('menu');
+    assert.equal(getOverlayDepth(), 2);
+    assert.equal(isTopOverlay(a), false);
+    assert.equal(isTopOverlay(b), true);
+    popOverlay(b);
+    assert.equal(isTopOverlay(a), true);
+    popOverlay(a);
+    assert.equal(hasOpenOverlay(), false);
   });
 });

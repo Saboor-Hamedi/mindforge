@@ -13,13 +13,19 @@ import {
   ThemePalette,
   WorkspaceNode,
 } from '../types';
-import { SettingsStudio, type SettingsSection } from './SettingsStudio';
-import { MarketplaceView } from './MarketplaceView';
+import type { SettingsSection } from './SettingsStudio';
 import { serializeSettingsToLua } from '../utils/luaEngine';
 import { syncAppDataIndex } from '../utils/appDataIndex';
 import { SEED_WORKSPACE } from '../data/seedWorkspace';
 import { loadTabs } from '../utils/storage';
 import { hexWithAlpha } from '../data/themes';
+
+const SettingsStudio = React.lazy(() =>
+  import('./SettingsStudio').then((m) => ({ default: m.SettingsStudio }))
+);
+const MarketplaceView = React.lazy(() =>
+  import('./MarketplaceView').then((m) => ({ default: m.MarketplaceView }))
+);
 const KnowledgeGraphView = React.lazy(() =>
   import('./KnowledgeGraphView').then((m) => ({ default: m.KnowledgeGraphView }))
 );
@@ -155,6 +161,13 @@ export const StudioMainSurface: React.FC<StudioMainSurfaceProps> = ({
       {appMode === 'normal' ? (
         children
       ) : (
+        <Suspense
+          fallback={
+            <div className="flex flex-1 items-center justify-center text-xs" style={{ color: palette.muted }}>
+              Loading view…
+            </div>
+          }
+        >
         <>
           {/* Keep EditorTabBar visible on tab-based studio views (Project Graph, Schema Graph, Docs, Changelog, Stats, Help, Scan) */}
           {!isTwoPaneStudio && !settings.zenMode && tabBarNode}
@@ -178,7 +191,7 @@ export const StudioMainSurface: React.FC<StudioMainSurfaceProps> = ({
           }}
           onReindexAppData={() => setAppDataIndex(syncAppDataIndex(settings))}
           onCreatePythonDbScript={(path, content) => createNodeByPath('file', null, path, content)}
-          onOpenUpdateWizard={() => setUpdateWizardOpen(true)}
+          onOpenUpdateWizard={() => setAppMode('changelog')}
           onOpenMarketplace={() => setAppMode('marketplace')}
           onExportVault={exportVaultJson}
           onImportFiles={(fl) => void importFiles(fl)}
@@ -322,6 +335,7 @@ export const StudioMainSurface: React.FC<StudioMainSurfaceProps> = ({
         </Suspense>
       )}
         </>
+        </Suspense>
       )}
     </main>
   );

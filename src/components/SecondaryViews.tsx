@@ -23,6 +23,7 @@ import { countWords } from '../utils/wikilinks';
 import { extractFileWikilinks, getLanguageBadge } from '../utils/workspace';
 import { MarkdownRenderer } from '../utils/markdown';
 import { COMMAND_CATALOG } from '../utils/commands';
+import { GitHubProfileCard } from '../features/github/GitHubProfileCard';
 
 export const StatsView: React.FC<{
   files: FileWithPath[];
@@ -63,7 +64,7 @@ export const StatsView: React.FC<{
           <div className="flex items-center gap-3">
             <Activity className="h-5 w-5" style={{ color: palette.accent }} />
             <h1 className="text-lg font-bold" style={{ color: palette.text }}>
-              Workspace Statistics
+              Git &amp; Profile
             </h1>
           </div>
           <button
@@ -76,6 +77,8 @@ export const StatsView: React.FC<{
             Back to Editor
           </button>
         </div>
+
+        <GitHubProfileCard palette={palette} />
 
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           {[

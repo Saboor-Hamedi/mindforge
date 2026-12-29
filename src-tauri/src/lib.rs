@@ -1,3 +1,4 @@
+mod github_auth;
 mod lsp;
 mod pty;
 
@@ -1361,7 +1362,12 @@ pub fn run() {
             lsp::lsp_definition,
             lsp::lsp_rename,
             lsp::lsp_restart,
-            lsp::lsp_list_sessions
+            lsp::lsp_list_sessions,
+            github_auth::github_device_start,
+            github_auth::github_device_poll,
+            github_auth::github_try_gh_cli_token,
+            github_auth::github_fetch_profile,
+            github_auth::github_list_repos
         ])
         .build(tauri::generate_context!())
         .expect("error while building MF IDE Tauri desktop application");

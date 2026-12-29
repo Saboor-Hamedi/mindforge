@@ -30,6 +30,7 @@ import {
 import { GitHeaderDrawers } from '../features/git/GitHeaderDrawers';
 import { GitBranchesTab, GitHistoryTab, gitStatusColor } from '../features/git/GitHistoryAndBranches';
 import { GitDiffModal } from '../features/git/GitDiffModal';
+import { GitHubProfileCard } from '../features/github/GitHubProfileCard';
 
 export interface CreateRepoPayload {
   repoName: string;
@@ -79,7 +80,7 @@ interface GitPanelProps {
   onToast?: (msg: string) => void;
 }
 
-type GitTab = 'changes' | 'history' | 'branches';
+type GitTab = 'changes' | 'history' | 'branches' | 'profile';
 
 export const GitPanel: React.FC<GitPanelProps> = ({
   files,
@@ -214,6 +215,7 @@ export const GitPanel: React.FC<GitPanelProps> = ({
     { id: 'changes', label: 'Changes', count: statuses.length },
     { id: 'history', label: 'History', count: gitState.commits.length },
     { id: 'branches', label: 'Branches', count: gitState.branches.length },
+    { id: 'profile', label: 'Profile' },
   ];
 
   return (
@@ -334,6 +336,12 @@ export const GitPanel: React.FC<GitPanelProps> = ({
           );
         })}
       </div>
+
+      {activeTab === 'profile' && (
+        <div className="mf-no-scrollbar min-h-0 flex-1 overflow-y-auto px-2.5 py-2.5">
+          <GitHubProfileCard palette={palette} />
+        </div>
+      )}
 
       {activeTab === 'changes' && (
         <div className="mf-no-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto px-2.5 py-2.5 text-xs">

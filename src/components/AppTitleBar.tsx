@@ -7,6 +7,7 @@ import {
   Download,
   EyeOff,
   FileCode2,
+  Github,
   KeyRound,
   Loader2,
   Maximize2,
@@ -33,6 +34,7 @@ import {
 import { hexWithAlpha } from '../data/themes';
 import { SettingsSection } from './SettingsStudio';
 import { GlobalErrorBell } from '../features/errors/GlobalErrorBell';
+import { GitHubAvatarButton } from '../features/github/GitHubAvatarButton';
 import { StudioMenuDropdown } from '../features/menus/StudioMenuDropdown';
 import {
   buildDynamicTitleMenuItems,
@@ -307,7 +309,7 @@ const AppTitleBarInner: React.FC<AppTitleBarProps> = ({
                   ? `Downloading MF IDE v${availableUpdate.version}…`
                   : `Update to MF IDE v${availableUpdate.version}`
             }
-            className="relative mr-1 flex h-[22px] cursor-pointer items-center gap-1.5 overflow-hidden rounded-[4px] px-2 text-[10.5px] font-medium transition-opacity hover:opacity-90 disabled:cursor-wait"
+            className="relative mr-1 flex h-[24px] min-w-[88px] cursor-pointer items-center justify-center gap-1.5 overflow-hidden rounded-[5px] px-2.5 text-[11px] font-medium whitespace-nowrap transition-opacity hover:opacity-90 disabled:cursor-wait"
             style={{
               backgroundColor:
                 updateStage === 'ready'
@@ -417,6 +419,11 @@ const AppTitleBarInner: React.FC<AppTitleBarProps> = ({
         />
 
         <GlobalErrorBell palette={palette} />
+        <GitHubAvatarButton
+          palette={palette}
+          active={appMode === 'stats'}
+          onClick={() => setAppMode((m) => (m === 'stats' ? 'normal' : 'stats'))}
+        />
 
         <div className="relative">
           <button
@@ -532,9 +539,9 @@ const AppTitleBarInner: React.FC<AppTitleBarProps> = ({
               {
                 id: 'stats',
                 section: 'Tools',
-                label: 'Statistics',
+                label: 'Git & Profile',
                 shortcut: ':stats',
-                icon: <BarChart3 className="h-3.5 w-3.5" />,
+                icon: <Github className="h-3.5 w-3.5" />,
                 onClick: () => setAppMode('stats'),
               },
               ...buildDynamicTitleMenuItems({

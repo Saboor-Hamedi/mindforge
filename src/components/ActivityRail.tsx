@@ -105,8 +105,8 @@ export const ActivityRail: React.FC<ActivityRailProps> = ({
     },
     {
       id: 'stats',
-      label: 'Workspace Statistics',
-      sub: 'Coding activity & keystrokes',
+      label: 'Git & Profile',
+      sub: 'GitHub profile, contributions & repos',
       icon: <BarChart3 className={iconCls} strokeWidth={1.7} />,
       active: appMode === 'stats',
       onClick: () => onSetAppMode(appMode === 'stats' ? 'normal' : 'stats'),

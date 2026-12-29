@@ -749,14 +749,22 @@ export function useCodeMirrorView({
   }, [editorFocusSignal, viewRef]);
 
   // Sync Find Bar -> native @codemirror/search SearchQuery
+  const wasSearchActiveRef = useRef(false);
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return;
     if (!searchOpen || !searchInput) {
-      view.dispatch({ effects: setSearchQuery.of(new SearchQuery({ search: '' })) });
+      const sel = view.state.selection.main;
+      const shouldCollapse = wasSearchActiveRef.current && sel.from !== sel.to;
+      wasSearchActiveRef.current = false;
+      view.dispatch({
+        effects: setSearchQuery.of(new SearchQuery({ search: '' })),
+        ...(shouldCollapse ? { selection: EditorSelection.cursor(sel.from) } : {}),
+      });
       setMatchStats({ count: 0, active: 0, error: null });
       return;
     }
+    wasSearchActiveRef.current = true;
     if (searchRegex) {
       try {
         new RegExp(searchInput, searchCaseSensitive ? 'g' : 'gi');
