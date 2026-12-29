@@ -1,5 +1,14 @@
 # MF IDE Release Notes
 
+## v1.4.2 (2026-12-29)
+
+### Highlights
+- perf(editor): prune 17MB localGit bloat, add Zustand editor store, fix cursor & LSP ranking
+- fix(editor): resolve vim state race conditions and improve lsp management
+- fuck this.
+- The fucking key is still the same.
+- there is fucking bug not fixing.
+
 ## v1.4.1 (2026-12-28)
 
 ### Highlights
