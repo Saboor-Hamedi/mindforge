@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.4.4 (2026-12-30)
+
+### Highlights
+- Cross-platform native release (Windows, macOS, Linux) published via `npm run publish`.
+
 ## v1.4.3 (2026-12-29)
 
 ### Highlights
