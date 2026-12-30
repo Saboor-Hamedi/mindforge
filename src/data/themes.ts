@@ -44,27 +44,27 @@ export function hexWithAlpha(hex: string, alpha: number): string {
   return `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${alpha})`;
 }
 
-/** Single clean built-in default theme (all other themes come from Open VSX Marketplace). */
+/** Single clean built-in default theme: Tokyo Night (all other themes come from Open VSX Marketplace). */
 const DEFAULT_THEME: DefaultThemeDef = {
-  kind: 'ayu',
-  name: 'default',
-  displayName: 'Default Dark',
-  tagline: 'Built-in obsidian studio theme',
+  kind: 'tokyonight',
+  name: 'tokyo-night',
+  displayName: 'Tokyo Night',
+  tagline: 'Built-in Tokyo Night studio theme',
   isLight: false,
-  bg: [13, 16, 23],
-  sidebar: [9, 12, 18],
-  surface: [19, 23, 33],
-  border: [34, 41, 56],
-  text: [226, 224, 216],
-  accent: [245, 178, 86],
-  muted: [122, 134, 154],
-  highlight: [102, 194, 245],
-  syntaxString: [170, 217, 116],
+  bg: [26, 27, 38],
+  sidebar: [22, 22, 30],
+  surface: [36, 40, 59],
+  border: [41, 46, 66],
+  text: [192, 202, 245],
+  accent: [122, 162, 247],
+  muted: [86, 95, 137],
+  highlight: [125, 207, 255],
+  syntaxString: [158, 206, 106],
 };
 
-export const CORE_THEME_KINDS: ThemeKind[] = ['ayu'];
+export const CORE_THEME_KINDS: ThemeKind[] = ['tokyonight'];
 export const PACK_THEME_KINDS: ThemeKind[] = [];
-export const ALL_THEME_KINDS: ThemeKind[] = ['ayu'];
+export const ALL_THEME_KINDS: ThemeKind[] = ['tokyonight'];
 
 export const PALETTE_SWATCHES: Array<{ hex: string; name: string }> = [
   { hex: '#2AA198', name: 'Solarized Cyan' },
@@ -126,5 +126,5 @@ export function getThemePalette(
 export function parseThemeKind(input: string): ThemeKind | null {
   const norm = input.trim().toLowerCase();
   if (!norm) return null;
-  return 'ayu';
+  return 'tokyonight';
 }

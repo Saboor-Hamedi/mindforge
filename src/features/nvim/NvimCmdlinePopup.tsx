@@ -24,7 +24,7 @@ export interface NvimCmdlinePopupProps {
   onClose: () => void;
 }
 
-export const NvimCmdlinePopup: React.FC<NvimCmdlinePopupProps> = ({
+export const NvimCmdlinePopup: React.FC<NvimCmdlinePopupProps> = React.memo(({
   open,
   history,
   palette,
@@ -38,12 +38,16 @@ export const NvimCmdlinePopup: React.FC<NvimCmdlinePopupProps> = ({
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
 
-  const suggestions = useMemo(() => getCommandSuggestions(input, history).slice(0, 12), [input, history]);
+  const suggestions = useMemo(
+    () => (open ? getCommandSuggestions(input, history).slice(0, 12) : []),
+    [open, input, history]
+  );
 
   const cleanInput = input.replace(/^:/, '').trim();
 
   // Visually highlight the explicitly navigated row, or row 0 when the user's typed text matches it
   const highlightedIdx = useMemo(() => {
+    if (!open) return -1;
     if (selectedIdx >= 0 && selectedIdx < suggestions.length) return selectedIdx;
     if (suggestions.length === 0) return -1;
     if (!cleanInput) return 0;
@@ -55,17 +59,19 @@ export const NvimCmdlinePopup: React.FC<NvimCmdlinePopupProps> = ({
       return 0;
     }
     return -1;
-  }, [selectedIdx, suggestions, cleanInput]);
+  }, [open, selectedIdx, suggestions, cleanInput]);
 
   const activeDoc = useMemo(() => {
+    if (!open) return null;
     const typed = findCommandDoc(input);
     if (typed) return typed;
     if (highlightedIdx >= 0) return suggestions[highlightedIdx] ?? null;
     return suggestions[0] ?? null;
-  }, [input, suggestions, highlightedIdx]);
+  }, [open, input, suggestions, highlightedIdx]);
 
   // Inline ghost-text completion (like Neovim wildmenu / fish shell)
   const ghostSuffix = useMemo(() => {
+    if (!open) return '';
     const clean = input.replace(/^:/, '');
     if (!clean || clean.includes(' ')) return '';
     const top = selectedIdx >= 0 ? suggestions[selectedIdx] : suggestions[0];
@@ -75,7 +81,7 @@ export const NvimCmdlinePopup: React.FC<NvimCmdlinePopupProps> = ({
       return candidate.slice(clean.length);
     }
     return '';
-  }, [input, suggestions, selectedIdx]);
+  }, [open, input, suggestions, selectedIdx]);
 
   useEffect(() => {
     if (!open) return;
@@ -84,11 +90,6 @@ export const NvimCmdlinePopup: React.FC<NvimCmdlinePopupProps> = ({
     const raf = window.requestAnimationFrame(() => inputRef.current?.focus());
     return () => window.cancelAnimationFrame(raf);
   }, [open]);
-
-  useEffect(() => {
-    // Reset explicit selection whenever user types so Enter runs what they typed — never hijacked!
-    setSelectedIdx(-1);
-  }, [input]);
 
   useEffect(() => {
     if (!open || !listRef.current || selectedIdx < 0) return;
@@ -158,11 +159,11 @@ export const NvimCmdlinePopup: React.FC<NvimCmdlinePopupProps> = ({
       {/* Smart Floating Popup Menu Rising ABOVE the Bottom : Input */}
       {suggestions.length > 0 && (
         <div
-          className="mf-tooltip-pop overflow-hidden rounded-xl shadow-2xl backdrop-blur-md"
+          className="overflow-hidden rounded-xl"
           style={{
-            backgroundColor: hexWithAlpha(palette.surface, 0.97),
-            border: `1px solid ${hexWithAlpha(palette.border, 0.65)}`,
-            boxShadow: `0 18px 46px -10px ${hexWithAlpha('#000000', 0.62)}`,
+            backgroundColor: palette.surface,
+            border: `1px solid ${hexWithAlpha(palette.border, 0.7)}`,
+            boxShadow: `0 10px 28px -8px ${hexWithAlpha('#000000', palette.isLight ? 0.18 : 0.48)}`,
           }}
         >
           <div ref={listRef} className="mf-no-scrollbar max-h-44 overflow-y-auto p-1">
@@ -256,11 +257,11 @@ export const NvimCmdlinePopup: React.FC<NvimCmdlinePopupProps> = ({
 
       {/* Sculpted Neovim Bottom Command Line Prompt */}
       <div
-        className="flex items-center gap-2 rounded-xl px-3 py-1.5 shadow-2xl backdrop-blur-md"
+        className="flex items-center gap-2 rounded-xl px-3 py-1.5"
         style={{
-          backgroundColor: hexWithAlpha(palette.sidebarBg, 0.98),
-          border: `1px solid ${hexWithAlpha(palette.accent, 0.55)}`,
-          boxShadow: `0 14px 36px ${hexWithAlpha('#000000', 0.55)}`,
+          backgroundColor: palette.sidebarBg,
+          border: `1px solid ${hexWithAlpha(palette.accent, 0.6)}`,
+          boxShadow: `0 8px 22px -6px ${hexWithAlpha('#000000', palette.isLight ? 0.16 : 0.45)}`,
         }}
       >
         <span className="text-sm font-bold select-none" style={{ color: palette.accent }}>
@@ -281,7 +282,10 @@ export const NvimCmdlinePopup: React.FC<NvimCmdlinePopupProps> = ({
             ref={inputRef}
             autoFocus
             value={input}
-            onChange={(e) => setInput(e.target.value)}
+            onChange={(e) => {
+              setInput(e.target.value);
+              setSelectedIdx(-1);
+            }}
             onKeyDown={(e) => {
               if (e.key === 'Escape') {
                 e.preventDefault();
@@ -340,4 +344,4 @@ export const NvimCmdlinePopup: React.FC<NvimCmdlinePopupProps> = ({
       </div>
     </div>
   );
-};
+});

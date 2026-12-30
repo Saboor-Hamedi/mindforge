@@ -165,6 +165,8 @@ export function useConfigSync({
       }
       prevLuaBoolKeysRef.current = res.nextTracked;
       setCustomKeymaps(res.keymaps);
+      const luaKbOverrides = res.keybindingOverrides ?? {};
+      const overrideKeys = Object.keys(luaKbOverrides);
 
       const validCatalogIds = new Set(MARKETPLACE_PLUGINS.map((p) => p.id));
       const requestedPlugins = res.plugins
@@ -179,9 +181,18 @@ export function useConfigSync({
           requestedPlugins.length > 0
             ? prev.disabledPlugins.filter((id) => !requestedPlugins.includes(id))
             : prev.disabledPlugins;
+        const mergedKeybindings =
+          overrideKeys.length > 0
+            ? prev.keybindings.map((kb) =>
+                Object.prototype.hasOwnProperty.call(luaKbOverrides, kb.id)
+                  ? { ...kb, keys: luaKbOverrides[kb.id] }
+                  : kb
+              )
+            : prev.keybindings;
         return {
           ...prev,
           ...res.patch,
+          keybindings: mergedKeybindings,
           installedPlugins: mergedInstalled,
           disabledPlugins: mergedDisabled,
           accentOverrides: {

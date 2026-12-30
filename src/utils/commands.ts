@@ -50,11 +50,12 @@ export const COMMAND_CATALOG: CommandCatalogItem[] = [
   },
   {
     cmd: 'new',
+    aliases: ['create'],
     usage: ':new [path/file.ext]',
     category: 'Files',
     description: 'Create a new file (supports nested folder paths)',
-    details: 'Creates a file at the given relative path (creating parent folders automatically) and opens it. Run :new without arguments to open the file creation dialog.',
-    examples: [':new src/index.ts', ':new notes/todo.md', ':new'],
+    details: 'Creates a file at the given relative path (creating parent folders automatically) and opens it. Run :new or :create without arguments to open the file creation dialog.',
+    examples: [':create app.py', ':new src/index.ts', ':create'],
   },
   {
     cmd: 'mkdir',
@@ -280,11 +281,12 @@ export const COMMAND_CATALOG: CommandCatalogItem[] = [
   },
   {
     cmd: 'settings',
+    aliases: ['setting'],
     usage: ':settings',
     category: 'Appearance',
     description: 'Open Settings Studio & Lua Sync',
     details: 'Opens the full visual Settings Studio for appearance, editor behavior, databases, keybindings, exclusions, and Neovim Lua sync.',
-    examples: [':settings'],
+    examples: [':settings', ':setting'],
   },
   {
     cmd: 'MasonInstall',
@@ -369,12 +371,12 @@ export const COMMAND_CATALOG: CommandCatalogItem[] = [
   // Views
   {
     cmd: 'plugins',
-    aliases: ['marketplace'],
+    aliases: ['marketplace', 'extension', 'extensions'],
     usage: ':plugins',
     category: 'Views',
     description: 'Open Plugin Marketplace (Extensions)',
     details: 'Opens the Extensions Marketplace to install, enable, disable, or uninstall IDE plugins (.gitignore, GitHub, Markdown, Python, SQL, Neovim).',
-    examples: [':plugins', ':marketplace'],
+    examples: [':extension', ':extensions', ':plugins', ':marketplace'],
   },
   {
     cmd: 'graph',

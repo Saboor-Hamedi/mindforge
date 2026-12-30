@@ -332,6 +332,97 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
     if (targets.length > 0) onRequestDeleteNodes(targets);
   }, [nodes, selectedIds, onRequestDeleteNodes]);
 
+  const handleExplorerPaste = useCallback(
+    (e: React.ClipboardEvent<HTMLElement>) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
+        return;
+      }
+      if (view !== 'explorer') return;
+
+      const items = Array.from(e.clipboardData?.items ?? []);
+      const files = Array.from(e.clipboardData?.files ?? []);
+      const imageItems = items.filter((it) => it.kind === 'file' && it.type.startsWith('image/'));
+      if (imageItems.length === 0 && files.length === 0) return;
+
+      e.preventDefault();
+      e.stopPropagation();
+
+      const targetParentId = focusedFolderId ?? null;
+      const existingNames = new Set(
+        nodes
+          .filter((n) => n.parentId === targetParentId)
+          .map((n) => n.name.toLowerCase())
+      );
+
+      const allocateUniqueName = (desired: string): string => {
+        const clean = desired.trim().replace(/[\\/]/g, '_') || 'pasted-file';
+        if (!existingNames.has(clean.toLowerCase())) {
+          existingNames.add(clean.toLowerCase());
+          return clean;
+        }
+        const dot = clean.lastIndexOf('.');
+        const base = dot > 0 ? clean.slice(0, dot) : clean;
+        const ext = dot > 0 ? clean.slice(dot) : '';
+        let n = 1;
+        while (existingNames.has(`${base}-${n}${ext}`.toLowerCase())) {
+          n++;
+        }
+        const next = `${base}-${n}${ext}`;
+        existingNames.add(next.toLowerCase());
+        return next;
+      };
+
+      const readFileAsDataUrl = (blob: Blob): Promise<string> =>
+        new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+          reader.onerror = () => reject(reader.error ?? new Error('Failed to read image'));
+          reader.readAsDataURL(blob);
+        });
+
+      const toProcess: File[] =
+        files.length > 0
+          ? files
+          : imageItems
+              .map((it) => it.getAsFile())
+              .filter((f): f is File => f !== null);
+
+      if (toProcess.length === 0) return;
+
+      void (async () => {
+        let count = 0;
+        let lastName = '';
+        for (const file of toProcess) {
+          const isImg = file.type.startsWith('image/');
+          const extFromType = file.type.split('/')[1]?.replace('jpeg', 'jpg').replace(/[^a-z0-9]/gi, '') || 'png';
+          const rawName =
+            file.name && file.name !== 'image.png'
+              ? file.name
+              : isImg
+                ? `pasted-image.${extFromType}`
+                : 'pasted-file.txt';
+          const uniqueName = allocateUniqueName(rawName);
+          try {
+            const content = isImg ? await readFileAsDataUrl(file) : await file.text();
+            onCreateNode('file', targetParentId, uniqueName, content);
+            count++;
+            lastName = uniqueName;
+          } catch {
+            // Skip unreadable item
+          }
+        }
+        if (count > 0) {
+          if (targetParentId) {
+            setExpanded((prev) => ({ ...prev, [targetParentId]: true }));
+          }
+          onStatusToast?.(count === 1 ? `Pasted ${lastName}` : `Pasted ${count} files`);
+        }
+      })();
+    },
+    [view, focusedFolderId, nodes, onCreateNode, onStatusToast]
+  );
+
   if (!open) return null;
 
   const revealActiveFile = () => {
@@ -457,6 +548,7 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
   return (
     <aside
       tabIndex={0}
+      onPaste={handleExplorerPaste}
       onKeyDown={(e) => {
         if (renamingId || inlineCreate) return;
         const target = e.target as HTMLElement | null;
@@ -619,7 +711,45 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
               setBodyContextMenu({ x: e.clientX, y: e.clientY });
             }}
           >
-            {visibleNodes.length === 0 && !inlineCreate ? (
+            {isWorkspaceLoading ? (
+              <div className="space-y-0.5 px-2.5 py-2" aria-busy="true" aria-label="Loading workspace">
+                {[
+                  { d: 0, w: 42, isDir: true },
+                  { d: 1, w: 64, isDir: false },
+                  { d: 1, w: 52, isDir: false },
+                  { d: 1, w: 38, isDir: true },
+                  { d: 2, w: 68, isDir: false },
+                  { d: 2, w: 48, isDir: false },
+                  { d: 0, w: 36, isDir: true },
+                  { d: 1, w: 58, isDir: false },
+                  { d: 1, w: 44, isDir: false },
+                  { d: 0, w: 50, isDir: false },
+                  { d: 0, w: 34, isDir: false },
+                ].map((row, idx) => (
+                  <div
+                    key={idx}
+                    className="flex h-[22px] items-center gap-1.5"
+                    style={{ paddingLeft: `${row.d * 12}px` }}
+                  >
+                    <span
+                      className="mf-skeleton h-[11px] w-[11px] shrink-0 rounded-[2px]"
+                      style={{
+                        animationDelay: `${idx * 70}ms`,
+                        opacity: row.isDir ? 0.75 : 0.45,
+                      }}
+                    />
+                    <span
+                      className="mf-skeleton h-[8px] rounded-full"
+                      style={{
+                        width: `${row.w}%`,
+                        animationDelay: `${idx * 70}ms`,
+                        opacity: row.isDir ? 0.85 : 0.55,
+                      }}
+                    />
+                  </div>
+                ))}
+              </div>
+            ) : visibleNodes.length === 0 && !inlineCreate ? (
               <ExplorerEmptyState
                 workspaceRootPath={workspaceRootPath}
                 palette={palette}
@@ -627,15 +757,6 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
                 onStartInlineCreate={startInlineCreate}
                 onOpenInitLua={onOpenInitLua}
               />
-            ) : isWorkspaceLoading && nodes.length <= 3 ? (
-              <div className="space-y-1.5 px-2 py-2" aria-busy="true" aria-label="Loading workspace">
-                {[72, 58, 84, 64, 78, 52, 68].map((w, idx) => (
-                  <div key={idx} className="flex items-center gap-2 py-0.5">
-                    <div className="h-3.5 w-3.5 shrink-0 animate-pulse rounded-[3px]" style={{ backgroundColor: hexWithAlpha(palette.border, 0.35) }} />
-                    <div className="h-2.5 animate-pulse rounded-[3px]" style={{ width: `${w}%`, backgroundColor: hexWithAlpha(palette.border, 0.28) }} />
-                  </div>
-                ))}
-              </div>
             ) : (
               <ExplorerTree
                 childrenByParent={childrenByParent}
@@ -798,15 +919,28 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
 
       {onResizeWidth && (
         <div
+          role="separator"
+          aria-orientation="vertical"
           onPointerDown={startResize}
           onDoubleClick={() => onResizeWidth(228)}
           data-tooltip="Drag to resize sidebar (double-click to reset)"
           data-tooltip-pos="right"
-          className="group absolute top-0 -right-1 bottom-0 z-20 flex w-2 cursor-col-resize items-center justify-center select-none"
+          className="group absolute top-0 -right-1.5 bottom-0 z-20 flex w-3 cursor-col-resize items-center justify-center select-none"
         >
           <span
-            className="h-full w-px transition-colors duration-150 group-hover:opacity-100"
-            style={{ backgroundColor: resizing ? palette.accent : hexWithAlpha(palette.border, 0.45), opacity: resizing ? 1 : 0 }}
+            className="pointer-events-none absolute top-0 bottom-0 w-px transition-opacity duration-150 group-hover:opacity-100"
+            style={{
+              backgroundColor: resizing ? palette.accent : hexWithAlpha(palette.border, 0.55),
+              opacity: resizing ? 1 : 0,
+            }}
+          />
+          <span
+            className="relative h-9 w-[3px] rounded-full transition-all duration-150 group-hover:h-14"
+            style={{
+              backgroundColor: resizing
+                ? palette.accent
+                : hexWithAlpha(palette.muted, palette.isLight ? 0.55 : 0.45),
+            }}
           />
         </div>
       )}

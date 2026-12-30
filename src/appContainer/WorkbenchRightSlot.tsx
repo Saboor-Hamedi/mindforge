@@ -84,14 +84,21 @@ export const WorkbenchRightSlot: React.FC<WorkbenchRightSlotProps> = React.memo(
           setRightPaneWidth(DEFAULT_RIGHT_WIDTH);
           setAppConfig(RIGHT_PANE_WIDTH_KEY, DEFAULT_RIGHT_WIDTH);
         }}
-        className="group absolute top-0 bottom-0 -left-2 z-30 flex w-3 cursor-col-resize items-center justify-center"
+        className="group absolute top-0 bottom-0 -left-1.5 z-30 flex w-3 cursor-col-resize items-center justify-center select-none"
       >
         <span
-          className="h-12 w-1 rounded-full transition-all group-hover:h-16"
+          className="pointer-events-none absolute top-0 bottom-0 w-px transition-opacity duration-150 group-hover:opacity-100"
+          style={{
+            backgroundColor: resizingRight ? palette.accent : hexWithAlpha(palette.border, 0.55),
+            opacity: resizingRight ? 1 : 0,
+          }}
+        />
+        <span
+          className="relative h-9 w-[3px] rounded-full transition-all duration-150 group-hover:h-14"
           style={{
             backgroundColor: resizingRight
               ? palette.accent
-              : hexWithAlpha(palette.border, 0.72),
+              : hexWithAlpha(palette.muted, palette.isLight ? 0.55 : 0.45),
           }}
         />
       </div>

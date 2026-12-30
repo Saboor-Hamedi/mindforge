@@ -3,7 +3,7 @@
 .mf-workbench-shell,
 html,
 body {
-  background-color: #0d1117;
+  background-color: var(--mf-boot-bg, #1a1b26);
   overflow: hidden;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
@@ -47,6 +47,15 @@ body {
   }
 }
 
+@keyframes mf-shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
 .mf-tooltip-pop {
   animation: mf-popover-enter 120ms cubic-bezier(0.16, 1, 0.3, 1);
   transform-origin: top center;
@@ -62,12 +71,29 @@ body {
   transform-origin: top center;
 }
 
+/* Subtle shimmer skeleton for async lists (Open VSX, search, loading panes) */
+.mf-skeleton {
+  background: linear-gradient(
+    90deg,
+    var(--mf-hover, rgba(255, 255, 255, 0.05)) 25%,
+    var(--mf-hover-strong, rgba(255, 255, 255, 0.1)) 50%,
+    var(--mf-hover, rgba(255, 255, 255, 0.05)) 75%
+  );
+  background-size: 200% 100%;
+  animation: mf-shimmer 1.4s ease-in-out infinite;
+  border-radius: 4px;
+}
+
+button.mf-titlebar-btn:focus-visible {
+  background-color: transparent !important;
+}
+
 /* Subtle surface shift for interactive rows and buttons without wireframe rings */
 button:focus-visible,
 [role="menuitem"]:focus-visible,
 [role="option"]:focus-visible {
   outline: none;
-  background-color: rgba(148, 163, 184, 0.12);
+  background-color: var(--mf-hover, rgba(148, 163, 184, 0.12));
 }
 
 /* Subtle shared interactive row hover across dark and light themes */
@@ -76,14 +102,43 @@ button:focus-visible,
 }
 
 .mf-menu-row:not(:disabled):hover {
-  background-color: rgba(148, 163, 184, 0.1);
+  background-color: var(--mf-hover, rgba(148, 163, 184, 0.1));
 }
 
 .mf-menu-row-danger:not(:disabled):hover {
   background-color: rgba(212, 123, 132, 0.13);
 }
 
-/* Refined thin desktop scrollbars */
+/* Crisp right-tilted 3D title bar logo with smooth animated hover */
+@keyframes mf-logo-hover-float {
+  0%, 100% {
+    transform: perspective(220px) rotateY(14deg) rotateX(4deg) rotateZ(4deg) scale(1.14);
+  }
+  50% {
+    transform: perspective(220px) rotateY(22deg) rotateX(-3deg) rotateZ(8deg) scale(1.18);
+  }
+}
+
+.mf-titlebar-logo {
+  transform: perspective(220px) rotateY(10deg) rotateX(4deg) rotateZ(2deg) scale(1.04);
+  transition: transform 240ms cubic-bezier(0.16, 1, 0.3, 1), filter 240ms ease;
+}
+
+.group:hover .mf-titlebar-logo {
+  animation: mf-logo-hover-float 1.6s ease-in-out infinite;
+}
+
+.group:active .mf-titlebar-logo {
+  animation: none;
+  transform: perspective(220px) rotateY(10deg) rotateX(4deg) scale(0.95);
+}
+
+/* Subtle panel/control transitions */
+.mf-smooth {
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease, opacity 120ms ease;
+}
+
+/* Refined theme-aware thin desktop scrollbars */
 *::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -94,15 +149,15 @@ button:focus-visible,
 }
 
 *::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.18);
+  background: var(--mf-scrollbar, rgba(148, 163, 184, 0.22));
   border-radius: 999px;
   border: 1.5px solid transparent;
   background-clip: content-box;
 }
 
 *::-webkit-scrollbar-thumb:hover {
-  background: rgba(148, 163, 184, 0.36);
+  background: var(--mf-scrollbar-hover, rgba(148, 163, 184, 0.4));
+  border-radius: 999px;
   border: 1.5px solid transparent;
   background-clip: content-box;
 }
-

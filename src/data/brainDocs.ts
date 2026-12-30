@@ -1,4 +1,5 @@
 import scaleMd from '../../brain/scale.md?raw';
+import ideArchitectureMd from '../../brain/ide-architecture.md?raw';
 import ideGuideMd from '../../brain/ide-guide.md?raw';
 import welcomeMd from '../../brain/welcome.md?raw';
 import basicsMd from '../../brain/basics.md?raw';
@@ -13,6 +14,7 @@ import { DocItem } from '../types';
 
 export const BRAIN_DOCS: DocItem[] = [
   { id: 'scale', title: 'Agent Scale & Playbook', filename: 'scale.md', icon: '◈', content: scaleMd },
+  { id: 'ide-architecture', title: 'IDE Architecture & Reference', filename: 'ide-architecture.md', icon: '◈', content: ideArchitectureMd },
   { id: 'ide-guide', title: 'IDE Guide', filename: 'ide-guide.md', icon: '◈', content: ideGuideMd },
   { id: 'welcome', title: 'Welcome', filename: 'welcome.md', icon: '📖', content: welcomeMd },
   { id: 'basics', title: 'Basics', filename: 'basics.md', icon: '⚡', content: basicsMd },

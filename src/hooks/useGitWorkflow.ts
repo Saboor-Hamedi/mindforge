@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { FileWithPath, WorkspaceNode } from '../types';
 import { CreateRepoPayload } from '../components/GitPanel';
 import {
@@ -19,6 +19,17 @@ import {
   setGitRemote,
 } from '../utils/localGit';
 import { isTauriRuntime, tauriRunGitCommand } from '../utils/tauriBridge';
+import {
+  AheadBehindCount,
+  CommitFileStat,
+  DiskGitCommit,
+  GIT_LOG_FORMAT,
+  parseAheadBehind,
+  parseDiskGitLog,
+  parseGitNumstat,
+} from '../features/git/gitCommitGraph';
+
+const DISK_LOG_PAGE_SIZE = 150;
 
 interface UseGitWorkflowOptions {
   initialFiles: FileWithPath[];
@@ -50,6 +61,12 @@ export function useGitWorkflow({
   const [gitState, setGitState] = useState<LocalGitState>(() => loadLocalGitState(initialFiles));
   const [gitBusy, setGitBusy] = useState(false);
   const [gitFeedback, setGitFeedback] = useState<{ kind: 'info' | 'success' | 'error'; message: string } | null>(null);
+  const [diskCommits, setDiskCommits] = useState<DiskGitCommit[]>([]);
+  const [diskCommitsLimit, setDiskCommitsLimit] = useState<number>(DISK_LOG_PAGE_SIZE);
+  const [hasMoreDiskCommits, setHasMoreDiskCommits] = useState<boolean>(false);
+  const [diskCommitsLoading, setDiskCommitsLoading] = useState<boolean>(false);
+  const [aheadBehind, setAheadBehind] = useState<AheadBehindCount | null>(null);
+  const [commitStatsCache, setCommitStatsCache] = useState<Record<string, CommitFileStat[]>>({});
 
   // Auto-dismiss inline Git status message after 5 seconds without disturbing layout
   useEffect(() => {
@@ -63,9 +80,10 @@ export function useGitWorkflow({
     saveLocalGitState(gitState);
   }, [gitState]);
 
+  const deferredVisibleFiles = useDeferredValue(visibleFiles);
   const gitStatuses = useMemo(
-    () => computeGitStatus(visibleFiles, gitState),
-    [visibleFiles, gitState]
+    () => computeGitStatus(deferredVisibleFiles, gitState),
+    [deferredVisibleFiles, gitState]
   );
 
   const handleStagePath = useCallback((path: string) => {
@@ -115,31 +133,136 @@ export function useGitWorkflow({
     [appendTerminalEntry, workspaceRootPath]
   );
 
-  // Sync real disk branch & origin remote when opening or switching a workspace
-  useEffect(() => {
-    if (!isTauriRuntime() || !workspaceRootPath) return;
-    let alive = true;
-    void (async () => {
-      const [branchRes, remoteRes] = await Promise.all([
-        runNativeGit(['rev-parse', '--abbrev-ref', 'HEAD'], true),
-        runNativeGit(['remote', 'get-url', 'origin'], true),
-      ]);
-      if (!alive) return;
-      const diskBranch = branchRes.ok && branchRes.stdout && branchRes.stdout !== 'HEAD' ? branchRes.stdout : null;
-      const diskRemote = remoteRes.ok && remoteRes.stdout ? remoteRes.stdout : null;
-      if (diskBranch || diskRemote) {
-        setGitState((prev) => ({
-          ...prev,
-          branch: diskBranch ?? prev.branch,
-          branches: diskBranch && !prev.branches.includes(diskBranch) ? [diskBranch, ...prev.branches] : prev.branches,
-          remoteUrl: diskRemote ?? prev.remoteUrl,
-        }));
+  const refreshDiskGitInfo = useCallback(
+    async (limitOverride?: number) => {
+      if (!isTauriRuntime() || !workspaceRootPath) return;
+      const limit = limitOverride ?? diskCommitsLimit;
+      setDiskCommitsLoading(true);
+      try {
+        const [branchRes, branchesRes, remoteRes, logRes, abRes, conflictRes] = await Promise.all([
+          runNativeGit(['rev-parse', '--abbrev-ref', 'HEAD'], true),
+          runNativeGit(['branch', '--format=%(refname:short)'], true),
+          runNativeGit(['remote', 'get-url', 'origin'], true),
+          runNativeGit(
+            ['log', '--all', '--date-order', `--max-count=${limit + 1}`, `--pretty=format:${GIT_LOG_FORMAT}`],
+            true
+          ),
+          runNativeGit(['rev-list', '--left-right', '--count', 'HEAD...@{u}'], true),
+          runNativeGit(['diff', '--name-only', '--diff-filter=U'], true),
+        ]);
+
+        setAheadBehind(abRes.ok ? parseAheadBehind(abRes.stdout) : null);
+
+        const diskConflicts =
+          conflictRes.ok && conflictRes.stdout
+            ? conflictRes.stdout.split(/\r?\n/).map((p) => p.trim()).filter(Boolean)
+            : null;
+
+        const diskBranch =
+          branchRes.ok && branchRes.stdout && branchRes.stdout !== 'HEAD' ? branchRes.stdout : null;
+        const diskBranches = branchesRes.ok && branchesRes.stdout
+          ? Array.from(
+              new Set(
+                branchesRes.stdout
+                  .split(/\r?\n/)
+                  .map((b) => b.trim())
+                  .filter(Boolean)
+              )
+            )
+          : null;
+        const diskRemote = remoteRes.ok && remoteRes.stdout ? remoteRes.stdout : null;
+
+        if (diskBranch || diskBranches || diskRemote !== null) {
+          setGitState((prev) => {
+            const nextBranch = diskBranch ?? prev.branch;
+            // Authoritative branch list from disk — eliminates phantom 'main' when repo uses master/custom branches!
+            let nextBranches: string[];
+            if (diskBranches && diskBranches.length > 0) {
+              nextBranches = diskBranches.includes(nextBranch)
+                ? diskBranches
+                : [nextBranch, ...diskBranches];
+            } else {
+              nextBranches = prev.branches.includes(nextBranch)
+                ? prev.branches
+                : [nextBranch, ...prev.branches];
+            }
+            return {
+              ...prev,
+              branch: nextBranch,
+              branches: nextBranches,
+              remoteUrl: diskRemote ?? prev.remoteUrl,
+              conflictPaths: diskConflicts !== null ? diskConflicts : prev.conflictPaths,
+            };
+          });
+        }
+
+        if (logRes.ok) {
+          const parsed = parseDiskGitLog(logRes.stdout);
+          setHasMoreDiskCommits(parsed.length > limit);
+          setDiskCommits(parsed.slice(0, limit));
+        }
+      } finally {
+        setDiskCommitsLoading(false);
       }
-    })();
-    return () => {
-      alive = false;
+    },
+    [workspaceRootPath, diskCommitsLimit, runNativeGit]
+  );
+
+  // Sync real disk branches, origin remote & compact commit log when opening/switching a workspace
+  useEffect(() => {
+    if (!isTauriRuntime() || !workspaceRootPath) {
+      setDiskCommits([]);
+      setHasMoreDiskCommits(false);
+      return;
+    }
+    setDiskCommitsLimit(DISK_LOG_PAGE_SIZE);
+    void refreshDiskGitInfo(DISK_LOG_PAGE_SIZE);
+  }, [workspaceRootPath]);
+
+  // Listen to explicit refresh events (Ctrl+Alt+E / Git toolbar refresh)
+  useEffect(() => {
+    const onRefresh = () => {
+      void refreshDiskGitInfo();
     };
-  }, [workspaceRootPath, runNativeGit]);
+    window.addEventListener('mindforge:git-refresh', onRefresh);
+    return () => window.removeEventListener('mindforge:git-refresh', onRefresh);
+  }, [refreshDiskGitInfo]);
+
+  const loadMoreDiskCommits = useCallback(() => {
+    const nextLimit = diskCommitsLimit + DISK_LOG_PAGE_SIZE;
+    setDiskCommitsLimit(nextLimit);
+    void refreshDiskGitInfo(nextLimit);
+  }, [diskCommitsLimit, refreshDiskGitInfo]);
+
+  const fetchCommitStats = useCallback(
+    async (commitHash: string): Promise<CommitFileStat[]> => {
+      if (commitStatsCache[commitHash]) return commitStatsCache[commitHash];
+      if (!isTauriRuntime() || !workspaceRootPath) return [];
+      const res = await runNativeGit(['show', '--numstat', '--format=', commitHash], true);
+      if (!res.ok) return [];
+      const stats = parseGitNumstat(res.stdout);
+      setCommitStatsCache((prev) => ({ ...prev, [commitHash]: stats }));
+      return stats;
+    },
+    [commitStatsCache, workspaceRootPath, runNativeGit]
+  );
+
+  const handleCreateBranchAtCommit = useCallback(
+    async (commitHash: string, branchName: string) => {
+      const clean = branchName.trim().replace(/\s+/g, '-');
+      if (!clean) return;
+      if (isTauriRuntime() && workspaceRootPath) {
+        const res = await runNativeGit(['checkout', '-b', clean, commitHash]);
+        if (!res.ok) {
+          showToast(`Failed to create branch ${clean}`);
+          return;
+        }
+        await refreshDiskGitInfo();
+        showToast(`Created & switched to ${clean}`);
+      }
+    },
+    [workspaceRootPath, runNativeGit, refreshDiskGitInfo, showToast]
+  );
 
   const resolveActiveDiskBranch = useCallback(async (fallback: string): Promise<string> => {
     const res = await runNativeGit(['rev-parse', '--abbrev-ref', 'HEAD'], true);
@@ -582,6 +705,15 @@ export function useGitWorkflow({
     gitFeedback,
     clearGitFeedback: useCallback(() => setGitFeedback(null), []),
     gitStatuses,
+    diskCommits,
+    hasMoreDiskCommits,
+    diskCommitsLoading,
+    loadMoreDiskCommits,
+    refreshDiskGitInfo,
+    aheadBehind,
+    commitStatsCache,
+    fetchCommitStats,
+    handleCreateBranchAtCommit,
     handleStagePath,
     handleUnstagePath,
     handleStageAll,

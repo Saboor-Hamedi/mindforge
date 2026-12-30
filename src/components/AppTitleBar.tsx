@@ -13,8 +13,6 @@ import {
   Maximize2,
   Network,
   Package,
-  PanelLeftClose,
-  PanelLeftOpen,
   RotateCw,
   Search,
   Settings,
@@ -219,7 +217,7 @@ const AppTitleBarInner: React.FC<AppTitleBarProps> = ({
         fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
       }}
     >
-      {/* Left: Borderless MF Avatar + Sidebar Toggle */}
+      {/* Left: 3D App Icon (click to toggle sidebar) */}
       <div className="flex shrink-0 items-center">
         <button
           type="button"
@@ -235,20 +233,24 @@ const AppTitleBarInner: React.FC<AppTitleBarProps> = ({
           data-shortcut-action="toggleSidebar"
           data-shortcut={getShortcutLabel('toggleSidebar') ?? 'Ctrl+B'}
           aria-label="Toggle sidebar"
-          className="mf-menu-row group relative flex h-[26px] cursor-pointer items-center gap-1.5 overflow-hidden rounded-[5px] px-2 text-[10.5px] font-semibold tracking-tight"
+          className="mf-titlebar-btn group relative flex h-9 w-[42px] cursor-pointer items-center justify-center bg-transparent p-0 focus:outline-none"
           style={{
             backgroundColor: 'transparent',
+            border: 'none',
+            boxShadow: 'none',
             color: palette.text,
           }}
         >
-          <span>
-            M<span style={{ color: palette.accent }}>F</span>
-          </span>
-          {settings.sidebarOpen && appMode === 'normal' ? (
-            <PanelLeftClose className="h-[13.5px] w-[13.5px] transition-colors" style={{ color: palette.accent }} />
-          ) : (
-            <PanelLeftOpen className="h-[13.5px] w-[13.5px] transition-colors" style={{ color: palette.muted }} />
-          )}
+          <img
+            src="/icon.png"
+            alt="MindForge"
+            draggable={false}
+            className="mf-titlebar-logo h-[36px] w-[36px] shrink-0 bg-transparent object-contain"
+            style={{
+              backgroundColor: 'transparent',
+              filter: 'none',
+            }}
+          />
         </button>
       </div>
 

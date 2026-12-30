@@ -141,7 +141,7 @@ export function useAppPersistence({
       }
     },
     [nodes],
-    700
+    2200
   );
 
   // Flush critical state once when the window closes or reloads.

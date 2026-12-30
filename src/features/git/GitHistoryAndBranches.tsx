@@ -1,14 +1,15 @@
 /**
  * @file src/features/git/GitHistoryAndBranches.tsx
- * @description Commit History tab, Branches/Merge tab, and status color helper extracted from GitPanel.
+ * @description High-performance Commit Graph History tab (supports 1,000+ commits via
+ * windowed pagination & O(N) zero-dependency SVG lanes), Branches/Merge tab, and status color helper.
  */
-import React from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Copy,
   GitBranch,
-  GitCommitHorizontal,
   GitMerge,
   History,
+  Loader2,
   Search,
   Trash2,
 } from 'lucide-react';
@@ -20,14 +21,145 @@ import {
   LocalGitState,
   getBranchCommitCount,
 } from '../../utils/localGit';
+import {
+  CommitFileStat,
+  computeCommitGraph,
+  DiskGitCommit,
+  formatRelativeTime,
+  GraphRowLayout,
+} from './gitCommitGraph';
 
 export function gitStatusColor(s: GitFileStatus['status']): string {
   return s === 'A' ? '#10B981' : s === 'D' ? '#F43F5E' : '#F59E0B';
 }
 
+const LANE_WIDTH = 11;
+const ROW_HEIGHT = 44;
+const DOT_Y = 22;
+const INITIAL_VISIBLE = 80;
+const PAGE_STEP = 80;
+
+const CommitGraphSvg: React.FC<{
+  layout: GraphRowLayout;
+  isMerge: boolean;
+  bgColor: string;
+}> = React.memo(({ layout, isMerge, bgColor }) => {
+  const cols = Math.max(1, layout.lanesCount);
+  const width = cols * LANE_WIDTH + 6;
+  const cx = (lane: number) => lane * LANE_WIDTH + 7;
+  const dotX = cx(layout.lane);
+
+  return (
+    <svg
+      width={width}
+      height={ROW_HEIGHT}
+      viewBox={`0 0 ${width} ${ROW_HEIGHT}`}
+      className="shrink-0 overflow-visible"
+      aria-hidden="true"
+    >
+      {/* Vertical pass-through tracks */}
+      {layout.passThrough.map((pt) => (
+        <line
+          key={`pt_${pt.lane}`}
+          x1={cx(pt.lane)}
+          y1={0}
+          x2={cx(pt.lane)}
+          y2={ROW_HEIGHT}
+          stroke={pt.color}
+          strokeWidth={1.5}
+          strokeOpacity={0.78}
+        />
+      ))}
+
+      {/* Incoming edges (from child commits above into this dot) */}
+      {layout.incoming.map((edge, idx) => {
+        const x1 = cx(edge.fromLane);
+        if (edge.fromLane === edge.toLane) {
+          return (
+            <line
+              key={`in_${idx}`}
+              x1={x1}
+              y1={0}
+              x2={dotX}
+              y2={DOT_Y}
+              stroke={edge.color}
+              strokeWidth={1.5}
+            />
+          );
+        }
+        return (
+          <path
+            key={`in_${idx}`}
+            d={`M ${x1} 0 C ${x1} ${DOT_Y * 0.55}, ${dotX} ${DOT_Y * 0.45}, ${dotX} ${DOT_Y}`}
+            fill="none"
+            stroke={edge.color}
+            strokeWidth={1.5}
+          />
+        );
+      })}
+
+      {/* Outgoing edges (from this dot down to parent lanes below) */}
+      {layout.outgoing.map((edge, idx) => {
+        const x2 = cx(edge.toLane);
+        if (edge.fromLane === edge.toLane) {
+          return (
+            <line
+              key={`out_${idx}`}
+              x1={dotX}
+              y1={DOT_Y}
+              x2={x2}
+              y2={ROW_HEIGHT}
+              stroke={edge.color}
+              strokeWidth={1.5}
+            />
+          );
+        }
+        return (
+          <path
+            key={`out_${idx}`}
+            d={`M ${dotX} ${DOT_Y} C ${dotX} ${DOT_Y + (ROW_HEIGHT - DOT_Y) * 0.55}, ${x2} ${DOT_Y + (ROW_HEIGHT - DOT_Y) * 0.45}, ${x2} ${ROW_HEIGHT}`}
+            fill="none"
+            stroke={edge.color}
+            strokeWidth={1.5}
+          />
+        );
+      })}
+
+      {/* Commit node dot */}
+      {isMerge ? (
+        <circle
+          cx={dotX}
+          cy={DOT_Y}
+          r={4}
+          fill={bgColor}
+          stroke={layout.color}
+          strokeWidth={2}
+        />
+      ) : (
+        <circle
+          cx={dotX}
+          cy={DOT_Y}
+          r={3.5}
+          fill={layout.color}
+          stroke={bgColor}
+          strokeWidth={1.5}
+        />
+      )}
+    </svg>
+  );
+});
+CommitGraphSvg.displayName = 'CommitGraphSvg';
+
 interface GitHistoryTabProps {
   gitState: LocalGitState;
   filteredCommits: GitCommit[];
+  diskCommits?: DiskGitCommit[];
+  hasMoreDiskCommits?: boolean;
+  diskCommitsLoading?: boolean;
+  onLoadMoreDiskCommits?: () => void;
+  commitStatsCache?: Record<string, CommitFileStat[]>;
+  onFetchCommitStats?: (hash: string) => Promise<CommitFileStat[]>;
+  onSwitchBranch?: (name: string) => void;
   historySearch: string;
   onHistorySearchChange: (val: string) => void;
   expandedCommitId: string | null;
@@ -40,6 +172,13 @@ export const GitHistoryTab: React.FC<GitHistoryTabProps> = React.memo(
   ({
     gitState,
     filteredCommits,
+    diskCommits = [],
+    hasMoreDiskCommits = false,
+    diskCommitsLoading = false,
+    onLoadMoreDiskCommits,
+    commitStatsCache = {},
+    onFetchCommitStats,
+    onSwitchBranch,
     historySearch,
     onHistorySearchChange,
     expandedCommitId,
@@ -47,125 +186,359 @@ export const GitHistoryTab: React.FC<GitHistoryTabProps> = React.memo(
     palette,
     onCopyText,
   }) => {
+    const [visibleCount, setVisibleCount] = useState(INITIAL_VISIBLE);
+    const [scopeMode, setScopeMode] = useState<'all' | 'current'>('all');
+    const [loadingStatsHash, setLoadingStatsHash] = useState<string | null>(null);
+    const usingDiskLog = diskCommits.length > 0;
+
+    const filteredDiskCommits = useMemo(() => {
+      if (!usingDiskLog) return [];
+      const q = historySearch.trim().toLowerCase();
+      return diskCommits.filter((c) => {
+        if (scopeMode === 'current') {
+          const isHead = c.refs.some(
+            (r) => r === `HEAD -> ${gitState.branch}` || r === gitState.branch
+          );
+          if (q === '' && c.refs.length > 0 && !isHead && c.refs.every((r) => !r.startsWith('origin/'))) {
+            return false;
+          }
+        }
+        if (!q) return true;
+        return (
+          c.message.toLowerCase().includes(q) ||
+          c.shortHash.toLowerCase().includes(q) ||
+          c.author.toLowerCase().includes(q) ||
+          c.refs.some((r) => r.toLowerCase().includes(q))
+        );
+      });
+    }, [usingDiskLog, diskCommits, historySearch, scopeMode, gitState.branch]);
+
+    const visibleDisk = useMemo(
+      () => filteredDiskCommits.slice(0, visibleCount),
+      [filteredDiskCommits, visibleCount]
+    );
+
+    const diskGraph = useMemo(
+      () =>
+        computeCommitGraph(
+          visibleDisk.map((c) => ({
+            id: c.hash,
+            parents: c.parents,
+            isMerge: c.parents.length > 1,
+          }))
+        ),
+      [visibleDisk]
+    );
+
+    const visibleLocal = useMemo(
+      () => (usingDiskLog ? [] : filteredCommits.slice(0, visibleCount)),
+      [usingDiskLog, filteredCommits, visibleCount]
+    );
+
+    const localGraph = useMemo(
+      () =>
+        computeCommitGraph(
+          visibleLocal.map((c, idx) => ({
+            id: c.id,
+            parents: idx < visibleLocal.length - 1 ? [visibleLocal[idx + 1].id] : [],
+            isMerge: Boolean(c.mergeFrom),
+          }))
+        ),
+      [visibleLocal]
+    );
+
+    const totalShown = usingDiskLog ? visibleDisk.length : visibleLocal.length;
+    const totalAvailable = usingDiskLog ? filteredDiskCommits.length : filteredCommits.length;
+    const canShowMoreLocal = totalShown < totalAvailable;
+    const canLoadMoreDisk = usingDiskLog && !canShowMoreLocal && hasMoreDiskCommits && Boolean(onLoadMoreDiskCommits);
+
     return (
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden px-2.5 pt-2">
-        <div className="relative mb-2 shrink-0">
-          <Search
-            className="pointer-events-none absolute top-1/2 left-2 h-3 w-3 -translate-y-1/2 opacity-50"
-            style={{ color: palette.muted }}
-          />
-          <input
-            value={historySearch}
-            onChange={(e) => onHistorySearchChange(e.target.value)}
-            placeholder="Filter commits, hash, branch..."
-            className="w-full rounded-[5px] py-1 pr-2 pl-6.5 text-[11px] outline-none placeholder:opacity-50"
-            style={{
-              backgroundColor: hexWithAlpha(palette.bg, 0.5),
-              border: `1px solid ${hexWithAlpha(palette.border, 0.4)}`,
-              color: palette.text,
-            }}
-          />
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden px-2 pt-2">
+        <div className="mb-2 flex shrink-0 items-center gap-1.5 px-0.5">
+          <div className="relative min-w-0 flex-1">
+            <Search
+              className="pointer-events-none absolute top-1/2 left-2 h-3 w-3 -translate-y-1/2 opacity-50"
+              style={{ color: palette.muted }}
+            />
+            <input
+              value={historySearch}
+              onChange={(e) => {
+                setVisibleCount(INITIAL_VISIBLE);
+                onHistorySearchChange(e.target.value);
+              }}
+              placeholder="Filter commits, hash, branch..."
+              className="w-full rounded-[5px] py-1 pr-2 pl-6.5 text-[11px] outline-none placeholder:opacity-50"
+              style={{
+                backgroundColor: hexWithAlpha(palette.bg, 0.5),
+                border: `1px solid ${hexWithAlpha(palette.border, 0.4)}`,
+                color: palette.text,
+              }}
+            />
+          </div>
+          {usingDiskLog && (
+            <div
+              className="inline-flex shrink-0 items-center rounded-[5px] p-0.5 text-[10px]"
+              style={{
+                backgroundColor: hexWithAlpha(palette.bg, 0.55),
+                border: `1px solid ${hexWithAlpha(palette.border, 0.36)}`,
+              }}
+            >
+              {(['all', 'current'] as const).map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  onClick={() => setScopeMode(m)}
+                  title={m === 'all' ? 'Show all branches' : `Focus on ${gitState.branch}`}
+                  className="cursor-pointer rounded-[3px] px-1.5 py-0.5 font-medium transition-colors"
+                  style={{
+                    color: scopeMode === m ? palette.accent : palette.muted,
+                  }}
+                >
+                  {m === 'all' ? 'All' : 'HEAD'}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         <div className="mf-no-scrollbar min-h-0 flex-1 overflow-y-auto pb-3">
-          {filteredCommits.length === 0 ? (
+          {usingDiskLog ? (
+            visibleDisk.length === 0 ? (
+              <div className="flex flex-col items-center gap-1.5 py-8 text-[11px]" style={{ color: palette.muted }}>
+                <History className="h-4 w-4 opacity-50" />
+                <span>No matching commits</span>
+              </div>
+            ) : (
+              <div>
+                {visibleDisk.map((c, idx) => {
+                  const layout = diskGraph[idx];
+                  const isExpanded = expandedCommitId === c.hash;
+                  const isMerge = c.parents.length > 1;
+                  const stats = commitStatsCache[c.hash];
+                  const isLoadingStats = loadingStatsHash === c.hash;
+                  return (
+                    <div key={c.hash}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const next = isExpanded ? null : c.hash;
+                          onToggleExpandCommit(next);
+                          if (next && !commitStatsCache[c.hash] && onFetchCommitStats) {
+                            setLoadingStatsHash(c.hash);
+                            void onFetchCommitStats(c.hash).finally(() =>
+                              setLoadingStatsHash((cur) => (cur === c.hash ? null : cur))
+                            );
+                          }
+                        }}
+                        className="flex min-h-[44px] w-full cursor-pointer items-center gap-1.5 rounded-[4px] pr-1.5 pl-0.5 text-left transition-colors hover:bg-[var(--mf-hover)]"
+                        style={{
+                          backgroundColor: isExpanded ? hexWithAlpha(palette.surface, 0.55) : 'transparent',
+                        }}
+                      >
+                        <CommitGraphSvg layout={layout} isMerge={isMerge} bgColor={palette.sidebarBg} />
+                        <div className="min-w-0 flex-1 py-1">
+                          <div className="flex items-center gap-1.5">
+                            <span className="truncate text-[11.5px] font-medium leading-tight" style={{ color: palette.text }}>
+                              {c.message}
+                            </span>
+                          </div>
+                          <div className="mt-0.5 flex flex-wrap items-center gap-1 font-mono text-[9.5px] leading-tight" style={{ color: palette.muted }}>
+                            <span style={{ color: palette.accent }}>{c.shortHash}</span>
+                            {c.refs.slice(0, 2).map((ref) => {
+                              const isHead = ref.startsWith('HEAD ->');
+                              const label = isHead ? ref.replace('HEAD -> ', '') : ref;
+                              const isLocalBranch = gitState.branches.includes(label) && !isHead;
+                              return (
+                                <span
+                                  key={ref}
+                                  title={isLocalBranch ? `Click to checkout ${label}` : label}
+                                  onClick={(e) => {
+                                    if (isLocalBranch && onSwitchBranch) {
+                                      e.stopPropagation();
+                                      onSwitchBranch(label);
+                                    }
+                                  }}
+                                  className={`max-w-[110px] truncate rounded-[3px] px-1 py-px text-[9px] font-semibold ${
+                                    isLocalBranch ? 'hover:underline' : ''
+                                  }`}
+                                  style={{
+                                    backgroundColor: isHead
+                                      ? hexWithAlpha(layout.color, 0.18)
+                                      : hexWithAlpha(palette.text, 0.06),
+                                    color: isHead ? layout.color : palette.muted,
+                                  }}
+                                >
+                                  {label}
+                                </span>
+                              );
+                            })}
+                            {c.author && <span className="truncate opacity-80">{c.author}</span>}
+                            <span className="ml-auto shrink-0 tabular-nums opacity-75">
+                              {formatRelativeTime(c.timestamp)}
+                            </span>
+                          </div>
+                        </div>
+                      </button>
+                      {isExpanded && (
+                        <div
+                          className="mx-1 mb-1 space-y-1.5 rounded-[4px] px-2.5 py-2 font-mono text-[10px]"
+                          style={{
+                            backgroundColor: hexWithAlpha(palette.bg, 0.45),
+                            border: `1px solid ${hexWithAlpha(palette.border, 0.25)}`,
+                            color: palette.muted,
+                          }}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="truncate opacity-80">{c.hash.slice(0, 16)}</span>
+                            <button
+                              type="button"
+                              onClick={() => onCopyText(c.shortHash, `Copied ${c.shortHash}`)}
+                              className="flex shrink-0 cursor-pointer items-center gap-1 hover:underline"
+                              style={{ color: palette.accent }}
+                            >
+                              <Copy className="h-2.5 w-2.5" />
+                              <span>Copy hash</span>
+                            </button>
+                          </div>
+                          {isLoadingStats ? (
+                            <div className="flex items-center gap-1.5 py-1 opacity-70">
+                              <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                              <span>Loading changed files…</span>
+                            </div>
+                          ) : stats && stats.length > 0 ? (
+                            <div className="space-y-0.5 border-t pt-1.5" style={{ borderColor: hexWithAlpha(palette.border, 0.22) }}>
+                              {stats.slice(0, 15).map((st) => (
+                                <div key={st.path} className="flex items-center justify-between gap-2">
+                                  <span className="truncate" style={{ color: palette.text }} title={st.path}>
+                                    {st.path}
+                                  </span>
+                                  <span className="shrink-0 tabular-nums">
+                                    {st.binary ? (
+                                      <span className="opacity-60">bin</span>
+                                    ) : (
+                                      <>
+                                        <span className="text-emerald-400">+{st.additions}</span>{' '}
+                                        <span className="text-rose-400">-{st.deletions}</span>
+                                      </>
+                                    )}
+                                  </span>
+                                </div>
+                              ))}
+                              {stats.length > 15 && (
+                                <div className="pt-0.5 opacity-60">+{stats.length - 15} more files</div>
+                              )}
+                            </div>
+                          ) : null}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )
+          ) : filteredCommits.length === 0 ? (
             <div className="flex flex-col items-center gap-1.5 py-8 text-[11px]" style={{ color: palette.muted }}>
               <History className="h-4 w-4 opacity-50" />
               <span>No matching commits</span>
             </div>
           ) : (
-            <div className="relative space-y-1.5 pl-3">
-              <span
-                aria-hidden="true"
-                className="pointer-events-none absolute top-2 bottom-2 left-[5px] w-px"
-                style={{ backgroundColor: hexWithAlpha(palette.border, 0.45) }}
-              />
-              {filteredCommits.map((c) => {
+            <div>
+              {visibleLocal.map((c, idx) => {
+                const layout = localGraph[idx];
                 const isPushed = gitState.pushedCommitIds.includes(c.id);
                 const isExpanded = expandedCommitId === c.id;
                 return (
-                  <div key={c.id} className="relative">
-                    <span
-                      aria-hidden="true"
-                      className="absolute top-2.5 -left-[10px] h-[7px] w-[7px] rounded-full"
+                  <div key={c.id}>
+                    <button
+                      type="button"
+                      onClick={() => onToggleExpandCommit(isExpanded ? null : c.id)}
+                      className="flex min-h-[44px] w-full cursor-pointer items-center gap-1.5 rounded-[4px] pr-1.5 pl-0.5 text-left transition-colors hover:bg-[var(--mf-hover)]"
                       style={{
-                        backgroundColor: c.mergeFrom ? '#C084FC' : isPushed ? '#10B981' : palette.accent,
-                        boxShadow: `0 0 0 2px ${palette.sidebarBg}`,
-                      }}
-                    />
-                    <div
-                      className="rounded-[5px] px-2 py-1.5 transition-colors hover:bg-[var(--mf-hover)]"
-                      style={{
-                        backgroundColor: isExpanded ? hexWithAlpha(palette.surface, 0.65) : 'transparent',
-                        border: `1px solid ${hexWithAlpha(palette.border, isExpanded ? 0.45 : 0.25)}`,
+                        backgroundColor: isExpanded ? hexWithAlpha(palette.surface, 0.55) : 'transparent',
                       }}
                     >
-                      <button
-                        type="button"
-                        onClick={() => onToggleExpandCommit(isExpanded ? null : c.id)}
-                        className="w-full cursor-pointer text-left"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="flex min-w-0 items-center gap-1 font-mono text-[10px]" style={{ color: palette.accent }}>
-                            {c.mergeFrom ? (
-                              <GitMerge className="h-3 w-3 shrink-0 text-purple-400" />
-                            ) : (
-                              <GitCommitHorizontal className="h-3 w-3 shrink-0" />
-                            )}
-                            <span>{c.shortHash}</span>
-                            <span
-                              className="truncate rounded px-1 text-[9.5px]"
-                              style={{ backgroundColor: hexWithAlpha(palette.text, 0.06), color: palette.muted }}
-                            >
-                              {c.branch}
-                            </span>
-                          </span>
-                          <span className="shrink-0 font-mono text-[9.5px] tabular-nums" style={{ color: palette.muted }}>
-                            {new Date(c.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                      <CommitGraphSvg layout={layout} isMerge={Boolean(c.mergeFrom)} bgColor={palette.sidebarBg} />
+                      <div className="min-w-0 flex-1 py-1">
+                        <div className="flex items-center gap-1.5">
+                          {c.mergeFrom && <GitMerge className="h-3 w-3 shrink-0 text-purple-400" />}
+                          <span className="truncate text-[11.5px] font-medium leading-tight" style={{ color: palette.text }}>
+                            {c.message}
                           </span>
                         </div>
-                        <div className="mt-0.5 truncate text-[11.5px] font-medium" style={{ color: palette.text }}>
-                          {c.message}
-                        </div>
-                        <div className="mt-0.5 flex items-center gap-2 font-mono text-[9.5px]" style={{ color: palette.muted }}>
-                          <span>{c.changedFiles.length} file{c.changedFiles.length === 1 ? '' : 's'}</span>
-                          {gitState.remoteUrl && (
-                            <span style={{ color: isPushed ? '#10B981' : palette.muted }}>
-                              {isPushed ? 'synced' : 'local'}
-                            </span>
-                          )}
-                        </div>
-                      </button>
-                      {isExpanded && (
-                        <div
-                          className="mt-1.5 space-y-1 pt-1.5 font-mono text-[10px]"
-                          style={{ borderTop: `1px solid ${hexWithAlpha(palette.border, 0.3)}` }}
-                        >
-                          <button
-                            type="button"
-                            onClick={() => onCopyText(c.shortHash, `Copied ${c.shortHash}`)}
-                            className="flex cursor-pointer items-center gap-1 text-[10px] hover:underline"
-                            style={{ color: palette.accent }}
+                        <div className="mt-0.5 flex items-center gap-1.5 font-mono text-[9.5px]" style={{ color: palette.muted }}>
+                          <span style={{ color: isPushed ? '#10B981' : palette.accent }}>{c.shortHash}</span>
+                          <span
+                            className="truncate rounded px-1 text-[9px]"
+                            style={{ backgroundColor: hexWithAlpha(palette.text, 0.06), color: palette.muted }}
                           >
-                            <Copy className="h-2.5 w-2.5" />
-                            <span>Copy commit hash</span>
-                          </button>
-                          {c.changedFiles.slice(0, 16).map((cf) => (
-                            <div key={cf.path} className="flex items-center justify-between gap-2">
-                              <span className="truncate" style={{ color: palette.muted }}>
-                                <span style={{ color: gitStatusColor(cf.status) }}>{cf.status}</span> {cf.path}
-                              </span>
-                              <span className="shrink-0 tabular-nums" style={{ color: palette.muted }}>
-                                +{cf.additions} -{cf.deletions}
-                              </span>
-                            </div>
-                          ))}
+                            {c.branch}
+                          </span>
+                          <span className="tabular-nums">
+                            {c.changedFiles.length}f
+                          </span>
+                          <span className="ml-auto shrink-0 tabular-nums opacity-75">
+                            {formatRelativeTime(c.timestamp)}
+                          </span>
                         </div>
-                      )}
-                    </div>
+                      </div>
+                    </button>
+                    {isExpanded && (
+                      <div
+                        className="mx-1 mb-1 space-y-1 rounded-[4px] px-2.5 py-1.5 font-mono text-[10px]"
+                        style={{
+                          backgroundColor: hexWithAlpha(palette.bg, 0.45),
+                          border: `1px solid ${hexWithAlpha(palette.border, 0.25)}`,
+                        }}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => onCopyText(c.shortHash, `Copied ${c.shortHash}`)}
+                          className="flex cursor-pointer items-center gap-1 text-[10px] hover:underline"
+                          style={{ color: palette.accent }}
+                        >
+                          <Copy className="h-2.5 w-2.5" />
+                          <span>Copy commit hash</span>
+                        </button>
+                        {c.changedFiles.slice(0, 16).map((cf) => (
+                          <div key={cf.path} className="flex items-center justify-between gap-2">
+                            <span className="truncate" style={{ color: palette.muted }}>
+                              <span style={{ color: gitStatusColor(cf.status) }}>{cf.status}</span> {cf.path}
+                            </span>
+                            <span className="shrink-0 tabular-nums" style={{ color: palette.muted }}>
+                              +{cf.additions} -{cf.deletions}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 );
               })}
+            </div>
+          )}
+
+          {(canShowMoreLocal || canLoadMoreDisk) && (
+            <div className="mt-2 flex justify-center px-1">
+              <button
+                type="button"
+                disabled={diskCommitsLoading}
+                onClick={() => {
+                  if (canShowMoreLocal) setVisibleCount((n) => n + PAGE_STEP);
+                  else onLoadMoreDiskCommits?.();
+                }}
+                className="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-[5px] py-1.5 text-[11px] font-medium transition-colors hover:bg-[var(--mf-hover)] disabled:opacity-50"
+                style={{
+                  border: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
+                  color: palette.accent,
+                }}
+              >
+                {diskCommitsLoading && <Loader2 className="h-3 w-3 animate-spin" />}
+                <span>
+                  {canShowMoreLocal
+                    ? `Show more (${totalAvailable - totalShown} remaining)`
+                    : 'Load older commits…'}
+                </span>
+              </button>
             </div>
           )}
         </div>
@@ -187,6 +560,7 @@ interface GitBranchesTabProps {
   onDeleteBranch: (name: string) => void;
   gitBusy: boolean;
   palette: ThemePalette;
+  isDiskRepo?: boolean;
 }
 
 export const GitBranchesTab: React.FC<GitBranchesTabProps> = React.memo(
@@ -201,6 +575,7 @@ export const GitBranchesTab: React.FC<GitBranchesTabProps> = React.memo(
     onDeleteBranch,
     gitBusy,
     palette,
+    isDiskRepo = false,
   }) => {
     return (
       <div className="mf-no-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto px-2.5 py-2.5 text-xs">
@@ -233,7 +608,7 @@ export const GitBranchesTab: React.FC<GitBranchesTabProps> = React.memo(
         <div className="space-y-1">
           {gitState.branches.map((b) => {
             const isCurrent = b === gitState.branch;
-            const commitsOnBranch = getBranchCommitCount(gitState, b);
+            const commitsOnBranch = isDiskRepo ? null : getBranchCommitCount(gitState, b);
             return (
               <div
                 key={b}
@@ -260,9 +635,11 @@ export const GitBranchesTab: React.FC<GitBranchesTabProps> = React.memo(
                         </span>
                       )}
                     </div>
-                    <div className="font-mono text-[9.5px] tabular-nums" style={{ color: palette.muted }}>
-                      {commitsOnBranch} commit{commitsOnBranch === 1 ? '' : 's'}
-                    </div>
+                    {commitsOnBranch !== null && (
+                      <div className="font-mono text-[9.5px] tabular-nums" style={{ color: palette.muted }}>
+                        {commitsOnBranch} commit{commitsOnBranch === 1 ? '' : 's'}
+                      </div>
+                    )}
                   </div>
                 </button>
 

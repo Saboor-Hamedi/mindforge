@@ -75,27 +75,34 @@ export const LearnerWelcomeCard: React.FC<LearnerWelcomeCardProps> = ({
 
   return (
     <div
-      className="flex flex-1 flex-col items-center justify-center overflow-y-auto px-6 py-10 select-none"
+      className="relative flex flex-1 flex-col items-center justify-center overflow-hidden px-6 py-10 select-none"
       style={{
         color: palette.muted,
         fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
       }}
     >
-      <div className={`flex w-full ${hasRecent ? 'max-w-2xl' : 'max-w-xs'} flex-col items-center gap-8`}>
-        {/* Quiet App Mark */}
-        <div className="flex flex-col items-center gap-2 opacity-75">
-          <img
-            src="/icon.png"
-            alt="MF IDE"
-            className="h-10 w-10 rounded-xl object-contain"
-          />
-          <span
-            className="font-mono text-[11px] font-medium tracking-[0.18em] uppercase"
-            style={{ color: hexWithAlpha(palette.muted, 0.85) }}
-          >
-            MF IDE
-          </span>
-        </div>
+      {/* Crisp, responsive background watermark behind all Start & Recent items (zero glow) */}
+      <img
+        src="/icon.png"
+        alt=""
+        aria-hidden="true"
+        draggable={false}
+        className="pointer-events-none absolute top-1/2 left-1/2 z-0 -translate-x-1/2 -translate-y-1/2 object-contain"
+        style={{
+          width: 'clamp(300px, 56vw, 600px)',
+          height: 'clamp(300px, 56vw, 600px)',
+          opacity: palette.isLight ? 0.095 : 0.125,
+        }}
+      />
+
+      <div className={`relative z-10 flex w-full ${hasRecent ? 'max-w-2xl' : 'max-w-xs'} flex-col items-center gap-8`}>
+        {/* Clean typographic wordmark */}
+        <span
+          className="font-mono text-[12px] font-semibold tracking-[0.26em] uppercase"
+          style={{ color: hexWithAlpha(palette.text, 0.72) }}
+        >
+          MF IDE
+        </span>
 
         {/* VS Code-style Two-Column Start / Recent Grid */}
         <div className={`grid w-full gap-8 ${hasRecent ? 'md:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)]' : 'grid-cols-1'}`}>

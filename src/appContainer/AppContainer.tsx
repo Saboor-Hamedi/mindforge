@@ -267,8 +267,8 @@ export function AppContainer() {
     );
   }, [settings.databaseConnections, settings.activeDatabaseId, settings.sqlDialect]);
 
-  const visibleFiles = useMemo(() => filterVisibleFiles(files, settings.excludePatterns), [files, settings.excludePatterns]);
-  const excludedInfo = useMemo(() => countExcludedNodes(nodes, settings.excludePatterns), [nodes, settings.excludePatterns]);
+  const visibleFiles = useMemo(() => filterVisibleFiles(deferredFiles, settings.excludePatterns), [deferredFiles, settings.excludePatterns]);
+  const excludedInfo = useMemo(() => countExcludedNodes(deferredNodes, settings.excludePatterns), [deferredNodes, settings.excludePatterns]);
   const activeFile = useMemo(() => files.find((f) => f.id === activeFileId) ?? null, [files, activeFileId]);
   const splitFile = useMemo(() => files.find((f) => f.id === splitFileId) ?? null, [files, splitFileId]);
   const initLuaFile = useMemo(() => files.find((f) => f.path.toLowerCase().endsWith('init.lua')) ?? null, [files]);

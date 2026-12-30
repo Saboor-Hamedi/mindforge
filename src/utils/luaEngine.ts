@@ -11,6 +11,7 @@ import {
 } from '../types';
 import { parseThemeKind } from '../data/themes';
 import { parseSoundProfile } from './soundEngine';
+import { DEFAULT_KEYBINDINGS, normalizeKeyCombo } from '../features/settings/utils/settingsKeybindings';
 
 const VALID_CARETS = new Set<CaretKind>([
   'block', 'beam', 'underline', 'candle', 'fire', 'water', 'snow',
@@ -110,12 +111,13 @@ export function evaluateLuaConfig(source: string): LuaEvalResult {
   const lunalinePatch: Partial<AppSettings['lunaline']> = {};
   const accentPatch: Partial<AppSettings['accentOverrides']> = {};
   const keymaps: CustomKeymap[] = [];
+  const keybindingOverrides: Record<string, string> = {};
   const plugins: string[] = [];
   const diagnostics: LuaDiagnostic[] = [];
 
   let leader = ' ';
   let appliedCount = 0;
-  let activeTableBlock: 'none' | 'setup' | 'ui' | 'lazy' = 'none';
+  let activeTableBlock: 'none' | 'setup' | 'ui' | 'lazy' | 'keybindings' = 'none';
   let tableBraceDepth = 0;
 
   // Track user aliases like `local opt = vim.opt`, `local g = vim.g`, `local map = vim.keymap.set`
@@ -482,6 +484,17 @@ export function evaluateLuaConfig(source: string): LuaEvalResult {
             }
           }
         }
+      } else if (activeTableBlock === 'keybindings') {
+        const body = clean.includes('}') ? clean.slice(0, clean.indexOf('}')) : clean;
+        for (const pair of body.split(',')) {
+          const kv = pair.match(/^\s*([a-zA-Z0-9_]+)\s*=\s*["']([^"']*)["']/);
+          if (kv) {
+            const actionId = kv[1].trim();
+            const norm = kv[2].trim() ? normalizeKeyCombo(kv[2].trim()) : '';
+            keybindingOverrides[actionId] = norm;
+            appliedCount++;
+          }
+        }
       } else if (activeTableBlock === 'lazy') {
         // Detect recognizable plugin strings inside lazy.nvim tables like `"folke/tokyonight.nvim"`
         const lazyPlug = clean.match(/["']([a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+)["']/);
@@ -500,6 +513,45 @@ export function evaluateLuaConfig(source: string): LuaEvalResult {
       if (tableBraceDepth <= 0) {
         activeTableBlock = 'none';
         tableBraceDepth = 0;
+      }
+      continue;
+    }
+
+    // mindforge.keymap("actionId", "ctrl+s" | "<C-s>")
+    const mfKeymapMatch = clean.match(
+      /^mindforge\.keymap\s*\(\s*["']([^"']+)["']\s*,\s*["']([^"']*)["']\s*\)/
+    );
+    if (mfKeymapMatch) {
+      const actionId = mfKeymapMatch[1].trim();
+      const rawCombo = mfKeymapMatch[2].trim();
+      const norm = rawCombo ? normalizeKeyCombo(rawCombo) : '';
+      if (actionId) {
+        keybindingOverrides[actionId] = norm;
+        appliedCount++;
+      }
+      continue;
+    }
+
+    // mindforge.keybindings({ saveFile = "<C-s>", quickOpen = "ctrl+p" })
+    if (/^mindforge\.keybindings\s*\(\s*\{/.test(clean)) {
+      activeTableBlock = 'keybindings';
+      const inner = clean.slice(clean.indexOf('{') + 1);
+      const closesHere = inner.includes('}');
+      const body = closesHere ? inner.slice(0, inner.indexOf('}')) : inner;
+      for (const pair of body.split(',')) {
+        const kv = pair.match(/^\s*([a-zA-Z0-9_]+)\s*=\s*["']([^"']*)["']/);
+        if (kv) {
+          const actionId = kv[1].trim();
+          const norm = kv[2].trim() ? normalizeKeyCombo(kv[2].trim()) : '';
+          keybindingOverrides[actionId] = norm;
+          appliedCount++;
+        }
+      }
+      if (closesHere) {
+        activeTableBlock = 'none';
+        tableBraceDepth = 0;
+      } else {
+        tableBraceDepth = 1;
       }
       continue;
     }
@@ -551,8 +603,16 @@ export function evaluateLuaConfig(source: string): LuaEvalResult {
       const rhs = kmMatch[3].replace(/<CR>$/i, '');
       const opts = kmMatch[4] ?? '';
       const descMatch = opts.match(/desc\s*=\s*["']([^"']+)["']/);
-      for (const mode of modes) {
-        keymaps.push({ mode, lhs, rhs, desc: descMatch?.[1] });
+      if (/^mindforge:/i.test(rhs)) {
+        const actionId = rhs.replace(/^mindforge:/i, '').trim();
+        const norm = lhs ? normalizeKeyCombo(lhs) : '';
+        if (actionId) {
+          keybindingOverrides[actionId] = norm;
+        }
+      } else {
+        for (const mode of modes) {
+          keymaps.push({ mode, lhs, rhs, desc: descMatch?.[1] });
+        }
       }
       appliedCount++;
       continue;
@@ -641,6 +701,7 @@ export function evaluateLuaConfig(source: string): LuaEvalResult {
     lunalinePatch,
     accentPatch,
     keymaps,
+    keybindingOverrides,
     plugins,
     leader,
     appliedCount,
@@ -671,6 +732,25 @@ export function serializeSettingsToLua(settings: AppSettings, keymaps: CustomKey
           'vim.keymap.set("n", "<leader>t", ":term", { desc = "Toggle Terminal" })',
           'vim.keymap.set("n", "<leader>p", ":preview", { desc = "Toggle Live Preview" })',
           'vim.keymap.set("n", "<leader>e", ":sidebar", { desc = "Toggle Explorer Sidebar" })',
+        ];
+
+  const defaultKeysMap = new Map(DEFAULT_KEYBINDINGS.map((d) => [d.id, d.keys]));
+  const customIdeBindings = settings.keybindings.filter((kb) => {
+    const def = defaultKeysMap.get(kb.id);
+    return typeof def === 'string' && normalizeKeyCombo(def) !== normalizeKeyCombo(kb.keys);
+  });
+  const ideKeybindingLines =
+    customIdeBindings.length > 0
+      ? [
+          'mindforge.keybindings({',
+          ...customIdeBindings.map((kb) => `  ${kb.id} = "${kb.keys}", -- ${kb.label}`),
+          '})',
+        ]
+      : [
+          '-- Override any IDE shortcut below (works identically on Windows, macOS & Linux):',
+          '-- mindforge.keymap("saveFile", "ctrl+s")      -- accepts ctrl+s or <C-s> or cmd+s',
+          '-- mindforge.keymap("quickOpen", "<C-p>")',
+          '-- mindforge.keymap("toggleWordWrap", "alt+z")',
         ];
 
   const excludeLua = (settings.excludePatterns ?? []).map((p) => `"${p}"`).join(', ');
@@ -706,6 +786,9 @@ export function serializeSettingsToLua(settings: AppSettings, keymaps: CustomKey
     '',
     '-- Custom Neovim Keymaps',
     ...kmLines,
+    '',
+    '-- IDE Shortcuts (Windows / macOS / Linux)',
+    ...ideKeybindingLines,
     '',
     '-- Customizable IDE Layout, Status Bar & Behavior',
     'mindforge.setup({',

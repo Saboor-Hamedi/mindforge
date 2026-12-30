@@ -11,7 +11,7 @@
  *  - src/features/python/PythonEnvPickerModal.tsx
  *  - src/features/sql/DatabaseSchemaDiagram.tsx
  */
-import React, { Suspense } from 'react';
+import React, { Suspense, useCallback } from 'react';
 import { FolderOpen } from 'lucide-react';
 import { removeAppConfig, setAppConfig } from '../utils/appConfigStore';
 import {
@@ -124,6 +124,7 @@ export const AppModalsLayer: React.FC<AppModalsLayerProps> = ({
   void schemaDiagramConn;
   void setSchemaDiagramConn;
   void runQuickSql;
+  const handleCloseCmdline = useCallback(() => setCommandDockOpen(false), [setCommandDockOpen]);
   return (
     <>
       {/* Transparent Floating Zoom Percentage HUD */}
@@ -136,7 +137,7 @@ export const AppModalsLayer: React.FC<AppModalsLayerProps> = ({
         palette={palette}
         fontFamily={settings.fontFamily}
         onExecute={executeCommand}
-        onClose={() => setCommandDockOpen(false)}
+        onClose={handleCloseCmdline}
       />
 
       {/* Top Floating Command Palette (Ctrl+P Files, Ctrl+Shift+P Commands >, @ Symbols, # Line, Themes) */}
@@ -158,6 +159,11 @@ export const AppModalsLayer: React.FC<AppModalsLayerProps> = ({
           updateSettings({ themeKind, customThemeId })
         }
         onCommitTheme={(themeKind, customThemeId, label) => {
+          if (settings.customThemeId && settings.customThemeId !== customThemeId) {
+            void import('../features/marketplace/openVsxThemes').then((m) =>
+              m.recordThemeHistory(settings.customThemeId)
+            );
+          }
           updateSettings({ themeKind, customThemeId });
           showToast(`Color Theme: ${label}`);
         }}

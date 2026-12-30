@@ -328,11 +328,16 @@ export function useAppFocusAndWindow({
       root.style.setProperty('--mf-boot-bg', palette.bg);
       root.style.setProperty('--mf-boot-fg', palette.text);
       root.style.setProperty('--mf-boot-accent', palette.accent);
+      root.style.setProperty('--mf-surface', palette.surface);
+      root.style.setProperty('--mf-sidebar-bg', palette.sidebarBg);
+      root.style.setProperty('--mf-border', palette.border);
+      root.style.setProperty('--mf-muted', palette.muted);
+      root.style.setProperty('--mf-highlight', palette.highlight);
       root.style.setProperty('--mf-hover', isLight ? 'rgba(15, 23, 42, 0.055)' : 'rgba(255, 255, 255, 0.06)');
       root.style.setProperty('--mf-hover-strong', isLight ? 'rgba(15, 23, 42, 0.1)' : 'rgba(255, 255, 255, 0.1)');
       root.style.setProperty('--mf-border-subtle', isLight ? 'rgba(15, 23, 42, 0.12)' : 'rgba(255, 255, 255, 0.09)');
-      root.style.setProperty('--mf-scrollbar', isLight ? 'rgba(15, 23, 42, 0.22)' : 'rgba(148, 163, 184, 0.25)');
-      root.style.setProperty('--mf-scrollbar-hover', isLight ? 'rgba(15, 23, 42, 0.38)' : 'rgba(148, 163, 184, 0.45)');
+      root.style.setProperty('--mf-scrollbar', isLight ? 'rgba(15, 23, 42, 0.2)' : 'rgba(148, 163, 184, 0.2)');
+      root.style.setProperty('--mf-scrollbar-hover', isLight ? 'rgba(15, 23, 42, 0.36)' : 'rgba(148, 163, 184, 0.4)');
       root.style.setProperty('--mf-focus-ring', palette.accent);
       root.classList.toggle('mf-boot-light', isLight);
       localStorage.setItem(
@@ -347,7 +352,7 @@ export function useAppFocusAndWindow({
     } catch {
       // ignore storage errors in restricted contexts
     }
-  }, [palette.bg, palette.text, palette.accent, palette.isLight]);
+  }, [palette.bg, palette.text, palette.accent, palette.surface, palette.sidebarBg, palette.border, palette.muted, palette.highlight, palette.isLight]);
 
   // Sync native Tauri desktop window title with active file path (never on every typed character!)
   const activeFilePath = activeFile?.path ?? null;

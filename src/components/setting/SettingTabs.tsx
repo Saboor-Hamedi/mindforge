@@ -36,6 +36,8 @@ export const SettingTabs: React.FC<SettingTabsProps> = ({
         return `${settings.fontFamily.split(' ')[0]} · ${settings.fontSize}px text`;
       case 'keybindings':
         return `${settings.keybindings.length} custom shortcuts`;
+      case 'defaultLua':
+        return 'Read-only init.lua reference';
       case 'exclusions':
         return `${(settings.excludePatterns ?? []).length} hidden patterns`;
       case 'databases':

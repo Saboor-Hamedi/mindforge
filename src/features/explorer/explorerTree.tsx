@@ -8,8 +8,6 @@
 import React from 'react';
 import {
   CheckSquare,
-  ChevronDown,
-  ChevronRight,
   Edit3,
   EyeOff,
   FileCode2,
@@ -17,6 +15,8 @@ import {
   FolderOpen,
   FolderPlus,
   HardDrive,
+  Minus,
+  Plus,
   Square,
   Trash2,
 } from 'lucide-react';
@@ -231,13 +231,16 @@ export const ExplorerTree: React.FC<ExplorerTreeProps> = ({
                           : isFocusedFolder
                             ? hexWithAlpha(palette.text, 0.025)
                             : 'transparent',
-                  outline: isDropHere ? `1px solid ${hexWithAlpha(palette.accent, 0.65)}` : 'none',
+                  boxShadow: isDropHere
+                    ? `inset 2px 0 0 ${palette.accent}, inset 0 0 0 1px ${hexWithAlpha(palette.accent, 0.55)}`
+                    : 'none',
+                  outline: 'none',
                   color:
                     isSelected || isActive
                       ? palette.text
                       : isFolder
-                        ? hexWithAlpha(palette.text, 0.84)
-                        : hexWithAlpha(palette.text, 0.74),
+                        ? hexWithAlpha(palette.text, 0.88)
+                        : hexWithAlpha(palette.text, 0.76),
                 }}
               >
                 {/* Quiet thin active indicator */}
@@ -249,18 +252,33 @@ export const ExplorerTree: React.FC<ExplorerTreeProps> = ({
                   />
                 )}
 
-                {/* Whisper-thin VS Code indent guides */}
+                {/* Crisp folder tree indent guides + horizontal branch connector */}
                 {Array.from({ length: depth }).map((_, d) => (
                   <span
                     key={d}
                     aria-hidden="true"
-                    className="pointer-events-none absolute top-0 bottom-0 w-px opacity-50 transition-opacity group-hover/tree:opacity-100"
+                    className="pointer-events-none absolute top-0 bottom-0 w-px transition-opacity"
                     style={{
                       left: `${d * 12 + 12}px`,
-                      backgroundColor: hexWithAlpha(palette.border, 0.28),
+                      backgroundColor:
+                        isDropHere && d === depth - 1
+                          ? hexWithAlpha(palette.accent, 0.55)
+                          : hexWithAlpha(palette.border, 0.42),
                     }}
                   />
                 ))}
+                {depth > 0 && (
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute top-1/2 h-px w-[6px]"
+                    style={{
+                      left: `${(depth - 1) * 12 + 12}px`,
+                      backgroundColor: isDropHere
+                        ? hexWithAlpha(palette.accent, 0.55)
+                        : hexWithAlpha(palette.border, 0.42),
+                    }}
+                  />
+                )}
 
                 <div className="flex min-w-0 flex-1 items-center gap-[5px]">
                   {showCheckboxes && (
@@ -282,17 +300,21 @@ export const ExplorerTree: React.FC<ExplorerTreeProps> = ({
 
                   {isFolder ? (
                     <>
-                      {isOpen ? (
-                        <ChevronDown
-                          className="shrink-0 opacity-40"
-                          style={{ width: sidebarChevronSize, height: sidebarChevronSize }}
-                        />
-                      ) : (
-                        <ChevronRight
-                          className="shrink-0 opacity-40"
-                          style={{ width: sidebarChevronSize, height: sidebarChevronSize }}
-                        />
-                      )}
+                      <span
+                        aria-hidden="true"
+                        className="flex shrink-0 items-center justify-center opacity-70 transition-opacity group-hover:opacity-100"
+                        style={{
+                          width: Math.max(12, sidebarChevronSize),
+                          height: Math.max(12, sidebarChevronSize),
+                          color: isOpen ? palette.accent : palette.muted,
+                        }}
+                      >
+                        {isOpen ? (
+                          <Plus className="h-[11px] w-[11px]" strokeWidth={2.25} />
+                        ) : (
+                          <Minus className="h-[11px] w-[11px]" strokeWidth={2.25} />
+                        )}
+                      </span>
                       <FolderTypeIcon
                         name={node.name}
                         isOpen={isOpen}
@@ -425,8 +447,22 @@ export const ExplorerTree: React.FC<ExplorerTreeProps> = ({
 
               {isFolder && isOpen && (
                 <div>
+                  {isDropHere && draggingIds.size > 0 && (
+                    <div
+                      data-explorer-drop-id={node.id}
+                      className="mx-1.5 my-[2px] flex items-center gap-1.5 rounded-[3px] px-2 py-[3px] text-[10.5px] font-medium"
+                      style={{
+                        marginLeft: `${(depth + 1) * 12 + 8}px`,
+                        backgroundColor: hexWithAlpha(palette.accent, 0.1),
+                        border: `1px dashed ${hexWithAlpha(palette.accent, 0.65)}`,
+                        color: palette.accent,
+                      }}
+                    >
+                      <span>Drop into {node.name}</span>
+                    </div>
+                  )}
                   {renderBranch(node.id, depth + 1)}
-                  {childCount === 0 && !(inlineCreate && inlineCreate.parentId === node.id) && (
+                  {childCount === 0 && !isDropHere && !(inlineCreate && inlineCreate.parentId === node.id) && (
                     <div
                       data-explorer-drop-id={node.id}
                       className="relative py-[2px] text-[10.5px] italic opacity-35"
@@ -438,6 +474,20 @@ export const ExplorerTree: React.FC<ExplorerTreeProps> = ({
                       empty
                     </div>
                   )}
+                </div>
+              )}
+              {isFolder && !isOpen && isDropHere && draggingIds.size > 0 && (
+                <div
+                  data-explorer-drop-id={node.id}
+                  className="mx-1.5 my-[2px] flex items-center gap-1.5 rounded-[3px] px-2 py-[3px] text-[10.5px] font-medium"
+                  style={{
+                    marginLeft: `${(depth + 1) * 12 + 8}px`,
+                    backgroundColor: hexWithAlpha(palette.accent, 0.1),
+                    border: `1px dashed ${hexWithAlpha(palette.accent, 0.65)}`,
+                    color: palette.accent,
+                  }}
+                >
+                  <span>Drop into {node.name}</span>
                 </div>
               )}
             </div>

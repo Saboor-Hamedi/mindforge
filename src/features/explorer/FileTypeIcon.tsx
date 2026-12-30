@@ -9,6 +9,7 @@ import {
   FolderBadgeKind,
   getFolderBadge,
   getFolderIconColor,
+  resolveIconStyle,
 } from './iconThemeStore';
 
 interface FolderTypeIconProps {
@@ -205,10 +206,11 @@ function renderFolderEmblem(badge: FolderBadgeKind) {
 
 export const FolderTypeIcon: React.FC<FolderTypeIconProps> = React.memo(
   ({ name, isOpen, theme, fallbackColor, mutedColor, size = 15 }) => {
+    const style = resolveIconStyle(theme);
     const color = getFolderIconColor(name, theme, fallbackColor, mutedColor);
-    const badge = theme === 'material' ? getFolderBadge(name) : undefined;
+    const badge = style === 'material' ? getFolderBadge(name) : undefined;
 
-    if (theme === 'symbols' || theme === 'minimal') {
+    if (style === 'symbols' || style === 'minimal') {
       return (
         <svg
           viewBox="0 0 24 24"
@@ -233,7 +235,58 @@ export const FolderTypeIcon: React.FC<FolderTypeIconProps> = React.memo(
       );
     }
 
-    if (theme === 'vscode') {
+    if (style === 'seti') {
+      // Seti (UI) uses clean minimal chevron-like open/closed folder silhouettes
+      return (
+        <svg viewBox="0 0 24 24" width={size} height={size} className="shrink-0" fill="none">
+          {isOpen ? (
+            <>
+              <path d="M2.6 7a1.6 1.6 0 0 1 1.6-1.6h4.6l1.7 1.8h9.3a1.6 1.6 0 0 1 1.6 1.6v1H5.1L2.6 18.2V7Z" fill={color} fillOpacity="0.45" />
+              <path d="M2.5 18.5 5 10.6h16.4l-2.3 7.3a1.2 1.2 0 0 1-1.14.84H3.6a1.1 1.1 0 0 1-1.1-.24Z" fill={color} fillOpacity="0.88" />
+            </>
+          ) : (
+            <path d="M2.6 6.8A1.6 1.6 0 0 1 4.2 5.2h4.8l1.7 1.9h9.1a1.6 1.6 0 0 1 1.6 1.6v8.9a1.6 1.6 0 0 1-1.6 1.6H4.2a1.6 1.6 0 0 1-1.6-1.6V6.8Z" fill={color} fillOpacity="0.72" />
+          )}
+        </svg>
+      );
+    }
+
+    if (style === 'catppuccin') {
+      // Catppuccin Mocha rounded pastel folders with soft sheen
+      return (
+        <svg viewBox="0 0 24 24" width={size} height={size} className="shrink-0" fill="none">
+          {isOpen ? (
+            <>
+              <path
+                d="M2.4 6.5A2.8 2.8 0 0 1 5.2 3.7h4.3l2 2.2h7.3a2.8 2.8 0 0 1 2.8 2.8v1.1H5.4L2.4 18.4V6.5Z"
+                fill={color}
+                fillOpacity="0.58"
+              />
+              <path
+                d="M2.2 18.6 5.1 9.9h16.4a1.3 1.3 0 0 1 1.24 1.66l-1.9 6.5a2.4 2.4 0 0 1-2.3 1.72H3.9a1.75 1.75 0 0 1-1.7-1.18Z"
+                fill={color}
+              />
+              <path d="M5.6 10.6h15.6" stroke="#FFFFFF" strokeOpacity="0.32" strokeWidth="1" strokeLinecap="round" />
+            </>
+          ) : (
+            <>
+              <path
+                d="M2.2 6.8A2.8 2.8 0 0 1 5 4h4.5l2 2.2H19A2.8 2.8 0 0 1 21.8 9v8.2A2.8 2.8 0 0 1 19 20H5a2.8 2.8 0 0 1-2.8-2.8V6.8Z"
+                fill={color}
+                fillOpacity="0.62"
+              />
+              <path
+                d="M2.2 8.7h19.6v8.5A2.8 2.8 0 0 1 19 20H5a2.8 2.8 0 0 1-2.8-2.8V8.7Z"
+                fill={color}
+              />
+              <path d="M2.6 8.8h18.8" stroke="#FFFFFF" strokeOpacity="0.28" strokeWidth="0.95" strokeLinecap="round" />
+            </>
+          )}
+        </svg>
+      );
+    }
+
+    if (style === 'vscode') {
       return (
         <svg viewBox="0 0 24 24" width={size} height={size} className="shrink-0" fill="none">
           {isOpen ? (
@@ -311,10 +364,11 @@ interface FileTypeIconProps {
 }
 
 export const FileTypeIcon: React.FC<FileTypeIconProps> = React.memo(({ name, theme, mutedColor, size = 15 }) => {
+  const style = resolveIconStyle(theme);
   const lower = name.toLowerCase();
   const ext = lower.includes('.') ? lower.slice(lower.lastIndexOf('.') + 1) : '';
 
-  if (theme === 'minimal') {
+  if (style === 'minimal') {
     return (
       <svg
         viewBox="0 0 24 24"

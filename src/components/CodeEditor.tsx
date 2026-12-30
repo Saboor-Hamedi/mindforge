@@ -56,6 +56,12 @@ import { useEditorKeydown } from '../features/editor/hooks/useEditorKeydown';
 import { useCodeMirrorView } from '../features/editor/hooks/useCodeMirrorView';
 import { EditorOverlays } from '../features/editor/components/EditorOverlays';
 import { LivePreviewPane } from '../features/editor/components/LivePreviewPane';
+import {
+  GITHUB_AUTH_CHANGED_EVENT,
+  loadCachedGitHubProfile,
+} from '../features/github/githubClient';
+import { getAppConfig } from '../utils/appConfigStore';
+import { hexWithAlpha } from '../data/themes';
 import { useEditorLiveAndVim } from '../features/editor/hooks/useEditorLiveAndVim';
 import { CursorEchoEntry, DocEchoEntry } from '../features/editor/cm6/editorEchoGuard';
 
@@ -234,6 +240,27 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     error: null,
   });
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [ghAuthor, setGhAuthor] = useState<string | null>(() => loadCachedGitHubProfile()?.login ?? null);
+  useEffect(() => {
+    const sync = () => setGhAuthor(loadCachedGitHubProfile()?.login ?? null);
+    window.addEventListener(GITHUB_AUTH_CHANGED_EVENT, sync);
+    return () => window.removeEventListener(GITHUB_AUTH_CHANGED_EVENT, sync);
+  }, []);
+  const createdLabel = useMemo(() => {
+    if (!file.createdAt) return null;
+    const d = new Date(file.createdAt);
+    if (Number.isNaN(d.getTime())) return null;
+    return d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+  }, [file.createdAt]);
+  const pushedRemote = useMemo(() => {
+    const raw = getAppConfig<{ remoteUrl?: string; branch?: string } | null>('mf_local_git_state_v1', null);
+    if (!raw?.remoteUrl) return null;
+    const slug = raw.remoteUrl
+      .replace(/\.git$/i, '')
+      .replace(/^https?:\/\/[^/]+\//i, '')
+      .replace(/^git@[^:]+:/i, '');
+    return slug ? (raw.branch ? `${slug} · ${raw.branch}` : slug) : null;
+  }, [file.id]);
   const [editorCtxMenu, setEditorCtxMenu] = useState<{ x: number; y: number } | null>(null);
   const [popover, setPopover] = useState<ActivePopoverState | null>(null);
 
@@ -757,28 +784,56 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       )}
 
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
-        <div
-          ref={cmHostRef}
-          onKeyDownCapture={(e) => {
-            if ((e.shiftKey && e.key === 'F10') || e.key === 'ContextMenu') {
+        <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+          {createdLabel && (
+            <button
+              type="button"
+              onClick={() =>
+                onStatusToast(
+                  `${file.path} · Created ${new Date(file.createdAt).toLocaleString()} by ${ghAuthor ? `@${ghAuthor}` : 'Local'}${pushedRemote ? ` · ${pushedRemote}` : ''}`
+                )
+              }
+              className="flex shrink-0 cursor-pointer items-center gap-1.5 bg-transparent px-4 pt-1 pb-0 text-left font-mono text-[10px] leading-[14px] transition-opacity select-none hover:opacity-75"
+              style={{
+                color: hexWithAlpha(palette.muted, palette.isLight ? 0.55 : 0.42),
+                backgroundColor: 'transparent',
+              }}
+              title="File creation metadata (preserved across edits)"
+            >
+              <span>{ghAuthor ? `@${ghAuthor}` : 'Local'}</span>
+              <span aria-hidden="true">·</span>
+              <span>created {createdLabel}</span>
+              {pushedRemote && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="truncate">{pushedRemote}</span>
+                </>
+              )}
+            </button>
+          )}
+          <div
+            ref={cmHostRef}
+            onKeyDownCapture={(e) => {
+              if ((e.shiftKey && e.key === 'F10') || e.key === 'ContextMenu') {
+                e.preventDefault();
+                e.stopPropagation();
+                const view = viewRef.current;
+                const coords = view?.coordsAtPos(view.state.selection.main.head);
+                const rect = cmHostRef.current?.getBoundingClientRect();
+                setEditorCtxMenu({
+                  x: coords ? coords.left : rect ? rect.left + 80 : 120,
+                  y: coords ? coords.bottom + 4 : rect ? rect.top + 80 : 120,
+                });
+              }
+            }}
+            onContextMenu={(e) => {
               e.preventDefault();
               e.stopPropagation();
-              const view = viewRef.current;
-              const coords = view?.coordsAtPos(view.state.selection.main.head);
-              const rect = cmHostRef.current?.getBoundingClientRect();
-              setEditorCtxMenu({
-                x: coords ? coords.left : rect ? rect.left + 80 : 120,
-                y: coords ? coords.bottom + 4 : rect ? rect.top + 80 : 120,
-              });
-            }
-          }}
-          onContextMenu={(e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            setEditorCtxMenu({ x: e.clientX, y: e.clientY });
-          }}
-          className="h-full min-h-0 min-w-0 flex-1 overflow-hidden"
-        />
+              setEditorCtxMenu({ x: e.clientX, y: e.clientY });
+            }}
+            className="min-h-0 min-w-0 flex-1 overflow-hidden"
+          />
+        </div>
         {showMinimap && !livePreviewOpen && (
           <MemoizedMinimap
             lines={lines}

@@ -3,13 +3,7 @@ import { Upload } from 'lucide-react';
 import { FileWithPath, ThemePalette } from '../types';
 import { hexWithAlpha } from '../data/themes';
 import { getLanguageBadge } from '../utils/workspace';
-
-const ASCII_BANNER = ` __  __ _           _ _____
-|  \\/  (_)_ __   __| |  ___|__  _ __ __ _  ___
-| |\\/| | | '_ \\ / _\` | |_ / _ \\| '__/ _\` |/ _ \\
-| |  | | | | | | (_| |  _| (_) | | | (_| |  __/
-|_|  |_|_|_| |_|\\__,_|_|  \\___/|_|  \\__, |\\___|
-                                    |___/`;
+import { formatKeyComboDisplay } from '../features/settings/utils/settingsKeybindings';
 
 interface WelcomeDashboardProps {
   files: FileWithPath[];
@@ -58,30 +52,48 @@ export const WelcomeDashboard: React.FC<WelcomeDashboardProps> = ({
   }, [onNewFile, onFindFile, onOpenInitLua, onOpenGraph, onToggleTerminal, onOpenDocs, onOpenSettings]);
 
   const actions = [
-    { key: 'n', label: 'New File', hint: 'Ctrl+N', onClick: onNewFile },
-    { key: 'f', label: 'Find File or Symbol', hint: 'Ctrl+P', onClick: onFindFile },
+    { key: 'n', label: 'New File', hint: formatKeyComboDisplay('ctrl+n'), onClick: onNewFile },
+    { key: 'f', label: 'Find File or Symbol', hint: formatKeyComboDisplay('ctrl+p'), onClick: onFindFile },
     { key: 'l', label: 'Edit Neovim init.lua', hint: ':lua', onClick: onOpenInitLua },
     { key: 'g', label: 'Code ↔ Docs Graph', hint: ':graph', onClick: onOpenGraph },
-    { key: 't', label: 'Embedded Terminal', hint: 'Ctrl+J', onClick: onToggleTerminal },
+    { key: 't', label: 'Embedded Terminal', hint: formatKeyComboDisplay('ctrl+j'), onClick: onToggleTerminal },
     { key: 'd', label: 'Built-in Guides', hint: ':doc', onClick: onOpenDocs },
-    { key: 's', label: 'IDE Preferences', hint: 'Ctrl+,', onClick: onOpenSettings },
+    { key: 's', label: 'IDE Preferences', hint: formatKeyComboDisplay('ctrl+,'), onClick: onOpenSettings },
   ];
 
   return (
     <div
-      className="flex flex-1 flex-col items-center justify-center overflow-y-auto px-6 py-10 select-none"
+      className="relative flex flex-1 flex-col items-center justify-center overflow-hidden px-6 py-10 select-none"
       style={{ backgroundColor: palette.bg, fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif" }}
     >
-      <pre
-        className="mb-4 text-[10px] leading-tight sm:text-xs"
-        style={{ color: palette.accent, fontFamily: `"${fontFamily}", monospace` }}
-      >
-        {ASCII_BANNER}
-      </pre>
+      {/* Full-canvas huge background watermark behind everything */}
+      <img
+        src="/icon.png"
+        alt=""
+        aria-hidden="true"
+        draggable={false}
+        className="pointer-events-none fixed top-1/2 left-1/2 z-0 -translate-x-1/2 -translate-y-1/2 object-contain"
+        style={{
+          width: 'min(78vw, 78vh, 640px)',
+          height: 'min(78vw, 78vh, 640px)',
+          opacity: palette.isLight ? 0.13 : 0.16,
+          filter: palette.isLight
+            ? 'drop-shadow(0 20px 50px rgba(15, 23, 42, 0.12))'
+            : 'drop-shadow(0 24px 60px rgba(0, 0, 0, 0.55))',
+        }}
+      />
 
-      <div className="mb-7 text-xs tracking-wide tabular-nums" style={{ color: palette.muted }}>
-        MINDFORGE IDE · Code + Comment Wikilinks + Neovim Lua · {files.length} files
-      </div>
+      <div className="relative z-10 flex w-full flex-col items-center">
+        <div
+          className="mb-1 text-[22px] font-semibold tracking-[-0.03em]"
+          style={{ color: palette.text }}
+        >
+          MindForge
+        </div>
+
+        <div className="mb-7 text-xs tracking-wide tabular-nums" style={{ color: palette.muted }}>
+          Code · Comment Wikilinks · Neovim Lua · {files.length} files
+        </div>
 
       <div className="w-full max-w-sm space-y-1.5">
         {actions.map((a) => (
@@ -104,9 +116,16 @@ export const WelcomeDashboard: React.FC<WelcomeDashboardProps> = ({
               </span>
               <span>{a.label}</span>
             </div>
-            <span className="text-[11px]" style={{ color: hexWithAlpha(palette.muted, 0.72) }}>
+            <kbd
+              className="inline-flex h-[18px] items-center rounded-[4px] px-1.5 font-mono text-[10px] leading-none"
+              style={{
+                backgroundColor: hexWithAlpha(palette.surface, 0.55),
+                border: `1px solid ${hexWithAlpha(palette.border, 0.34)}`,
+                color: hexWithAlpha(palette.muted, 0.85),
+              }}
+            >
               {a.hint}
-            </span>
+            </kbd>
           </button>
         ))}
       </div>
@@ -145,6 +164,7 @@ export const WelcomeDashboard: React.FC<WelcomeDashboardProps> = ({
       <div className="mt-8 flex items-center gap-2 text-[11px]" style={{ color: hexWithAlpha(palette.muted, 0.75) }}>
         <Upload className="h-3.5 w-3.5" />
         <span>Drag &amp; drop .ts, .js, .py, .css, .lua, or .md files anywhere to import</span>
+      </div>
       </div>
     </div>
   );

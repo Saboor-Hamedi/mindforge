@@ -19,6 +19,7 @@ import { syncAppDataIndex } from '../utils/appDataIndex';
 import { SEED_WORKSPACE } from '../data/seedWorkspace';
 import { loadTabs } from '../utils/storage';
 import { hexWithAlpha } from '../data/themes';
+import { GlobalViewLoader } from './ui/GlobalViewLoader';
 
 const SettingsStudio = React.lazy(() =>
   import('./SettingsStudio').then((m) => ({ default: m.SettingsStudio }))
@@ -161,13 +162,7 @@ export const StudioMainSurface: React.FC<StudioMainSurfaceProps> = ({
       {appMode === 'normal' ? (
         children
       ) : (
-        <Suspense
-          fallback={
-            <div className="flex flex-1 items-center justify-center text-xs" style={{ color: palette.muted }}>
-              Loading view…
-            </div>
-          }
-        >
+        <Suspense fallback={<GlobalViewLoader palette={palette} />}>
         <>
           {/* Keep EditorTabBar visible on tab-based studio views (Project Graph, Schema Graph, Docs, Changelog, Stats, Help, Scan) */}
           {!isTwoPaneStudio && !settings.zenMode && tabBarNode}
@@ -218,20 +213,21 @@ export const StudioMainSurface: React.FC<StudioMainSurfaceProps> = ({
           onInstallPlugin={handleInstallPlugin}
           onUninstallPlugin={handleUninstallPlugin}
           onTogglePluginEnabled={handleTogglePluginEnabled}
-          onApplyCustomTheme={(themeId) => updateSettings({ customThemeId: themeId })}
+          onApplyCustomTheme={(themeId) => {
+            if (settings.customThemeId && settings.customThemeId !== themeId) {
+              void import('../features/marketplace/openVsxThemes').then((m) =>
+                m.recordThemeHistory(settings.customThemeId)
+              );
+            }
+            updateSettings({ customThemeId: themeId });
+          }}
           onStatusToast={showToast}
           onSyncPluginsToLua={syncSettingsToLua}
           onOpenInitLua={() => (initLuaFile ? openFileById(initLuaFile.id) : executeCommand(':lua'))}
           onClose={() => setAppMode('normal')}
         />
       ) : (
-        <Suspense
-          fallback={
-            <div className="flex flex-1 items-center justify-center text-xs" style={{ color: palette.muted }}>
-              Loading view…
-            </div>
-          }
-        >
+        <Suspense fallback={<GlobalViewLoader palette={palette} />}>
         {appMode === 'graph' ? (
         <KnowledgeGraphView
           nodes={nodes}

@@ -334,9 +334,16 @@ export const MarketplaceBrowseTab: React.FC<MarketplaceBrowseTabProps> = React.m
                   </div>
                 )}
                 {vsxLoading && vsxResults.length === 0 ? (
-                  <div className="flex items-center justify-center gap-2 py-6 text-[11px]" style={{ color: palette.muted }}>
-                    <Loader2 className="h-3 w-3 animate-spin opacity-65" />
-                    Loading extensions…
+                  <div className="space-y-1 px-2 py-1.5" aria-label="Loading extensions">
+                    {[0, 1, 2, 3, 4, 5].map((i) => (
+                      <div key={i} className="flex items-center gap-2 py-1.5">
+                        <div className="mf-skeleton h-6 w-6 shrink-0 rounded-[6px]" />
+                        <div className="min-w-0 flex-1 space-y-1.5">
+                          <div className="mf-skeleton h-2.5 w-3/5" />
+                          <div className="mf-skeleton h-2 w-2/5 opacity-70" />
+                        </div>
+                      </div>
+                    ))}
                   </div>
                 ) : (
                   vsxResults.map((ext) => {

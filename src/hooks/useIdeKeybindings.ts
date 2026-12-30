@@ -357,16 +357,12 @@ export function useIdeKeybindings(options: UseIdeKeybindingsOptions) {
               new CustomEvent('mindforge:open-settings-tab', { detail: { section: 'keybindings' } })
             );
             return;
-          case 'toggleSidebar':
-            if (appMode !== 'normal' && appMode !== 'stats') {
-              setAppMode('normal');
-              updateSettings({ sidebarOpen: true });
-            } else {
-              const nextOpen = !settings.sidebarOpen;
-              updateSettings({ sidebarOpen: nextOpen });
-              if (!nextOpen && appMode === 'normal') focusActiveEditor();
-            }
+          case 'toggleSidebar': {
+            const nextOpen = !settings.sidebarOpen;
+            updateSettings({ sidebarOpen: nextOpen });
+            if (!nextOpen && appMode === 'normal') focusActiveEditor();
             return;
+          }
           case 'toggleInspector':
             setRightPaneOpen((v) => {
               if (v) focusActiveEditor();
@@ -488,6 +484,128 @@ export function useIdeKeybindings(options: UseIdeKeybindingsOptions) {
             if (document.querySelector('[data-mindforge-find-bar="true"]')) {
               window.dispatchEvent(new CustomEvent('mindforge:find-step', { detail: { dir: -1 } }));
             }
+            return;
+          case 'goToSymbol':
+            if (e.repeat) return;
+            setPaletteModal({ open: true, mode: 'symbols' });
+            return;
+          case 'focusPrimaryPane':
+            if (splitFile && setActivePane) {
+              setActivePane('primary');
+              setEditorFocusSignal?.((s) => s + 1);
+            }
+            return;
+          case 'focusSplitPane':
+            if (splitFile && setActivePane) {
+              setActivePane('split');
+              setSplitFocusSignal?.((s) => s + 1);
+            }
+            return;
+          case 'switchPane':
+            if (splitFile && setActivePane) {
+              const next = activePane === 'primary' ? 'split' : 'primary';
+              setActivePane(next);
+              if (next === 'primary') setEditorFocusSignal?.((s) => s + 1);
+              else setSplitFocusSignal?.((s) => s + 1);
+            }
+            return;
+          case 'openExplorer':
+            toggleSidebarView('explorer');
+            return;
+          case 'openSearchView':
+            toggleSidebarView('search');
+            return;
+          case 'tab1':
+            if (tabs[0]) openFileById(tabs[0].fileId);
+            return;
+          case 'tab2':
+            if (tabs[1]) openFileById(tabs[1].fileId);
+            return;
+          case 'tab3':
+            if (tabs[2]) openFileById(tabs[2].fileId);
+            return;
+          case 'saveAll':
+            saveWorkspace(nodes);
+            for (const f of nodes) {
+              if (f.kind === 'file' && typeof f.content === 'string') {
+                setSavedBaselines((prev) => ({ ...prev, [f.id]: f.content ?? '' }));
+              }
+            }
+            showToast('Saved all open files');
+            return;
+          case 'closeOtherTabs':
+            if (activeFileId) {
+              for (const t of tabs) {
+                if (t.fileId !== activeFileId) closeTab(t.fileId);
+              }
+            }
+            return;
+          case 'renameFile':
+            if (activeFile) setRenameTarget(activeFile);
+            return;
+          case 'openThemePicker':
+            if (e.repeat) return;
+            window.dispatchEvent(new CustomEvent('mindforge:open-theme-picker'));
+            setPaletteModal({ open: true, mode: 'commands' });
+            return;
+          case 'openIconThemePicker':
+            if (e.repeat) return;
+            window.dispatchEvent(new CustomEvent('mindforge:open-icon-theme-picker'));
+            setPaletteModal({ open: true, mode: 'commands' });
+            return;
+          case 'toggleLineNumbers': {
+            const nextNu = !settings.showLineNumbers;
+            updateSettings({ showLineNumbers: nextNu });
+            showToast(`Line numbers: ${nextNu ? 'ON' : 'OFF'}`);
+            return;
+          }
+          case 'toggleRelativeNumbers': {
+            const nextRnu = !settings.relativeLineNumbers;
+            updateSettings({ relativeLineNumbers: nextRnu });
+            showToast(`Relative line numbers: ${nextRnu ? 'ON' : 'OFF'}`);
+            return;
+          }
+          case 'toggleWordWrap': {
+            const nextWrap = !settings.wordWrap;
+            updateSettings({ wordWrap: nextWrap });
+            showToast(`Word wrap: ${nextWrap ? 'ON' : 'OFF'}`);
+            return;
+          }
+          case 'openGitView':
+            toggleSidebarView('git');
+            return;
+          case 'gitRefresh':
+            window.dispatchEvent(new CustomEvent('mindforge:git-refresh'));
+            showToast('Refreshed Git status');
+            return;
+          case 'openInitLua':
+            executeCommand(':lua');
+            return;
+          case 'reloadConfig':
+            applyLuaConfig();
+            return;
+          case 'openCommandDock':
+            setCommandDockOpen(true);
+            return;
+          case 'openHelp':
+            setAppMode((m) => (m === 'help' ? 'normal' : 'help'));
+            return;
+          case 'debugStart':
+            if (debugSession) debugContinue();
+            else runActiveCodeFile();
+            return;
+          case 'debugPython':
+            if (activeFile?.language === 'python') startPythonDebug(activeFile);
+            else showToast('Open a .py file to start the Python debugger');
+            return;
+          case 'debugStepOver':
+            if (debugSession) debugStepOver();
+            return;
+          case 'debugStepInto':
+            if (debugSession) debugStepInto();
+            return;
+          case 'debugStepOut':
+            if (debugSession) debugStepOut();
             return;
         }
         }

@@ -604,6 +604,15 @@ export function revertSingleHunk(workingText: string, hunk: DiffHunk): string {
   return nextLines.join('\n');
 }
 
+function countLinesFast(text: string): number {
+  if (!text) return 0;
+  let count = 1;
+  for (let i = 0; i < text.length; i++) {
+    if (text.charCodeAt(i) === 10) count++;
+  }
+  return count;
+}
+
 export function computeGitStatus(
   files: FileWithPath[],
   gitState: LocalGitState
@@ -619,26 +628,26 @@ export function computeGitStatus(
     ...files.map((f) => f.path),
   ]);
 
+  // Skip expensive line-by-line LCS diffing when hundreds of files changed at once
+  const fastMode = allPaths.size > 120;
   const statuses: GitFileStatus[] = [];
   for (const path of allPaths) {
     const base = gitState.headSnapshot[path];
     const current = fileByPath.get(path);
 
     if (base === undefined && current) {
-      const additions = current.content ? current.content.split('\n').length : 0;
       statuses.push({
         fileId: current.id,
         path,
         name: current.name,
         status: 'A',
         staged: stagedSet.has(path),
-        additions,
+        additions: countLinesFast(current.content),
         deletions: 0,
         baseContent: '',
         workingContent: current.content,
       });
     } else if (base !== undefined && !current) {
-      const deletions = base ? base.split('\n').length : 0;
       statuses.push({
         fileId: null,
         path,
@@ -646,18 +655,24 @@ export function computeGitStatus(
         status: 'D',
         staged: stagedSet.has(path),
         additions: 0,
-        deletions,
+        deletions: countLinesFast(base),
         baseContent: base,
         workingContent: '',
       });
     } else if (base !== undefined && current && base !== current.content) {
-      const hunks = computeDiffHunks(base, current.content, 0);
       let additions = 0;
       let deletions = 0;
-      for (const h of hunks) {
-        for (const l of h.lines) {
-          if (l.type === 'add') additions++;
-          else if (l.type === 'del') deletions++;
+      if (fastMode || base.length > 24000 || current.content.length > 24000) {
+        const delta = countLinesFast(current.content) - countLinesFast(base);
+        if (delta >= 0) additions = delta;
+        else deletions = -delta;
+      } else {
+        const hunks = computeDiffHunks(base, current.content, 0);
+        for (const h of hunks) {
+          for (const l of h.lines) {
+            if (l.type === 'add') additions++;
+            else if (l.type === 'del') deletions++;
+          }
         }
       }
       statuses.push({

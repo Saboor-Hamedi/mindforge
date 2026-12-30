@@ -3,7 +3,7 @@
  * @description Source Control sidebar panel composing GitHeaderDrawers, GitCommitComposer,
  * GitHistoryTab, GitBranchesTab, and GitDiffModal.
  */
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArchiveRestore,
@@ -13,6 +13,7 @@ import {
   Minus,
   Plus,
   RotateCcw,
+  Search,
   Trash2,
   X,
 } from 'lucide-react';
@@ -29,6 +30,7 @@ import {
 } from '../utils/localGit';
 import { GitHeaderDrawers } from '../features/git/GitHeaderDrawers';
 import { GitBranchesTab, GitHistoryTab, gitStatusColor } from '../features/git/GitHistoryAndBranches';
+import { AheadBehindCount, CommitFileStat, DiskGitCommit } from '../features/git/gitCommitGraph';
 import { GitDiffModal } from '../features/git/GitDiffModal';
 import { GitHubProfileCard } from '../features/github/GitHubProfileCard';
 
@@ -54,6 +56,13 @@ interface GitPanelProps {
   isNativeDesktop?: boolean;
   gitBusy?: boolean;
   gitFeedback?: GitFeedback | null;
+  diskCommits?: DiskGitCommit[];
+  hasMoreDiskCommits?: boolean;
+  diskCommitsLoading?: boolean;
+  onLoadMoreDiskCommits?: () => void;
+  aheadBehind?: AheadBehindCount | null;
+  commitStatsCache?: Record<string, CommitFileStat[]>;
+  onFetchCommitStats?: (hash: string) => Promise<CommitFileStat[]>;
   onClearFeedback?: () => void;
   onCreateRepo: (payload: CreateRepoPayload) => Promise<void> | void;
   onSetRemote: (remoteUrl: string) => Promise<void> | void;
@@ -82,6 +91,8 @@ interface GitPanelProps {
 
 type GitTab = 'changes' | 'history' | 'branches' | 'profile';
 
+const CHANGES_PAGE_SIZE = 60;
+
 export const GitPanel: React.FC<GitPanelProps> = ({
   files,
   gitState,
@@ -90,6 +101,13 @@ export const GitPanel: React.FC<GitPanelProps> = ({
   isNativeDesktop = false,
   gitBusy = false,
   gitFeedback = null,
+  diskCommits = [],
+  hasMoreDiskCommits = false,
+  diskCommitsLoading = false,
+  onLoadMoreDiskCommits,
+  aheadBehind = null,
+  commitStatsCache = {},
+  onFetchCommitStats,
   onClearFeedback,
   onCreateRepo,
   onSetRemote,
@@ -124,6 +142,11 @@ export const GitPanel: React.FC<GitPanelProps> = ({
   const branchBtnRef = useRef<HTMLButtonElement | null>(null);
   const [newBranchName, setNewBranchName] = useState('');
   const [branchFilter, setBranchFilter] = useState('');
+  const [changesFilter, setChangesFilter] = useState('');
+  const [stagedVisible, setStagedVisible] = useState(CHANGES_PAGE_SIZE);
+  const [unstagedVisible, setUnstagedVisible] = useState(CHANGES_PAGE_SIZE);
+  const changesScrollRef = useRef<HTMLDivElement | null>(null);
+  const changesSentinelRef = useRef<HTMLDivElement | null>(null);
 
   // Create Repo & Remote drawers
   const [createRepoOpen, setCreateRepoOpen] = useState(false);
@@ -139,6 +162,40 @@ export const GitPanel: React.FC<GitPanelProps> = ({
   const statuses = useMemo(() => computeGitStatus(files, gitState), [files, gitState]);
   const staged = useMemo(() => statuses.filter((s) => s.staged), [statuses]);
   const unstaged = useMemo(() => statuses.filter((s) => !s.staged), [statuses]);
+  const filteredStaged = useMemo(() => {
+    const q = changesFilter.trim().toLowerCase();
+    if (!q) return staged;
+    return staged.filter((s) => s.path.toLowerCase().includes(q) || s.name.toLowerCase().includes(q));
+  }, [staged, changesFilter]);
+  const filteredUnstaged = useMemo(() => {
+    const q = changesFilter.trim().toLowerCase();
+    if (!q) return unstaged;
+    return unstaged.filter((s) => s.path.toLowerCase().includes(q) || s.name.toLowerCase().includes(q));
+  }, [unstaged, changesFilter]);
+  const visibleStaged = useMemo(() => filteredStaged.slice(0, stagedVisible), [filteredStaged, stagedVisible]);
+  const visibleUnstaged = useMemo(() => filteredUnstaged.slice(0, unstagedVisible), [filteredUnstaged, unstagedVisible]);
+  const hasMoreChanges = visibleStaged.length < filteredStaged.length || visibleUnstaged.length < filteredUnstaged.length;
+
+  // Infinite scroll for huge change sets (1,500+ files) without freezing the UI
+  useEffect(() => {
+    const sentinel = changesSentinelRef.current;
+    const root = changesScrollRef.current;
+    if (activeTab !== 'changes' || !sentinel || !hasMoreChanges) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (!entries[0]?.isIntersecting) return;
+        if (visibleUnstaged.length < filteredUnstaged.length) {
+          setUnstagedVisible((n) => n + CHANGES_PAGE_SIZE);
+        }
+        if (visibleStaged.length < filteredStaged.length) {
+          setStagedVisible((n) => n + CHANGES_PAGE_SIZE);
+        }
+      },
+      { root, rootMargin: '160px' }
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [activeTab, hasMoreChanges, visibleStaged.length, filteredStaged.length, visibleUnstaged.length, filteredUnstaged.length]);
   const unpushedCount = useMemo(() => getUnpushedCommitCount(gitState), [gitState]);
   const conflictPaths = gitState.conflictPaths ?? [];
   const otherBranches = useMemo(
@@ -211,9 +268,10 @@ export const GitPanel: React.FC<GitPanelProps> = ({
     [onToast]
   );
 
-  const tabs: Array<{ id: GitTab; label: string; count?: number }> = [
+  const historyCount = diskCommits.length > 0 ? diskCommits.length : gitState.commits.length;
+  const tabs: Array<{ id: GitTab; label: string; count?: string | number }> = [
     { id: 'changes', label: 'Changes', count: statuses.length },
-    { id: 'history', label: 'History', count: gitState.commits.length },
+    { id: 'history', label: 'History', count: historyCount > 0 ? (hasMoreDiskCommits ? `${historyCount}+` : historyCount) : 0 },
     { id: 'branches', label: 'Branches', count: gitState.branches.length },
     { id: 'profile', label: 'Profile' },
   ];
@@ -326,7 +384,7 @@ export const GitPanel: React.FC<GitPanelProps> = ({
               style={{ color: active ? palette.text : palette.muted }}
             >
               <span>{tab.label}</span>
-              {typeof tab.count === 'number' && tab.count > 0 && (
+              {tab.count !== undefined && tab.count !== 0 && tab.count !== '0' && (
                 <span className="font-mono text-[10px] tabular-nums" style={{ color: active ? palette.accent : hexWithAlpha(palette.muted, 0.7) }}>
                   {tab.count}
                 </span>
@@ -335,6 +393,17 @@ export const GitPanel: React.FC<GitPanelProps> = ({
             </button>
           );
         })}
+        {aheadBehind && (aheadBehind.ahead > 0 || aheadBehind.behind > 0) && (
+          <span
+            className="ml-auto shrink-0 pr-1 font-mono text-[9.5px] tabular-nums"
+            title={`${aheadBehind.ahead} ahead, ${aheadBehind.behind} behind upstream`}
+            style={{ color: palette.accent }}
+          >
+            {aheadBehind.ahead > 0 ? `↑${aheadBehind.ahead}` : ''}
+            {aheadBehind.ahead > 0 && aheadBehind.behind > 0 ? ' ' : ''}
+            {aheadBehind.behind > 0 ? `↓${aheadBehind.behind}` : ''}
+          </span>
+        )}
       </div>
 
       {activeTab === 'profile' && (
@@ -344,7 +413,7 @@ export const GitPanel: React.FC<GitPanelProps> = ({
       )}
 
       {activeTab === 'changes' && (
-        <div className="mf-no-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto px-2.5 py-2.5 text-xs">
+        <div ref={changesScrollRef} className="mf-no-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto px-2.5 py-2.5 text-xs">
           <GitCommitComposer
             palette={palette}
             stagedCount={staged.length}
@@ -356,16 +425,50 @@ export const GitPanel: React.FC<GitPanelProps> = ({
             onStash={onStash}
           />
 
-          {staged.length > 0 && (
+          {statuses.length > 25 && (
+            <div className="relative mb-2.5 shrink-0">
+              <Search
+                className="pointer-events-none absolute top-1/2 left-2 h-3 w-3 -translate-y-1/2 opacity-50"
+                style={{ color: palette.muted }}
+              />
+              <input
+                value={changesFilter}
+                onChange={(e) => {
+                  setChangesFilter(e.target.value);
+                  setStagedVisible(CHANGES_PAGE_SIZE);
+                  setUnstagedVisible(CHANGES_PAGE_SIZE);
+                }}
+                placeholder={`Filter ${statuses.length.toLocaleString()} changed files...`}
+                className="w-full rounded-[5px] py-1 pr-6 pl-6.5 text-[11px] outline-none placeholder:opacity-50"
+                style={{
+                  backgroundColor: hexWithAlpha(palette.bg, 0.5),
+                  border: `1px solid ${hexWithAlpha(palette.border, 0.38)}`,
+                  color: palette.text,
+                }}
+              />
+              {changesFilter && (
+                <button
+                  type="button"
+                  onClick={() => setChangesFilter('')}
+                  className="absolute top-1/2 right-1.5 -translate-y-1/2 cursor-pointer opacity-60 hover:opacity-100"
+                  style={{ color: palette.muted }}
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              )}
+            </div>
+          )}
+
+          {filteredStaged.length > 0 && (
             <div className="mb-3">
               <div className="mb-1 flex items-center justify-between px-1 text-[10.5px] font-medium" style={{ color: palette.muted }}>
-                <span>Staged ({staged.length})</span>
+                <span>Staged ({filteredStaged.length.toLocaleString()})</span>
                 <button type="button" onClick={onUnstageAll} className="cursor-pointer text-[10px] hover:underline" style={{ color: palette.accent }}>
                   Unstage all
                 </button>
               </div>
               <div className="space-y-0.5">
-                {staged.map((item) => (
+                {visibleStaged.map((item) => (
                   <div key={`st_${item.path}`} className="group flex items-center justify-between gap-1.5 rounded-[4px] px-1.5 py-1 transition-colors hover:bg-[var(--mf-hover)]">
                     <button type="button" onClick={() => setDiffPath(item.path)} className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left">
                       <span className="w-3 shrink-0 font-mono text-[10px] font-bold" style={{ color: gitStatusColor(item.status) }}>{item.status}</span>
@@ -379,25 +482,39 @@ export const GitPanel: React.FC<GitPanelProps> = ({
                   </div>
                 ))}
               </div>
+              {visibleStaged.length < filteredStaged.length && (
+                <button
+                  type="button"
+                  onClick={() => setStagedVisible((n) => n + CHANGES_PAGE_SIZE)}
+                  className="mt-1 w-full cursor-pointer rounded-[4px] py-1 text-[10.5px] font-medium hover:bg-[var(--mf-hover)]"
+                  style={{ color: palette.accent }}
+                >
+                  Show more staged ({(filteredStaged.length - visibleStaged.length).toLocaleString()} remaining)
+                </button>
+              )}
             </div>
           )}
 
           <div className="mb-3">
             <div className="mb-1 flex items-center justify-between px-1 text-[10.5px] font-medium" style={{ color: palette.muted }}>
-              <span>Changes ({unstaged.length})</span>
-              {unstaged.length > 0 && (
-                <button type="button" onClick={() => onStageAll(unstaged.map((u) => u.path))} className="cursor-pointer text-[10px] hover:underline" style={{ color: palette.accent }}>
+              <span>Changes ({filteredUnstaged.length.toLocaleString()})</span>
+              {filteredUnstaged.length > 0 && (
+                <button type="button" onClick={() => onStageAll(filteredUnstaged.map((u) => u.path))} className="cursor-pointer text-[10px] hover:underline" style={{ color: palette.accent }}>
                   Stage all
                 </button>
               )}
             </div>
-            {unstaged.length === 0 ? (
+            {filteredUnstaged.length === 0 ? (
               <div className="px-1.5 py-2.5 text-[11px]" style={{ color: palette.muted }}>
-                {staged.length > 0 ? 'All changes staged and ready to commit.' : 'Working tree clean.'}
+                {changesFilter
+                  ? 'No changed files match your filter.'
+                  : staged.length > 0
+                    ? 'All changes staged and ready to commit.'
+                    : 'Working tree clean.'}
               </div>
             ) : (
               <div className="space-y-0.5">
-                {unstaged.map((item) => (
+                {visibleUnstaged.map((item) => (
                   <div key={`ch_${item.path}`} className="group flex items-center justify-between gap-1.5 rounded-[4px] px-1.5 py-1 transition-colors hover:bg-[var(--mf-hover)]">
                     <button type="button" onClick={() => setDiffPath(item.path)} className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left" title={item.path}>
                       <span className="w-3 shrink-0 font-mono text-[10px] font-bold" style={{ color: gitStatusColor(item.status) }}>{item.status}</span>
@@ -411,6 +528,21 @@ export const GitPanel: React.FC<GitPanelProps> = ({
                     </div>
                   </div>
                 ))}
+              </div>
+            )}
+            {visibleUnstaged.length < filteredUnstaged.length && (
+              <div ref={changesSentinelRef} className="mt-1.5 flex justify-center">
+                <button
+                  type="button"
+                  onClick={() => setUnstagedVisible((n) => n + CHANGES_PAGE_SIZE)}
+                  className="w-full cursor-pointer rounded-[4px] py-1.5 text-[10.5px] font-medium transition-colors hover:bg-[var(--mf-hover)]"
+                  style={{
+                    border: `1px solid ${hexWithAlpha(palette.border, 0.32)}`,
+                    color: palette.accent,
+                  }}
+                >
+                  Show {Math.min(CHANGES_PAGE_SIZE, filteredUnstaged.length - visibleUnstaged.length)} more ({(filteredUnstaged.length - visibleUnstaged.length).toLocaleString()} remaining)
+                </button>
               </div>
             )}
           </div>
@@ -448,6 +580,13 @@ export const GitPanel: React.FC<GitPanelProps> = ({
         <GitHistoryTab
           gitState={gitState}
           filteredCommits={filteredCommits}
+          diskCommits={diskCommits}
+          hasMoreDiskCommits={hasMoreDiskCommits}
+          diskCommitsLoading={diskCommitsLoading}
+          onLoadMoreDiskCommits={onLoadMoreDiskCommits}
+          commitStatsCache={commitStatsCache}
+          onFetchCommitStats={onFetchCommitStats}
+          onSwitchBranch={onSwitchBranch}
           historySearch={historySearch}
           onHistorySearchChange={setHistorySearch}
           expandedCommitId={expandedCommitId}
@@ -469,6 +608,7 @@ export const GitPanel: React.FC<GitPanelProps> = ({
           onDeleteBranch={onDeleteBranch}
           gitBusy={gitBusy}
           palette={palette}
+          isDiskRepo={diskCommits.length > 0}
         />
       )}
 

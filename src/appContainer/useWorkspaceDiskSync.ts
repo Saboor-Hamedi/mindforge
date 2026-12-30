@@ -393,5 +393,144 @@ export function useWorkspaceDiskSync({
     };
   }, [setDraggingFiles, setTabs, setActiveFileId, setAppMode, showToast]);
 
+  // Silent live disk sync whenever the window regains focus (reflects edits made by
+  // external tools like Antigravity, terminals, or git checkout without losing unsaved work).
+  const lastFocusSyncRef = useRef<number>(0);
+  const nodesRef = useRef(nodes);
+  nodesRef.current = nodes;
+  const nodePathMapRef = useRef(nodePathMap);
+  nodePathMapRef.current = nodePathMap;
+
+  useEffect(() => {
+    if (!workspaceRootPath || !isTauriRuntime()) return;
+
+    const syncFromDiskSilently = () => {
+      if (isWorkspaceLoading) return;
+      const nowMs = Date.now();
+      if (nowMs - lastFocusSyncRef.current < 2500) return;
+      lastFocusSyncRef.current = nowMs;
+
+      void (async () => {
+        try {
+          const entries = await fsReadWorkspaceDir(workspaceRootPath);
+          const currentNodes = nodesRef.current;
+          const currentPathMap = nodePathMapRef.current;
+
+          const existingByRel = new Map<string, WorkspaceNode>();
+          for (const n of currentNodes) {
+            const p = currentPathMap.get(n.id);
+            if (p) existingByRel.set(p, n);
+          }
+
+          const folderIdByRel = new Map<string, string>();
+          for (const n of currentNodes) {
+            if (n.kind === 'folder') {
+              const p = currentPathMap.get(n.id);
+              if (p) folderIdByRel.set(p, n.id);
+            }
+          }
+
+          const additions: WorkspaceNode[] = [];
+          const updates = new Map<string, string>();
+          const nowIso = new Date().toISOString();
+
+          const ensureFolder = (relDir: string): string | null => {
+            if (!relDir) return null;
+            const hit = folderIdByRel.get(relDir);
+            if (hit) return hit;
+            const parts = relDir.split('/').filter(Boolean);
+            let curParent: string | null = null;
+            let acc = '';
+            for (const seg of parts) {
+              acc = acc ? `${acc}/${seg}` : seg;
+              const existingId = folderIdByRel.get(acc);
+              if (existingId) {
+                curParent = existingId;
+              } else {
+                const id = `dir_disk_${acc.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+                folderIdByRel.set(acc, id);
+                additions.push({
+                  id,
+                  name: seg,
+                  kind: 'folder',
+                  parentId: curParent,
+                  createdAt: nowIso,
+                  updatedAt: nowIso,
+                });
+                curParent = id;
+              }
+            }
+            return curParent;
+          };
+
+          for (const entry of entries) {
+            const relPath = entry.path.replace(/\\/g, '/');
+            if (entry.isDir) {
+              ensureFolder(relPath);
+              continue;
+            }
+            const existing = existingByRel.get(relPath);
+            if (!existing) {
+              const slash = relPath.lastIndexOf('/');
+              const parentRel = slash >= 0 ? relPath.slice(0, slash) : '';
+              const parentId = ensureFolder(parentRel);
+              const fileId = `file_disk_${relPath.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+              const content = (entry as { content?: string }).content ?? '';
+              additions.push({
+                id: fileId,
+                name: entry.name,
+                kind: 'file',
+                parentId,
+                language: inferLanguageFromName(entry.name),
+                content,
+                createdAt: nowIso,
+                updatedAt: nowIso,
+              });
+            } else if (
+              existing.kind === 'file' &&
+              typeof (entry as { content?: string }).content === 'string'
+            ) {
+              const nextContent = (entry as { content?: string }).content!;
+              if (nextContent !== (existing.content ?? '')) {
+                updates.set(existing.id, nextContent);
+              }
+            }
+          }
+
+          if (additions.length > 0 || updates.size > 0) {
+            setNodes((prev) => {
+              const next = prev.map((n) =>
+                updates.has(n.id) ? { ...n, content: updates.get(n.id)!, updatedAt: nowIso } : n
+              );
+              return additions.length > 0 ? [...next, ...additions] : next;
+            });
+            if (updates.size > 0) {
+              setSavedBaselines((prev) => {
+                const copy = { ...prev };
+                for (const [id, content] of updates.entries()) {
+                  copy[id] = content;
+                }
+                return copy;
+              });
+            }
+          }
+          window.dispatchEvent(new CustomEvent('mindforge:git-refresh'));
+        } catch {
+          // Non-fatal background sync failure
+        }
+      })();
+    };
+
+    const onVis = () => {
+      if (document.visibilityState === 'visible') syncFromDiskSilently();
+    };
+    window.addEventListener('focus', syncFromDiskSilently);
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      window.removeEventListener('focus', syncFromDiskSilently);
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  }, [workspaceRootPath, isWorkspaceLoading, setNodes, setSavedBaselines]);
+
   return { loadDiskWorkspaceFromRoot, saveSessionNow };
 }

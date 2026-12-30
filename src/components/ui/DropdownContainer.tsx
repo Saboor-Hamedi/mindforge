@@ -20,14 +20,14 @@ export type DropdownPlacement =
 
 export function getDropdownSurfaceStyle(palette: ThemePalette): React.CSSProperties {
   return {
-    backgroundColor: hexWithAlpha(palette.surface, palette.isLight ? 0.97 : 0.94),
-    backdropFilter: 'blur(14px) saturate(130%)',
-    WebkitBackdropFilter: 'blur(14px) saturate(130%)',
+    backgroundColor: hexWithAlpha(palette.surface, palette.isLight ? 0.975 : 0.96),
+    backdropFilter: 'blur(12px) saturate(118%)',
+    WebkitBackdropFilter: 'blur(12px) saturate(118%)',
     color: palette.text,
-    border: `1px solid ${hexWithAlpha(palette.border, palette.isLight ? 0.55 : 0.42)}`,
+    border: `1px solid ${hexWithAlpha(palette.border, palette.isLight ? 0.42 : 0.34)}`,
     boxShadow: palette.isLight
-      ? `0 14px 36px -10px rgba(15, 23, 42, 0.16), 0 4px 12px -4px rgba(15, 23, 42, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.72)`
-      : `0 18px 44px -10px rgba(0, 0, 0, 0.62), 0 4px 14px -4px rgba(0, 0, 0, 0.36), inset 0 1px 0 ${hexWithAlpha(palette.text, 0.055)}`,
+      ? `0 10px 26px -8px rgba(15, 23, 42, 0.14), 0 2px 8px -2px rgba(15, 23, 42, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.65)`
+      : `0 12px 30px -8px rgba(0, 0, 0, 0.56), 0 2px 10px -2px rgba(0, 0, 0, 0.28), inset 0 1px 0 ${hexWithAlpha(palette.text, 0.04)}`,
     fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
   };
 }
@@ -248,7 +248,7 @@ export const DropdownContainer: React.FC<DropdownContainerProps> = ({
       onClick={(e) => e.stopPropagation()}
       onMouseLeave={onMouseLeave}
       onContextMenu={(e) => e.preventDefault()}
-      className={`fixed z-[999] flex max-w-[calc(100vw-16px)] flex-col overflow-hidden rounded-[7px] text-xs ${
+      className={`fixed z-[999] flex max-w-[calc(100vw-16px)] flex-col overflow-hidden rounded-[6px] text-xs ${
         layout.ready ? animClass : 'opacity-0'
       } ${className}`}
       style={{
@@ -263,7 +263,7 @@ export const DropdownContainer: React.FC<DropdownContainerProps> = ({
       {header && (
         <div
           className="shrink-0"
-          style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, palette.isLight ? 0.35 : 0.24)}` }}
+          style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, palette.isLight ? 0.3 : 0.22)}` }}
         >
           {header}
         </div>
@@ -280,8 +280,8 @@ export const DropdownContainer: React.FC<DropdownContainerProps> = ({
         <div
           className="shrink-0"
           style={{
-            borderTop: `1px solid ${hexWithAlpha(palette.border, palette.isLight ? 0.35 : 0.24)}`,
-            backgroundColor: hexWithAlpha(palette.bg, palette.isLight ? 0.45 : 0.32),
+            borderTop: `1px solid ${hexWithAlpha(palette.border, palette.isLight ? 0.3 : 0.22)}`,
+            backgroundColor: hexWithAlpha(palette.bg, palette.isLight ? 0.36 : 0.24),
           }}
         >
           {footer}

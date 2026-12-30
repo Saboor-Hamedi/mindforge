@@ -66,8 +66,8 @@ export interface MenuContainerProps {
 export const MenuSeparator: React.FC<{ palette: ThemePalette }> = ({ palette }) => (
   <div
     role="separator"
-    className="mx-1.5 my-1 h-px"
-    style={{ backgroundColor: hexWithAlpha(palette.border, palette.isLight ? 0.35 : 0.24) }}
+    className="mx-1.5 my-[3px] h-px"
+    style={{ backgroundColor: hexWithAlpha(palette.border, palette.isLight ? 0.3 : 0.22) }}
   />
 );
 
@@ -77,7 +77,7 @@ export const MenuLabel: React.FC<{
   icon?: React.ReactNode;
 }> = ({ palette, children, icon }) => (
   <div
-    className="flex items-center gap-1.5 px-2.5 pt-1.5 pb-1 text-[10px] font-medium tracking-[0.01em] select-none"
+    className="flex items-center gap-1.5 px-2 pt-1 pb-0.5 text-[10px] font-medium tracking-[0.01em] select-none"
     style={{ color: hexWithAlpha(palette.muted, 0.72) }}
   >
     {icon && <span className="shrink-0 opacity-75">{icon}</span>}
@@ -138,7 +138,7 @@ export const MenuItem: React.FC<MenuItemProps> = ({
       onMouseEnter={onMouseEnter}
       onMouseDown={(e) => e.preventDefault()}
       onClick={onClick}
-      className={`group flex min-h-[26px] w-full cursor-pointer items-center justify-between gap-3 rounded-[4px] px-2 py-1 text-left text-[11.5px] font-normal disabled:cursor-default disabled:opacity-38 ${
+      className={`group flex min-h-[24px] w-full cursor-pointer items-center justify-between gap-2.5 rounded-[4px] px-2 py-[3px] text-left text-[11.5px] font-normal disabled:cursor-default disabled:opacity-38 ${
         danger ? 'mf-menu-row mf-menu-row-danger' : 'mf-menu-row'
       }`}
       style={{
@@ -199,9 +199,9 @@ export const MenuContainer: React.FC<MenuContainerProps> = ({
   anchorRef,
   point,
   placement = 'bottom-start',
-  width = 216,
+  width = 204,
   maxHeight = 420,
-  offset = 5,
+  offset = 4,
   items,
   children,
   header,
@@ -323,7 +323,7 @@ export const MenuContainer: React.FC<MenuContainerProps> = ({
                 onMouseEnter={clearSubmenuCloseTimer}
                 onMouseLeave={scheduleCloseSubmenu}
                 onMouseDown={(e) => e.stopPropagation()}
-                className="mf-popover-down fixed z-[10050] overflow-y-auto rounded-[6px] p-1"
+                className="mf-popover-down fixed z-[10050] overflow-y-auto rounded-[6px] p-[3px]"
                 style={{
                   ...getDropdownSurfaceStyle(palette),
                   left,
@@ -383,7 +383,7 @@ export const MenuContainer: React.FC<MenuContainerProps> = ({
       offset={offset}
       role="menu"
       className={className}
-      bodyClassName="p-1"
+      bodyClassName="p-[3px]"
       header={header}
       footer={footer}
       onClose={onClose}

@@ -9,6 +9,11 @@ import { Loader2, Power, Trash2 } from 'lucide-react';
 import { PluginManifest, ThemePalette } from '../../types';
 import { hexWithAlpha } from '../../data/themes';
 import { LspServerId, LspServerSpec, LspServerStatus } from '../lsp/lspRegistry';
+import {
+  FileIconThemeId,
+  getActiveIconTheme,
+  makeExtensionIconThemeId,
+} from '../explorer/iconThemeStore';
 import { InstalledOpenVsxTheme, OpenVsxThemeExtension } from './openVsxThemes';
 import { ExtensionIcon, getPluginMonogram, SelectedItem } from './marketplaceShared';
 
@@ -171,9 +176,14 @@ export const MarketplaceInstalledTab: React.FC<MarketplaceInstalledTabProps> = R
               const isSel = selected?.kind === 'theme' && selected.ext.id === ext.id;
               const list = installedThemesByExt.get(ext.id) ?? [];
               const isAct = list.some((t) => t.id === activeCustomThemeId);
+              const isIconAct =
+                list.length === 0 &&
+                getActiveIconTheme() === (makeExtensionIconThemeId(ext.id) as FileIconThemeId);
               const metaLabel =
                 list.length === 0
-                  ? ext.description
+                  ? isIconAct
+                    ? 'Active Icon Theme'
+                    : ext.description
                   : isAct
                     ? 'Active'
                     : `${list.length} ${list.length === 1 ? 'variant' : 'variants'}`;

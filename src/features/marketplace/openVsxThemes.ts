@@ -13,8 +13,9 @@
 import { getAppConfig, setAppConfig } from '../../utils/appConfigStore';
 import { ThemePalette } from '../../types';
 import {
-  detectIconThemeFromExtension,
   getActiveIconTheme,
+  makeExtensionIconThemeId,
+  restorePreviousIconThemeAfterUninstall,
   setActiveIconTheme,
 } from '../explorer/iconThemeStore';
 
@@ -91,6 +92,8 @@ export interface InstalledOpenVsxExtension {
 
 const STORAGE_KEY = 'mindforge_openvsx_themes_v1';
 const EXT_STORAGE_KEY = 'mindforge_openvsx_extensions_v1';
+const THEME_HISTORY_KEY = 'mindforge_theme_history_v1';
+const MAX_THEME_HISTORY = 20;
 const OPEN_VSX_API = 'https://open-vsx.org/api';
 
 export const EXTENSIONS_CHANGED_EVENT = 'mindforge:extensions-changed';
@@ -110,24 +113,62 @@ export function saveInstalledOpenVsxExtensions(exts: InstalledOpenVsxExtension[]
   setAppConfig(EXT_STORAGE_KEY, exts);
 }
 
-export function removeInstalledOpenVsxGeneralExtension(extensionId: string): InstalledOpenVsxExtension[] {
+function readThemeHistory(): string[] {
+  const parsed = getAppConfig<unknown>(THEME_HISTORY_KEY, []);
+  return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string' && x.length > 0) : [];
+}
+
+/** Records a previously active theme ID so uninstalling the current theme can restore it. */
+export function recordThemeHistory(previousThemeId: string | null | undefined): void {
+  if (!previousThemeId) return;
+  const current = readThemeHistory().filter((id) => id !== previousThemeId);
+  const next = [previousThemeId, ...current].slice(0, MAX_THEME_HISTORY);
+  setAppConfig(THEME_HISTORY_KEY, next);
+}
+
+/**
+ * Resolves the best fallback theme when an active Open VSX theme extension is uninstalled:
+ * walks backwards through history for the most recent still-installed theme, or falls back
+ * to the built-in default (`null` -> Tokyo Night).
+ */
+export function resolveFallbackThemeAfterUninstall(
+  uninstalledExtId: string,
+  remainingThemes: InstalledOpenVsxTheme[]
+): { themeId: string | null; label: string; isDefault: boolean } {
+  const remainingMap = new Map(remainingThemes.map((t) => [t.id, t]));
+  const history = readThemeHistory();
+  const prunedHistory = history.filter((id) => {
+    if (id.startsWith(`openvsx:${uninstalledExtId}::`)) return false;
+    return remainingMap.has(id);
+  });
+  setAppConfig(THEME_HISTORY_KEY, prunedHistory);
+
+  for (const candidate of prunedHistory) {
+    const found = remainingMap.get(candidate);
+    if (found) {
+      return { themeId: found.id, label: found.label, isDefault: false };
+    }
+  }
+  return { themeId: null, label: 'Tokyo Night', isDefault: true };
+}
+
+export function removeInstalledOpenVsxGeneralExtension(extensionId: string): {
+  extensions: InstalledOpenVsxExtension[];
+  restoredIconTheme: string | null;
+} {
   const current = loadInstalledOpenVsxExtensions();
   const removed = current.find((e) => e.id === extensionId);
   const next = current.filter((e) => e.id !== extensionId);
   saveInstalledOpenVsxExtensions(next);
-  if (removed && removed.kind === 'icon-theme') {
-    const removedIconTheme = detectIconThemeFromExtension(`${removed.id} ${removed.displayName}`);
-    if (getActiveIconTheme() === removedIconTheme) {
-      const remainingSame = next.some(
-        (e) =>
-          e.kind === 'icon-theme' &&
-          detectIconThemeFromExtension(`${e.id} ${e.displayName}`) === removedIconTheme
-      );
-      if (!remainingSame) setActiveIconTheme('material');
+  let restoredIconTheme: string | null = null;
+  if (removed && (removed.kind === 'icon-theme' || /icon/i.test(`${removed.name} ${removed.displayName}`))) {
+    const removedIconThemeId = makeExtensionIconThemeId(removed.id);
+    if (getActiveIconTheme() === removedIconThemeId) {
+      restoredIconTheme = restorePreviousIconThemeAfterUninstall(removed.id);
     }
   }
   notifyExtensionsChanged();
-  return next;
+  return { extensions: next, restoredIconTheme };
 }
 
 /** Strips raw HTML tags from Open VSX READMEs so MarkdownRenderer never shows raw `<p>`, `<img>`, `<div>`, etc. */
@@ -677,10 +718,7 @@ export async function installOpenVsxThemeExtension(
       (pkg.contributes?.iconThemes?.length ?? 0) > 0 ||
       (pkg.contributes?.productIconThemes?.length ?? 0) > 0 ||
       /icon/i.test(`${ext.name} ${ext.displayName}`);
-    if (isIconPack) {
-      setActiveIconTheme(detectIconThemeFromExtension(`${ext.id} ${ext.displayName}`));
-    }
-    // Save as a general Open VSX extension (or icon theme) instead of failing!
+    // Save as a general Open VSX extension (or icon theme) BEFORE activating so getActiveIconTheme validates it.
     const existingExts = loadInstalledOpenVsxExtensions().filter((e) => e.id !== ext.id);
     saveInstalledOpenVsxExtensions([
       {
@@ -698,6 +736,9 @@ export async function installOpenVsxThemeExtension(
       },
       ...existingExts,
     ]);
+    if (isIconPack) {
+      setActiveIconTheme(makeExtensionIconThemeId(ext.id), { recordHistory: true });
+    }
     notifyExtensionsChanged();
     return [];
   }

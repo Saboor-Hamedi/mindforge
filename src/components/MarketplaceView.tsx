@@ -24,8 +24,10 @@ import {
   loadInstalledOpenVsxExtensions,
   loadInstalledOpenVsxThemes,
   notifyExtensionsChanged,
+  recordThemeHistory,
   removeInstalledOpenVsxExtension,
   removeInstalledOpenVsxGeneralExtension,
+  resolveFallbackThemeAfterUninstall,
   searchOpenVsxThemes,
 } from '../features/marketplace/openVsxThemes';
 import { LspServerId, LspServerStatus, MASON_LSP_SERVERS } from '../features/lsp/lspRegistry';
@@ -466,22 +468,38 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
       const added = await installOpenVsxThemeExtension(ext);
       setInstalledThemes(loadInstalledOpenVsxThemes());
       setInstalledVsxExts(loadInstalledOpenVsxExtensions());
-      if (added[0]) onApplyCustomTheme?.(added[0].id);
-      onStatusToast?.(`✓ ${ext.displayName} installed`);
+      if (added[0]) {
+        if (activeCustomThemeId && activeCustomThemeId !== added[0].id) {
+          recordThemeHistory(activeCustomThemeId);
+        }
+        onApplyCustomTheme?.(added[0].id);
+        onStatusToast?.(`✓ ${ext.displayName} installed & applied`);
+      } else {
+        onStatusToast?.(`✓ ${ext.displayName} installed`);
+      }
     } catch (err) {
       onStatusToast?.(`✗ ${err instanceof Error ? err.message : `Failed to install ${ext.displayName}`}`);
     } finally {
       setInstallingId(null);
     }
-  }, [onApplyCustomTheme, onStatusToast]);
+  }, [activeCustomThemeId, onApplyCustomTheme, onStatusToast]);
 
   const handleUninstallVsx = useCallback((extId: string, displayName: string) => {
     const wasActive = installedThemes.some((t) => t.extensionId === extId && t.id === activeCustomThemeId);
     const nextThemes = removeInstalledOpenVsxExtension(extId);
-    const nextExts = removeInstalledOpenVsxGeneralExtension(extId);
+    const { extensions: nextExts, restoredIconTheme } = removeInstalledOpenVsxGeneralExtension(extId);
     setInstalledThemes(nextThemes);
     setInstalledVsxExts(nextExts);
-    if (wasActive) onApplyCustomTheme?.(null);
+    let toastSuffix = '';
+    if (wasActive) {
+      const fallback = resolveFallbackThemeAfterUninstall(extId, nextThemes);
+      onApplyCustomTheme?.(fallback.themeId);
+      toastSuffix = fallback.isDefault
+        ? ' · Restored default theme: Tokyo Night'
+        : ` · Restored previous theme: ${fallback.label}`;
+    } else if (restoredIconTheme) {
+      toastSuffix = ` · Restored previous icon theme`;
+    }
     setSelected((cur) => {
       if (cur?.kind === 'theme' && cur.ext.id === extId && activeRailTab === 'installed') {
         const fallbackPlugin = MARKETPLACE_PLUGINS.find((p) => installedSet.has(p.id));
@@ -489,7 +507,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
       }
       return cur;
     });
-    onStatusToast?.(`✓ ${displayName} uninstalled`);
+    onStatusToast?.(`✓ ${displayName} uninstalled${toastSuffix}`);
   }, [installedThemes, activeCustomThemeId, activeRailTab, installedSet, onApplyCustomTheme, onStatusToast]);
 
   const handleUninstallBuiltinPlugin = useCallback((plugin: PluginManifest) => {
@@ -721,13 +739,14 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
           <button
             type="button"
             onClick={() => {
+              recordThemeHistory(activeCustomThemeId);
               onApplyCustomTheme?.(null);
-              onStatusToast?.('Restored built-in theme');
+              onStatusToast?.('Restored default theme: Tokyo Night');
             }}
             className="flex h-6 cursor-pointer items-center gap-1 rounded px-2 text-[10.5px] opacity-75 transition-opacity hover:bg-[var(--mf-hover)] hover:opacity-100"
             style={{ color: palette.muted }}
           >
-            <span>Use Built-in Theme</span>
+            <span>Use Tokyo Night</span>
           </button>
         ) : null
       }

@@ -141,11 +141,16 @@ export const StatsView: React.FC<{
           className="rounded-lg p-5"
           style={{ backgroundColor: palette.surface, border: `1px solid ${hexWithAlpha(palette.border, 0.85)}` }}
         >
-          <div className="mb-3 text-xs font-semibold" style={{ color: palette.text }}>
-            Files Breakdown
+          <div className="mb-3 flex items-center justify-between gap-2 text-xs font-semibold" style={{ color: palette.text }}>
+            <span>Files Breakdown</span>
+            {summary.ranked.length > 10 && (
+              <span className="font-mono text-[10.5px] font-normal tabular-nums" style={{ color: palette.muted }}>
+                Top 10 of {summary.ranked.length.toLocaleString()}
+              </span>
+            )}
           </div>
           <div className="space-y-1.5">
-            {summary.ranked.map(({ file, lines, links }) => {
+            {summary.ranked.slice(0, 10).map(({ file, lines, links }) => {
               const badge = getLanguageBadge(file.language);
               return (
                 <button

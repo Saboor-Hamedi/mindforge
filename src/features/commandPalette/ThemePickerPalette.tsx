@@ -6,6 +6,7 @@
  * @calledBy src/features/commandPalette/CommandPalette.tsx
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { ArrowLeft, Check, Palette, Search, Store, X } from 'lucide-react';
 import { ThemeKind, ThemePalette } from '../../types';
 import { getThemePalette, hexWithAlpha } from '../../data/themes';
@@ -38,14 +39,14 @@ export interface ThemePickerPaletteProps {
 }
 
 export function buildThemePickerChoices(): ThemePickerChoice[] {
-  const defaultPal = getThemePalette('ayu', { accent: null, text: null }, null);
+  const defaultPal = getThemePalette('tokyonight', { accent: null, text: null }, null);
   const builtIn: ThemePickerChoice[] = [
     {
       id: 'builtin_default_dark',
-      label: 'Default Dark',
+      label: 'Tokyo Night',
       group: 'Built-in',
-      subtitle: 'Built-in MF IDE obsidian theme',
-      themeKind: 'ayu',
+      subtitle: 'Built-in default studio theme',
+      themeKind: 'tokyonight',
       customThemeId: null,
       swatches: [defaultPal.bg, defaultPal.accent, defaultPal.highlight],
     },
@@ -62,7 +63,7 @@ export function buildThemePickerChoices(): ThemePickerChoice[] {
       label: t.label,
       group: isLight ? 'Light Themes' : 'Dark Themes',
       subtitle: t.publisher ? `${t.publisher} · ${t.extensionName}` : t.extensionName,
-      themeKind: 'ayu',
+      themeKind: 'tokyonight',
       customThemeId: t.id,
       swatches: [t.palette.bg, t.palette.accent, t.palette.highlight],
     };
@@ -78,7 +79,7 @@ export function buildThemePickerChoices(): ThemePickerChoice[] {
     label: 'Browse Additional Color Themes...',
     group: 'Marketplace',
     subtitle: 'Install themes from Open VSX Marketplace',
-    themeKind: 'ayu',
+    themeKind: 'tokyonight',
     customThemeId: null,
     swatches: [defaultPal.bg, defaultPal.accent, defaultPal.highlight],
     isBrowseAction: true,
@@ -167,8 +168,17 @@ export const ThemePickerPalette: React.FC<ThemePickerPaletteProps> = ({
   }, [selectedIdx, filteredChoices, onPreviewTheme]);
 
   useEffect(() => {
-    const activeRow = listRef.current?.querySelector<HTMLElement>(`[data-theme-idx="${selectedIdx}"]`);
-    activeRow?.scrollIntoView({ block: 'nearest' });
+    const list = listRef.current;
+    if (!list) return;
+    const activeRow = list.querySelector<HTMLElement>(`[data-theme-idx="${selectedIdx}"]`);
+    if (!activeRow) return;
+    const rowTop = activeRow.offsetTop;
+    const rowBottom = rowTop + activeRow.offsetHeight;
+    if (rowTop < list.scrollTop) {
+      list.scrollTop = rowTop;
+    } else if (rowBottom > list.scrollTop + list.clientHeight) {
+      list.scrollTop = rowBottom - list.clientHeight;
+    }
   }, [selectedIdx]);
 
   const revertAndClose = () => {
@@ -217,19 +227,22 @@ export const ThemePickerPalette: React.FC<ThemePickerPaletteProps> = ({
     item.customThemeId === initialThemeRef.current.customThemeId &&
     (item.customThemeId !== null || item.themeKind === initialThemeRef.current.themeKind);
 
-  return (
+  return createPortal(
     <div
       ref={menuRef}
       role="dialog"
       aria-label="Select Color Theme"
       data-no-drag="true"
       data-dropdown="true"
-      className="mf-tooltip-pop fixed top-2 left-1/2 z-[999] flex w-[94%] max-w-[580px] -translate-x-1/2 flex-col overflow-hidden rounded-[7px]"
+      className="mf-tooltip-pop fixed top-2 left-1/2 z-[1100] flex w-[94%] max-w-[580px] -translate-x-1/2 flex-col overflow-hidden rounded-[6px]"
       style={{
-        backgroundColor: palette.sidebarBg,
+        backgroundColor: hexWithAlpha(palette.surface, palette.isLight ? 0.975 : 0.96),
+        backdropFilter: 'blur(12px) saturate(118%)',
+        WebkitBackdropFilter: 'blur(12px) saturate(118%)',
+        border: `1px solid ${hexWithAlpha(palette.border, palette.isLight ? 0.42 : 0.34)}`,
         boxShadow: palette.isLight
-          ? `0 10px 30px rgba(15, 23, 42, 0.2), 0 0 0 1px ${hexWithAlpha(palette.border, 0.72)}`
-          : `0 14px 40px rgba(0, 0, 0, 0.65), 0 0 0 1px ${hexWithAlpha(palette.border, 0.55)}`,
+          ? '0 10px 28px -8px rgba(15, 23, 42, 0.16), 0 2px 8px -2px rgba(15, 23, 42, 0.08)'
+          : '0 14px 36px -8px rgba(0, 0, 0, 0.58), 0 2px 10px -2px rgba(0, 0, 0, 0.32)',
         fontFamily: '"Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif',
       }}
       onMouseDown={(e) => e.stopPropagation()}
@@ -397,6 +410,7 @@ export const ThemePickerPalette: React.FC<ThemePickerPaletteProps> = ({
         <span>↑↓ Preview live</span>
         <span>Enter Apply · Esc Revert</span>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };

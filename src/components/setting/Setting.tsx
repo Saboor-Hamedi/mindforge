@@ -43,6 +43,7 @@ import { buildSettingQuickSearchMatches } from './settingQuickSearch';
 import { SettingAppearance } from './tabs/SettingAppearance';
 import { SettingEditor } from './tabs/SettingEditor';
 import { SettingKeybindings } from './tabs/SettingKeybindings';
+import { SettingDefaultInitLua } from './tabs/SettingDefaultInitLua';
 import { KeybindingRecorderModal } from './KeybindingRecorderModal';
 import { SettingExclusions } from './tabs/SettingExclusions';
 import { SettingDatabases } from './tabs/SettingDatabases';
@@ -392,6 +393,13 @@ export const Setting: React.FC<SettingProps> = ({
         group: 'Preferences',
       },
       {
+        id: 'defaultLua',
+        label: 'Default init.lua',
+        subtitle: 'Un-editable reference of every default option, UI setting, and keyboard shortcut.',
+        icon: <FileCode2 className="h-4 w-4" />,
+        group: 'Preferences',
+      },
+      {
         id: 'exclusions',
         label: 'Exclusions',
         subtitle: 'Choose folders and files to dim in the sidebar and skip in Search & AI.',
@@ -669,6 +677,14 @@ export const Setting: React.FC<SettingProps> = ({
             <SettingUpdate
               palette={palette}
               onOpenUpdateWizard={onOpenUpdateWizard}
+              onStatusToast={onStatusToast}
+            />
+          )}
+          {tab === 'defaultLua' && (
+            <SettingDefaultInitLua
+              palette={palette}
+              fontFamily={settings.fontFamily}
+              onOpenInitLua={onOpenInitLua}
               onStatusToast={onStatusToast}
             />
           )}

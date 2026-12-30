@@ -51,7 +51,7 @@ export interface ExplorerSidebarProps {
   onResizeWidth?: (nextWidth: number) => void;
   onChangeView?: (view: SidebarView) => void;
   onSelectFile: (fileId: string, jumpOffset?: number) => void;
-  onCreateNode: (kind: 'file' | 'folder', parentId: string | null, name: string) => void;
+  onCreateNode: (kind: 'file' | 'folder', parentId: string | null, name: string, initialContent?: string) => void;
   onInlineRename: (nodeId: string, newName: string) => void;
   onRequestDeleteNodes: (nodesToDelete: WorkspaceNode[]) => void;
   onMoveNodes: (dragIds: string[], targetParentId: string | null) => void;

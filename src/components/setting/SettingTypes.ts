@@ -32,6 +32,7 @@ export type SettingTabId =
   | 'databases'
   | 'agent'
   | 'keybindings'
+  | 'defaultLua'
   | 'exclusions'
   | 'sync'
   | 'update';

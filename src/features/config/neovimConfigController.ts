@@ -59,6 +59,7 @@ export function resolveLuaPatchWithReverts(
   accentPatch: Partial<AppSettings['accentOverrides']>;
   lunalinePatch: Partial<AppSettings['lunaline']>;
   keymaps: CustomKeymap[];
+  keybindingOverrides: Record<string, string>;
   plugins: string[];
   diagnostics: LuaDiagnostic[];
   appliedCount: number;
@@ -80,6 +81,7 @@ export function resolveLuaPatchWithReverts(
     accentPatch: res.accentPatch,
     lunalinePatch: res.lunalinePatch,
     keymaps: res.keymaps,
+    keybindingOverrides: res.keybindingOverrides ?? {},
     plugins: res.plugins,
     diagnostics: res.diagnostics,
     appliedCount: res.appliedCount,

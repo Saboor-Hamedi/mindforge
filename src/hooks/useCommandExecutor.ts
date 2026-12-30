@@ -175,6 +175,7 @@ export function useCommandExecutor({
           if (activeFileId) closeTab(activeFileId);
           break;
         case 'new':
+        case 'create':
           if (arg) createNodeByPath('file', null, arg);
           else setCreateRequest({ kind: 'file', parentId: null, parentPath: '' });
           break;
@@ -269,6 +270,8 @@ export function useCommandExecutor({
           break;
         }
         case 'plugins':
+        case 'extension':
+        case 'extensions':
         case 'marketplace':
         case 'mason':
           setAppMode((m) => (m === 'marketplace' ? 'normal' : 'marketplace'));
@@ -278,17 +281,18 @@ export function useCommandExecutor({
           window.dispatchEvent(new CustomEvent('mindforge:toggle-live-preview'));
           break;
         case 'icontheme': {
-          void import('../features/explorer/iconThemeStore').then(({ FILE_ICON_THEMES, getActiveIconTheme, setActiveIconTheme }) => {
+          void import('../features/explorer/iconThemeStore').then(({ getAllIconThemes, getActiveIconTheme, setActiveIconTheme }) => {
+            const all = getAllIconThemes();
             const requested = arg.trim().toLowerCase();
-            const matched = FILE_ICON_THEMES.find((t) => t.id === requested || t.label.toLowerCase().includes(requested));
+            const matched = all.find((t) => t.id === requested || t.label.toLowerCase().includes(requested));
             if (requested && matched) {
-              setActiveIconTheme(matched.id);
+              setActiveIconTheme(matched.id, { recordHistory: true });
               showToast(`✓ Icon Theme: ${matched.label}`);
             } else {
               const cur = getActiveIconTheme();
-              const idx = FILE_ICON_THEMES.findIndex((t) => t.id === cur);
-              const next = FILE_ICON_THEMES[(idx + 1) % FILE_ICON_THEMES.length];
-              setActiveIconTheme(next.id);
+              const idx = all.findIndex((t) => t.id === cur);
+              const next = all[(idx + 1) % all.length];
+              setActiveIconTheme(next.id, { recordHistory: true });
               showToast(`✓ Icon Theme: ${next.label}`);
             }
           });
@@ -668,6 +672,7 @@ export function useCommandExecutor({
           }
           break;
         }
+        case 'setting':
         case 'settings':
           setSettingsInitialSection('appearance');
           setAppMode((m) => (m === 'settings' ? 'normal' : 'settings'));
@@ -737,10 +742,11 @@ export function useCommandExecutor({
             updateSettings({ relativeLineNumbers: false });
             syncLuaBoolOption?.('relativenumber', false);
             showToast('Relative line numbers: OFF');
-          } else if (arg === 'wrap') {
-            updateSettings({ wordWrap: true });
-            syncLuaBoolOption?.('wrap', true);
-            showToast('Word wrap: ON');
+          } else if (arg === 'wrap' || arg === 'wrap!') {
+            const nextWrap = !settings.wordWrap;
+            updateSettings({ wordWrap: nextWrap });
+            syncLuaBoolOption?.('wrap', nextWrap);
+            showToast(`Word wrap: ${nextWrap ? 'ON' : 'OFF'}`);
           } else if (arg === 'nowrap') {
             updateSettings({ wordWrap: false });
             syncLuaBoolOption?.('wrap', false);

@@ -43,7 +43,7 @@ export const SettingRow: React.FC<{
   children: React.ReactNode;
 }> = ({ label, hint, palette, last, children }) => (
   <div
-    className="flex flex-wrap items-center justify-between gap-4 rounded-[4px] px-1.5 py-3 transition-colors hover:bg-[var(--mf-hover)]"
+    className="flex flex-wrap items-center justify-between gap-4 px-1.5 py-3"
     style={{
       borderBottom: last
         ? undefined
@@ -123,16 +123,13 @@ export function SettingSegmented<T extends string | number>({
             type="button"
             aria-pressed={active}
             onClick={() => onChange(opt.value)}
-            className={`cursor-pointer rounded-[4px] px-2.5 py-1.5 text-[11.5px] font-semibold transition-all ${
-              mono ? 'font-mono tabular-nums' : ''
-            }`}
+            className={`cursor-pointer rounded-[4px] px-2.5 py-1 text-[11.5px] transition-colors duration-100 hover:opacity-100 ${
+              active ? 'font-semibold' : 'font-medium opacity-65'
+            } ${mono ? 'font-mono tabular-nums' : ''}`}
             style={{
               fontFamily: opt.fontFamily,
-              backgroundColor: active ? hexWithAlpha(palette.accent, 0.2) : 'transparent',
-              color: active ? palette.text : hexWithAlpha(palette.text, 0.65),
-              boxShadow: active
-                ? `inset 0 0 0 1px ${hexWithAlpha(palette.accent, 0.58)}`
-                : 'none',
+              backgroundColor: 'transparent',
+              color: active ? palette.accent : palette.text,
             }}
           >
             {opt.label}

@@ -4,7 +4,7 @@
  * details, Open VSX theme extension details (with variants, live Python+SQL
  * preview, icon-theme activation, and README), and built-in plugin details.
  */
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   BadgeCheck,
   Check,
@@ -22,10 +22,13 @@ import { hexWithAlpha } from '../../data/themes';
 import { MarkdownRenderer } from '../../utils/markdown';
 import { LspServerId, LspServerSpec, LspServerStatus } from '../lsp/lspRegistry';
 import {
-  detectIconThemeFromExtension,
+  FileIconThemeId,
   getActiveIconTheme,
+  getAllIconThemes,
+  makeExtensionIconThemeId,
   setActiveIconTheme,
 } from '../explorer/iconThemeStore';
+import { FileTypeIcon, FolderTypeIcon } from '../explorer/FileTypeIcon';
 import {
   InstalledOpenVsxExtension,
   InstalledOpenVsxTheme,
@@ -95,6 +98,17 @@ export const MarketplaceDetailPane: React.FC<MarketplaceDetailPaneProps> = React
   onUninstallPlugin,
   onCopyLuaSnippet,
 }) => {
+  const [activeIconTheme, setActiveIconThemeState] = useState<FileIconThemeId>(() => getActiveIconTheme());
+  useEffect(() => {
+    const sync = () => setActiveIconThemeState(getActiveIconTheme());
+    window.addEventListener('mindforge:icon-theme-changed', sync);
+    window.addEventListener('mindforge:extensions-changed', sync);
+    return () => {
+      window.removeEventListener('mindforge:icon-theme-changed', sync);
+      window.removeEventListener('mindforge:extensions-changed', sync);
+    };
+  }, []);
+
   if (selectedLsp) {
     const st = lspStatusMap.get(selectedLsp.id);
     const isBusy = lspBusyId === selectedLsp.id;
@@ -314,31 +328,31 @@ export const MarketplaceDetailPane: React.FC<MarketplaceDetailPaneProps> = React
                       type="button"
                       onClick={() => {
                         onApplyCustomTheme?.(null);
-                        onStatusToast?.('Restored built-in theme');
+                        onStatusToast?.('Restored default theme: Tokyo Night');
                       }}
                       className="h-[26px] cursor-pointer rounded-[4px] px-2.5 text-[11.5px] font-medium hover:bg-[var(--mf-hover)]"
                       style={{ border: `1px solid ${hexWithAlpha(palette.border, 0.38)}`, color: palette.text }}
                     >
-                      Use Built-in Theme
+                      Use Tokyo Night
                     </button>
                   )}
                   {selectedThemeVariants.length === 0 &&
                     /icon/i.test(`${selectedThemeExt.name} ${selectedThemeExt.displayName}`) && (() => {
-                      const targetIconTheme = detectIconThemeFromExtension(
-                        `${selectedThemeExt.id} ${selectedThemeExt.displayName}`
-                      );
-                      const isCurrentIcon = getActiveIconTheme() === targetIconTheme;
+                      const targetIconTheme = makeExtensionIconThemeId(selectedThemeExt.id);
+                      const isCurrentIcon = activeIconTheme === targetIconTheme;
                       return (
                         <button
                           type="button"
                           onClick={() => {
-                            setActiveIconTheme(targetIconTheme);
+                            setActiveIconTheme(targetIconTheme, { recordHistory: true });
+                            setActiveIconThemeState(targetIconTheme);
                             onStatusToast?.(`✓ File Icon Theme: ${selectedThemeExt.displayName}`);
                           }}
                           className="flex h-[26px] cursor-pointer items-center gap-1.5 rounded-[4px] px-3 text-[11.5px] font-medium transition-opacity hover:opacity-90"
                           style={{
                             backgroundColor: isCurrentIcon ? hexWithAlpha('#68B09A', 0.14) : palette.accent,
                             color: isCurrentIcon ? '#68B09A' : palette.bg,
+                            border: isCurrentIcon ? `1px solid ${hexWithAlpha('#68B09A', 0.35)}` : undefined,
                           }}
                         >
                           <Check className="h-3 w-3" />
@@ -375,6 +389,122 @@ export const MarketplaceDetailPane: React.FC<MarketplaceDetailPaneProps> = React
             </div>
           </div>
         </div>
+
+        {selectedThemeVariants.length === 0 &&
+          /icon/i.test(`${selectedThemeExt.name} ${selectedThemeExt.displayName}`) && (() => {
+            const isExtInstalled = installedVsxExts.some((e) => e.id === selectedThemeExt.id);
+            const previewThemeId = isExtInstalled
+              ? makeExtensionIconThemeId(selectedThemeExt.id)
+              : (`ext:${selectedThemeExt.id}` as FileIconThemeId);
+            const allIcons = getAllIconThemes();
+            const sampleFolders = [
+              { name: 'src', open: true },
+              { name: 'components', open: false },
+              { name: 'hooks', open: false },
+              { name: 'tests', open: false },
+            ];
+            const sampleFiles = [
+              'App.tsx',
+              'main.py',
+              'styles.css',
+              'package.json',
+              'Cargo.toml',
+              'README.md',
+              'query.sql',
+              '.env',
+            ];
+            return (
+              <div className="space-y-3">
+                <div
+                  className="overflow-hidden rounded-[6px]"
+                  style={{
+                    backgroundColor: palette.sidebarBg,
+                    border: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
+                  }}
+                >
+                  <div
+                    className="flex items-center justify-between px-3 py-1.5 text-[10.5px]"
+                    style={{
+                      borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.25)}`,
+                      color: palette.muted,
+                    }}
+                  >
+                    <span className="font-medium">File Icon Preview — {selectedThemeExt.displayName}</span>
+                    <span>{activeIconTheme === previewThemeId ? 'Active' : 'Preview'}</span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 p-3 sm:grid-cols-4">
+                    {sampleFolders.map((f) => (
+                      <div key={f.name} className="flex items-center gap-1.5 text-[11.5px]" style={{ color: palette.text }}>
+                        <FolderTypeIcon
+                          name={f.name}
+                          isOpen={f.open}
+                          theme={previewThemeId}
+                          fallbackColor={palette.highlight}
+                          mutedColor={palette.muted}
+                          size={15}
+                        />
+                        <span className="truncate">{f.name}/</span>
+                      </div>
+                    ))}
+                    {sampleFiles.map((file) => (
+                      <div key={file} className="flex items-center gap-1.5 text-[11.5px]" style={{ color: hexWithAlpha(palette.text, 0.88) }}>
+                        <FileTypeIcon
+                          name={file}
+                          theme={previewThemeId}
+                          mutedColor={palette.muted}
+                          size={15}
+                        />
+                        <span className="truncate">{file}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {isExtInstalled && (
+                  <div className="space-y-1.5">
+                    <div className="text-[10.5px] font-medium" style={{ color: palette.muted }}>
+                      Switch File Icon Theme
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {allIcons.map((entry) => {
+                        const isActive = activeIconTheme === entry.id;
+                        return (
+                          <button
+                            key={entry.id}
+                            type="button"
+                            onClick={() => {
+                              setActiveIconTheme(entry.id, { recordHistory: true });
+                              setActiveIconThemeState(entry.id);
+                              onStatusToast?.(`File Icon Theme: ${entry.label}`);
+                            }}
+                            className="flex cursor-pointer items-center gap-1.5 rounded-[4px] px-2.5 py-1 text-[11px] transition-colors"
+                            style={{
+                              backgroundColor: isActive
+                                ? hexWithAlpha(palette.accent, 0.14)
+                                : hexWithAlpha(palette.surface, 0.45),
+                              border: `1px solid ${isActive ? hexWithAlpha(palette.accent, 0.5) : hexWithAlpha(palette.border, 0.28)}`,
+                              color: isActive ? palette.text : hexWithAlpha(palette.text, 0.85),
+                            }}
+                          >
+                            <FolderTypeIcon
+                              name="src"
+                              isOpen={false}
+                              theme={entry.id}
+                              fallbackColor={palette.highlight}
+                              mutedColor={palette.muted}
+                              size={13}
+                            />
+                            <span className="truncate">{entry.label}</span>
+                            {isActive && <Check className="h-3 w-3 shrink-0" style={{ color: palette.accent }} />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
 
         {selectedThemeVariants.length > 0 && previewVariant && (
           <div className="space-y-3.5">

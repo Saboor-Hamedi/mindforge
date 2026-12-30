@@ -20,6 +20,7 @@ export function loadCachedGitHubProfile(): GitHubProfile | null {
 
 export function saveCachedGitHubProfile(profile: GitHubProfile): void {
   setAppConfig(PROFILE_CACHE_KEY, profile);
+  notifyGitHubAuthChanged();
 }
 
 export function loadCachedGitHubRepos(): GitHubRepo[] {

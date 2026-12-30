@@ -175,6 +175,10 @@ export const InputSearch: React.FC<InputSearchProps> = ({
             if (e.key === 'Enter') {
               e.preventDefault();
               onJumpMatch(e.shiftKey ? -1 : 1, true);
+            } else if ((e.key === 'Tab' || e.key === 'ArrowDown') && replaceOpen) {
+              e.preventDefault();
+              replaceInputRef.current?.focus();
+              replaceInputRef.current?.select();
             } else if (e.key === 'Escape') {
               e.preventDefault();
               onClose();
@@ -281,6 +285,10 @@ export const InputSearch: React.FC<InputSearchProps> = ({
                 if (e.key === 'Enter') {
                   e.preventDefault();
                   onReplaceCurrent();
+                } else if (e.key === 'Tab' || e.key === 'ArrowUp') {
+                  e.preventDefault();
+                  inputRef.current?.focus();
+                  inputRef.current?.select();
                 } else if (e.key === 'Escape') {
                   e.preventDefault();
                   onClose();

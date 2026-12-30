@@ -794,7 +794,7 @@ describe('Dim Inactive Lines, /brain FTS5 & SQLite Agent Sessions', () => {
     assert.equal(okRes.diagnostics.length, 0, `Expected 0 diagnostics, got ${JSON.stringify(okRes.diagnostics)}`);
     assert.equal(okRes.settingsPatch.fontFamily, 'Fira Code');
     assert.equal(okRes.settingsPatch.fontSize, 15);
-    assert.equal(okRes.settingsPatch.themeKind, 'ayu');
+    assert.equal(okRes.settingsPatch.themeKind, 'tokyonight');
     assert.equal(okRes.settingsPatch.dimInactiveLines, false);
     assert.equal(okRes.keymaps.length, 1);
 

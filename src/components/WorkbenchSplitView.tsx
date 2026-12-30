@@ -147,7 +147,7 @@ export const WorkbenchSplitView: React.FC<WorkbenchSplitViewProps> = ({
         {/* Optional Pinned Footer */}
         {sidebarFooter && <div className="shrink-0">{sidebarFooter}</div>}
 
-        {/* Quiet hairline right-edge splitter */}
+        {/* Unified right-edge splitter with visible resize knob */}
         {onResizeSidebarWidth && (
           <div
             role="separator"
@@ -156,13 +156,21 @@ export const WorkbenchSplitView: React.FC<WorkbenchSplitViewProps> = ({
             onDoubleClick={() => onResizeSidebarWidth(228)}
             data-tooltip="Drag to resize sidebar (double-click to reset)"
             data-tooltip-pos="right"
-            className="group absolute top-0 -right-1 bottom-0 z-20 flex w-2 cursor-col-resize items-center justify-center select-none"
+            className="group absolute top-0 -right-1.5 bottom-0 z-20 flex w-3 cursor-col-resize items-center justify-center select-none"
           >
             <span
-              className="h-full w-px transition-opacity duration-150 group-hover:opacity-100"
+              className="pointer-events-none absolute top-0 bottom-0 w-px transition-opacity duration-150 group-hover:opacity-100"
               style={{
-                backgroundColor: resizing ? palette.accent : hexWithAlpha(palette.border, 0.45),
+                backgroundColor: resizing ? palette.accent : hexWithAlpha(palette.border, 0.55),
                 opacity: resizing ? 1 : 0,
+              }}
+            />
+            <span
+              className="relative h-9 w-[3px] rounded-full transition-all duration-150 group-hover:h-14"
+              style={{
+                backgroundColor: resizing
+                  ? palette.accent
+                  : hexWithAlpha(palette.muted, palette.isLight ? 0.55 : 0.45),
               }}
             />
           </div>

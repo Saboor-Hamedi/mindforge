@@ -9,6 +9,7 @@
  *  - src/utils/commands.ts (findCommandDoc)
  */
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { AtSign, ChevronRight, Clock, Code2, Hash, Search, SlidersHorizontal, Terminal, X } from 'lucide-react';
 import { FileWithPath, IdeKeybinding, ThemeKind, ThemePalette } from '../../types';
 import { hexWithAlpha } from '../../data/themes';
@@ -157,8 +158,17 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   }, [query, effectiveMode]);
 
   useEffect(() => {
-    const activeRow = listRef.current?.querySelector<HTMLElement>(`[data-pal-idx="${selectedIdx}"]`);
-    activeRow?.scrollIntoView({ block: 'nearest' });
+    const list = listRef.current;
+    if (!list) return;
+    const activeRow = list.querySelector<HTMLElement>(`[data-pal-idx="${selectedIdx}"]`);
+    if (!activeRow) return;
+    const rowTop = activeRow.offsetTop;
+    const rowBottom = rowTop + activeRow.offsetHeight;
+    if (rowTop < list.scrollTop) {
+      list.scrollTop = rowTop;
+    } else if (rowBottom > list.scrollTop + list.clientHeight) {
+      list.scrollTop = rowBottom - list.clientHeight;
+    }
   }, [selectedIdx]);
 
   if (!open) return null;
@@ -179,6 +189,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     return (
       <IconThemePickerPalette
         palette={palette}
+        onOpenMarketplace={onOpenMarketplace}
         onBack={() => {
           setMode('commands');
           setQuery('');
@@ -380,21 +391,24 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     </div>
   );
 
-  return (
+  return createPortal(
     <div
       ref={menuRef}
       role="dialog"
       aria-label="Command Palette"
       data-no-drag="true"
       data-dropdown="true"
-      className={`mf-tooltip-pop fixed left-1/2 z-[999] flex w-[94%] max-w-[580px] -translate-x-1/2 flex-col overflow-hidden rounded-[8px] ${
+      className={`mf-tooltip-pop fixed left-1/2 z-[1100] flex w-[94%] max-w-[580px] -translate-x-1/2 flex-col overflow-hidden rounded-[6px] ${
         isBottomCmdline ? 'bottom-9' : 'top-2'
       }`}
       style={{
-        backgroundColor: palette.sidebarBg,
+        backgroundColor: hexWithAlpha(palette.surface, palette.isLight ? 0.975 : 0.96),
+        backdropFilter: 'blur(12px) saturate(118%)',
+        WebkitBackdropFilter: 'blur(12px) saturate(118%)',
+        border: `1px solid ${hexWithAlpha(palette.border, palette.isLight ? 0.42 : 0.34)}`,
         boxShadow: palette.isLight
-          ? `0 10px 30px rgba(15, 23, 42, 0.2), 0 0 0 1px ${hexWithAlpha(palette.border, 0.72)}`
-          : `0 14px 40px rgba(0, 0, 0, 0.65), 0 0 0 1px ${hexWithAlpha(palette.border, 0.55)}`,
+          ? '0 10px 28px -8px rgba(15, 23, 42, 0.16), 0 2px 8px -2px rgba(15, 23, 42, 0.08)'
+          : '0 14px 36px -8px rgba(0, 0, 0, 0.58), 0 2px 10px -2px rgba(0, 0, 0, 0.32)',
         fontFamily: '"Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif',
       }}
       onMouseDown={(e) => {
@@ -437,9 +451,10 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                     if (!item.keepOpen) onClose();
                   }
                 }}
-                className="flex h-8 w-full cursor-pointer items-center justify-between gap-3 px-3.5 text-left transition-colors"
+                className="flex h-8 w-full cursor-pointer items-center justify-between gap-3 px-3.5 text-left transition-colors duration-100"
                 style={{
-                  backgroundColor: active ? hexWithAlpha(palette.accent, palette.isLight ? 0.14 : 0.18) : 'transparent',
+                  backgroundColor: active ? hexWithAlpha(palette.accent, palette.isLight ? 0.12 : 0.15) : 'transparent',
+                  boxShadow: active ? `inset 2px 0 0 ${palette.accent}` : undefined,
                 }}
               >
                 <div className="flex min-w-0 items-center gap-2.5">
@@ -530,6 +545,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 
       {/* Bottom Neovim Command Line Input (smart menu appears ABOVE it!) */}
       {isBottomCmdline && inputRow}
-    </div>
+    </div>,
+    document.body
   );
 };

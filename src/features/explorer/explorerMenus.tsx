@@ -31,7 +31,13 @@ import {
 } from 'lucide-react';
 import { ThemePalette, WorkspaceNode } from '../../types';
 import { createNewWindowUrl } from '../../utils/storage';
-import { openHtmlInBrowser, openNewIdeWindow } from '../../utils/tauriBridge';
+import {
+  isTauriRuntime,
+  joinDiskPath,
+  openHtmlInBrowser,
+  openNewIdeWindow,
+  tauriRunShellCommand,
+} from '../../utils/tauriBridge';
 import { isPathExcluded } from '../../utils/excludeFilter';
 import { MenuContainer, MenuEntry } from '../../components/ui';
 import { ContextMenuState, ExplorerSortOrder } from './explorerTypes';
@@ -441,6 +447,35 @@ export const ExplorerMenus: React.FC<ExplorerMenusProps> = ({
             onSelect: () => onMoveNodes([node.id], null),
           });
         }
+        list.push({
+          id: 'node_reveal_os_explorer',
+          label: 'Open in File Explorer',
+          icon: <FolderOpen className="h-3.5 w-3.5" />,
+          onSelect: () => {
+            const rel = nodePathMap.get(node.id) ?? node.name;
+            const abs = workspaceRootPath ? joinDiskPath(workspaceRootPath, rel) : rel;
+            const isWin = typeof navigator !== 'undefined' && /win/i.test(navigator.platform || navigator.userAgent);
+            const isMac = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform || navigator.userAgent);
+            if (isTauriRuntime()) {
+              const escaped = abs.replace(/"/g, '\\"');
+              const cmd = isWin
+                ? isFolder
+                  ? `explorer "${abs}"`
+                  : `explorer /select,"${abs}"`
+                : isMac
+                  ? isFolder
+                    ? `open "${escaped}"`
+                    : `open -R "${escaped}"`
+                  : `xdg-open "${escaped}"`;
+              void tauriRunShellCommand(cmd, workspaceRootPath ?? undefined)
+                .then(() => onStatusToast?.(`Opened ${node.name} in File Explorer`))
+                .catch(() => onStatusToast?.(`Path: ${abs}`));
+            } else {
+              void navigator.clipboard?.writeText(abs);
+              onStatusToast?.(`Copied path: ${abs}`);
+            }
+          },
+        });
         list.push({
           id: 'node_copy_path',
           label: 'Copy Path',

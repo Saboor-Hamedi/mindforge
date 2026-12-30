@@ -25,7 +25,7 @@ import {
 import { createInitialVimState, type VimState } from '../utils/vimEngine';
 import { appendFileSnapshot, type FileSnapshot } from '../utils/fileHistory';
 import { todayKey } from '../utils/storage';
-import { fsCreateDir, fsPickFolder, fsWriteTextFile, joinDiskPath } from '../utils/tauriBridge';
+import { fsCreateDir, fsPickFolder, fsWriteTextFile, isTauriRuntime, joinDiskPath, tauriRunShellCommand } from '../utils/tauriBridge';
 
 export interface UseWorkspaceNodeActionsArgs {
   nodes: WorkspaceNode[];
@@ -303,7 +303,19 @@ export function useWorkspaceNodeActions({
       if (activeFileId) cursorByFileRef.current[activeFileId] = cursor;
       setNodes(nextNodes);
       if (effectiveRoot && !fullPath.startsWith('.mindforge/')) {
-        void fsWriteTextFile(joinDiskPath(effectiveRoot, fullPath), starter);
+        const absTarget = joinDiskPath(effectiveRoot, fullPath);
+        if (starter.startsWith('data:image/')) {
+          // Never write literal data-URI text to disk as a PNG; decode to real binary bytes in Tauri.
+          const commaIdx = starter.indexOf(',');
+          const b64 = commaIdx >= 0 ? starter.slice(commaIdx + 1) : '';
+          if (b64 && isTauriRuntime()) {
+            const safePath = absTarget.replace(/'/g, "''");
+            const cmd = `powershell -NoProfile -Command "[IO.File]::WriteAllBytes('${safePath}', [Convert]::FromBase64String('${b64}'))"`;
+            void tauriRunShellCommand(cmd, effectiveRoot).catch(() => {});
+          }
+        } else {
+          void fsWriteTextFile(absTarget, starter);
+        }
       }
       setTabs((prev) =>
         prev.some((t) => t.fileId === fileNode.id)

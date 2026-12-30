@@ -37,11 +37,8 @@ export const SettingAppearance: React.FC<SettingAppearanceProps> = ({
             Caret style
           </span>
           <span
-            className="rounded-[4px] px-2 py-0.5 text-[10.5px] font-semibold capitalize"
-            style={{
-              backgroundColor: hexWithAlpha(palette.accent, 0.14),
-              color: palette.accent,
-            }}
+            className="text-[11px] font-semibold capitalize"
+            style={{ color: palette.accent }}
           >
             {settings.caretKind}
           </span>
@@ -55,17 +52,15 @@ export const SettingAppearance: React.FC<SettingAppearanceProps> = ({
                 key={c.id}
                 type="button"
                 onClick={() => onUpdateSettings({ caretKind: c.id })}
-                className="flex cursor-pointer flex-col items-center gap-1 rounded-[5px] py-2.5 text-[10.5px] font-semibold transition-all hover:bg-[var(--mf-hover)]"
+                className="flex cursor-pointer flex-col items-center gap-1 rounded-[5px] py-2.5 text-[10.5px] font-semibold transition-colors duration-100 hover:opacity-100"
                 style={{
-                  backgroundColor: active
-                    ? hexWithAlpha(palette.accent, 0.18)
-                    : palette.bg,
+                  backgroundColor: 'transparent',
                   border: `1px solid ${
                     active
-                      ? hexWithAlpha(palette.accent, 0.65)
-                      : hexWithAlpha(palette.border, 0.36)
+                      ? hexWithAlpha(palette.border, palette.isLight ? 0.62 : 0.48)
+                      : hexWithAlpha(palette.border, 0.22)
                   }`,
-                  color: active ? palette.text : hexWithAlpha(palette.text, 0.72),
+                  color: active ? palette.accent : hexWithAlpha(palette.text, 0.62),
                 }}
               >
                 <div className="flex h-3.5 items-center justify-center">
@@ -129,8 +124,14 @@ export const SettingAppearance: React.FC<SettingAppearanceProps> = ({
         palette={palette}
         last
       >
-        <div className="flex flex-wrap items-center justify-end gap-1.5">
-          <Volume2 className="mr-0.5 h-3.5 w-3.5 opacity-65" style={{ color: palette.muted }} />
+        <div
+          className="inline-flex flex-wrap items-center justify-end gap-0.5 rounded-[5px] p-0.5"
+          style={{
+            backgroundColor: palette.bg,
+            boxShadow: `inset 0 0 0 1px ${hexWithAlpha(palette.border, 0.48)}`,
+          }}
+        >
+          <Volume2 className="mr-1 ml-1.5 h-3.5 w-3.5 opacity-60" style={{ color: palette.muted }} />
           {SOUND_PROFILES.map((sp) => {
             const active = settings.soundProfile === sp.id;
             return (
@@ -141,17 +142,12 @@ export const SettingAppearance: React.FC<SettingAppearanceProps> = ({
                   onUpdateSettings({ soundProfile: sp.id });
                   if (sp.id !== 'off') soundEngine.play(sp.id, { kind: 'type' });
                 }}
-                className="cursor-pointer rounded-[5px] px-2.5 py-1 text-[11px] font-semibold capitalize transition-colors hover:bg-[var(--mf-hover-strong)]"
+                className={`cursor-pointer rounded-[4px] px-2.5 py-1 text-[11px] capitalize transition-colors duration-100 hover:opacity-100 ${
+                  active ? 'font-semibold' : 'font-medium opacity-65'
+                }`}
                 style={{
-                  backgroundColor: active
-                    ? hexWithAlpha(palette.accent, 0.2)
-                    : palette.bg,
-                  border: `1px solid ${
-                    active
-                      ? hexWithAlpha(palette.accent, 0.62)
-                      : hexWithAlpha(palette.border, 0.36)
-                  }`,
-                  color: active ? palette.text : hexWithAlpha(palette.text, 0.72),
+                  backgroundColor: 'transparent',
+                  color: active ? palette.accent : palette.text,
                 }}
               >
                 {sp.id}
@@ -230,17 +226,17 @@ export const SettingAppearance: React.FC<SettingAppearanceProps> = ({
                         lunaline: { ...settings.lunaline, [seg.key]: !on },
                       })
                     }
-                    className="flex cursor-pointer items-center gap-1 rounded-[5px] px-2.5 py-1 text-[11px] font-semibold transition-colors hover:bg-[var(--mf-hover-strong)]"
+                    className={`flex cursor-pointer items-center gap-1 rounded-[5px] px-2.5 py-1 text-[11px] transition-colors duration-100 hover:opacity-100 ${
+                      on ? 'font-semibold' : 'font-medium opacity-65'
+                    }`}
                     style={{
-                      backgroundColor: on
-                        ? hexWithAlpha(palette.accent, 0.2)
-                        : palette.bg,
+                      backgroundColor: 'transparent',
                       border: `1px solid ${
                         on
-                          ? hexWithAlpha(palette.accent, 0.6)
-                          : hexWithAlpha(palette.border, 0.36)
+                          ? hexWithAlpha(palette.border, palette.isLight ? 0.62 : 0.48)
+                          : hexWithAlpha(palette.border, 0.24)
                       }`,
-                      color: on ? palette.text : hexWithAlpha(palette.text, 0.68),
+                      color: on ? palette.accent : palette.text,
                     }}
                   >
                     {on && <Check className="h-2.5 w-2.5" />}
