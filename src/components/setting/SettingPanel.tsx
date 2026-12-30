@@ -50,16 +50,15 @@ export const SettingPanel: React.FC<SettingPanelProps> = ({
       {isSearching ? (
         <div>
           <header
-            className="mb-5 pb-4"
-            style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.42)}` }}
+            className="mb-4 flex items-center justify-between gap-3 pb-3"
+            style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.3)}` }}
           >
-            <h2 className="text-[19px] font-bold tracking-tight" style={{ color: palette.text }}>
-              Search results
+            <h2 className="text-[12px] font-bold tracking-tight" style={{ color: palette.text }}>
+              Search results for &ldquo;{quickSearch.trim()}&rdquo;
             </h2>
-            <p className="mt-1 text-[12.5px]" style={{ color: hexWithAlpha(palette.text, 0.65) }}>
-              {quickSearchMatches.length} matching setting
-              {quickSearchMatches.length === 1 ? '' : 's'} for &ldquo;{quickSearch}&rdquo;
-            </p>
+            <span className="shrink-0 text-[11px] tabular-nums" style={{ color: palette.muted }}>
+              {quickSearchMatches.length} setting{quickSearchMatches.length === 1 ? '' : 's'}
+            </span>
           </header>
 
           {quickSearchMatches.length === 0 ? (

@@ -182,6 +182,7 @@ export function useCodeMirrorView({
   const indentComp = useRef(new Compartment()).current;
   const scheduleCursorSyncRef = useRef<((pos: number) => void) | null>(null);
   const contentSyncTimerRef = useRef<number | null>(null);
+  const metricsRafRef = useRef<number | null>(null);
   const pendingContentSyncRef = useRef<{ cursor: number } | null>(null);
   // Only treat an actual cursor prop change as an external navigation request.
   // The parent may re-render for diagnostics, streaming, or other state while the
@@ -196,14 +197,15 @@ export function useCodeMirrorView({
     recordCursorEchoEntry(pendingCursorEchoesRef.current, cur);
   };
 
-  scheduleCursorSyncRef.current = (nextCur: number) => {
-    cursorRef.current = nextCur;
-    lastReportedCursorRef.current = nextCur;
-    const liveViewNow = viewRef.current;
-    if (liveViewNow) {
-      const safeCur = Math.max(0, Math.min(nextCur, liveViewNow.state.doc.length));
-      const lineObj = liveViewNow.state.doc.lineAt(safeCur);
-      const totalLines = Math.max(1, liveViewNow.state.doc.lines);
+  const scheduleCursorMetrics = useCallback(() => {
+    if (metricsRafRef.current !== null) return;
+    metricsRafRef.current = window.requestAnimationFrame(() => {
+      metricsRafRef.current = null;
+      const liveView = viewRef.current;
+      if (!liveView) return;
+      const safeCur = Math.max(0, Math.min(cursorRef.current, liveView.state.doc.length));
+      const lineObj = liveView.state.doc.lineAt(safeCur);
+      const totalLines = Math.max(1, liveView.state.doc.lines);
       const pct = totalLines <= 1 ? 0 : Math.round(((lineObj.number - 1) / (totalLines - 1)) * 100);
       useEditorStore.getState().setCursorMetrics({
         cursorOffset: safeCur,
@@ -211,9 +213,15 @@ export function useCodeMirrorView({
         col: safeCur - lineObj.from + 1,
         scrollPct: pct,
         lineCount: totalLines,
-        charCount: liveViewNow.state.doc.length,
+        charCount: liveView.state.doc.length,
       });
-    }
+    });
+  }, [viewRef, cursorRef]);
+
+  scheduleCursorSyncRef.current = (nextCur: number) => {
+    cursorRef.current = nextCur;
+    lastReportedCursorRef.current = nextCur;
+    scheduleCursorMetrics();
     if (cursorSyncRafRef.current === null) {
       cursorSyncRafRef.current = window.setTimeout(() => {
         cursorSyncRafRef.current = null;
@@ -226,7 +234,7 @@ export function useCodeMirrorView({
         lastReportedCursorRef.current = safeCur;
         recordEchoCursor(safeCur);
         onCursorChangeRef.current(safeCur, pct);
-      }, 250);
+      }, 350);
     }
   };
 
@@ -257,7 +265,7 @@ export function useCodeMirrorView({
     contentSyncTimerRef.current = window.setTimeout(() => {
       contentSyncTimerRef.current = null;
       flushContentSync();
-    }, 250);
+    }, 450);
   };
 
   // Mount CodeMirror 6 EditorView ONCE per mounted editor pane
@@ -281,7 +289,7 @@ export function useCodeMirrorView({
         bracketMatching(),
         closeBrackets(),
         rectangularSelection(),
-        highlightSelectionMatches(),
+        highlightSelectionMatches({ minSelectionLength: 2, maxMatches: 120 }),
         search({ top: true }),
         EditorView.scrollMargins.of(() => ({ top: 32, bottom: 48 })),
         createMfFolding(),
@@ -314,6 +322,20 @@ export function useCodeMirrorView({
           })
         ),
         keymap.of([
+          {
+            key: 'Mod-a',
+            preventDefault: true,
+            run: (view) => {
+              const docLen = view.state.doc.length;
+              if (docLen === 0) return true;
+              view.dom.classList.add('mf-select-all');
+              view.dispatch({
+                selection: EditorSelection.single(0, docLen),
+                effects: setVisualLinesEffect.of({ fromLine: 1, toLine: view.state.doc.lines }),
+              });
+              return true;
+            },
+          },
           { key: 'Mod-d', run: selectNextOccurrence, preventDefault: true },
           // Reserve Ctrl+? (Ctrl+Shift+/) strictly for Keyboard Shortcuts — never comment
           { key: 'Mod-Shift-/', run: () => true, preventDefault: true },
@@ -332,26 +354,37 @@ export function useCodeMirrorView({
         }),
         EditorView.updateListener.of((update) => {
           if (isApplyingExternalRef.current) return;
+          if (update.view.dom.classList.contains('mf-select-all')) {
+            const main = update.state.selection.main;
+            if (!(main.from === 0 && main.to === update.state.doc.length && update.state.doc.length > 0)) {
+              update.view.dom.classList.remove('mf-select-all');
+              if (vimRef.current.subMode !== 'visual_line') {
+                const liveView = update.view;
+                queueMicrotask(() => {
+                  if (!liveView.dom.classList.contains('mf-select-all') && vimRef.current.subMode !== 'visual_line') {
+                    liveView.dispatch({ effects: setVisualLinesEffect.of(null) });
+                  }
+                });
+              }
+            }
+          }
           if (update.docChanged) {
             const nextCur = update.state.selection.main.head;
-            const lineObj = update.state.doc.lineAt(nextCur);
-            const totalLines = Math.max(1, update.state.doc.lines);
-            const pct = totalLines <= 1 ? 0 : Math.round(((lineObj.number - 1) / (totalLines - 1)) * 100);
             cursorRef.current = nextCur;
             lastReportedCursorRef.current = nextCur;
-            useEditorStore.getState().setCursorMetrics({
-              cursorOffset: nextCur,
-              row: lineObj.number,
-              col: nextCur - lineObj.from + 1,
-              scrollPct: pct,
-              lineCount: totalLines,
-              charCount: update.state.doc.length,
-            });
+            scheduleCursorMetrics();
             scheduleContentSync(nextCur);
           } else if (update.selectionSet) {
-            const nextCur = update.state.selection.main.head;
+            const main = update.state.selection.main;
+            const nextCur = main.head;
             if (nextCur !== cursorRef.current) {
-              scheduleCursorSyncRef.current?.(nextCur);
+              if (main.from !== main.to) {
+                cursorRef.current = nextCur;
+                lastReportedCursorRef.current = nextCur;
+                scheduleCursorMetrics();
+              } else {
+                scheduleCursorSyncRef.current?.(nextCur);
+              }
             }
           }
         }),
@@ -450,6 +483,10 @@ export function useCodeMirrorView({
         window.clearTimeout(contentSyncTimerRef.current);
         contentSyncTimerRef.current = null;
       }
+      if (metricsRafRef.current !== null) {
+        window.cancelAnimationFrame(metricsRafRef.current);
+        metricsRafRef.current = null;
+      }
       const pendingContent = pendingContentSyncRef.current;
       pendingContentSyncRef.current = null;
       if (pendingContent) {
@@ -510,6 +547,7 @@ export function useCodeMirrorView({
     }
 
     if (vim.subMode !== 'visual_line') {
+      cl.remove('mf-select-all');
       view.dispatch({ effects: setVisualLinesEffect.of(null) });
     }
   }, [vim.subMode, settings.caretKind, palette.accent, palette.isLight, viewRef]);

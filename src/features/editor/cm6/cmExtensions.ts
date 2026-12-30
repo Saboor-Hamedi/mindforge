@@ -468,14 +468,14 @@ export function createInlineMarkupPlugin(wikilinksEnabled: boolean, todosEnabled
         const marks: Array<{ from: number; to: number; deco: Decoration }> = [];
         for (const { from, to } of view.visibleRanges) {
           const text = view.state.doc.sliceString(from, to);
-          if (wikilinksEnabled) {
+          if (wikilinksEnabled && text.indexOf('[[') !== -1) {
             WIKILINK_RE.lastIndex = 0;
             let m: RegExpExecArray | null;
             while ((m = WIKILINK_RE.exec(text)) !== null) {
               marks.push({ from: from + m.index, to: from + m.index + m[0].length, deco: wikilinkDeco });
             }
           }
-          if (todosEnabled) {
+          if (todosEnabled && (text.indexOf('TODO') !== -1 || text.indexOf('FIXME') !== -1 || text.indexOf('HACK') !== -1 || text.indexOf('NOTE') !== -1)) {
             TODO_RE.lastIndex = 0;
             let m: RegExpExecArray | null;
             while ((m = TODO_RE.exec(text)) !== null) {

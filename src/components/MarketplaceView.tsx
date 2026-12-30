@@ -38,6 +38,7 @@ import { MarketplaceBrowseTab } from '../features/marketplace/MarketplaceBrowseT
 import { MarketplaceDetailPane } from '../features/marketplace/MarketplaceDetailPane';
 
 interface MarketplaceViewProps {
+  isActive?: boolean;
   installedPlugins: string[];
   disabledPlugins: string[];
   activeCustomThemeId?: string | null;
@@ -55,7 +56,8 @@ interface MarketplaceViewProps {
   onClose: () => void;
 }
 
-export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
+export const MarketplaceView: React.FC<MarketplaceViewProps> = React.memo(({
+  isActive = true,
   installedPlugins,
   disabledPlugins,
   activeCustomThemeId,
@@ -217,6 +219,9 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
   activeQueryRef.current = cleanQuery;
 
   useEffect(() => {
+    if (!isActive) return;
+    setInstalledThemes(loadInstalledOpenVsxThemes());
+    setInstalledVsxExts(loadInstalledOpenVsxExtensions());
     const focusSearch = () => {
       const el = searchInputRef.current;
       if (el && document.activeElement !== el) el.focus();
@@ -240,9 +245,10 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
       window.clearTimeout(t2);
       window.removeEventListener('mindforge:focus-marketplace-search', onFocusEvent);
     };
-  }, []);
+  }, [isActive]);
 
   useEffect(() => {
+    if (!isActive) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (
@@ -270,7 +276,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [query, onClose]);
+  }, [isActive, query, onClose]);
 
   useEffect(() => {
     if (
@@ -972,4 +978,4 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
       />
     </WorkbenchSplitView>
   );
-};
+});

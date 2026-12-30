@@ -112,7 +112,7 @@ interface CodeEditorProps {
   onRunSingleTest?: (testId: string) => void;
 }
 
-export const CodeEditor: React.FC<CodeEditorProps> = ({
+export const CodeEditor: React.FC<CodeEditorProps> = React.memo(({
   file: rawFile,
   files,
   settings,
@@ -314,11 +314,11 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   });
 
   const deferredContent = useDeferredValue(file.content);
-  const lines = useMemo(() => file.content.split('\n'), [file.content]);
   const deferredLines = useMemo(
-    () => (deferredContent === file.content ? lines : deferredContent.split('\n')),
-    [deferredContent, file.content, lines]
+    () => deferredContent.split('\n'),
+    [deferredContent]
   );
+  const lines = deferredLines;
 
   const activeLineIdx = useMemo(() => {
     const view = viewRef.current;
@@ -1016,4 +1016,4 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       />
     </div>
   );
-};
+});

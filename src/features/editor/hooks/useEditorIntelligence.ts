@@ -177,7 +177,7 @@ export function useEditorIntelligence({
       }).then((res) => {
         if (!cancelled && res.ok) setLspDiagnostics(res.diagnostics);
       });
-    }, 180);
+    }, 450);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);

@@ -46,6 +46,7 @@ export interface SettingNavItem {
 }
 
 export interface SettingProps {
+  isActive?: boolean;
   settings: AppSettings;
   palette: ThemePalette;
   sidebarWidth?: number;

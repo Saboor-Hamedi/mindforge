@@ -152,8 +152,8 @@ export const InputSearch: React.FC<InputSearchProps> = ({
         type="button"
         onClick={onToggleReplace}
         data-tooltip={`Toggle replace (${shortcuts.replaceLabel})`}
-        className="mf-menu-row flex h-6 w-[18px] cursor-pointer items-center justify-center rounded-[4px]"
-        style={{ color: palette.muted }}
+        className="flex h-6 w-[18px] cursor-pointer items-center justify-center bg-transparent opacity-65 transition-opacity hover:opacity-100"
+        style={{ color: replaceOpen ? palette.accent : palette.muted, backgroundColor: 'transparent' }}
       >
         {replaceOpen ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
       </button>

@@ -114,7 +114,7 @@ export const GoToLinePalette: React.FC<GoToLinePaletteProps> = ({
       aria-label="Go to Line"
       data-no-drag="true"
       data-dropdown="true"
-      className="mf-tooltip-pop fixed top-2 left-1/2 z-[999] flex w-[94%] max-w-[460px] -translate-x-1/2 flex-col overflow-hidden rounded-[8px]"
+      className="mf-tooltip-pop fixed top-[38px] left-1/2 z-[999] flex w-[94%] max-w-[460px] -translate-x-1/2 flex-col overflow-hidden rounded-[8px]"
       style={{
         backgroundColor: palette.sidebarBg,
         boxShadow: palette.isLight
@@ -202,9 +202,9 @@ export const GoToLinePalette: React.FC<GoToLinePaletteProps> = ({
 
       {/* Target Line Context Preview */}
       {activeFile ? (
-        <div className="flex flex-col gap-1.5 px-3 py-2">
-          <div className="flex items-center justify-between px-1 text-[11px]">
-            <span className="font-medium" style={{ color: palette.text }}>
+        <div className="flex flex-col gap-1.5 px-3 py-2.5">
+          <div className="flex items-center justify-between gap-2 px-1">
+            <span className="text-[12px] font-bold tracking-tight" style={{ color: palette.text }}>
               Line {parsed.targetLine}
               {parsed.hasCol ? `, Col ${parsed.targetCol}` : ''}{' '}
               <span className="font-normal opacity-60" style={{ color: palette.muted }}>

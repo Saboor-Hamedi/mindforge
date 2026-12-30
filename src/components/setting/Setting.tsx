@@ -3,7 +3,7 @@
  * @description Main container for MindForge Settings. Coordinates the left `SettingTabs` rail,
  * the high-contrast right `SettingPanel` container, and every dedicated `Setting*` tab module.
  */
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
   Database,
@@ -51,7 +51,8 @@ import { SettingAgent } from './tabs/SettingAgent';
 import { SettingSync } from './tabs/SettingSync';
 import { SettingUpdate } from './tabs/SettingUpdate';
 
-export const Setting: React.FC<SettingProps> = ({
+export const Setting: React.FC<SettingProps> = React.memo(({
+  isActive = true,
   settings,
   palette,
   sidebarWidth = 236,
@@ -111,14 +112,15 @@ export const Setting: React.FC<SettingProps> = ({
   }, []);
 
   useEffect(() => {
-    if (initialSection === 'keybindings') return;
+    if (!isActive || initialSection === 'keybindings') return;
     const raf = window.requestAnimationFrame(() => {
       searchRef.current?.focus();
     });
     return () => window.cancelAnimationFrame(raf);
-  }, []);
+  }, [isActive, initialSection]);
 
   useEffect(() => {
+    if (!isActive) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (recordingId) return;
       if (e.key === 'Escape') {
@@ -149,7 +151,7 @@ export const Setting: React.FC<SettingProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [recordingId, quickSearch, tab, kbFilter, onClose]);
+  }, [isActive, recordingId, quickSearch, tab, kbFilter, onClose]);
 
   const handleResetSection = () => {
     if (tab === 'appearance') {
@@ -451,10 +453,12 @@ export const Setting: React.FC<SettingProps> = ({
     );
   }, [settings.keybindings, kbFilter]);
 
+  const deferredQuickSearch = useDeferredValue(quickSearch);
+
   const quickSearchMatches = useMemo(
     () =>
       buildSettingQuickSearchMatches({
-        query: quickSearch,
+        query: deferredQuickSearch,
         settings,
         onUpdateSettings,
         onJumpToTab: setTab,
@@ -466,7 +470,7 @@ export const Setting: React.FC<SettingProps> = ({
         onOpenMarketplace,
         onOpenInitLua,
       }),
-    [quickSearch, settings, onUpdateSettings, onOpenMarketplace, onOpenInitLua]
+    [deferredQuickSearch, settings, onUpdateSettings, onOpenMarketplace, onOpenInitLua]
   );
 
   return (
@@ -752,4 +756,4 @@ export const Setting: React.FC<SettingProps> = ({
       />
     </>
   );
-};
+});

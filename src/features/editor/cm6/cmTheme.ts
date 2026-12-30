@@ -25,8 +25,10 @@ export function buildMfEditorTheme(opts: CmThemeOptions): Extension {
   const { palette, settings, effectiveFontSize } = opts;
   const isLight = Boolean(palette.isLight);
   const selectionBg = settings.selectionBackground
-    ? hexWithAlpha(settings.selectionBackground, isLight ? 0.28 : 0.34)
-    : hexWithAlpha(palette.accent, isLight ? 0.22 : 0.28);
+    ? hexWithAlpha(settings.selectionBackground, isLight ? 0.22 : 0.26)
+    : isLight
+      ? 'rgba(15, 23, 42, 0.12)'
+      : 'rgba(148, 163, 184, 0.22)';
   const activeLineBg = settings.highlightActiveLine
     ? hexWithAlpha(palette.surface, isLight ? 0.56 : 0.42)
     : 'transparent';
@@ -113,6 +115,7 @@ export function buildMfEditorTheme(opts: CmThemeOptions): Extension {
         userSelect: 'none',
         paddingLeft: '2px',
         paddingRight: '2px',
+        contain: 'layout style',
       },
       '.cm-lineNumbers .cm-gutterElement': {
         paddingLeft: '4px',
@@ -152,6 +155,12 @@ export function buildMfEditorTheme(opts: CmThemeOptions): Extension {
       },
       '.mf-visual-line': {
         backgroundColor: `${selectionBg} !important`,
+      },
+      '&.mf-select-all .cm-selectionBackground, &.mf-select-all.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground': {
+        backgroundColor: 'transparent !important',
+      },
+      '&.mf-select-all .cm-activeLine': {
+        backgroundColor: 'transparent !important',
       },
       '.cm-cursor, .cm-dropCursor': {
         borderLeft: `var(--mf-cursor-bl, 2px solid ${palette.accent})`,

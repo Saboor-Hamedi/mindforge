@@ -8,7 +8,7 @@
  *  - src/features/commandPalette/paletteItems.ts
  *  - src/utils/commands.ts (findCommandDoc)
  */
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AtSign, ChevronRight, Clock, Code2, Hash, Search, SlidersHorizontal, Terminal, X } from 'lucide-react';
 import { FileWithPath, IdeKeybinding, ThemeKind, ThemePalette } from '../../types';
@@ -121,36 +121,40 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 
   const kbByCmd = useMemo(() => buildShortcutMap(keybindings), [keybindings]);
 
+  const deferredQuery = useDeferredValue(query);
+
   const effectiveMode: PaletteMode = useMemo(() => {
-    if (mode === 'colon' && /^\d+$/.test(query.trim())) return 'line';
+    if (mode === 'colon' && /^\d+$/.test(deferredQuery.trim())) return 'line';
     return mode;
-  }, [mode, query]);
+  }, [mode, deferredQuery]);
 
   const items = useMemo(
     () =>
-      buildPaletteItems({
-        mode: effectiveMode,
-        cleanQuery: query.trim(),
-        files,
-        activeFile,
-        history,
-        kbByCmd,
-        palette,
-        onSelectFile,
-        onCreateFileByPath,
-        onRunCommand,
-        onOpenThemePicker: () => {
-          setMode('themes');
-          setQuery('');
-          setSelectedIdx(0);
-        },
-        onOpenIconThemePicker: () => {
-          setMode('icon-themes');
-          setQuery('');
-          setSelectedIdx(0);
-        },
-      }),
-    [effectiveMode, query, files, activeFile, history, kbByCmd, palette, onSelectFile, onCreateFileByPath, onRunCommand]
+      open
+        ? buildPaletteItems({
+            mode: effectiveMode,
+            cleanQuery: deferredQuery.trim(),
+            files,
+            activeFile,
+            history,
+            kbByCmd,
+            palette,
+            onSelectFile,
+            onCreateFileByPath,
+            onRunCommand,
+            onOpenThemePicker: () => {
+              setMode('themes');
+              setQuery('');
+              setSelectedIdx(0);
+            },
+            onOpenIconThemePicker: () => {
+              setMode('icon-themes');
+              setQuery('');
+              setSelectedIdx(0);
+            },
+          })
+        : [],
+    [open, effectiveMode, deferredQuery, files, activeFile, history, kbByCmd, palette, onSelectFile, onCreateFileByPath, onRunCommand]
   );
 
   useEffect(() => {
@@ -301,11 +305,17 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       }}
     >
       {effectiveMode === 'commands' ? (
-        <span className="shrink-0 font-mono text-sm font-semibold" style={{ color: palette.accent }}>
+        <span
+          className="shrink-0 bg-transparent font-mono text-sm font-semibold select-none"
+          style={{ color: palette.accent, backgroundColor: 'transparent' }}
+        >
           &gt;
         </span>
       ) : effectiveMode === 'colon' ? (
-        <span className="shrink-0 font-mono text-sm font-bold" style={{ color: palette.accent }}>
+        <span
+          className="shrink-0 bg-transparent font-mono text-sm font-bold select-none"
+          style={{ color: palette.accent, backgroundColor: 'transparent' }}
+        >
           :
         </span>
       ) : effectiveMode === 'symbols' ? (
@@ -399,16 +409,14 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       data-no-drag="true"
       data-dropdown="true"
       className={`mf-tooltip-pop fixed left-1/2 z-[1100] flex w-[94%] max-w-[580px] -translate-x-1/2 flex-col overflow-hidden rounded-[6px] ${
-        isBottomCmdline ? 'bottom-9' : 'top-2'
+        isBottomCmdline ? 'bottom-9' : 'top-[38px]'
       }`}
       style={{
-        backgroundColor: hexWithAlpha(palette.surface, palette.isLight ? 0.975 : 0.96),
-        backdropFilter: 'blur(12px) saturate(118%)',
-        WebkitBackdropFilter: 'blur(12px) saturate(118%)',
-        border: `1px solid ${hexWithAlpha(palette.border, palette.isLight ? 0.42 : 0.34)}`,
+        backgroundColor: palette.surface,
+        border: `1px solid ${hexWithAlpha(palette.border, palette.isLight ? 0.48 : 0.38)}`,
         boxShadow: palette.isLight
-          ? '0 10px 28px -8px rgba(15, 23, 42, 0.16), 0 2px 8px -2px rgba(15, 23, 42, 0.08)'
-          : '0 14px 36px -8px rgba(0, 0, 0, 0.58), 0 2px 10px -2px rgba(0, 0, 0, 0.32)',
+          ? '0 10px 26px -8px rgba(15, 23, 42, 0.14), 0 2px 8px -2px rgba(15, 23, 42, 0.06)'
+          : '0 12px 32px -8px rgba(0, 0, 0, 0.52), 0 2px 10px -2px rgba(0, 0, 0, 0.28)',
         fontFamily: '"Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif',
       }}
       onMouseDown={(e) => {
@@ -489,10 +497,10 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                     />
                   )}
                   <span
-                    className="truncate text-[12.5px]"
+                    className="truncate text-[12px]"
                     style={{
                       color: active ? palette.text : hexWithAlpha(palette.text, 0.9),
-                      fontWeight: active ? 500 : 400,
+                      fontWeight: active ? 700 : 500,
                       fontFamily: effectiveMode === 'colon' ? `"${fontFamily}", monospace` : undefined,
                     }}
                   >

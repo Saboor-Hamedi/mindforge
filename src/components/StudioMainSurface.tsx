@@ -1,4 +1,4 @@
-import React, { Suspense } from 'react';
+import React, { Suspense, useEffect, useRef, useState } from 'react';
 import {
   AppDataIndexSnapshot,
   AppMode,
@@ -13,20 +13,16 @@ import {
   ThemePalette,
   WorkspaceNode,
 } from '../types';
-import type { SettingsSection } from './SettingsStudio';
+import { SettingsStudio, type SettingsSection } from './SettingsStudio';
+import { MarketplaceView } from './MarketplaceView';
 import { serializeSettingsToLua } from '../utils/luaEngine';
 import { syncAppDataIndex } from '../utils/appDataIndex';
 import { SEED_WORKSPACE } from '../data/seedWorkspace';
 import { loadTabs } from '../utils/storage';
+import { popPreviousAppMode, recordAppModeTransition } from '../utils/appModeHistory';
 import { hexWithAlpha } from '../data/themes';
 import { GlobalViewLoader } from './ui/GlobalViewLoader';
 
-const SettingsStudio = React.lazy(() =>
-  import('./SettingsStudio').then((m) => ({ default: m.SettingsStudio }))
-);
-const MarketplaceView = React.lazy(() =>
-  import('./MarketplaceView').then((m) => ({ default: m.MarketplaceView }))
-);
 const KnowledgeGraphView = React.lazy(() =>
   import('./KnowledgeGraphView').then((m) => ({ default: m.KnowledgeGraphView }))
 );
@@ -147,6 +143,23 @@ export const StudioMainSurface: React.FC<StudioMainSurfaceProps> = ({
   children,
 }) => {
   const isTwoPaneStudio = appMode === 'settings';
+  const prevAppModeRef = useRef<AppMode>(appMode);
+  const [hasOpenedSettings, setHasOpenedSettings] = useState(appMode === 'settings');
+  const [hasOpenedMarketplace, setHasOpenedMarketplace] = useState(appMode === 'marketplace');
+
+  useEffect(() => {
+    if (prevAppModeRef.current !== appMode) {
+      recordAppModeTransition(prevAppModeRef.current, appMode);
+      prevAppModeRef.current = appMode;
+    }
+    if (appMode === 'settings') setHasOpenedSettings(true);
+    if (appMode === 'marketplace') setHasOpenedMarketplace(true);
+  }, [appMode]);
+
+  const showSettings = hasOpenedSettings || appMode === 'settings';
+  const showMarketplace = hasOpenedMarketplace || appMode === 'marketplace';
+  const isSecondaryStudio =
+    appMode !== 'normal' && appMode !== 'settings' && appMode !== 'marketplace';
 
   return (
     <main
@@ -159,76 +172,86 @@ export const StudioMainSurface: React.FC<StudioMainSurfaceProps> = ({
             : `0 8px 26px -8px rgba(0, 0, 0, 0.48), 0 0 0 1px ${hexWithAlpha(palette.border, 0.24)}`,
       }}
     >
-      {appMode === 'normal' ? (
-        children
-      ) : (
+      {appMode === 'normal' && children}
+
+      {/* Eagerly imported & kept mounted after first open for instant 0ms switching */}
+      {showSettings && (
+        <div className={appMode === 'settings' ? 'flex min-h-0 min-w-0 flex-1 flex-col' : 'hidden'}>
+          <SettingsStudio
+            isActive={appMode === 'settings'}
+            settings={settings}
+            palette={palette}
+            sidebarWidth={sidebarWidth}
+            onResizeSidebarWidth={onResizeSidebarWidth}
+            initLuaSource={initLuaFile?.content ?? serializeSettingsToLua(settings, customKeymaps)}
+            allNodes={nodes}
+            appDataIndex={appDataIndex}
+            initialSection={settingsInitialSection}
+            onUpdateSettings={updateSettings}
+            onSyncSettingsToLua={syncSettingsToLua}
+            onOpenInitLua={() => (initLuaFile ? openFileById(initLuaFile.id) : executeCommand(':lua'))}
+            onImportInitLuaSource={importInitLuaSource}
+            onOpenSettingsDocs={() => {
+              setDocsInitialPageId('settings-reference');
+              setAppMode('doc');
+            }}
+            onReindexAppData={() => setAppDataIndex(syncAppDataIndex(settings))}
+            onCreatePythonDbScript={(path, content) => createNodeByPath('file', null, path, content)}
+            onOpenUpdateWizard={() => setAppMode('changelog')}
+            onOpenMarketplace={() => setAppMode('marketplace')}
+            onExportVault={exportVaultJson}
+            onImportFiles={(fl) => void importFiles(fl)}
+            onResetVault={() => {
+              setNodes(SEED_WORKSPACE);
+              const seededTabs = loadTabs(SEED_WORKSPACE);
+              setTabs(seededTabs);
+              setActiveFileId(seededTabs[0]?.fileId ?? null);
+              setAppMode('normal');
+              showToast('Restored starter IDE workspace');
+            }}
+            onStatusToast={showToast}
+            onClose={() => setAppMode(popPreviousAppMode('settings'))}
+          />
+        </div>
+      )}
+
+      {showMarketplace && (
+        <div className={appMode === 'marketplace' ? 'flex min-h-0 min-w-0 flex-1 flex-col' : 'hidden'}>
+          {!settings.zenMode && tabBarNode}
+          <MarketplaceView
+            isActive={appMode === 'marketplace'}
+            installedPlugins={settings.installedPlugins}
+            disabledPlugins={settings.disabledPlugins}
+            activeCustomThemeId={settings.customThemeId}
+            sidebarWidth={sidebarWidth}
+            onResizeSidebarWidth={onResizeSidebarWidth}
+            palette={palette}
+            fontFamily={settings.fontFamily}
+            onInstallPlugin={handleInstallPlugin}
+            onUninstallPlugin={handleUninstallPlugin}
+            onTogglePluginEnabled={handleTogglePluginEnabled}
+            onApplyCustomTheme={(themeId) => {
+              if (settings.customThemeId && settings.customThemeId !== themeId) {
+                void import('../features/marketplace/openVsxThemes').then((m) =>
+                  m.recordThemeHistory(settings.customThemeId)
+                );
+              }
+              updateSettings({ customThemeId: themeId });
+            }}
+            onStatusToast={showToast}
+            onSyncPluginsToLua={syncSettingsToLua}
+            onOpenInitLua={() => (initLuaFile ? openFileById(initLuaFile.id) : executeCommand(':lua'))}
+            onClose={() => setAppMode(popPreviousAppMode('marketplace'))}
+          />
+        </div>
+      )}
+
+      {isSecondaryStudio && (
         <Suspense fallback={<GlobalViewLoader palette={palette} />}>
         <>
           {/* Keep EditorTabBar visible on tab-based studio views (Project Graph, Schema Graph, Docs, Changelog, Stats, Help, Scan) */}
-          {!isTwoPaneStudio && !settings.zenMode && tabBarNode}
-          {appMode === 'settings' ? (
-        <SettingsStudio
-          settings={settings}
-          palette={palette}
-          sidebarWidth={sidebarWidth}
-          onResizeSidebarWidth={onResizeSidebarWidth}
-          initLuaSource={initLuaFile?.content ?? serializeSettingsToLua(settings, customKeymaps)}
-          allNodes={nodes}
-          appDataIndex={appDataIndex}
-          initialSection={settingsInitialSection}
-          onUpdateSettings={updateSettings}
-          onSyncSettingsToLua={syncSettingsToLua}
-          onOpenInitLua={() => (initLuaFile ? openFileById(initLuaFile.id) : executeCommand(':lua'))}
-          onImportInitLuaSource={importInitLuaSource}
-          onOpenSettingsDocs={() => {
-            setDocsInitialPageId('settings-reference');
-            setAppMode('doc');
-          }}
-          onReindexAppData={() => setAppDataIndex(syncAppDataIndex(settings))}
-          onCreatePythonDbScript={(path, content) => createNodeByPath('file', null, path, content)}
-          onOpenUpdateWizard={() => setAppMode('changelog')}
-          onOpenMarketplace={() => setAppMode('marketplace')}
-          onExportVault={exportVaultJson}
-          onImportFiles={(fl) => void importFiles(fl)}
-          onResetVault={() => {
-            setNodes(SEED_WORKSPACE);
-            const seededTabs = loadTabs(SEED_WORKSPACE);
-            setTabs(seededTabs);
-            setActiveFileId(seededTabs[0]?.fileId ?? null);
-            setAppMode('normal');
-            showToast('Restored starter IDE workspace');
-          }}
-          onStatusToast={showToast}
-          onClose={() => setAppMode('normal')}
-        />
-      ) : appMode === 'marketplace' ? (
-        <MarketplaceView
-          installedPlugins={settings.installedPlugins}
-          disabledPlugins={settings.disabledPlugins}
-          activeCustomThemeId={settings.customThemeId}
-          sidebarWidth={sidebarWidth}
-          onResizeSidebarWidth={onResizeSidebarWidth}
-          palette={palette}
-          fontFamily={settings.fontFamily}
-          onInstallPlugin={handleInstallPlugin}
-          onUninstallPlugin={handleUninstallPlugin}
-          onTogglePluginEnabled={handleTogglePluginEnabled}
-          onApplyCustomTheme={(themeId) => {
-            if (settings.customThemeId && settings.customThemeId !== themeId) {
-              void import('../features/marketplace/openVsxThemes').then((m) =>
-                m.recordThemeHistory(settings.customThemeId)
-              );
-            }
-            updateSettings({ customThemeId: themeId });
-          }}
-          onStatusToast={showToast}
-          onSyncPluginsToLua={syncSettingsToLua}
-          onOpenInitLua={() => (initLuaFile ? openFileById(initLuaFile.id) : executeCommand(':lua'))}
-          onClose={() => setAppMode('normal')}
-        />
-      ) : (
-        <Suspense fallback={<GlobalViewLoader palette={palette} />}>
-        {appMode === 'graph' ? (
+          {!settings.zenMode && tabBarNode}
+          {appMode === 'graph' ? (
         <KnowledgeGraphView
           nodes={nodes}
           files={files}
@@ -327,8 +350,6 @@ export const StudioMainSurface: React.FC<StudioMainSurfaceProps> = ({
         />
       ) : (
         children
-      )}
-        </Suspense>
       )}
         </>
         </Suspense>

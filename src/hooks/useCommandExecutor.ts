@@ -20,6 +20,7 @@ import { formatPythonCode } from '../utils/pythonEngine';
 import { formatSqlCode } from '../utils/sqlEngine';
 import { formatCss, formatHtml, formatJson } from '../features/editor/utils/webFormatter';
 import { createNewWindowUrl, saveSettings, saveWorkspace } from '../utils/storage';
+import { popPreviousAppMode } from '../utils/appModeHistory';
 import { openNewIdeWindow } from '../utils/tauriBridge';
 import { fsPickFolder, fsWriteTextFile, joinDiskPath } from '../utils/tauriBridge';
 import { VimState } from '../utils/vimEngine';
@@ -274,7 +275,7 @@ export function useCommandExecutor({
         case 'extensions':
         case 'marketplace':
         case 'mason':
-          setAppMode((m) => (m === 'marketplace' ? 'normal' : 'marketplace'));
+          setAppMode((m) => (m === 'marketplace' ? popPreviousAppMode('marketplace') : 'marketplace'));
           break;
         case 'live':
         case 'liveserver':
@@ -675,7 +676,7 @@ export function useCommandExecutor({
         case 'setting':
         case 'settings':
           setSettingsInitialSection('appearance');
-          setAppMode((m) => (m === 'settings' ? 'normal' : 'settings'));
+          setAppMode((m) => (m === 'settings' ? popPreviousAppMode('settings') : 'settings'));
           break;
         case 'preview':
           setSplitFileId(null);

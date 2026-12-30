@@ -18,7 +18,7 @@ function serializeStore(): string {
   for (const [k, v] of store.entries()) {
     obj[k] = v;
   }
-  return `${JSON.stringify(obj, null, 2)}\n`;
+  return JSON.stringify(obj);
 }
 
 export const MAX_CONFIG_KEY_BYTES = 64 * 1024;

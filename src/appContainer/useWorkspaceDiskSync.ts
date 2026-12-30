@@ -8,7 +8,7 @@
 import { useCallback, useEffect, useRef } from 'react';
 import type { AppMode, OpenTab, WorkspaceNode } from '../types';
 import { SEED_WORKSPACE } from '../data/seedWorkspace';
-import { inferLanguageFromName } from '../utils/workspace';
+import { buildNodePathMap, inferLanguageFromName } from '../utils/workspace';
 import {
   loadRecentProjects,
   loadWorkspaceSessionTabs,
@@ -414,19 +414,19 @@ export function useWorkspaceDiskSync({
         try {
           const entries = await fsReadWorkspaceDir(workspaceRootPath);
           const currentNodes = nodesRef.current;
-          const currentPathMap = nodePathMapRef.current;
+          // Build full path map covering BOTH folders and files (nodePathMap only indexes files)
+          const fullPathMap = buildNodePathMap(currentNodes);
 
           const existingByRel = new Map<string, WorkspaceNode>();
-          for (const n of currentNodes) {
-            const p = currentPathMap.get(n.id);
-            if (p) existingByRel.set(p, n);
-          }
-
           const folderIdByRel = new Map<string, string>();
           for (const n of currentNodes) {
+            const rawPath = fullPathMap.get(n.id);
+            if (!rawPath) continue;
+            const norm = rawPath.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
             if (n.kind === 'folder') {
-              const p = currentPathMap.get(n.id);
-              if (p) folderIdByRel.set(p, n.id);
+              if (!folderIdByRel.has(norm)) folderIdByRel.set(norm, n.id);
+            } else if (!existingByRel.has(norm)) {
+              existingByRel.set(norm, n);
             }
           }
 
@@ -435,10 +435,11 @@ export function useWorkspaceDiskSync({
           const nowIso = new Date().toISOString();
 
           const ensureFolder = (relDir: string): string | null => {
-            if (!relDir) return null;
-            const hit = folderIdByRel.get(relDir);
+            const cleanDir = relDir.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+            if (!cleanDir) return null;
+            const hit = folderIdByRel.get(cleanDir);
             if (hit) return hit;
-            const parts = relDir.split('/').filter(Boolean);
+            const parts = cleanDir.split('/').filter(Boolean);
             let curParent: string | null = null;
             let acc = '';
             for (const seg of parts) {
@@ -464,7 +465,8 @@ export function useWorkspaceDiskSync({
           };
 
           for (const entry of entries) {
-            const relPath = entry.path.replace(/\\/g, '/');
+            const relPath = entry.path.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+            if (!relPath) continue;
             if (entry.isDir) {
               ensureFolder(relPath);
               continue;
@@ -476,7 +478,7 @@ export function useWorkspaceDiskSync({
               const parentId = ensureFolder(parentRel);
               const fileId = `file_disk_${relPath.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
               const content = (entry as { content?: string }).content ?? '';
-              additions.push({
+              const newFile: WorkspaceNode = {
                 id: fileId,
                 name: entry.name,
                 kind: 'file',
@@ -485,7 +487,9 @@ export function useWorkspaceDiskSync({
                 content,
                 createdAt: nowIso,
                 updatedAt: nowIso,
-              });
+              };
+              existingByRel.set(relPath, newFile);
+              additions.push(newFile);
             } else if (
               existing.kind === 'file' &&
               typeof (entry as { content?: string }).content === 'string'
@@ -499,10 +503,26 @@ export function useWorkspaceDiskSync({
 
           if (additions.length > 0 || updates.size > 0) {
             setNodes((prev) => {
-              const next = prev.map((n) =>
-                updates.has(n.id) ? { ...n, content: updates.get(n.id)!, updatedAt: nowIso } : n
-              );
-              return additions.length > 0 ? [...next, ...additions] : next;
+              const seenIds = new Set<string>();
+              const seenKeys = new Set<string>();
+              const next: WorkspaceNode[] = [];
+              for (const n of prev) {
+                const key = `${n.parentId ?? ''}\0${n.kind}\0${n.name}`;
+                if (seenIds.has(n.id) || seenKeys.has(key)) continue;
+                seenIds.add(n.id);
+                seenKeys.add(key);
+                next.push(
+                  updates.has(n.id) ? { ...n, content: updates.get(n.id)!, updatedAt: nowIso } : n
+                );
+              }
+              for (const add of additions) {
+                const key = `${add.parentId ?? ''}\0${add.kind}\0${add.name}`;
+                if (seenIds.has(add.id) || seenKeys.has(key)) continue;
+                seenIds.add(add.id);
+                seenKeys.add(key);
+                next.push(add);
+              }
+              return next;
             });
             if (updates.size > 0) {
               setSavedBaselines((prev) => {

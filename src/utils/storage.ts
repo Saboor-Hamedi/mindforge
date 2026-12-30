@@ -323,11 +323,14 @@ export function saveWorkspaceSessionTabs(rootPath: string, session: WorkspaceSes
   }
 }
 
+let lastSavedInitLuaContent: string | null = null;
+
 export function saveWorkspace(nodes: WorkspaceNode[]): void {
   // Never store project files inside app_config.json — project files live directly on disk.
   // Only persist the user's compact `.mindforge/init.lua` config string (and mirror to `~/.mindforge/init.lua`).
   const initLua = nodes.find((n) => n.id === 'file_init_lua');
-  if (initLua && typeof initLua.content === 'string') {
+  if (initLua && typeof initLua.content === 'string' && initLua.content !== lastSavedInitLuaContent) {
+    lastSavedInitLuaContent = initLua.content;
     safeWrite(KEYS.initLua, initLua.content);
     void writeStandaloneInitLua(initLua.content);
   }

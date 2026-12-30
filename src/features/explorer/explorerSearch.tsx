@@ -5,7 +5,7 @@
  * grouped collapsible file matches, and single-file or Replace All operations.
  * @calledBy src/components/ExplorerSidebar.tsx
  */
-import React, { useMemo, useState } from 'react';
+import React, { useDeferredValue, useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight, Filter, Replace, ReplaceAll, X } from 'lucide-react';
 import { FileWithPath, ThemePalette } from '../../types';
 import { hexWithAlpha } from '../../data/themes';
@@ -50,8 +50,11 @@ export const ExplorerSearchPane: React.FC<ExplorerSearchPaneProps> = ({
   const [searchRegex, setSearchRegex] = useState(false);
   const [collapsedSearchFiles, setCollapsedSearchFiles] = useState<Record<string, boolean>>({});
 
+  const deferredQuery = useDeferredValue(searchQuery);
+  const deferredInclude = useDeferredValue(searchInclude);
+
   const searchData = useMemo(() => {
-    const raw = searchQuery.trim();
+    const raw = deferredQuery.trim();
     if (!raw) {
       return { hits: [] as SearchHit[], invalidRegex: false, compiledRegex: null as RegExp | null };
     }
@@ -66,7 +69,7 @@ export const ExplorerSearchPane: React.FC<ExplorerSearchPaneProps> = ({
       return { hits: [] as SearchHit[], invalidRegex: true, compiledRegex: null };
     }
 
-    const includeTokens = searchInclude
+    const includeTokens = deferredInclude
       .split(',')
       .map((t) => t.trim().toLowerCase())
       .filter(Boolean);
@@ -106,7 +109,7 @@ export const ExplorerSearchPane: React.FC<ExplorerSearchPaneProps> = ({
       }
     }
     return { hits: results, invalidRegex: false, compiledRegex: rx };
-  }, [searchQuery, searchCase, searchWholeWord, searchRegex, searchInclude, visibleFiles]);
+  }, [deferredQuery, searchCase, searchWholeWord, searchRegex, deferredInclude, visibleFiles]);
 
   const searchHits = searchData.hits;
   const searchGroups = useMemo(() => {
@@ -152,8 +155,8 @@ export const ExplorerSearchPane: React.FC<ExplorerSearchPaneProps> = ({
             type="button"
             onClick={() => setShowReplace((v) => !v)}
             data-tooltip={showReplace ? 'Hide replace' : 'Toggle replace'}
-            className="shrink-0 cursor-pointer rounded p-0.5 opacity-60 transition-opacity hover:opacity-100"
-            style={{ color: showReplace ? palette.accent : palette.muted }}
+            className="shrink-0 cursor-pointer bg-transparent p-0.5 opacity-60 transition-opacity hover:opacity-100"
+            style={{ color: showReplace ? palette.accent : palette.muted, backgroundColor: 'transparent' }}
           >
             {showReplace ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
           </button>
@@ -327,7 +330,7 @@ export const ExplorerSearchPane: React.FC<ExplorerSearchPaneProps> = ({
             const isCollapsed = Boolean(collapsedSearchFiles[group.file.id]);
             return (
               <div key={group.file.id} className="space-y-0.5">
-                <div className="group/file flex items-center justify-between gap-1 rounded px-1 py-0.5 text-[11px] transition-colors hover:bg-[var(--mf-hover)]">
+                <div className="group/file flex items-center justify-between gap-2 rounded-[5px] px-1.5 py-1 transition-colors hover:bg-[var(--mf-hover)]">
                   <button
                     type="button"
                     onClick={() =>
@@ -336,7 +339,8 @@ export const ExplorerSearchPane: React.FC<ExplorerSearchPaneProps> = ({
                         [group.file.id]: !prev[group.file.id],
                       }))
                     }
-                    className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left"
+                    className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 bg-transparent text-left"
+                    style={{ backgroundColor: 'transparent' }}
                   >
                     {isCollapsed ? (
                       <ChevronRight className="h-3 w-3 shrink-0 opacity-50" />
@@ -344,9 +348,17 @@ export const ExplorerSearchPane: React.FC<ExplorerSearchPaneProps> = ({
                       <ChevronDown className="h-3 w-3 shrink-0 opacity-50" />
                     )}
                     <FileTypeIcon name={group.file.name} theme={iconTheme} mutedColor={palette.muted} />
-                    <span className="truncate font-medium" style={{ color: palette.text }}>
-                      {group.file.path}
+                    <span className="truncate text-[12px] font-bold tracking-tight" style={{ color: palette.text }}>
+                      {group.file.name}
                     </span>
+                    {group.file.path !== group.file.name && (
+                      <span
+                        className="truncate text-[10.5px] font-normal opacity-55"
+                        style={{ color: palette.muted }}
+                      >
+                        {group.file.path.slice(0, Math.max(0, group.file.path.length - group.file.name.length - 1))}
+                      </span>
+                    )}
                   </button>
                   <div className="flex shrink-0 items-center gap-1.5">
                     {showReplace && onReplaceInFiles && (
@@ -360,7 +372,7 @@ export const ExplorerSearchPane: React.FC<ExplorerSearchPaneProps> = ({
                         <Replace className="h-3 w-3" />
                       </button>
                     )}
-                    <span className="text-[10px] tabular-nums opacity-60" style={{ color: palette.muted }}>
+                    <span className="text-[10.5px] tabular-nums opacity-60" style={{ color: palette.muted }}>
                       {group.hits.length}
                     </span>
                   </div>
@@ -371,29 +383,29 @@ export const ExplorerSearchPane: React.FC<ExplorerSearchPaneProps> = ({
                       key={`${hit.file.id}_${hit.lineNumber}_${idx}`}
                       type="button"
                       onClick={() => onSelectFile(hit.file.id, hit.offset)}
-                      className="flex w-full cursor-pointer items-baseline gap-2 rounded-md py-1 pr-2 pl-4 text-left transition-colors hover:bg-[var(--mf-hover)]"
+                      className="flex w-full cursor-pointer items-baseline justify-between gap-2.5 rounded-[4px] py-1 pr-2 pl-5 text-left transition-colors hover:bg-[var(--mf-hover)]"
                     >
                       <span
-                        className="w-5 shrink-0 text-right text-[10px] tabular-nums opacity-45"
-                        style={{ color: palette.muted }}
-                      >
-                        {hit.lineNumber}
-                      </span>
-                      <span
-                        className="min-w-0 flex-1 truncate text-[11px]"
-                        style={{ color: hexWithAlpha(palette.text, 0.85) }}
+                        className="min-w-0 flex-1 truncate font-mono text-[11px] leading-[1.45]"
+                        style={{ color: hexWithAlpha(palette.text, 0.78) }}
                       >
                         {hit.text.slice(0, hit.matchStart)}
                         <mark
-                          className="rounded-xs px-0.5"
+                          className="rounded-[2px] px-0.5 font-medium"
                           style={{
-                            backgroundColor: hexWithAlpha(palette.accent, 0.25),
+                            backgroundColor: hexWithAlpha(palette.accent, 0.16),
                             color: palette.text,
                           }}
                         >
                           {hit.text.slice(hit.matchStart, hit.matchEnd)}
                         </mark>
                         {hit.text.slice(hit.matchEnd)}
+                      </span>
+                      <span
+                        className="shrink-0 font-mono text-[10px] tabular-nums opacity-45"
+                        style={{ color: palette.muted }}
+                      >
+                        L{hit.lineNumber}
                       </span>
                     </button>
                   ))}

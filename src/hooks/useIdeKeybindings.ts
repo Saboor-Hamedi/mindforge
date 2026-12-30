@@ -12,6 +12,7 @@ import {
 import { SettingsSection } from '../components/SettingsStudio';
 import { eventToKeyCombo, normalizeKeyCombo } from '../utils/vscodeImport';
 import { saveWorkspace } from '../utils/storage';
+import { popPreviousAppMode } from '../utils/appModeHistory';
 import { fsWriteTextFile, joinDiskPath } from '../utils/tauriBridge';
 import { PythonDebugSession } from './usePythonDebugger';
 import { extractStatementAtCursor, isDestructiveSql } from '../features/sql/sqlStatement';
@@ -76,22 +77,33 @@ export function useIdeKeybindings(options: UseIdeKeybindingsOptions) {
   const latestRef = useRef(options);
   latestRef.current = options;
 
-  const comboToAction = useMemo(() => {
+  const { comboToAction, plainSingleKeys } = useMemo(() => {
     const map = new Map<string, KeybindingActionId>();
+    const plain = new Set<string>();
     for (const kb of options.settings.keybindings) {
       const norm = normalizeKeyCombo(kb.keys);
       if (norm && !map.has(norm)) {
         map.set(norm, kb.id);
+        if (norm.length === 1 && !norm.includes('+')) {
+          plain.add(norm);
+        }
       }
     }
-    return map;
+    return { comboToAction: map, plainSingleKeys: plain };
   }, [options.settings.keybindings]);
 
   const comboToActionRef = useRef(comboToAction);
   comboToActionRef.current = comboToAction;
+  const plainSingleKeysRef = useRef(plainSingleKeys);
+  plainSingleKeysRef.current = plainSingleKeys;
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      // Ultra-fast O(1) bailout for normal unmodified typing keys before any DOM query or destructuring
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.length === 1 && !plainSingleKeysRef.current.has(e.key.toLowerCase())) {
+        return;
+      }
+
       // Never fire IDE shortcuts while the centered Keybinding Recorder Modal is capturing keys
       if (document.querySelector('[data-keybinding-recorder="true"]')) return;
 
@@ -343,8 +355,9 @@ export function useIdeKeybindings(options: UseIdeKeybindingsOptions) {
             if (e.repeat) return;
             setSettingsInitialSection('appearance');
             if (appMode === 'settings') {
-              setAppMode('normal');
-              focusActiveEditor();
+              const target = popPreviousAppMode('settings');
+              setAppMode(target);
+              if (target === 'normal') focusActiveEditor();
             } else {
               setAppMode('settings');
             }
@@ -398,8 +411,9 @@ export function useIdeKeybindings(options: UseIdeKeybindingsOptions) {
           case 'openMarketplace':
             if (e.repeat) return;
             if (appMode === 'marketplace') {
-              setAppMode('normal');
-              focusActiveEditor();
+              const target = popPreviousAppMode('marketplace');
+              setAppMode(target);
+              if (target === 'normal') focusActiveEditor();
             } else {
               setAppMode('marketplace');
               window.setTimeout(() => {

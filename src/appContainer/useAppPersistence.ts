@@ -34,7 +34,6 @@ import { FileSnapshot, saveFileHistory } from '../utils/fileHistory';
 import { syncAppDataIndex } from '../utils/appDataIndex';
 import { idbSet, scheduleIdleTask } from '../utils/indexedStorage';
 import { syncWorkspaceIndex } from '../utils/workspaceIndexClient';
-import { hashFileContent } from '../features/agent/mentorMemory';
 import { buildNodePathMap } from '../utils/workspace';
 
 interface UseAppPersistenceArgs {
@@ -103,7 +102,8 @@ export function useAppPersistence({
   const latestScansRef = useRef(scans);
   const latestCmdHistoryRef = useRef(cmdHistory);
   const latestAiMessagesRef = useRef(aiMessages);
-  const lastSyncedIndexRef = useRef<Map<string, string>>(new Map());
+  const lastSyncedNodeRef = useRef<Map<string, WorkspaceNode>>(new Map());
+  const cachedPathMapRef = useRef<{ len: number; firstId: string; lastId: string; map: Map<string, string> } | null>(null);
   latestSettingsRef.current = settings;
   latestTabsRef.current = tabs;
   latestActiveFileIdRef.current = activeFileId;
@@ -111,33 +111,46 @@ export function useAppPersistence({
   latestCmdHistoryRef.current = cmdHistory;
   latestAiMessagesRef.current = aiMessages;
 
-  // Persist workspace nodes off the hot typing path + mirror asynchronously to IndexedDB
-  // Only transmit changed or newly added files to the search indexer.
+  // Persist only changed init.lua + transmit only reference-changed files to the search indexer.
+  // Never structured-clone the entire project tree into IndexedDB on the main thread.
   useDebouncedIdleEffect(
     () => {
       saveWorkspace(nodes);
-      void idbSet('workspace_nodes', nodes);
-      const prevMap = lastSyncedIndexRef.current;
-      const changed: Array<{ id: string; path: string; name: string; content: string }> = [];
-      const seenIds = new Set<string>();
-      const pathMap = buildNodePathMap(nodes);
+      const prevNodeMap = lastSyncedNodeRef.current;
+      const changedNodes: WorkspaceNode[] = [];
       for (let i = 0; i < nodes.length; i++) {
         const n = nodes[i];
         if (n.kind !== 'file') continue;
-        seenIds.add(n.id);
-        const content = n.content ?? '';
-        const relPath = pathMap.get(n.id) ?? n.name;
-        const sig = `${relPath}\0${hashFileContent(content)}`;
-        if (prevMap.get(n.id) !== sig) {
-          prevMap.set(n.id, sig);
-          changed.push({ id: n.id, path: relPath, name: n.name, content });
+        if (prevNodeMap.get(n.id) !== n) {
+          prevNodeMap.set(n.id, n);
+          changedNodes.push(n);
         }
       }
-      for (const id of Array.from(prevMap.keys())) {
-        if (!seenIds.has(id)) prevMap.delete(id);
+      if (nodes.length < prevNodeMap.size) {
+        const seenIds = new Set<string>();
+        for (let i = 0; i < nodes.length; i++) {
+          if (nodes[i].kind === 'file') seenIds.add(nodes[i].id);
+        }
+        for (const id of Array.from(prevNodeMap.keys())) {
+          if (!seenIds.has(id)) prevNodeMap.delete(id);
+        }
       }
-      if (changed.length > 0) {
-        syncWorkspaceIndex(changed);
+      if (changedNodes.length > 0) {
+        const firstId = nodes[0]?.id ?? '';
+        const lastId = nodes[nodes.length - 1]?.id ?? '';
+        let pathMap = cachedPathMapRef.current;
+        if (!pathMap || pathMap.len !== nodes.length || pathMap.firstId !== firstId || pathMap.lastId !== lastId) {
+          pathMap = { len: nodes.length, firstId, lastId, map: buildNodePathMap(nodes) };
+          cachedPathMapRef.current = pathMap;
+        }
+        syncWorkspaceIndex(
+          changedNodes.map((n) => ({
+            id: n.id,
+            path: pathMap!.map.get(n.id) ?? n.name,
+            name: n.name,
+            content: n.content ?? '',
+          }))
+        );
       }
     },
     [nodes],
@@ -195,7 +208,7 @@ export function useAppPersistence({
     800
   );
 
-  // Flush batched keystrokes every 3s without per-key re-renders (skip work when hidden)
+  // Flush batched keystrokes every 15s (off the active typing burst so AppContainer doesn't re-render every 3s)
   useEffect(() => {
     const id = window.setInterval(() => {
       if (document.visibilityState !== 'visible') return;
@@ -218,7 +231,7 @@ export function useAppPersistence({
             : d
         );
       });
-    }, 3000);
+    }, 15000);
     return () => window.clearInterval(id);
   }, [pendingKeystrokesRef, setActivity]);
 

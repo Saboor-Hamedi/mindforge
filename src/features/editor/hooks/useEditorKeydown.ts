@@ -149,6 +149,12 @@ export function useEditorKeydown({
   applyQuickFix,
 }: UseEditorKeydownArgs) {
   const acTimerRef = useRef<number | null>(null);
+  const keybindingMapCacheRef = useRef<{
+    source: AppSettings['keybindings'] | null;
+    byCombo: Map<string, AppSettings['keybindings'][number]['id']>;
+    boundIds: Set<AppSettings['keybindings'][number]['id']>;
+  }>({ source: null, byCombo: new Map(), boundIds: new Set() });
+
   useEffect(() => {
     return () => {
       if (acTimerRef.current !== null) window.clearTimeout(acTimerRef.current);
@@ -167,19 +173,74 @@ export function useEditorKeydown({
       }
 
       const mod = e.ctrlKey || e.metaKey;
+      const currentVimNow = vimRef.current;
+
+      // Ultra-fast Insert-mode hot path for plain character typing (98+ WPM bursts):
+      // skips all shortcut map lookups, Vim checks, and modal guards when no popup is open.
+      if (
+        !mod &&
+        !e.altKey &&
+        e.key.length === 1 &&
+        currentVimNow.subMode === 'insert' &&
+        !autocomplete &&
+        !quickFixMenu
+      ) {
+        playTypingSound(e.repeat, 'type');
+        if (!e.repeat) onRecordKeystrokeRef.current();
+        if (/[A-Za-z0-9_$.\/[\]<:!#@*+>-]/.test(e.key)) {
+          const isImmediateTrigger =
+            e.key === '!' ||
+            e.key === '.' ||
+            e.key === '<' ||
+            e.key === ':' ||
+            e.key === '*' ||
+            (e.key >= '0' && e.key <= '9');
+          if (acTimerRef.current !== null) window.clearTimeout(acTimerRef.current);
+          acTimerRef.current = window.setTimeout(() => {
+            acTimerRef.current = null;
+            const liveView = viewRef.current;
+            if (!liveView) return;
+            const head = liveView.state.selection.main.head;
+            if (!isImmediateTrigger) {
+              const line = liveView.state.doc.lineAt(head);
+              const lineBefore = line.text.slice(0, head - line.from);
+              if (!/[A-Za-z0-9_]{2,}$|[!.<:*\/[\]-]$/.test(lineBefore)) {
+                return;
+              }
+            }
+            updateAutocompleteAt(liveView.state.doc.toString(), head, false);
+          }, isImmediateTrigger ? 40 : 180);
+        } else if (e.key === ' ' || e.key === ';' || e.key === ',') {
+          if (acTimerRef.current !== null) {
+            window.clearTimeout(acTimerRef.current);
+            acTimerRef.current = null;
+          }
+        }
+        return;
+      }
+
       const key = e.key.toLowerCase();
       const isFunctionKey = e.key.length >= 2 && e.key[0] === 'F' && e.key.charCodeAt(1) >= 48 && e.key.charCodeAt(1) <= 57;
 
       const pressedCombo = mod || e.altKey || isFunctionKey ? eventToKeyCombo(e.nativeEvent) : '';
       const matchesAction = (id: AppSettings['keybindings'][number]['id'], fallback: string) => {
         if (!pressedCombo) return false;
-        const bound = settingsRef.current.keybindings.find((k) => k.id === id);
-        const combo = normalizeKeyCombo(bound ? bound.keys : fallback);
-        if (!combo || pressedCombo !== combo) return false;
-        const claimedByOther = settingsRef.current.keybindings.some(
-          (k) => k.id !== id && normalizeKeyCombo(k.keys) === pressedCombo
-        );
-        return !claimedByOther;
+        const kbs = settingsRef.current.keybindings;
+        if (keybindingMapCacheRef.current.source !== kbs) {
+          const byCombo = new Map<string, AppSettings['keybindings'][number]['id']>();
+          const boundIds = new Set<AppSettings['keybindings'][number]['id']>();
+          for (let i = 0; i < kbs.length; i++) {
+            const kb = kbs[i];
+            boundIds.add(kb.id);
+            const norm = normalizeKeyCombo(kb.keys);
+            if (norm && !byCombo.has(norm)) byCombo.set(norm, kb.id);
+          }
+          keybindingMapCacheRef.current = { source: kbs, byCombo, boundIds };
+        }
+        const { byCombo, boundIds } = keybindingMapCacheRef.current;
+        const owner = byCombo.get(pressedCombo);
+        if (owner) return owner === id;
+        return !boundIds.has(id) && normalizeKeyCombo(fallback) === pressedCombo;
       };
 
       // Dynamic Zoom shortcuts

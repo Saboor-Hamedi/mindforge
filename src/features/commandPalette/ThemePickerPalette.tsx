@@ -234,15 +234,13 @@ export const ThemePickerPalette: React.FC<ThemePickerPaletteProps> = ({
       aria-label="Select Color Theme"
       data-no-drag="true"
       data-dropdown="true"
-      className="mf-tooltip-pop fixed top-2 left-1/2 z-[1100] flex w-[94%] max-w-[580px] -translate-x-1/2 flex-col overflow-hidden rounded-[6px]"
+      className="mf-tooltip-pop fixed top-[38px] left-1/2 z-[1100] flex w-[94%] max-w-[580px] -translate-x-1/2 flex-col overflow-hidden rounded-[6px]"
       style={{
-        backgroundColor: hexWithAlpha(palette.surface, palette.isLight ? 0.975 : 0.96),
-        backdropFilter: 'blur(12px) saturate(118%)',
-        WebkitBackdropFilter: 'blur(12px) saturate(118%)',
-        border: `1px solid ${hexWithAlpha(palette.border, palette.isLight ? 0.42 : 0.34)}`,
+        backgroundColor: palette.surface,
+        border: `1px solid ${hexWithAlpha(palette.border, palette.isLight ? 0.48 : 0.38)}`,
         boxShadow: palette.isLight
-          ? '0 10px 28px -8px rgba(15, 23, 42, 0.16), 0 2px 8px -2px rgba(15, 23, 42, 0.08)'
-          : '0 14px 36px -8px rgba(0, 0, 0, 0.58), 0 2px 10px -2px rgba(0, 0, 0, 0.32)',
+          ? '0 10px 26px -8px rgba(15, 23, 42, 0.14), 0 2px 8px -2px rgba(15, 23, 42, 0.06)'
+          : '0 12px 32px -8px rgba(0, 0, 0, 0.52), 0 2px 10px -2px rgba(0, 0, 0, 0.28)',
         fontFamily: '"Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif',
       }}
       onMouseDown={(e) => e.stopPropagation()}

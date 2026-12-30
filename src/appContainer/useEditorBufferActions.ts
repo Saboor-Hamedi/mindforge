@@ -115,10 +115,16 @@ export function useEditorBufferActions({
       }
       const nowIso = new Date().toISOString();
       // Keep the React buffer in lockstep with CodeMirror's synchronous edit.
-      // Deferring this update can replay stale text and cursor state during key repeat.
-      setNodes((prev) =>
-        prev.map((n) => (n.id === targetFileId ? { ...n, content: nextContent, updatedAt: nowIso } : n))
-      );
+      // Shallow slice + index patch avoids scanning/mapping a new object array on every keypress.
+      setNodes((prev) => {
+        const idx = prev.findIndex((n) => n.id === targetFileId);
+        if (idx === -1) return prev;
+        const cur = prev[idx];
+        if (cur.content === nextContent) return prev;
+        const next = prev.slice();
+        next[idx] = { ...cur, content: nextContent, updatedAt: nowIso };
+        return next;
+      });
       if (nextCursor !== undefined) {
         if (pane === 'split') setSplitCursor(nextCursor);
         else setCursor(nextCursor);
