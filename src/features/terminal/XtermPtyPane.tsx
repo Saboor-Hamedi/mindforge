@@ -570,6 +570,9 @@ export const XtermPtyPane: React.FC<XtermPtyPaneProps> = React.memo(({
     term.options.cursorStyle = cursorStyle;
     term.options.cursorBlink = cursorBlink;
     term.options.scrollback = Math.max(1000, Math.min(50000, scrollback));
+    if (term.rows > 0) {
+      term.refresh(0, term.rows - 1);
+    }
   }, [xtermTheme, cursorStyle, cursorBlink, scrollback]);
 
   // Live font family & size sync + reflow

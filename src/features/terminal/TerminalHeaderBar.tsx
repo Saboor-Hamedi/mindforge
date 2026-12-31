@@ -66,6 +66,7 @@ export interface TerminalHeaderBarProps {
   onResetActiveProfileClean: () => void;
   onRefreshProfiles: () => void;
   onNewSqlSession: () => void;
+  onOpenTerminalSettings?: () => void;
   onOpenSearch: () => void;
   onClearSession: () => void;
   onKillAllTerminals: () => void;
@@ -108,6 +109,7 @@ export const TerminalHeaderBar: React.FC<TerminalHeaderBarProps> = ({
   onResetActiveProfileClean,
   onRefreshProfiles,
   onNewSqlSession,
+  onOpenTerminalSettings,
   onOpenSearch,
   onClearSession,
   onKillAllTerminals,
@@ -360,6 +362,7 @@ export const TerminalHeaderBar: React.FC<TerminalHeaderBarProps> = ({
         onRefreshProfiles={onRefreshProfiles}
         onSplitDefault={onToggleSplitTerminal}
         onNewSqlSession={onNewSqlSession}
+        onOpenTerminalSettings={onOpenTerminalSettings}
       />
     </div>
   );

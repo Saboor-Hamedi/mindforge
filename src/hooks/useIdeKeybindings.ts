@@ -10,7 +10,7 @@ import {
   WorkspaceNode,
 } from '../types';
 import { SettingsSection } from '../components/SettingsStudio';
-import { eventToKeyCombo, normalizeKeyCombo } from '../utils/vscodeImport';
+import { eventToKeyCombo, importVsCodeSettingsJson, normalizeKeyCombo } from '../utils/vscodeImport';
 import { saveWorkspace } from '../utils/storage';
 import { popPreviousAppMode } from '../utils/appModeHistory';
 import { fsWriteTextFile, joinDiskPath } from '../utils/tauriBridge';
@@ -50,7 +50,7 @@ interface UseIdeKeybindingsOptions {
   setTerminalOpen: React.Dispatch<React.SetStateAction<boolean>>;
   setRenameTarget: React.Dispatch<React.SetStateAction<WorkspaceNode | null>>;
   setCommandDockOpen: React.Dispatch<React.SetStateAction<boolean>>;
-  applyLuaConfig: (source?: string) => void;
+  applyLuaConfig: (source?: string, silent?: boolean, isPartialModule?: boolean) => void;
   updateSettings: (patch: Partial<AppSettings>) => void;
   handleAdjustZoom: (deltaOrReset: number | 'reset') => void;
   closeTab: (fileId: string) => void;
@@ -306,6 +306,27 @@ export function useIdeKeybindings(options: UseIdeKeybindingsOptions) {
               const lower = f.path.toLowerCase();
               if (lower.endsWith('init.lua')) {
                 applyLuaConfig(f.content);
+                appliedConfig = true;
+              } else if (
+                lower.endsWith('.lua') &&
+                /\b(?:mindforge|vim)\./.test(f.content)
+              ) {
+                applyLuaConfig(f.content, false, true);
+                appliedConfig = true;
+              } else if (lower.endsWith('settings.json')) {
+                const res = importVsCodeSettingsJson(f.content, settings);
+                if (res.ok) {
+                  if (Object.keys(res.patch).length > 0) {
+                    updateSettings(res.patch);
+                  }
+                  showToast(
+                    res.appliedKeys.length > 0
+                      ? `✓ Applied ${res.appliedKeys.length} setting${res.appliedKeys.length === 1 ? '' : 's'} from ${f.name}`
+                      : `Saved ${f.name}`
+                  );
+                } else {
+                  showToast(`✗ settings.json error: ${res.error ?? 'Invalid JSON'}`);
+                }
                 appliedConfig = true;
               }
             };

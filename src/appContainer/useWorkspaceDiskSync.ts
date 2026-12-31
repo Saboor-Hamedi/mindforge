@@ -26,6 +26,7 @@ export interface UseWorkspaceDiskSyncArgs {
   nodePathMap: Map<string, string>;
   workspaceRootPath: string | null;
   isWorkspaceLoading: boolean;
+  savedBaselines: Record<string, string>;
   cursorRef: React.MutableRefObject<number>;
   cursorByFileRef: React.MutableRefObject<Record<string, number>>;
   hydratedRootRef: React.MutableRefObject<string | null>;
@@ -57,6 +58,7 @@ export function useWorkspaceDiskSync({
   nodePathMap,
   workspaceRootPath,
   isWorkspaceLoading,
+  savedBaselines,
   cursorRef,
   cursorByFileRef,
   hydratedRootRef,
@@ -81,6 +83,24 @@ export function useWorkspaceDiskSync({
       try {
         const entries = await fsReadWorkspaceDir(rootPath);
         const now = new Date().toISOString();
+
+        // If reloading the same workspace (e.g. manual Explorer Refresh), preserve
+        // unsaved in-memory edits so clicking Refresh never discards dirty buffers.
+        const isSameRoot = Boolean(
+          workspaceRootPath &&
+            rootPath.replace(/[\\/]+$/, '').toLowerCase() ===
+              workspaceRootPath.replace(/[\\/]+$/, '').toLowerCase()
+        );
+        const dirtyContentById = new Map<string, string>();
+        if (isSameRoot) {
+          for (const existing of nodes) {
+            if (existing.kind !== 'file') continue;
+            const baseline = savedBaselines[existing.id];
+            if (baseline !== undefined && (existing.content ?? '') !== baseline) {
+              dirtyContentById.set(existing.id, existing.content ?? '');
+            }
+          }
+        }
 
         // Always keep internal `.mindforge` config nodes intact across folder switches
         const internalConfigNodes = nodes.filter(
@@ -137,13 +157,15 @@ export function useWorkspaceDiskSync({
             const lastSlash = entry.path.lastIndexOf('/');
             const parentRel = lastSlash === -1 ? '' : entry.path.slice(0, lastSlash);
             const parentId = ensureFolderChain(parentRel);
+            const id = `file_disk_${entry.path.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+            const preservedDirty = dirtyContentById.get(id);
             diskNodes.push({
-              id: `file_disk_${entry.path.replace(/[^a-zA-Z0-9_-]/g, '_')}`,
+              id,
               name: entry.name,
               kind: 'file',
               parentId,
               language: inferLanguageFromName(entry.name),
-              content: entry.content ?? '',
+              content: preservedDirty !== undefined ? preservedDirty : entry.content ?? '',
               createdAt: now,
               updatedAt: now,
             });
@@ -151,11 +173,24 @@ export function useWorkspaceDiskSync({
         }
 
         const merged = [...baseConfigs, ...diskNodes];
+        const diskContentById = new Map<string, string>();
+        for (const entry of entries) {
+          if (!entry.isDir && entry.path !== '.mindforge' && !entry.path.startsWith('.mindforge/')) {
+            diskContentById.set(
+              `file_disk_${entry.path.replace(/[^a-zA-Z0-9_-]/g, '_')}`,
+              entry.content ?? ''
+            );
+          }
+        }
         const nextBaselines: Record<string, string> = {};
         const byId = new Map<string, WorkspaceNode>();
         for (const n of merged) {
           byId.set(n.id, n);
-          if (n.kind === 'file') nextBaselines[n.id] = n.content ?? '';
+          if (n.kind === 'file') {
+            nextBaselines[n.id] = dirtyContentById.has(n.id)
+              ? (diskContentById.get(n.id) ?? savedBaselines[n.id] ?? '')
+              : (n.content ?? '');
+          }
         }
 
         const pathToFile = new Map<string, WorkspaceNode>();
@@ -180,7 +215,29 @@ export function useWorkspaceDiskSync({
         let restoredActiveCursor = 0;
         let restoredSplitCursor = 0;
 
-        if (opts?.restoreSession !== false) {
+        if (isSameRoot && tabs.length > 0) {
+          for (const t of tabs) {
+            const target = byId.get(t.fileId);
+            if (target && target.kind === 'file') {
+              restoredTabs.push({
+                ...t,
+                title: target.name,
+                isDirty: dirtyContentById.has(target.id),
+              });
+            }
+          }
+          if (activeFileId && byId.has(activeFileId)) {
+            restoredActiveId = activeFileId;
+            restoredActiveCursor = cursorRef.current;
+          } else if (restoredTabs.length > 0) {
+            restoredActiveId = restoredTabs[0].fileId;
+            restoredActiveCursor = cursorByFileRef.current[restoredActiveId] ?? 0;
+          }
+          if (splitFileId && byId.has(splitFileId)) {
+            restoredSplitId = splitFileId;
+            restoredSplitCursor = cursorByFileRef.current[splitFileId] ?? 0;
+          }
+        } else if (opts?.restoreSession !== false) {
           const session = loadWorkspaceSessionTabs(rootPath);
           if (session) {
             const seen = new Set<string>();
@@ -246,6 +303,11 @@ export function useWorkspaceDiskSync({
     [
       nodes,
       tabs,
+      activeFileId,
+      splitFileId,
+      workspaceRootPath,
+      savedBaselines,
+      cursorRef,
       cursorByFileRef,
       hydratedRootRef,
       setNodes,
@@ -262,22 +324,25 @@ export function useWorkspaceDiskSync({
   );
 
   // Re-hydrate the last real disk workspace once on app startup
-  const diskBootLoadedRef = useRef(false);
+  const diskBootLoadedRef = useRef<string | null>(null);
   useEffect(() => {
-    if (diskBootLoadedRef.current || !workspaceRootPath) return;
-    diskBootLoadedRef.current = true;
+    if (!workspaceRootPath || diskBootLoadedRef.current === workspaceRootPath) return;
+    diskBootLoadedRef.current = workspaceRootPath;
     const hasNonInternal = nodes.some(
       (n) => n.id !== 'dir_mindforge' && n.id !== 'file_init_lua' && n.parentId !== 'dir_mindforge'
     );
     if (!hasNonInternal) {
-      void loadDiskWorkspaceFromRoot(workspaceRootPath, { restoreSession: true }).catch(() => {
-        // Folder may have been moved or removed; keep the clean starter workspace
+      void loadDiskWorkspaceFromRoot(workspaceRootPath, { restoreSession: true }).catch((err) => {
+        diskBootLoadedRef.current = null;
+        showToast(
+          `Could not reload workspace: ${err instanceof Error ? err.message : workspaceRootPath}`
+        );
       });
     } else {
       hydratedRootRef.current = workspaceRootPath;
       setIsWorkspaceLoading(false);
     }
-  }, [workspaceRootPath, nodes, loadDiskWorkspaceFromRoot, hydratedRootRef, setIsWorkspaceLoading]);
+  }, [workspaceRootPath, nodes, loadDiskWorkspaceFromRoot, hydratedRootRef, setIsWorkspaceLoading, showToast]);
 
   /** Persists open tab paths and cursor offsets (never file contents) for the current folder. */
   const saveSessionNow = useCallback(() => {
@@ -398,6 +463,8 @@ export function useWorkspaceDiskSync({
   const lastFocusSyncRef = useRef<number>(0);
   const nodesRef = useRef(nodes);
   nodesRef.current = nodes;
+  const savedBaselinesRef = useRef(savedBaselines);
+  savedBaselinesRef.current = savedBaselines;
   const nodePathMapRef = useRef(nodePathMap);
   nodePathMapRef.current = nodePathMap;
 
@@ -495,13 +562,17 @@ export function useWorkspaceDiskSync({
               typeof (entry as { content?: string }).content === 'string'
             ) {
               const nextContent = (entry as { content?: string }).content!;
-              if (nextContent !== (existing.content ?? '')) {
+              const baseline = savedBaselinesRef.current[existing.id];
+              const isDirty = baseline !== undefined && (existing.content ?? '') !== baseline;
+              // Never overwrite a buffer with unsaved local edits when regaining window focus
+              if (!isDirty && nextContent !== (existing.content ?? '')) {
                 updates.set(existing.id, nextContent);
               }
             }
           }
 
           if (additions.length > 0 || updates.size > 0) {
+            const appliedUpdates = new Map<string, string>();
             setNodes((prev) => {
               const seenIds = new Set<string>();
               const seenKeys = new Set<string>();
@@ -511,9 +582,15 @@ export function useWorkspaceDiskSync({
                 if (seenIds.has(n.id) || seenKeys.has(key)) continue;
                 seenIds.add(n.id);
                 seenKeys.add(key);
-                next.push(
-                  updates.has(n.id) ? { ...n, content: updates.get(n.id)!, updatedAt: nowIso } : n
-                );
+                const diskNext = updates.get(n.id);
+                const baseline = savedBaselinesRef.current[n.id];
+                const isStillDirty = baseline !== undefined && (n.content ?? '') !== baseline;
+                if (diskNext !== undefined && !isStillDirty) {
+                  appliedUpdates.set(n.id, diskNext);
+                  next.push({ ...n, content: diskNext, updatedAt: nowIso });
+                } else {
+                  next.push(n);
+                }
               }
               for (const add of additions) {
                 const key = `${add.parentId ?? ''}\0${add.kind}\0${add.name}`;
@@ -528,7 +605,15 @@ export function useWorkspaceDiskSync({
               setSavedBaselines((prev) => {
                 const copy = { ...prev };
                 for (const [id, content] of updates.entries()) {
-                  copy[id] = content;
+                  const curNode = nodesRef.current.find((n) => n.id === id);
+                  const curBaseline = prev[id];
+                  const isDirty =
+                    curNode !== undefined &&
+                    curBaseline !== undefined &&
+                    (curNode.content ?? '') !== curBaseline;
+                  if (!isDirty || appliedUpdates.has(id)) {
+                    copy[id] = content;
+                  }
                 }
                 return copy;
               });

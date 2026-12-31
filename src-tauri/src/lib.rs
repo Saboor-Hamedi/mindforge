@@ -122,6 +122,8 @@ fn should_skip_file(name: &str) -> bool {
                 | "wasm"
                 | "sqlite"
                 | "db"
+                | "db-wal"
+                | "db-shm"
                 | "map"
                 | "mp3"
                 | "mp4"
@@ -172,15 +174,21 @@ fn collect_entries_recursive(
     if out.len() >= max_files {
         return Ok(());
     }
-    let read_dir = fs::read_dir(current).map_err(|e| format!("Failed reading {:?}: {}", current, e))?;
+    let read_dir = match fs::read_dir(current) {
+        Ok(rd) => rd,
+        Err(_) => {
+            // Skip unreadable/locked subdirectories instead of aborting the whole workspace load
+            return Ok(());
+        }
+    };
     for entry_res in read_dir {
         if out.len() >= max_files {
             break;
         }
-        let entry = entry_res.map_err(|e| e.to_string())?;
+        let Ok(entry) = entry_res else { continue };
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().to_string();
-        let meta = entry.metadata().map_err(|e| e.to_string())?;
+        let Ok(meta) = entry.metadata() else { continue };
         let rel = path
             .strip_prefix(root)
             .unwrap_or(&path)
@@ -197,7 +205,7 @@ fn collect_entries_recursive(
                 is_dir: true,
                 content: None,
             });
-            collect_entries_recursive(root, &path, out, max_files)?;
+            let _ = collect_entries_recursive(root, &path, out, max_files);
         } else if meta.is_file() {
             // Always list every file in the Explorer tree (including .png, .ico, .svg, lockfiles)
             // so folders like src-tauri/icons/android/mipmap-* never appear empty; only skip
@@ -788,6 +796,55 @@ async fn write_user_init_lua(app: tauri::AppHandle, content: String) -> Result<S
     .map_err(|e| format!("init.lua write failed: {}", e))?
 }
 
+/// Reads all `.lua` files under `~/.mindforge/lua/` and `~/.mindforge/nvim/lua/`
+/// so modular `require("plugins.terminal")` calls in `init.lua` work across every workspace.
+#[tauri::command]
+async fn read_user_lua_modules(app: tauri::AppHandle) -> Result<Vec<NativeFsEntry>, String> {
+    let mf_home = get_mindforge_home(&app);
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut out: Vec<NativeFsEntry> = Vec::new();
+        for sub in ["lua", "nvim/lua", "plugins"] {
+            let dir = mf_home.join(sub);
+            if !dir.is_dir() {
+                continue;
+            }
+            let mut stack = vec![dir];
+            while let Some(cur) = stack.pop() {
+                let Ok(rd) = fs::read_dir(&cur) else { continue };
+                for entry_res in rd {
+                    let Ok(entry) = entry_res else { continue };
+                    let p = entry.path();
+                    let Ok(meta) = entry.metadata() else { continue };
+                    if meta.is_dir() {
+                        stack.push(p);
+                    } else if meta.is_file() && meta.len() <= 256 * 1024 {
+                        let name = entry.file_name().to_string_lossy().to_string();
+                        if !name.to_ascii_lowercase().ends_with(".lua") {
+                            continue;
+                        }
+                        if let Ok(raw) = fs::read_to_string(&p) {
+                            let rel = p
+                                .strip_prefix(&mf_home)
+                                .unwrap_or(&p)
+                                .to_string_lossy()
+                                .replace('\\', "/");
+                            out.push(NativeFsEntry {
+                                path: format!(".mindforge/{}", rel),
+                                name,
+                                is_dir: false,
+                                content: Some(raw.replace("\r\n", "\n").replace('\r', "\n")),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        Ok(out)
+    })
+    .await
+    .map_err(|e| format!("User lua modules read failed: {}", e))?
+}
+
 #[tauri::command]
 async fn write_app_config(app: tauri::AppHandle, json: String) -> Result<String, String> {
     let path = get_mindforge_app_config_path(&app);
@@ -1348,6 +1405,7 @@ pub fn run() {
             remove_extension_dir,
             read_user_init_lua,
             write_user_init_lua,
+            read_user_lua_modules,
             read_file_history,
             write_file_history,
             download_update_installer,

@@ -25,6 +25,7 @@ import { openNewIdeWindow } from '../utils/tauriBridge';
 import { fsPickFolder, fsWriteTextFile, joinDiskPath } from '../utils/tauriBridge';
 import { VimState } from '../utils/vimEngine';
 import { NVIM_CONFIG_FILES } from '../features/nvim/nvimConfigScaffold';
+import { importVsCodeSettingsJson } from '../utils/vscodeImport';
 
 interface UseCommandExecutorOptions {
   nodes: WorkspaceNode[];
@@ -56,7 +57,7 @@ interface UseCommandExecutorOptions {
   setSettingsInitialSection: React.Dispatch<React.SetStateAction<SettingsSection>>;
   setVim: React.Dispatch<React.SetStateAction<VimState>>;
   loadDiskWorkspaceFromRoot: (rootPath: string) => Promise<WorkspaceNode[]>;
-  applyLuaConfig: (source?: string) => void;
+  applyLuaConfig: (source?: string, silent?: boolean, isPartialModule?: boolean) => void;
   syncLuaBoolOption?: (optKey: string, enabled: boolean) => void;
   closeTab: (fileId: string) => void;
   createNodeByPath: (kind: 'file' | 'folder', parentId: string | null, rawName: string, initialContent?: string) => void;
@@ -139,6 +140,24 @@ export function useCommandExecutor({
           }
           if (activeFile?.path.toLowerCase().endsWith('init.lua')) {
             applyLuaConfig(activeFile.content);
+          } else if (
+            activeFile &&
+            activeFile.path.toLowerCase().endsWith('.lua') &&
+            /\b(?:mindforge|vim)\./.test(activeFile.content)
+          ) {
+            applyLuaConfig(activeFile.content, false, true);
+          } else if (activeFile?.path.toLowerCase().endsWith('settings.json')) {
+            const res = importVsCodeSettingsJson(activeFile.content, settings);
+            if (res.ok) {
+              if (Object.keys(res.patch).length > 0) updateSettings(res.patch);
+              showToast(
+                res.appliedKeys.length > 0
+                  ? `✓ Applied ${res.appliedKeys.length} setting${res.appliedKeys.length === 1 ? '' : 's'} from ${activeFile.name}`
+                  : `Saved ${activeFile.name}`
+              );
+            } else {
+              showToast(`✗ settings.json error: ${res.error ?? 'Invalid JSON'}`);
+            }
           } else {
             showToast(
               activeFile && workspaceRootPath && !activeFile.path.startsWith('.mindforge/')
@@ -170,7 +189,20 @@ export function useCommandExecutor({
           if (activeFile) {
             setSavedBaselines((prev) => ({ ...prev, [activeFile.id]: activeFile.content }));
           }
-          if (activeFile?.path.toLowerCase().endsWith('init.lua')) applyLuaConfig(activeFile.content);
+          if (activeFile?.path.toLowerCase().endsWith('init.lua')) {
+            applyLuaConfig(activeFile.content);
+          } else if (
+            activeFile &&
+            activeFile.path.toLowerCase().endsWith('.lua') &&
+            /\b(?:mindforge|vim)\./.test(activeFile.content)
+          ) {
+            applyLuaConfig(activeFile.content, false, true);
+          } else if (activeFile?.path.toLowerCase().endsWith('settings.json')) {
+            const res = importVsCodeSettingsJson(activeFile.content, settings);
+            if (res.ok && Object.keys(res.patch).length > 0) {
+              updateSettings(res.patch);
+            }
+          }
           if (activeFileId) closeTab(activeFileId);
           break;
         case 'new':

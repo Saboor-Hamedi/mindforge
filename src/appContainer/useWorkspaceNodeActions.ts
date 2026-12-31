@@ -206,7 +206,7 @@ export function useWorkspaceNodeActions({
       const now = new Date().toISOString();
       let currentParent = parentId;
       let createdAnyFolder = false;
-      const working = [...(overrideNodes ?? nodes)];
+      const working = [...(overrideNodes ?? latestNodesRef.current)];
 
       const folderSegments = kind === 'folder' ? segments : segments.slice(0, -1);
       for (const seg of folderSegments) {
@@ -240,6 +240,7 @@ export function useWorkspaceNodeActions({
           setEditorFocusSignal((s) => s + 1);
           return;
         }
+        latestNodesRef.current = working;
         setNodes(working);
         if (effectiveRoot && currentParent) {
           const relFolder = buildNodePath(currentParent, working);
@@ -301,6 +302,7 @@ export function useWorkspaceNodeActions({
       const nextNodes = [...working, fileNode];
       const fullPath = buildNodePath(fileNode.id, nextNodes);
       if (activeFileId) cursorByFileRef.current[activeFileId] = cursor;
+      latestNodesRef.current = nextNodes;
       setNodes(nextNodes);
       if (effectiveRoot && !fullPath.startsWith('.mindforge/')) {
         const absTarget = joinDiskPath(effectiveRoot, fullPath);

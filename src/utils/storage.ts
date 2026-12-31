@@ -253,7 +253,15 @@ export function removeRecentProject(rootPath: string): string[] {
 }
 
 export function loadWorkspaceRootPath(): string | null {
-  return getAppConfigString(scopedKey(WORKSPACE_ROOT_BASE_KEY));
+  const scoped = getAppConfigString(scopedKey(WORKSPACE_ROOT_BASE_KEY));
+  if (scoped) return scoped;
+  // Unless this is an explicit `?fresh=1` new empty window, fall back to the main saved project
+  // (or most recent project) so reloading never drops the workspace from Explorer.
+  if (typeof window !== 'undefined') {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('fresh') === '1') return null;
+  }
+  return getAppConfigString(WORKSPACE_ROOT_BASE_KEY) ?? loadRecentProjects()[0] ?? null;
 }
 
 export function saveWorkspaceRootPath(rootPath: string | null): void {

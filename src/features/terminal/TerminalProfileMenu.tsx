@@ -12,6 +12,7 @@ import {
   Columns2,
   RefreshCw,
   RotateCcw,
+  SlidersHorizontal,
   Sparkles,
   Star,
   Table2,
@@ -38,6 +39,7 @@ interface TerminalProfileMenuProps {
   onRefreshProfiles: () => void;
   onSplitDefault: () => void;
   onNewSqlSession: () => void;
+  onOpenTerminalSettings?: () => void;
 }
 
 export const TerminalProfileMenu: React.FC<TerminalProfileMenuProps> = ({
@@ -56,6 +58,7 @@ export const TerminalProfileMenu: React.FC<TerminalProfileMenuProps> = ({
   onRefreshProfiles,
   onSplitDefault,
   onNewSqlSession,
+  onOpenTerminalSettings,
 }) => {
   if (!open || !anchorRect) return null;
 
@@ -225,6 +228,27 @@ export const TerminalProfileMenu: React.FC<TerminalProfileMenuProps> = ({
             <RotateCcw className="h-3.5 w-3.5 opacity-75" />
             <span>Reset Default Profile (Auto)</span>
           </button>
+        )}
+
+        {onOpenTerminalSettings && (
+          <>
+            <div
+              className="my-1 h-px"
+              style={{ backgroundColor: hexWithAlpha(palette.border, 0.3) }}
+            />
+            <button
+              type="button"
+              onClick={() => {
+                onOpenTerminalSettings();
+                onClose();
+              }}
+              className="flex w-full cursor-pointer items-center gap-2 rounded-[5px] px-2 py-1 text-left transition-colors hover:bg-[var(--mf-hover)]"
+              style={{ color: palette.text }}
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5 opacity-75" style={{ color: palette.muted }} />
+              <span>Terminal Settings…</span>
+            </button>
+          </>
         )}
 
         {profiles.length === 0 && (

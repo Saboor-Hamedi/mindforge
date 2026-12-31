@@ -329,6 +329,56 @@ export function buildMfEditorTheme(opts: CmThemeOptions): Extension {
         backgroundColor: palette.sidebarBg,
         color: palette.text,
       },
+      '.cm-tooltip': {
+        maxWidth: 'min(380px, calc(100vw - 32px))',
+        backgroundColor: palette.sidebarBg,
+        color: palette.text,
+        border: `1px solid ${hexWithAlpha(palette.border, 0.72)}`,
+        borderRadius: '8px',
+        boxShadow: isLight
+          ? '0 8px 24px rgba(15, 23, 42, 0.14)'
+          : '0 10px 28px rgba(0, 0, 0, 0.45)',
+        overflow: 'hidden',
+        zIndex: '40',
+        fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
+      },
+      '.cm-tooltip.cm-tooltip-lint': {
+        padding: '2px 0',
+      },
+      '.cm-diagnostic': {
+        padding: '6px 10px',
+        margin: '0',
+        fontSize: '11.5px',
+        lineHeight: '1.45',
+        whiteSpace: 'normal',
+        wordBreak: 'break-word',
+        overflowWrap: 'anywhere',
+        borderLeft: '3px solid transparent',
+      },
+      '.cm-diagnostic + .cm-diagnostic': {
+        borderTop: `1px solid ${hexWithAlpha(palette.border, 0.28)}`,
+      },
+      '.cm-diagnostic-error': {
+        borderLeftColor: '#FB7185',
+      },
+      '.cm-diagnostic-warning': {
+        borderLeftColor: '#F59E0B',
+      },
+      '.cm-diagnostic-info': {
+        borderLeftColor: '#38BDF8',
+      },
+      '.cm-diagnosticText': {
+        display: 'block',
+        color: palette.text,
+      },
+      '.cm-diagnosticSource': {
+        display: 'inline-block',
+        marginTop: '3px',
+        fontSize: '10px',
+        fontFamily: fontStack,
+        color: palette.muted,
+        opacity: '0.8',
+      },
     },
     { dark: !isLight }
   );

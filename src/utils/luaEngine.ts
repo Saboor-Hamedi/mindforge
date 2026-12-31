@@ -95,18 +95,74 @@ const KNOWN_NEOVIM_COMPAT_OPTS = new Set([
   'virtualedit', 'inccommand', 'winblend', 'pumblend',
 ]);
 
+export interface LuaEvalOptions {
+  /** Resolves a `require("plugins.terminal")` module name to a workspace Lua file, or null if external. */
+  resolveModule?: (moduleName: string) => { path: string; content: string } | null;
+  /** Internal cycle-detection set for recursive require(). */
+  _visited?: Set<string>;
+  /** Internal recursion depth cap (max 8). */
+  _depth?: number;
+}
+
+/**
+ * Builds a workspace-aware Lua module resolver supporting standard Neovim & MindForge layouts:
+ * `.mindforge/lua/<mod>.lua`, `.mindforge/nvim/lua/<mod>.lua`, `.mindforge/<mod>.lua`,
+ * `lua/<mod>.lua`, `<mod>.lua`, plus `<mod>/init.lua` package directories.
+ */
+export function createWorkspaceLuaModuleResolver(
+  files: ReadonlyArray<{ path: string; content: string }>
+): (moduleName: string) => { path: string; content: string } | null {
+  const byPath = new Map<string, { path: string; content: string }>();
+  for (const f of files) {
+    const norm = f.path.replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase();
+    byPath.set(norm, { path: f.path, content: f.content });
+  }
+
+  return (moduleName: string) => {
+    const clean = moduleName
+      .trim()
+      .replace(/\.lua$/i, '')
+      .replace(/\./g, '/')
+      .replace(/\\/g, '/')
+      .replace(/^\/+|\/+$/g, '')
+      .toLowerCase();
+    if (!clean) return null;
+
+    const candidates = [
+      `.mindforge/lua/${clean}.lua`,
+      `.mindforge/lua/${clean}/init.lua`,
+      `.mindforge/nvim/lua/${clean}.lua`,
+      `.mindforge/nvim/lua/${clean}/init.lua`,
+      `.mindforge/${clean}.lua`,
+      `.mindforge/${clean}/init.lua`,
+      `lua/${clean}.lua`,
+      `lua/${clean}/init.lua`,
+      `${clean}.lua`,
+      `${clean}/init.lua`,
+    ];
+
+    for (const cand of candidates) {
+      const hit = byPath.get(cand);
+      if (hit) return hit;
+    }
+    return null;
+  };
+}
+
 /**
  * Evaluates Neovim-compatible Lua configuration (`init.lua`) cleanly and deterministically.
  * Supports:
+ * - Modular `require("plugins.terminal")`, `require("config.keymaps")`, `local x = require("...")`
  * - Standard Neovim aliases: `local opt = vim.opt`, `local g = vim.g`, `local o = vim.o`
  * - `vim.opt.*`, `vim.o.*`, `vim.wo.*`, `vim.bo.*`, `vim.g.*`
  * - `vim.cmd("colorscheme ...")`, `vim.cmd.colorscheme("...")`, `vim.cmd("set ...")`
  * - `vim.keymap.set("n" | {"n","v"}, lhs, rhs, { desc = "..." })`
  * - `vim.api.nvim_set_keymap("n", lhs, rhs, { ... })`
- * - `mindforge.plugin("...")`, `mindforge.setup({ ... })`, `mindforge.ui({ ... })`
- * - Graceful non-blocking `info` notices for desktop-only Neovim directives (never breaks user configs!)
+ * - `mindforge.plugin("...")`, `mindforge.setup({ ... })`, `mindforge.ui({ ... })`,
+ *   `mindforge.editor({ ... })`, `mindforge.terminal({ ... })`, `mindforge.keybindings({ ... })`
+ * - Graceful non-blocking `info` notices for external desktop-only Neovim directives
  */
-export function evaluateLuaConfig(source: string): LuaEvalResult {
+export function evaluateLuaConfig(source: string, options?: LuaEvalOptions): LuaEvalResult {
   const settingsPatch: Partial<AppSettings> = {};
   const lunalinePatch: Partial<AppSettings['lunaline']> = {};
   const accentPatch: Partial<AppSettings['accentOverrides']> = {};
@@ -117,8 +173,10 @@ export function evaluateLuaConfig(source: string): LuaEvalResult {
 
   let leader = ' ';
   let appliedCount = 0;
-  let activeTableBlock: 'none' | 'setup' | 'ui' | 'terminal' | 'lazy' | 'keybindings' = 'none';
+  let activeTableBlock: 'none' | 'setup' | 'ui' | 'editor' | 'terminal' | 'lazy' | 'keybindings' = 'none';
   let tableBraceDepth = 0;
+  const visitedModules = options?._visited ?? new Set<string>();
+  const depth = options?._depth ?? 0;
 
   // Track user aliases like `local opt = vim.opt`, `local g = vim.g`, `local map = vim.keymap.set`
   const aliases = new Map<string, string>();
@@ -348,6 +406,12 @@ export function evaluateLuaConfig(source: string): LuaEvalResult {
       if (tableBraceDepth <= 0) activeTableBlock = 'none';
       continue;
     }
+    if (/^mindforge\.editor\s*(?:\(\s*\{|=\s*\{)/.test(clean)) {
+      activeTableBlock = 'editor';
+      tableBraceDepth = (clean.match(/\{/g)?.length ?? 0) - (clean.match(/\}/g)?.length ?? 0);
+      if (tableBraceDepth <= 0) activeTableBlock = 'none';
+      continue;
+    }
     if (/^mindforge\.terminal\s*(?:\(\s*\{|=\s*\{)/.test(clean)) {
       activeTableBlock = 'terminal';
       tableBraceDepth = (clean.match(/\{/g)?.length ?? 0) - (clean.match(/\}/g)?.length ?? 0);
@@ -355,10 +419,50 @@ export function evaluateLuaConfig(source: string): LuaEvalResult {
       continue;
     }
 
-    // Gracefully accept lazy.nvim / packer.nvim / require("...").setup({ ... }) blocks
-    if (/^require\s*\(\s*["'][^"']+["']\s*\)/.test(clean)) {
-      const modMatch = clean.match(/^require\s*\(\s*["']([^"']+)["']\s*\)/);
-      const modName = modMatch?.[1] ?? 'module';
+    // Modular `require("plugins.terminal")` / `local m = require("...")` / `pcall(require, "...")`
+    const reqMatch =
+      clean.match(/^(?:local\s+[a-zA-Z_][a-zA-Z0-9_]*\s*=\s*)?require\s*\(\s*["']([^"']+)["']\s*\)/) ||
+      clean.match(/^(?:local\s+[^=]+=\s*)?pcall\s*\(\s*require\s*,\s*["']([^"']+)["']\s*\)/);
+    if (reqMatch) {
+      const modName = reqMatch[1].trim();
+      const resolved = options?.resolveModule?.(modName) ?? null;
+      if (resolved) {
+        const modKey = resolved.path.toLowerCase();
+        if (visitedModules.has(modKey) || depth >= 8) {
+          diagnostics.push({
+            line: lineNo,
+            severity: 'warning',
+            message: `Skipped circular or deeply nested require("${modName}")`,
+          });
+        } else {
+          const nextVisited = new Set(visitedModules);
+          nextVisited.add(modKey);
+          const sub = evaluateLuaConfig(resolved.content, {
+            resolveModule: options?.resolveModule,
+            _visited: nextVisited,
+            _depth: depth + 1,
+          });
+          Object.assign(settingsPatch, sub.settingsPatch);
+          Object.assign(lunalinePatch, sub.lunalinePatch);
+          Object.assign(accentPatch, sub.accentPatch);
+          if (sub.leader && sub.leader !== ' ') leader = sub.leader;
+          for (const km of sub.keymaps) keymaps.push(km);
+          if (sub.keybindingOverrides) Object.assign(keybindingOverrides, sub.keybindingOverrides);
+          for (const p of sub.plugins) {
+            if (!plugins.includes(p)) plugins.push(p);
+          }
+          appliedCount += sub.appliedCount;
+          for (const d of sub.diagnostics) {
+            if (d.severity !== 'info') {
+              diagnostics.push({
+                ...d,
+                message: `[${resolved.path}:${d.line}] ${d.message}`,
+              });
+            }
+          }
+        }
+        continue;
+      }
       if (clean.includes('{')) {
         const delta = (clean.match(/\{/g)?.length ?? 0) - (clean.match(/\}/g)?.length ?? 0);
         if (delta > 0) {
@@ -379,7 +483,7 @@ export function evaluateLuaConfig(source: string): LuaEvalResult {
       const closeCount = clean.match(/\}/g)?.length ?? 0;
       tableBraceDepth += openCount - closeCount;
 
-      if (activeTableBlock === 'setup' || activeTableBlock === 'ui') {
+      if (activeTableBlock === 'setup' || activeTableBlock === 'ui' || activeTableBlock === 'editor') {
         const kv = clean.match(/^([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*(.+?)\s*,?$/);
         if (kv) {
           const [, k, vRaw] = kv;
@@ -394,12 +498,26 @@ export function evaluateLuaConfig(source: string): LuaEvalResult {
           else if (lowK === 'font') applyOptSetting('font', v, lineNo);
           else if (lowK === 'fontsize' || lowK === 'font_size') applyOptSetting('fontsize', v, lineNo);
           else if (lowK === 'zoom') applyOptSetting('zoom', v, lineNo);
-          else if (lowK === 'tabstop') applyOptSetting('tabstop', v, lineNo);
+          else if (lowK === 'tabstop' || lowK === 'tab_size') applyOptSetting('tabstop', v, lineNo);
           else if (lowK === 'number') applyOptSetting('number', v, lineNo);
           else if (lowK === 'relativenumber') applyOptSetting('relativenumber', v, lineNo);
           else if (lowK === 'wrap') applyOptSetting('wrap', v, lineNo);
           else if (lowK === 'cursorline') applyOptSetting('cursorline', v, lineNo);
-          else if (lowK === 'inline_markdown') {
+          else if (lowK === 'dim_inactive_lines' || lowK === 'twilight') applyOptSetting('twilight', v, lineNo);
+          else if (lowK === 'selection_bg' || lowK === 'selectionbg') applyOptSetting('selectionbg', v, lineNo);
+          else if (lowK === 'auto_save') {
+            const b = parseBool(v);
+            if (b !== null) {
+              settingsPatch.autoSave = b;
+              appliedCount++;
+            }
+          } else if (lowK === 'sidebar_font_size') {
+            const num = Number(v);
+            if (!Number.isNaN(num) && num >= 10 && num <= 20) {
+              settingsPatch.sidebarFontSize = Math.round(num);
+              appliedCount++;
+            }
+          } else if (lowK === 'inline_markdown') {
             const b = parseBool(v);
             if (b !== null) {
               settingsPatch.inlineMode = b;

@@ -217,7 +217,7 @@ class InlineDiagWidget extends WidgetType {
   toDOM() {
     const span = document.createElement('span');
     span.className = `mf-inline-diag mf-inline-diag-${this.severity}`;
-    span.textContent = `■ ${this.message.length > 96 ? `${this.message.slice(0, 96)}…` : this.message}`;
+    span.textContent = `■ ${this.message.length > 68 ? `${this.message.slice(0, 68)}…` : this.message}`;
     span.setAttribute('aria-hidden', 'true');
     return span;
   }

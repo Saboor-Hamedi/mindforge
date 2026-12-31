@@ -8,7 +8,7 @@
  *  - src/types.ts (AppSettings, CustomKeymap, LuaDiagnostic)
  */
 import { AppSettings, CustomKeymap, LuaDiagnostic } from '../../types';
-import { evaluateLuaConfig } from '../../utils/luaEngine';
+import { evaluateLuaConfig, type LuaEvalOptions } from '../../utils/luaEngine';
 
 /**
  * Editor/Neovim options owned exclusively by `.mindforge/init.lua`.
@@ -52,7 +52,8 @@ export function extractTrackedLuaBools(patch: Partial<AppSettings>): TrackedLuaB
  */
 export function resolveLuaPatchWithReverts(
   luaSource: string,
-  prevTracked: TrackedLuaBoolMap | null
+  prevTracked: TrackedLuaBoolMap | null,
+  luaOptions?: LuaEvalOptions
 ): {
   patch: Partial<AppSettings>;
   nextTracked: TrackedLuaBoolMap;
@@ -64,7 +65,7 @@ export function resolveLuaPatchWithReverts(
   diagnostics: LuaDiagnostic[];
   appliedCount: number;
 } {
-  const res = evaluateLuaConfig(luaSource);
+  const res = evaluateLuaConfig(luaSource, luaOptions);
   const patch: Partial<AppSettings> = { ...res.settingsPatch };
 
   if (prevTracked) {

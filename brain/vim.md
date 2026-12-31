@@ -23,7 +23,7 @@ In Vim mode, the editor operates across distinct submodes:
 - **Visual Line Mode (V)**: For full-line selection and block actions.
 - **Command-line Mode (:)**: For file, documentation, and app commands.
 
-> Note: In MindForge, your chosen caret style remains identical across Normal, Insert, and Visual modes for consistent visual feedback.
+> Note: Following Neovim conventions, **Normal**, **Visual (`v`)**, and **Visual-Line (`V` / `V-LINE`)** all share a **Block** caret, while **Insert** uses a thin **Beam** (`|`) caret so you can tell at a glance when typing is active. To use a Block caret in Insert mode as well, set `vim.g.caret = "block"` in `init.lua` (or choose **Block** in **Settings → Appearance → Caret**).
 
 ---
 
@@ -97,6 +97,45 @@ Press `:` from Normal mode to open the command palette:
 ---
 
 ## ShowCmd Keystroke & Command HUD
+
+---
+
+## Modular `init.lua` Configuration (`require("plugins.*")`)
+
+MindForge supports splitting your Neovim/IDE configuration into modular Lua files and loading them from your root `.mindforge/init.lua` using standard `require("...")` calls:
+
+```lua
+-- .mindforge/init.lua (root entry point)
+vim.g.mapleader = " "
+
+require("plugins.terminal")
+require("plugins.editor")
+require("plugins.keymaps")
+```
+
+### Module Resolution Search Order (Workspace + Global `~/.mindforge/lua/`)
+When `init.lua` calls `require("plugins.terminal")`, MindForge automatically resolves modules across both the active workspace and your global `~/.mindforge/` config directory (loaded via Rust `read_user_lua_modules`, so modular `require("plugins.*")` works in **every** project workspace) with circular-require protection:
+1. `.mindforge/lua/plugins/terminal.lua` (or `.../init.lua`)
+2. `.mindforge/nvim/lua/plugins/terminal.lua` (or `.../init.lua`)
+3. `.mindforge/plugins/terminal.lua` (or `.../init.lua`)
+4. `lua/plugins/terminal.lua` (or `.../init.lua`)
+5. `plugins/terminal.lua` (or `.../init.lua`)
+6. Global `~/.mindforge/lua/`, `~/.mindforge/nvim/lua/`, and `~/.mindforge/plugins/`
+
+### Live Apply & Scoped Diagnostics
+- Pressing **`Ctrl + S`** or running **`:w`** / **`:source`** on `init.lua`, any modular `.lua` config file (e.g. `lua/plugins/terminal.lua`), or `settings.json` applies changes **live immediately**.
+- Lua diagnostics are strictly scoped to the file that produced them (`init.lua` notices never bleed onto modular plugin files) and render inside compact, theme-matched tooltips (`max-width: 380px`).
+
+### Available MindForge Lua Configuration Blocks
+- `mindforge.terminal({ default_profile, cursor_style, cursor_blink, font_size, scrollback, confirm_kill_all })`
+- `mindforge.editor({ auto_save, sidebar_font_size, dim_inactive_lines, selection_bg, font, font_size, tab_size, wrap, number, relativenumber, cursorline })`
+- `mindforge.ui({ sidebar, sidebar_width, statusbar, lunaline_style, lunaline_color, show_cursor_pos, show_progress, show_word_count, zen, exclude })`
+- `mindforge.setup({ inline_markdown, caret_animations, caret_blink })`
+- `mindforge.keybindings({ saveFile = "<C-s>", quickOpen = "<C-p>" })` / `mindforge.keymap("actionId", "combo")`
+- `mindforge.plugin("plugin.id")`
+
+Press **`Ctrl + S`** or run **`:source`** after editing any Lua config file to apply changes live.
+
 
 MindForge features a floating Heads-Up Display (HUD) in the bottom-right corner of the editor window:
 - **`[VIM]` badge**: Real-time tracking of pending multi-key operators (e.g. `d`, `c`, `40j`, `ci"`, `ya)`).

@@ -278,7 +278,13 @@ export function AppContainer() {
   const excludedInfo = useMemo(() => countExcludedNodes(deferredNodes, settings.excludePatterns), [deferredNodes, settings.excludePatterns]);
   const activeFile = useMemo(() => files.find((f) => f.id === activeFileId) ?? null, [files, activeFileId]);
   const splitFile = useMemo(() => files.find((f) => f.id === splitFileId) ?? null, [files, splitFileId]);
-  const initLuaFile = useMemo(() => files.find((f) => f.path.toLowerCase().endsWith('init.lua')) ?? null, [files]);
+  const initLuaFile = useMemo(
+    () =>
+      files.find((f) => f.path.toLowerCase() === 'init.lua') ??
+      files.find((f) => f.path.toLowerCase().endsWith('init.lua')) ??
+      null,
+    [files]
+  );
   const activePlugins = useMemo(
     () => new Set(settings.installedPlugins.filter((id) => !settings.disabledPlugins.includes(id))),
     [settings.installedPlugins, settings.disabledPlugins]
@@ -314,6 +320,7 @@ export function AppContainer() {
     nodePathMap,
     workspaceRootPath,
     isWorkspaceLoading,
+    savedBaselines,
     cursorRef,
     cursorByFileRef,
     hydratedRootRef,

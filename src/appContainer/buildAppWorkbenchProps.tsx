@@ -607,6 +607,13 @@ export function buildAppWorkbenchProps(a: BuildAppWorkbenchPropsArgs): AppWorkbe
         ),
       onClear: () => terminalHook.setTerminalEntries([]),
       onClose: () => terminalHook.setTerminalOpen(false),
+      onOpenTerminalSettings: () => {
+        a.setSettingsInitialSection('terminal');
+        a.setAppMode('settings');
+        window.dispatchEvent(
+          new CustomEvent('mindforge:open-settings-tab', { detail: { section: 'terminal' } })
+        );
+      },
       files: a.files,
       palette: a.palette,
       fontFamily: a.settings.fontFamily,
@@ -614,6 +621,8 @@ export function buildAppWorkbenchProps(a: BuildAppWorkbenchPropsArgs): AppWorkbe
       cursorStyle: a.settings.terminalCursorStyle ?? 'block',
       cursorBlink: a.settings.terminalCursorBlink ?? true,
       scrollback: a.settings.terminalScrollback ?? 10000,
+      confirmKillAll: a.settings.terminalConfirmKillAll ?? true,
+      onConfirmKillAllChange: (next) => configSync.updateSettings({ terminalConfirmKillAll: next }),
       onToast: a.showToast,
     },
 

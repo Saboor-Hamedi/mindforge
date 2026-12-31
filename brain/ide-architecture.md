@@ -43,4 +43,11 @@
 - `DropdownContainer` and `MenuContainer` share a slim, balanced glass surface (`0.96` dark / `0.975` light opacity, `blur(12px) saturate(118%)`, `rounded-[6px]`).
 - Selected segmented controls in **Settings** highlight cleanly with foreground accent color only (no heavy accent background fill) and calm, borderless row hovers.
 - **Files Breakdown** caps output to the top 10 files with a `Top 10 of N` counter.
-- **GitHub Avatar** in the top title bar preserves valid cached avatars across transient errors and dispatches updates immediately when profiles are saved.
+- **GitHub Profile Tab**: Opens as a persistent, non-blocking editor tab (never covers the sidebar or terminal), with chunked workspace stats, 5-minute cache TTL, 30-repo paginated fetches, and a single-`<svg>` contribution heatmap.
+
+## Workspace Reliability, Storage & Window UX
+- **Clean Global Storage (`~/.mindforge/`)**: All persistent IDE data lives cleanly under `~/.mindforge/` (`init.lua`, `lua/`, `appData/app_config.json`, `appData/app.json`, `appData/mindforge_agent.db`, `extensions/`, `workspaceStorage/`).
+- **Unsaved Buffer Protection**: Both background window-focus disk sync and manual Explorer refreshes strictly preserve dirty (unsaved) in-memory buffers against `savedBaselines` so switching apps or clicking Refresh never loses unsaved edits.
+- **Resilient Explorer Reload**: Rust `collect_entries_recursive` skips locked/unreadable entries and SQLite `-wal`/`-shm` sidecars, and `loadWorkspaceRootPath` falls back cleanly to the main/recent workspace root so projects never vanish from Explorer on launch.
+- **Desktop Window & ScreenLoader**: Launches maximized by default, centers the ScreenLoader pulse, supports **`Alt + Left-Click`** drag anywhere on the window, and supports **double-click** maximize/restore on the loader and title bar.
+- **Compact Editor Tooltips**: CodeMirror lint/diagnostic tooltips are theme-styled with `max-width: 380px`, word-wrapping, and severity left-borders so diagnostics stay crisp and readable.

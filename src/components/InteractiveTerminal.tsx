@@ -17,7 +17,7 @@ import {
 } from '../types';
 import { hexWithAlpha } from '../data/themes';
 import { SQL_DIALECT_META, SqlResultSet } from '../utils/sqlEngine';
-import { setAppConfig } from '../utils/appConfigStore';
+import { getAppConfig, setAppConfig } from '../utils/appConfigStore';
 import { requestConfirmDialog } from '../utils/confirmDialog';
 import { isTauriRuntime } from '../utils/tauriBridge';
 import { SqlResultGrid } from './SqlResultGrid';
@@ -86,6 +86,7 @@ interface InteractiveTerminalProps {
   onClear: () => void;
   onClose: () => void;
   onKillAllTerminals?: () => void;
+  onOpenTerminalSettings?: () => void;
   panelVisible?: boolean;
   files: FileWithPath[];
   palette: ThemePalette;
@@ -94,6 +95,8 @@ interface InteractiveTerminalProps {
   cursorStyle?: 'block' | 'bar' | 'underline';
   cursorBlink?: boolean;
   scrollback?: number;
+  confirmKillAll?: boolean;
+  onConfirmKillAllChange?: (next: boolean) => void;
   onToast: (msg: string) => void;
 }
 
@@ -117,6 +120,7 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
   onClear,
   onClose,
   onKillAllTerminals,
+  onOpenTerminalSettings,
   panelVisible = true,
   files,
   palette,
@@ -125,6 +129,8 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
   cursorStyle = 'block',
   cursorBlink = true,
   scrollback = 10000,
+  confirmKillAll = true,
+  onConfirmKillAllChange,
   onToast,
 }) => {
   const initialPrefs = useRef(loadSavedPrefs()).current;
@@ -585,17 +591,22 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
 
   const handleKillAllTerminals = useCallback(async () => {
     const count = sessionsRef.current.length;
-    const confirmed = await requestConfirmDialog({
-      title: 'Kill All Terminals',
-      subtitle: `${count} active session${count === 1 ? '' : 's'}`,
-      message: `Terminate all ${count} open terminal session${count === 1 ? '' : 's'} and stop any running processes?`,
-      confirmLabel: 'Kill All',
-      cancelLabel: 'Cancel',
-      destructive: true,
-      dontAskAgainLabel: 'Never ask me again',
-      dontAskAgainConfigKey: 'mindforge_terminal_skip_kill_all_confirm_v1',
-    });
-    if (!confirmed) return;
+    if (confirmKillAll) {
+      const confirmed = await requestConfirmDialog({
+        title: 'Kill All Terminals',
+        subtitle: `${count} active session${count === 1 ? '' : 's'}`,
+        message: `Terminate all ${count} open terminal session${count === 1 ? '' : 's'} and stop any running processes?`,
+        confirmLabel: 'Kill All',
+        cancelLabel: 'Cancel',
+        destructive: true,
+        dontAskAgainLabel: 'Never ask me again',
+        dontAskAgainConfigKey: 'mindforge_terminal_skip_kill_all_confirm_v1',
+      });
+      if (!confirmed) return;
+      if (getAppConfig<boolean>('mindforge_terminal_skip_kill_all_confirm_v1', false)) {
+        onConfirmKillAllChange?.(false);
+      }
+    }
 
     for (const [id, ctrl] of Object.entries(abortMapRef.current)) {
       ctrl?.abort();
@@ -626,7 +637,7 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
     onToast(`Killed all ${count} terminal session${count === 1 ? '' : 's'}`);
     if (onKillAllTerminals) onKillAllTerminals();
     else onClose();
-  }, [isRunningPython, nativePtyMode, onClear, onClose, onKillAllTerminals, onStopPython, onToast]);
+  }, [confirmKillAll, isRunningPython, nativePtyMode, onClear, onClose, onConfirmKillAllChange, onKillAllTerminals, onStopPython, onToast]);
 
   const handleRestartSession = useCallback(
     async (sessionId: string, opts?: { cleanProfile?: boolean; profileId?: string }) => {
@@ -895,6 +906,7 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
         }}
         onRefreshProfiles={handleRefreshProfiles}
         onNewSqlSession={handleNewSqlSession}
+        onOpenTerminalSettings={onOpenTerminalSettings}
         onOpenSearch={() => {
           const targetId = focusedPane === 'split' && splitSessionId ? splitSessionId : activeSession.id;
           setSearchSignals((prev) => ({ ...prev, [targetId]: (prev[targetId] ?? 0) + 1 }));

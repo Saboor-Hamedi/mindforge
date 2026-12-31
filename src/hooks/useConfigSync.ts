@@ -11,7 +11,12 @@ import { MARKETPLACE_PLUGINS, normalizePluginId } from '../data/plugins';
 import { PACK_THEME_KINDS } from '../data/themes';
 import { setAppConfig } from '../utils/appConfigStore';
 import { saveDefaultProfileId } from '../features/terminal/terminalProfiles';
-import { serializeSettingsToLua, syncLuaBoolOptionInSource } from '../utils/luaEngine';
+import {
+  createWorkspaceLuaModuleResolver,
+  serializeSettingsToLua,
+  syncLuaBoolOptionInSource,
+} from '../utils/luaEngine';
+import { getAllFilesWithPaths } from '../utils/workspace';
 import {
   TrackedLuaBoolMap,
   extractTrackedLuaBools,
@@ -45,13 +50,39 @@ export function useConfigSync({
 }: UseConfigSyncOptions) {
   // Track boolean directives previously set by init.lua so commenting them out reverts them cleanly
   const prevLuaBoolKeysRef = useRef<TrackedLuaBoolMap | null>(null);
+  // Global `~/.mindforge/lua/` & `~/.mindforge/plugins/` modules so require("plugins.*") works in any project
+  const globalLuaModulesRef = useRef<Array<{ path: string; content: string }>>([]);
 
-  // Seed initial Lua bool keys once on mount from existing init.lua
+  useEffect(() => {
+    let alive = true;
+    void (async () => {
+      try {
+        const { isTauriRuntime } = await import('../utils/tauriBridge');
+        if (!isTauriRuntime()) return;
+        const { invoke } = await import('@tauri-apps/api/core');
+        const mods = await invoke<Array<{ path: string; content?: string | null }>>('read_user_lua_modules');
+        if (alive && Array.isArray(mods)) {
+          globalLuaModulesRef.current = mods
+            .filter((m) => typeof m.content === 'string')
+            .map((m) => ({ path: m.path, content: m.content! }));
+        }
+      } catch {
+        // non-fatal
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  // Seed initial Lua bool keys once on mount from existing init.lua (resolving modular require() files)
   useEffect(() => {
     if (prevLuaBoolKeysRef.current !== null || !initLuaFile?.content) return;
-    const initial = resolveLuaPatchWithReverts(initLuaFile.content, null);
+    const allLuaFiles = [...getAllFilesWithPaths(nodes), ...globalLuaModulesRef.current];
+    const resolveModule = createWorkspaceLuaModuleResolver(allLuaFiles);
+    const initial = resolveLuaPatchWithReverts(initLuaFile.content, null, { resolveModule });
     prevLuaBoolKeysRef.current = extractTrackedLuaBools(initial.patch);
-  }, [initLuaFile?.content]);
+  }, [initLuaFile?.content, nodes]);
 
   // Mirror terminal profile & confirmation settings from init.lua / settings.json into app_config.json & live terminal
   useEffect(() => {
@@ -168,13 +199,19 @@ export function useConfigSync({
   );
 
   const applyLuaConfig = useCallback(
-    (sourceOverride?: string, silent = false) => {
+    (sourceOverride?: string, silent = false, isPartialModule = false) => {
       const luaText = sourceOverride ?? initLuaFile?.content;
       if (!luaText) {
         if (!silent) showToast('No .mindforge/init.lua found');
         return;
       }
-      const res = resolveLuaPatchWithReverts(luaText, prevLuaBoolKeysRef.current);
+      const allLuaFiles = [...getAllFilesWithPaths(nodes), ...globalLuaModulesRef.current];
+      const resolveModule = createWorkspaceLuaModuleResolver(allLuaFiles);
+      const res = resolveLuaPatchWithReverts(
+        luaText,
+        isPartialModule ? null : prevLuaBoolKeysRef.current,
+        { resolveModule }
+      );
       setLuaDiagnostics(res.diagnostics);
       const blockingError = res.diagnostics.find((d) => d.severity === 'error');
       if (blockingError) {
@@ -183,8 +220,12 @@ export function useConfigSync({
         }
         return;
       }
-      prevLuaBoolKeysRef.current = res.nextTracked;
-      setCustomKeymaps(res.keymaps);
+      if (!isPartialModule) {
+        prevLuaBoolKeysRef.current = res.nextTracked;
+      }
+      if (!isPartialModule || res.keymaps.length > 0) {
+        setCustomKeymaps((prev) => (isPartialModule ? [...prev, ...res.keymaps] : res.keymaps));
+      }
       const luaKbOverrides = res.keybindingOverrides ?? {};
       const overrideKeys = Object.keys(luaKbOverrides);
 
@@ -235,8 +276,26 @@ export function useConfigSync({
         );
       }
     },
-    [initLuaFile, setCustomKeymaps, setLuaDiagnostics, setSettings, showToast]
+    [initLuaFile, nodes, setCustomKeymaps, setLuaDiagnostics, setSettings, showToast]
   );
+
+  // Keep terminal runtime preferences live whenever settings change from init.lua,
+  // plugins/*.lua, settings.json, or the Settings UI.
+  useEffect(() => {
+    if (typeof settings.terminalConfirmKillAll === 'boolean') {
+      setAppConfig('mindforge_terminal_skip_kill_all_confirm_v1', !settings.terminalConfirmKillAll);
+    }
+  }, [settings.terminalConfirmKillAll]);
+
+  useEffect(() => {
+    if (settings.terminalDefaultProfile !== undefined) {
+      const nextProf = settings.terminalDefaultProfile ?? null;
+      saveDefaultProfileId(nextProf);
+      window.dispatchEvent(
+        new CustomEvent('mindforge:terminal-default-profile-changed', { detail: nextProf })
+      );
+    }
+  }, [settings.terminalDefaultProfile]);
 
   const syncSettingsToLua = useCallback(() => {
     const generated = serializeSettingsToLua(settings, customKeymaps);
@@ -275,11 +334,13 @@ export function useConfigSync({
     const content = initLuaFile?.content;
     if (!content) return;
     const timer = window.setTimeout(() => {
-      const check = resolveLuaPatchWithReverts(content, prevLuaBoolKeysRef.current);
+      const allLuaFiles = [...getAllFilesWithPaths(nodes), ...globalLuaModulesRef.current];
+      const resolveModule = createWorkspaceLuaModuleResolver(allLuaFiles);
+      const check = resolveLuaPatchWithReverts(content, prevLuaBoolKeysRef.current, { resolveModule });
       setLuaDiagnostics(check.diagnostics);
     }, 350);
     return () => window.clearTimeout(timer);
-  }, [initLuaFile?.content, setLuaDiagnostics]);
+  }, [initLuaFile?.content, nodes, setLuaDiagnostics]);
 
   const importInitLuaSource = useCallback(
     (luaSource: string) => {

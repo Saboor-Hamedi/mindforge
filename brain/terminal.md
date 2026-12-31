@@ -1,137 +1,67 @@
-# Mindforge Embedded Terminal Architecture & User Guide (`terminal.md`)
+# MindForge Integrated Terminal Architecture & Configuration Guide (`terminal.md`)
 
-This document provides a comprehensive technical reference and user guide for Mindforge's embedded Linux/Bash terminal system.
-
-> **Current Web/Express + Desktop Terminal**: MindForge uses persistent streaming Bash sessions (`POST /api/terminal/exec-stream`) that load your real shell profile (`~/.bash_profile`, `~/.bashrc`), stream stdout/stderr in real time, persist custom **session names & colors** in local app settings, and support **`mind .`** / **`mind <path>`** directly inside the terminal (via `POST /api/terminal/resolve-path`) as well as from OS shells via `scripts/mind.sh` (macOS/Linux, symlinked by `scripts/install-macos.sh`) and `scripts/mind.cmd` (Windows).
+MindForge ships a high-speed, VS Code-style integrated terminal powered by **xterm.js v6** and a native Rust **`portable-pty`** backend in Tauri v2 (with a streaming SSE Bash fallback in browser mode).
 
 ---
 
-## 1. System Overview & Architecture
+## 1. Core Capabilities & Performance
 
-Mindforge integrates a full-featured terminal emulator directly inside the application. In the desktop Tauri build it also pairs with an **interactive PTY (Pseudo-Terminal)** backed by the engine behind the Alacritty terminal emulator.
+- **Sub-Millisecond Shell Profile Detection (`pty_list_profiles`)**: Pure-Rust `PATH` & install-path scanner detects installed shells (`pwsh`, `powershell`, `git-bash`, `cmd`, `wsl`, `zsh`, `bash`, `fish`, `nu`, `sh`) in < 1 ms and caches them.
+- **Fast Startup**: PowerShell 7 and Windows PowerShell launch with `-NoLogo -NoProfile` by default to skip slow OneDrive/cloud `profile.ps1` delays, and the first PTY pre-warms silently ~1.2 s after desktop boot so the first `Ctrl+J` opens in 0 ms.
+- **Zero-Lag Typing & Adaptive Coalescing**: `pty_write` runs off the main IPC thread (`spawn_blocking`), interactive chunks (`<= 4 KB`) write directly to xterm, and burst output coalesces into 64 KB / 6 ms IPC frames with 256 KB / 64 KB write-queue backpressure (`pty_set_paused`).
+- **Always Visible & Background-Safe**: The terminal drawer sits below `StudioMainSurface` in `WorkbenchMainSlot.tsx` — opening **Settings**, **Extensions**, **GitHub Profile**, **Docs**, or switching tabs **never hides, clears, or kills** running terminal sessions. Windows WebView2 background throttling flags are disabled so tests and dev servers continue running when you switch to a browser.
+- **Full Process-Tree Cleanup**: Closing a tab, clicking **Kill All Terminals** (`pty_kill_all`), or exiting the IDE terminates the entire child process tree (`taskkill /T /F` on Windows; `pkill -P` + process group on Unix) so dev servers never leave orphaned ports locked.
 
+---
+
+## 2. VS Code-Style Terminal Features
+
+- **Profile Split Button (`+ ▾`)**: Click `+` to open your Default Profile; click `▾` to launch any detected shell, set/reset your **Default Profile**, **Reset Active Profile (Clean Shell)** (`-NoProfile` / `--norc` / `-f`), re-scan shells, split terminal, open a SQL Console, or jump directly to **Terminal Settings…**.
+- **Resizable Split Terminal**: Split side-by-side with a visible vertical border + centered `GripVertical` drag knob (drag 20%–80%, double-click to reset 50/50).
+- **In-Terminal Find (`Ctrl+F`)**: Floating search bar backed by `@xterm/addon-search` with match count, case-sensitive (`Aa`), whole-word (`Ab`), and regex (`.*`).
+- **Run Code Directly in Live PTY**: Clicking **Run** on `.py`, `.ts`, `.js`, `.sh`, or `.rs` workspace files dispatches the properly shell-quoted command directly into the active live xterm session.
+- **Clickable `file:line` Links**: Click any `path/file.ts:42` or Python `File "app.py", line 12` directly in terminal output to jump to that line in the editor.
+- **Drag & Drop File Paths**: Drag any file or folder from Explorer into the terminal to paste its shell-quoted path.
+- **Live CWD Tracking (OSC 7)**: Automatically updates the terminal header path when your shell emits OSC 7 after `cd`.
+- **Smart Scroll-Lock & Crash Recovery**: Floating **↓ Jump to Bottom** pill when scrolled up, plus an inline exit-code recovery bar (**Restart**, **Clean Profile**, **Default Shell**) when a shell exits without wiping scrollback.
+- **One-Click Kill All Terminals**: Header trash button kills all open sessions after confirmation (using the shared `DialogMenuShell` modal), with a **"Never ask me again"** checkbox persisted in `~/.mindforge/appData/app_config.json` (`mindforge_terminal_skip_kill_all_confirm_v1`) and live-synced with `confirm_kill_all` in `init.lua`, `settings.json`, and **Settings → Terminal**.
+
+---
+
+## 3. Configuring the Terminal (`Settings UI`, `settings.json`, and `init.lua`)
+
+All terminal settings sync **live and bidirectionally** between **Settings → Terminal**, `.mindforge/settings.json`, `.mindforge/init.lua`, modular `~/.mindforge/lua/plugins/*.lua` files, and `~/.mindforge/appData/app_config.json`. Saving any of those files with **`Ctrl+S`** or **`:w`** applies changes immediately without restarting — including `cursor_style`, `cursor_blink`, `font_size`, `scrollback`, `default_profile`, and `confirm_kill_all`.
+
+### In `.mindforge/init.lua` (or modular `.mindforge/lua/plugins/terminal.lua`)
+```lua
+mindforge.terminal({
+  default_profile = "pwsh",   -- nil (auto) | "pwsh" | "powershell" | "git-bash" | "zsh" | "bash" | "cmd" | "wsl"
+  cursor_style = "block",     -- "block" | "bar" | "underline"
+  cursor_blink = true,
+  font_size = 13,             -- 10..22
+  scrollback = 10000,         -- 1000..50000
+  confirm_kill_all = true,
+})
 ```
-┌────────────────────────────────────────────────────────────────────────┐
-│                        Mindforge Desktop Application                   │
-├──────────────┬─────────────────────────────────────────────────────────┤
-│              │                   Top Panel (Editor / Preview)          │
-│              │                                                         │
-│   Sidebar    ├─────────────────────────────────────────────────────────┤
-│  (Full Ht)   │ ══════════════ [ Tactile Knob Splitter ] ══════════════ │
-│              ├──────────────────────────────────────────┬──────────────┤
-│  Resizable   │              Terminal View               │   SESSIONS   │
-│  Independent │  • Real PTY via alacritty_terminal       │  [+] New     │
-│              │  • Git Bash with ~/.bashrc & aliases     │  💻 bash 1   │
-│              │  • Keystroke Direct PTY Dispatch         │  💻 bash 2   │
-└──────────────┴──────────────────────────────────────────┴──────────────┘
+
+### In `.mindforge/settings.json` (VS Code-compatible keys)
+```json
+{
+  "terminal.integrated.defaultProfile": "pwsh",
+  "terminal.integrated.cursorStyle": "block",
+  "terminal.integrated.cursorBlinking": true,
+  "terminal.integrated.fontSize": 13,
+  "terminal.integrated.scrollback": 10000,
+  "mindforge.terminal.confirmKillAll": true
+}
 ```
 
-### Core Components
-- **PTY Engine**: `alacritty_terminal` with ConPTY on Windows and POSIX PTYs on Linux/macOS.
-- **Rendering Layer**: `egui_term 0.1` rendering into Mindforge's `eframe` canvas.
-- **Input Pipeline**: Direct event routing in `app/src/terminal_pane.rs` and `app/src/input/mod.rs` to guarantee non-blocking typing and control-sequence dispatch.
-- **Session Manager**: Multi-session concurrent process pool managed via the terminal's right sidebar.
-
----
-
-## 2. Shell Environment & Full Bash Integration (`~/.bashrc`)
-
-### The `.bashrc` Problem & Resolution
-Previously, Windows installations spawned `cmd.exe` via `COMSPEC`, which ignored user aliases, shell customizations, and Unix commands. When users ran Git Bash, if launched as a non-login shell without an explicit `HOME` directory, `~/.bashrc` and `~/.bash_profile` were skipped.
-
-Mindforge solves this automatically through dynamic candidate cascade:
-
-1. **Automatic Git Bash Resolution**:
-   Scans common and standard installation directories:
-   - `C:\Program Files\Git\bin\bash.exe`
-   - `C:\Program Files\Git\usr\bin\bash.exe`
-   - `C:\Program Files (x86)\Git\bin\bash.exe`
-   - `%LOCALAPPDATA%\Programs\Git\bin\bash.exe`
-   - `C:\msys64\usr\bin\bash.exe`
-   - `PATH` entries containing `bash.exe` (excluding System32 WSL stubs)
-
-2. **Login Shell Flag (`--login`)**:
-   When launching Bash, Mindforge passes:
-   ```rust
-   vec!["--login".to_string()]
-   ```
-   - `--login`: Instructs Bash to act as a login shell, reading `/etc/profile`, `~/.bash_profile`, and `~/.profile`.
-   - By running cleanly once, it sources `~/.bashrc` without duplicate conda execution, eliminating path search warnings and accelerating startup.
-
-3. **`HOME` Environment Variable Bridging**:
-   On Windows, `USERPROFILE` is always set (e.g. `C:\Users\Saboor`), but `HOME` is often unset. Mindforge detects this on startup and bridges `HOME = USERPROFILE`.
-   As a result, Git Bash evaluates `~` directly as `C:\Users\Saboor`, reliably sourcing:
-   - `~/.bash_profile`
-   - `~/.bashrc` (all custom aliases like `alias v="nvim"`, `alias cc="clear"`, `alias all="git add ."`, `alias p="python"`, Miniconda environments, and Oh-My-Posh prompts).
-
----
-
-## 3. Multi-Session Manager (Right Sidebar)
-
-Mindforge features a multi-session manager displayed in a dedicated sidebar on the right side of the terminal dock:
-
-### Features & Capabilities:
-- **`[+]` New Session**: Spawns an independent PTY process and attaches it to the session list.
-- **Concurrent Execution**: Background sessions stay alive. Long-running tasks, dev servers, or builds continue running even when switching to another tab.
-- **Visual Session State**:
-  - The active session is highlighted with the current Mindforge theme accent bar and pill.
-  - Hover states provide visual feedback.
-  - Header tag `[bash 1]`, `[bash 2]` displays the active session's identifier.
-- **Session Termination**:
-  - Each session in the right sidebar has a dedicated `✕` button.
-  - Closing a session terminates its PTY process cleanly.
-  - If the last remaining session is closed, the terminal dock automatically collapses.
-
----
-
-## 4. Docked Geometry & Layout Integration
-
-Mindforge's layout keeps the terminal integrated without disrupting the workspace:
-
-### 1. Docked Underneath Editor & Preview
-- The terminal **never covers the entire screen**.
-- It docks strictly beneath the active editor and markdown live preview.
-- **Sidebar Protection**: The left navigation/file sidebar extends the full height of the window, remaining completely unaffected by the terminal dock and fully resizable at all times.
-
-### 2. Uniform 5px Splitter & Tactile Knob
-- A 5px horizontal splitter divides the editor/preview and the terminal dock.
-- A centered tactile knob provides visual feedback.
-- Dragging the splitter adjusts the height split ratio (`terminal_split_ratio`, default `0.38`).
-- Drag-to-close thresholds: Dragging the splitter near the bottom (< 8% height) or near the top (> 92% height) automatically closes the dock and restores the split ratio to default.
-
----
-
-## 5. Keyboard Navigation & Control Protocol
-
-| Shortcut | Context | Action |
-| :--- | :--- | :--- |
-| **`Ctrl + J`** | Global (Anywhere) | **Toggle Terminal Open / Closed** |
-| **`Ctrl + \``** | Global (Anywhere) | Alternative toggle (Backtick / Tilde) |
-| **`:term` / `:terminal`** | Command Bar (`:`) | Open/focus terminal from command bar |
-| **`Escape`** | Inside Terminal | **Release focus to Editor** (status becomes unfocused) |
-| **Click into Terminal** | Terminal Dock | Focus terminal (`● ACTIVE`) |
-| **Click into Editor** | Editor Area | Focus editor (status becomes unfocused) |
-| **`✕` Button** | Terminal Header | Close terminal dock |
-| **`✕` on Session Row** | Sessions Sidebar | Close that specific terminal session |
-| **`+` Button** | Sessions Sidebar | Open a new concurrent session |
-
-### Input Routing Guarantee
-When the terminal is open:
-1. **Typing `:`**: When the terminal is unfocused (via `Escape` or clicking into the editor), pressing `:` immediately invokes the `:` command bar.
-2. **Interactive Shell Commands**: When the terminal is focused (`● ACTIVE`), keystrokes bypass editor shortcuts and route directly to the active PTY:
-   - `Enter` (`\r`), `Backspace` (`\x7f`), `Tab` (`\t` for autocomplete).
-   - Arrow keys (`Up`/`Down` command history, `Left`/`Right` navigation).
-   - `Ctrl+C` (SIGINT break), `Ctrl+D` (EOF exit), `Ctrl+L` (Clear screen), `Ctrl+Z` (SIGTSTP suspend).
-   - All standard bash editing shortcuts (`Ctrl+A` line start, `Ctrl+E` line end, `Ctrl+K` cut line, `Ctrl+U` delete to start, `Ctrl+W` delete word, `Ctrl+R` reverse history search).
-
----
-
-## 6. Dynamic Theme Synchronization
-
-Terminal styling automatically adapts to Mindforge's theme settings:
-- Background matches `theme.bg`.
-- Foreground text matches `theme.text`.
-- Selection and cursor colors match `theme.accent`.
-- Header and sessions sidebar match `theme.surface()` and `theme.sidebar_bg`.
-- ANSI colors (bright white, cyan, blue, dim foreground) are mapped directly from the active `ThemeKind` (Dark, Light, Monokai, Nord, Gruvbox, Cyberpunk, etc.).
-- When the user switches themes via `:theme <name>` or the Settings modal, the terminal updates its color palette dynamically on the very next frame.
+### Keyboard Shortcuts Inside Terminal
+| Shortcut | Action |
+| :--- | :--- |
+| **`Ctrl + J`** | Toggle terminal panel (keeps running in background) |
+| **`Ctrl + F`** | Open in-terminal Find bar |
+| **`Ctrl + C`** | Copy selection if highlighted, otherwise send SIGINT |
+| **`Ctrl + V` / Right-Click** | Paste from clipboard (right-click copies if text is selected) |
+| **`Ctrl + L` / `Ctrl + K`** | Clear terminal screen |
+| **`Ctrl + =` / `-` / `0`** | Independent terminal font zoom in / out / reset |

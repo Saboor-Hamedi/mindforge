@@ -197,12 +197,36 @@ export function useEditorIntelligence({
       return analyzeSqlCode(deferredContent, settings.sqlDialect);
     }
     if (isLuaConfig) {
-      return luaDiagnostics.map((d) => ({
-        line: d.line,
-        severity: d.severity,
-        source: 'lua',
-        message: d.message,
-      }));
+      const lowerName = file.name.toLowerCase();
+      const lowerPath = file.path.toLowerCase();
+      if (lowerName === 'init.lua') {
+        return luaDiagnostics
+          .filter((d) => !/^\[.+?:\d+\]\s/.test(d.message))
+          .map((d) => ({
+            line: d.line,
+            severity: d.severity,
+            source: 'lua',
+            message: d.message,
+          }));
+      }
+      // For modular Lua files (e.g. lua/plugins/terminal.lua), only show diagnostics
+      // explicitly scoped to this file instead of bleeding init.lua line numbers onto it.
+      const scoped: CodeDiagnostic[] = [];
+      for (const d of luaDiagnostics) {
+        const m = d.message.match(/^\[(.+?):(\d+)\]\s*(.*)$/);
+        if (m) {
+          const diagPath = m[1].toLowerCase().replace(/\\/g, '/');
+          if (lowerPath === diagPath || lowerPath.endsWith(`/${diagPath}`) || diagPath.endsWith(`/${lowerPath}`)) {
+            scoped.push({
+              line: Number(m[2]) || d.line,
+              severity: d.severity,
+              source: 'lua',
+              message: m[3],
+            });
+          }
+        }
+      }
+      return scoped;
     }
     return [];
   }, [isPythonFile, isSqlFile, sqlToolsActive, isLuaConfig, deferredContent, activePlugins, luaDiagnostics, settings.sqlDialect]);

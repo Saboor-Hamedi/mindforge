@@ -16,7 +16,8 @@ import type {
 } from '../types';
 import { createInitialVimState, type VimState } from '../utils/vimEngine';
 import { soundEngine } from '../utils/soundEngine';
-import { evaluateLuaConfig } from '../utils/luaEngine';
+import { createWorkspaceLuaModuleResolver, evaluateLuaConfig } from '../utils/luaEngine';
+import { getAllFilesWithPaths } from '../utils/workspace';
 import {
   isTauriRuntime,
   tauriIsMaximized,
@@ -299,10 +300,11 @@ export function useAppFocusAndWindow({
     };
   }, [setAppMode, onInstallPluginById]);
 
-  // Evaluate init.lua keymaps & diagnostics once on initial mount
+  // Evaluate init.lua keymaps & diagnostics once on initial mount (including modular require() files)
   useEffect(() => {
     if (!initLuaFile) return;
-    const res = evaluateLuaConfig(initLuaFile.content);
+    const resolveModule = createWorkspaceLuaModuleResolver(getAllFilesWithPaths(nodes));
+    const res = evaluateLuaConfig(initLuaFile.content, { resolveModule });
     setCustomKeymaps(res.keymaps);
     setLuaDiagnostics(res.diagnostics);
     // eslint-disable-next-line react-hooks/exhaustive-deps

@@ -525,6 +525,8 @@ export function useCodeMirrorView({
     const isLight = Boolean(palette.isLight);
     const isBlockCaret =
       vim.subMode === 'normal' ||
+      vim.subMode === 'visual' ||
+      vim.subMode === 'visual_line' ||
       (vim.subMode === 'insert' && settings.caretKind === 'block');
     const isUnderlineCaret = vim.subMode === 'insert' && settings.caretKind === 'underline';
 

@@ -43,8 +43,21 @@ export const SettingTerminal: React.FC<SettingTerminalProps> = ({
   const [savedDefaultId, setSavedDefaultId] = useState<string | null>(loadDefaultProfileId);
   const [refreshing, setRefreshing] = useState(false);
   const [confirmKillAll, setConfirmKillAll] = useState<boolean>(
-    () => !getAppConfig<boolean>(SKIP_KILL_ALL_KEY, false)
+    () => settings.terminalConfirmKillAll ?? !getAppConfig<boolean>(SKIP_KILL_ALL_KEY, false)
   );
+
+  // Stay live-synced when init.lua, settings.json, or the Kill All dialog updates these settings
+  useEffect(() => {
+    if (typeof settings.terminalConfirmKillAll === 'boolean') {
+      setConfirmKillAll(settings.terminalConfirmKillAll);
+    }
+  }, [settings.terminalConfirmKillAll]);
+
+  useEffect(() => {
+    if (settings.terminalDefaultProfile !== undefined) {
+      setSavedDefaultId(settings.terminalDefaultProfile ?? null);
+    }
+  }, [settings.terminalDefaultProfile]);
 
   useEffect(() => {
     let alive = true;
