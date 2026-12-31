@@ -1,26 +1,37 @@
 /**
  * @file src/features/terminal/TerminalHeaderBar.tsx
  * @description Header bar for InteractiveTerminal with session toggle, console/SQL tabs,
- * workspace metadata, running controls, split toggle, and window actions.
+ * shell profile badge, workspace metadata, running controls, VS Code-style profile
+ * launcher split-button (+ ▾), split toggle, and window actions.
  */
-import React from 'react';
+import React, { useRef, useState } from 'react';
 import {
+  ChevronDown,
   Columns2,
   Database,
+  Eraser,
   Loader2,
   Maximize2,
   Minimize2,
   PanelLeft,
   Plus,
+  Search,
   Square,
   Table2,
   Terminal as TerminalIcon,
   Trash2,
   X,
 } from 'lucide-react';
-import { DatabaseConnection, TerminalSessionConfig, ThemePalette } from '../../types';
+import {
+  DatabaseConnection,
+  TerminalSessionConfig,
+  TerminalShellProfile,
+  ThemePalette,
+} from '../../types';
 import { hexWithAlpha } from '../../data/themes';
 import { RuntimeSessionState } from './terminalHelpers';
+import { getShellBadge } from './terminalProfiles';
+import { TerminalProfileMenu } from './TerminalProfileMenu';
 
 export interface TerminalHeaderBarProps {
   palette: ThemePalette;
@@ -29,6 +40,7 @@ export interface TerminalHeaderBarProps {
   activeTab: 'console' | 'sql';
   onTabChange: (tab: 'console' | 'sql') => void;
   activeSession: TerminalSessionConfig;
+  activeProfileId?: string;
   activeRuntime: RuntimeSessionState;
   sqlResultCount: number;
   totalSqlRows: number;
@@ -44,8 +56,20 @@ export interface TerminalHeaderBarProps {
   nativePtyMode: boolean;
   splitSessionId: string | null;
   onToggleSplitTerminal: () => void;
-  onAddSession: () => void;
+  profiles: TerminalShellProfile[];
+  defaultProfile: TerminalShellProfile | null;
+  savedDefaultProfileId: string | null;
+  onAddDefaultSession: () => void;
+  onLaunchProfile: (profile: TerminalShellProfile) => void;
+  onSetDefaultProfile: (profile: TerminalShellProfile) => void;
+  onResetDefaultProfile: () => void;
+  onResetActiveProfileClean: () => void;
+  onRefreshProfiles: () => void;
+  onNewSqlSession: () => void;
+  onOpenSearch: () => void;
   onClearSession: () => void;
+  onKillAllTerminals: () => void;
+  sessionCount: number;
   isMaximized: boolean;
   onToggleMaximized: () => void;
   onClose: () => void;
@@ -58,6 +82,7 @@ export const TerminalHeaderBar: React.FC<TerminalHeaderBarProps> = ({
   activeTab,
   onTabChange,
   activeSession,
+  activeProfileId,
   activeRuntime,
   sqlResultCount,
   totalSqlRows,
@@ -73,12 +98,40 @@ export const TerminalHeaderBar: React.FC<TerminalHeaderBarProps> = ({
   nativePtyMode,
   splitSessionId,
   onToggleSplitTerminal,
-  onAddSession,
+  profiles,
+  defaultProfile,
+  savedDefaultProfileId,
+  onAddDefaultSession,
+  onLaunchProfile,
+  onSetDefaultProfile,
+  onResetDefaultProfile,
+  onResetActiveProfileClean,
+  onRefreshProfiles,
+  onNewSqlSession,
+  onOpenSearch,
   onClearSession,
+  onKillAllTerminals,
+  sessionCount,
   isMaximized,
   onToggleMaximized,
   onClose,
 }) => {
+  const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const [menuAnchorRect, setMenuAnchorRect] = useState<DOMRect | null>(null);
+  const chevronBtnRef = useRef<HTMLButtonElement | null>(null);
+
+  const shellBadge = getShellBadge(activeProfileId || activeSession.profileId || activeSession.shell);
+
+  const toggleProfileMenu = () => {
+    if (profileMenuOpen) {
+      setProfileMenuOpen(false);
+      return;
+    }
+    const rect = chevronBtnRef.current?.getBoundingClientRect() ?? null;
+    setMenuAnchorRect(rect);
+    setProfileMenuOpen(true);
+  };
+
   return (
     <div
       className="flex h-8 shrink-0 items-center justify-between gap-2 px-2.5 text-[11px] select-none"
@@ -113,6 +166,15 @@ export const TerminalHeaderBar: React.FC<TerminalHeaderBarProps> = ({
             style={{ color: activeTab === 'console' ? activeSession.color : palette.muted }}
           />
           <span className="truncate">{activeSession.name}</span>
+          <span
+            className="rounded px-1 py-px font-mono text-[9px] font-semibold"
+            style={{
+              backgroundColor: hexWithAlpha(shellBadge.color, 0.14),
+              color: shellBadge.color,
+            }}
+          >
+            {shellBadge.short}
+          </span>
           {activeTab === 'console' && (
             <span
               className="absolute right-2 bottom-0 left-2 h-[1.5px] rounded-full"
@@ -191,6 +253,46 @@ export const TerminalHeaderBar: React.FC<TerminalHeaderBarProps> = ({
             <span>Stop</span>
           </button>
         )}
+
+        {/* VS Code-style New Terminal (+ ▾) Profile Split Button */}
+        <div
+          className="flex items-center rounded-[4px]"
+          style={{
+            backgroundColor: profileMenuOpen ? hexWithAlpha(palette.text, 0.08) : 'transparent',
+          }}
+        >
+          <button
+            type="button"
+            onClick={onAddDefaultSession}
+            data-tooltip={`New ${defaultProfile?.name ?? 'Terminal'}`}
+            className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-l-[4px] opacity-75 transition-colors hover:bg-[var(--mf-hover)] hover:opacity-100"
+            style={{ color: palette.muted }}
+          >
+            <Plus className="h-3.5 w-3.5" />
+          </button>
+          <button
+            ref={chevronBtnRef}
+            type="button"
+            onClick={toggleProfileMenu}
+            data-tooltip="Launch Profile / Set Default Profile"
+            className="flex h-6 w-4 cursor-pointer items-center justify-center rounded-r-[4px] opacity-70 transition-colors hover:bg-[var(--mf-hover)] hover:opacity-100"
+            style={{ color: profileMenuOpen ? palette.accent : palette.muted }}
+          >
+            <ChevronDown className="h-3 w-3" />
+          </button>
+        </div>
+
+        {activeTab === 'console' && nativePtyMode && (
+          <button
+            type="button"
+            onClick={onOpenSearch}
+            data-tooltip="Find in terminal (Ctrl+F)"
+            className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[4px] opacity-70 transition-colors hover:bg-[var(--mf-hover)] hover:opacity-100"
+            style={{ color: palette.muted }}
+          >
+            <Search className="h-3 w-3" />
+          </button>
+        )}
         {activeTab === 'console' && nativePtyMode && (
           <button
             type="button"
@@ -202,15 +304,6 @@ export const TerminalHeaderBar: React.FC<TerminalHeaderBarProps> = ({
             <Columns2 className="h-3.5 w-3.5" />
           </button>
         )}
-        <button
-          type="button"
-          onClick={onAddSession}
-          data-tooltip="New shell session"
-          className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[4px] opacity-70 transition-colors hover:bg-[var(--mf-hover)] hover:opacity-100"
-          style={{ color: palette.muted }}
-        >
-          <Plus className="h-3.5 w-3.5" />
-        </button>
         {activeTab === 'console' && (
           <button
             type="button"
@@ -219,9 +312,18 @@ export const TerminalHeaderBar: React.FC<TerminalHeaderBarProps> = ({
             className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[4px] opacity-70 transition-colors hover:bg-[var(--mf-hover)] hover:opacity-100"
             style={{ color: palette.muted }}
           >
-            <Trash2 className="h-3 w-3" />
+            <Eraser className="h-3 w-3" />
           </button>
         )}
+        <button
+          type="button"
+          onClick={onKillAllTerminals}
+          data-tooltip={`Kill all terminals (${sessionCount})`}
+          className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[4px] opacity-70 transition-colors hover:bg-rose-500/15 hover:text-rose-400 hover:opacity-100"
+          style={{ color: palette.muted }}
+        >
+          <Trash2 className="h-3 w-3" />
+        </button>
         <button
           type="button"
           onClick={onToggleMaximized}
@@ -234,13 +336,31 @@ export const TerminalHeaderBar: React.FC<TerminalHeaderBarProps> = ({
         <button
           type="button"
           onClick={onClose}
-          data-tooltip="Close terminal (Ctrl+J)"
+          data-tooltip="Hide terminal (Ctrl+J — keeps running in background)"
           className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[4px] opacity-70 transition-colors hover:bg-[var(--mf-hover)] hover:opacity-100"
           style={{ color: palette.muted }}
         >
           <X className="h-3.5 w-3.5" />
         </button>
       </div>
+
+      <TerminalProfileMenu
+        open={profileMenuOpen}
+        anchorRect={menuAnchorRect}
+        palette={palette}
+        profiles={profiles}
+        defaultProfileId={defaultProfile?.id ?? null}
+        savedDefaultProfileId={savedDefaultProfileId}
+        nativePtyMode={nativePtyMode}
+        onClose={() => setProfileMenuOpen(false)}
+        onLaunchProfile={onLaunchProfile}
+        onSetDefaultProfile={onSetDefaultProfile}
+        onResetDefaultProfile={onResetDefaultProfile}
+        onResetActiveProfileClean={onResetActiveProfileClean}
+        onRefreshProfiles={onRefreshProfiles}
+        onSplitDefault={onToggleSplitTerminal}
+        onNewSqlSession={onNewSqlSession}
+      />
     </div>
   );
 };

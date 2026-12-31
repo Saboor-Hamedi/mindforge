@@ -47,7 +47,6 @@ interface UseCommandExecutorOptions {
   >;
   setRenameTarget: React.Dispatch<React.SetStateAction<WorkspaceNode | null>>;
   setDeleteTargets: React.Dispatch<React.SetStateAction<WorkspaceNode[]>>;
-  setUpdateWizardOpen: React.Dispatch<React.SetStateAction<boolean>>;
   setPythonEnvPickerOpen?: React.Dispatch<React.SetStateAction<boolean>>;
   setSidebarView: React.Dispatch<React.SetStateAction<SidebarView>>;
   setSplitFileId: React.Dispatch<React.SetStateAction<string | null>>;
@@ -93,7 +92,6 @@ export function useCommandExecutor({
   setCreateRequest,
   setRenameTarget,
   setDeleteTargets,
-  setUpdateWizardOpen,
   setPythonEnvPickerOpen,
   setSidebarView,
   setSplitFileId,
@@ -808,7 +806,6 @@ export function useCommandExecutor({
       setCreateRequest,
       setRenameTarget,
       setDeleteTargets,
-      setUpdateWizardOpen,
       setSidebarView,
       setSplitFileId,
       setRightPaneTab,

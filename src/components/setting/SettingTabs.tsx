@@ -34,6 +34,8 @@ export const SettingTabs: React.FC<SettingTabsProps> = ({
         return `Cursor: ${settings.caretKind} · Sounds: ${settings.soundProfile}`;
       case 'editor':
         return `${settings.fontFamily.split(' ')[0]} · ${settings.fontSize}px text`;
+      case 'terminal':
+        return `${settings.terminalCursorStyle ?? 'block'} · ${settings.terminalFontSize ?? settings.fontSize}px · ${Math.round((settings.terminalScrollback ?? 10000) / 1000)}k lines`;
       case 'keybindings':
         return `${settings.keybindings.length} custom shortcuts`;
       case 'defaultLua':

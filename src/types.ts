@@ -502,6 +502,12 @@ export interface AppSettings {
   sqlFormatUppercase: boolean;
   /** Automatically save dirty disk files after 5s idle or tab switch (default true). */
   autoSave?: boolean;
+  terminalCursorStyle?: 'block' | 'bar' | 'underline';
+  terminalCursorBlink?: boolean;
+  terminalFontSize?: number;
+  terminalScrollback?: number;
+  terminalDefaultProfile?: string | null;
+  terminalConfirmKillAll?: boolean;
   databaseConnections: DatabaseConnection[];
   activeDatabaseId: string | null;
   excludePatterns: string[];
@@ -511,10 +517,20 @@ export interface AppSettings {
   lunaline: LunaLineConfig;
 }
 
+export interface TerminalShellProfile {
+  id: string;
+  name: string;
+  path: string;
+  args: string[];
+  icon: string;
+  isDefault: boolean;
+}
+
 export interface TerminalSessionConfig {
   id: string;
   name: string;
   color: string;
-  shell: 'bash' | 'python' | 'sql';
+  shell: 'bash' | 'python' | 'sql' | (string & {});
+  profileId?: string;
   cwd?: string;
 }

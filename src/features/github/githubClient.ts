@@ -12,6 +12,13 @@ export const GITHUB_OAUTH_CLIENT_ID = 'Ov23liKDI1Kdcs5Nl9hh';
 const TOKEN_STORAGE_KEY = 'mf_github_oauth_token_v1';
 const PROFILE_CACHE_KEY = 'mf_github_profile_cache_v1';
 const REPOS_CACHE_KEY = 'mf_github_repos_cache_v1';
+const CACHE_TS_STORAGE_KEY = 'mf_github_cache_ts_v1';
+const CACHE_TTL_MS = 5 * 60 * 1000;
+
+export function isGitHubCacheFresh(): boolean {
+  const ts = getAppConfig<number>(CACHE_TS_STORAGE_KEY, 0);
+  return typeof ts === 'number' && ts > 0 && Date.now() - ts < CACHE_TTL_MS;
+}
 
 export function loadCachedGitHubProfile(): GitHubProfile | null {
   const raw = getAppConfig<GitHubProfile | null>(PROFILE_CACHE_KEY, null);
@@ -19,8 +26,13 @@ export function loadCachedGitHubProfile(): GitHubProfile | null {
 }
 
 export function saveCachedGitHubProfile(profile: GitHubProfile): void {
+  const prev = loadCachedGitHubProfile();
+  const identityChanged = !prev || prev.login !== profile.login || prev.avatarUrl !== profile.avatarUrl;
   setAppConfig(PROFILE_CACHE_KEY, profile);
-  notifyGitHubAuthChanged();
+  setAppConfig(CACHE_TS_STORAGE_KEY, Date.now());
+  if (identityChanged) {
+    notifyGitHubAuthChanged();
+  }
 }
 
 export function loadCachedGitHubRepos(): GitHubRepo[] {
@@ -29,7 +41,7 @@ export function loadCachedGitHubRepos(): GitHubRepo[] {
 }
 
 export function saveCachedGitHubRepos(repos: GitHubRepo[]): void {
-  setAppConfig(REPOS_CACHE_KEY, repos.slice(0, 100));
+  setAppConfig(REPOS_CACHE_KEY, repos.slice(0, 30));
 }
 
 export interface GitHubDeviceStart {
@@ -96,6 +108,7 @@ export function clearGitHubToken(): void {
   removeAppConfig(TOKEN_STORAGE_KEY);
   removeAppConfig(PROFILE_CACHE_KEY);
   removeAppConfig(REPOS_CACHE_KEY);
+  removeAppConfig(CACHE_TS_STORAGE_KEY);
   notifyGitHubAuthChanged();
 }
 
@@ -178,7 +191,7 @@ export async function fetchGitHubRepos(accessToken: string): Promise<GitHubRepo[
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        query: `query { viewer { repositories(first: 100, orderBy: { field: UPDATED_AT, direction: DESC }, ownerAffiliations: [OWNER]) { nodes { name description url stargazerCount forkCount updatedAt isPrivate primaryLanguage { name color } } } } }`,
+        query: `query { viewer { repositories(first: 30, orderBy: { field: UPDATED_AT, direction: DESC }, ownerAffiliations: [OWNER]) { nodes { name description url stargazerCount forkCount updatedAt isPrivate primaryLanguage { name color } } } } }`,
       }),
     });
     const json = await resp.json();

@@ -77,7 +77,6 @@ interface StudioMainSurfaceProps {
   setAppMode: React.Dispatch<React.SetStateAction<AppMode>>;
   setSettingsInitialSection: React.Dispatch<React.SetStateAction<SettingsSection>>;
   setDocsInitialPageId: React.Dispatch<React.SetStateAction<string | undefined>>;
-  setUpdateWizardOpen: React.Dispatch<React.SetStateAction<boolean>>;
   updateSettings: (patch: Partial<AppSettings>) => void;
   syncSettingsToLua: () => void;
   importInitLuaSource: (luaSource: string) => void;
@@ -126,7 +125,6 @@ export const StudioMainSurface: React.FC<StudioMainSurfaceProps> = ({
   setAppMode,
   setSettingsInitialSection,
   setDocsInitialPageId,
-  setUpdateWizardOpen,
   updateSettings,
   syncSettingsToLua,
   importInitLuaSource,
@@ -313,7 +311,7 @@ export const StudioMainSurface: React.FC<StudioMainSurfaceProps> = ({
             setSettingsInitialSection('databases');
             setAppMode('settings');
           }}
-          onOpenUpdateWizard={() => setUpdateWizardOpen(true)}
+          onOpenUpdateWizard={() => setAppMode('changelog')}
           onOpenMarketplace={() => setAppMode('marketplace')}
           onOpenGraph={() => setAppMode('graph')}
           onExecuteCommand={(cmd) => {
@@ -325,7 +323,9 @@ export const StudioMainSurface: React.FC<StudioMainSurfaceProps> = ({
       ) : appMode === 'changelog' ? (
         <ReleaseNotesView
           palette={palette}
-          onOpenUpdater={() => setUpdateWizardOpen(true)}
+          fontFamily={settings.fontFamily}
+          fontSize={settings.fontSize}
+          files={files}
           onClose={() => setAppMode('normal')}
         />
       ) : appMode === 'help' ? (

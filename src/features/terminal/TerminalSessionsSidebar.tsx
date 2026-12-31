@@ -1,7 +1,7 @@
 /**
  * @file src/features/terminal/TerminalSessionsSidebar.tsx
- * @description Sessions rail, resize handle, session context menu, and color picker
- * popover extracted from InteractiveTerminal to keep both modules concise and maintainable.
+ * @description Sessions rail, resize handle, shell profile badges, live background
+ * activity indicators, session context menu, and color picker popover.
  */
 import React from 'react';
 import { GripVertical, Loader2, MoreHorizontal, Plus, X } from 'lucide-react';
@@ -9,18 +9,21 @@ import { TerminalSessionConfig, ThemePalette } from '../../types';
 import { hexWithAlpha } from '../../data/themes';
 import { DropdownContainer, MenuContainer, MenuEntry } from '../../components/ui';
 import { RuntimeSessionState, SESSION_COLORS } from './terminalHelpers';
+import { getShellBadge } from './terminalProfiles';
 
 interface TerminalSessionsSidebarProps {
   sessions: TerminalSessionConfig[];
   activeSessionId: string;
   runtimeMap: Record<string, RuntimeSessionState>;
+  ptyProfileMap: Record<string, string>;
+  unreadActivityMap: Record<string, boolean>;
   palette: ThemePalette;
   sessionsOpen: boolean;
   sessionsWidth: number;
   isResizingSessions: boolean;
   onStartResize: (e: React.PointerEvent<HTMLDivElement>) => void;
   onResetWidth: () => void;
-  onAddSession: (shell: TerminalSessionConfig['shell']) => void;
+  onAddDefaultSession: () => void;
   onSelectSession: (session: TerminalSessionConfig) => void;
   onCloseSession: (id: string) => void;
   renamingId: string | null;
@@ -47,13 +50,15 @@ export const TerminalSessionsSidebar: React.FC<TerminalSessionsSidebarProps> = R
     sessions,
     activeSessionId,
     runtimeMap,
+    ptyProfileMap,
+    unreadActivityMap,
     palette,
     sessionsOpen,
     sessionsWidth,
     isResizingSessions,
     onStartResize,
     onResetWidth,
-    onAddSession,
+    onAddDefaultSession,
     onSelectSession,
     onCloseSession,
     renamingId,
@@ -96,8 +101,8 @@ export const TerminalSessionsSidebar: React.FC<TerminalSessionsSidebarProps> = R
                 <span>Sessions ({sessions.length})</span>
                 <button
                   type="button"
-                  onClick={() => onAddSession('bash')}
-                  title="New Bash session"
+                  onClick={onAddDefaultSession}
+                  title="New default shell session"
                   className="flex h-4 w-4 cursor-pointer items-center justify-center rounded opacity-75 transition-opacity hover:opacity-100"
                   style={{ color: palette.accent }}
                 >
@@ -109,6 +114,8 @@ export const TerminalSessionsSidebar: React.FC<TerminalSessionsSidebarProps> = R
                   const isActive = sess.id === activeSessionId;
                   const rt = runtimeMap[sess.id];
                   const isRenaming = renamingId === sess.id;
+                  const hasBgActivity = !isActive && Boolean(unreadActivityMap[sess.id]);
+                  const badge = getShellBadge(ptyProfileMap[sess.id] || sess.profileId || sess.shell);
                   return (
                     <div
                       key={sess.id}
@@ -146,7 +153,7 @@ export const TerminalSessionsSidebar: React.FC<TerminalSessionsSidebarProps> = R
                             />
                           ) : (
                             <span
-                              className="h-2 w-2 rounded-full"
+                              className={`h-2 w-2 rounded-full ${hasBgActivity ? 'animate-pulse' : ''}`}
                               style={{ backgroundColor: sess.color }}
                             />
                           )}
@@ -167,12 +174,23 @@ export const TerminalSessionsSidebar: React.FC<TerminalSessionsSidebarProps> = R
                             style={{ color: palette.text, boxShadow: `0 0 0 1px ${sess.color}` }}
                           />
                         ) : (
-                          <span
-                            className="truncate font-mono text-[11px]"
-                            title="Double-click to rename"
-                          >
-                            {sess.name}
-                          </span>
+                          <>
+                            <span
+                              className="truncate font-mono text-[11px]"
+                              title={`${sess.name} (${badge.label}) — double-click to rename`}
+                            >
+                              {sess.name}
+                            </span>
+                            <span
+                              className="shrink-0 rounded px-1 py-px font-mono text-[8.5px] font-semibold opacity-75"
+                              style={{
+                                backgroundColor: hexWithAlpha(badge.color, 0.14),
+                                color: badge.color,
+                              }}
+                            >
+                              {badge.short}
+                            </span>
+                          </>
                         )}
                       </div>
                       {!isRenaming && (

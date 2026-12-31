@@ -9,6 +9,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Columns2,
+  Github,
   Plus,
   X,
 } from 'lucide-react';
@@ -32,6 +33,9 @@ interface EditorTabBarProps {
   files: FileWithPath[];
   activeFileId: string | null;
   appMode: AppMode;
+  profileTabOpen?: boolean;
+  onSelectProfileTab?: () => void;
+  onCloseProfileTab?: () => void;
   showTabs: boolean;
   savedBaselines: Record<string, string>;
   closedTabsCount: number;
@@ -59,6 +63,9 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = React.memo(({
   files,
   activeFileId,
   appMode,
+  profileTabOpen = false,
+  onSelectProfileTab,
+  onCloseProfileTab,
   showTabs,
   savedBaselines,
   closedTabsCount,
@@ -597,7 +604,63 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = React.memo(({
               );
             })}
 
-          {viewMeta && (
+          {profileTabOpen && (
+            <div
+              role="tab"
+              aria-selected={appMode === 'stats'}
+              data-tab-item="true"
+              data-no-drag="true"
+              onClick={() => onSelectProfileTab?.()}
+              onMouseDown={(e) => {
+                e.stopPropagation();
+                if (e.button === 1) e.preventDefault();
+              }}
+              onAuxClick={(e) => {
+                if (e.button === 1) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  onCloseProfileTab?.();
+                }
+              }}
+              data-tooltip="GitHub Profile & Coding Activity"
+              data-tooltip-sub="Click to switch · Middle-click or × to close"
+              className="group relative flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-[11.5px] font-medium transition-colors hover:bg-[var(--mf-hover)]"
+              style={{
+                color: appMode === 'stats' ? palette.text : palette.muted,
+                backgroundColor: appMode === 'stats' ? hexWithAlpha(palette.bg, 0.82) : 'transparent',
+                fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
+              }}
+            >
+              <Github
+                className="h-3 w-3 shrink-0"
+                style={{ color: appMode === 'stats' ? palette.accent : palette.muted }}
+              />
+              <span className="whitespace-nowrap">GitHub Profile</span>
+              <button
+                type="button"
+                aria-label="Close GitHub Profile"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onCloseProfileTab?.();
+                }}
+                className={`flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded transition-opacity hover:opacity-100 ${
+                  appMode === 'stats' ? 'opacity-70' : 'opacity-0 group-hover:opacity-70'
+                }`}
+                style={{ color: appMode === 'stats' ? palette.text : palette.muted }}
+              >
+                <X className="h-3 w-3" />
+              </button>
+              {appMode === 'stats' && (
+                <span
+                  aria-hidden="true"
+                  className="absolute right-2 bottom-0 left-2 h-[1.5px] rounded-full"
+                  style={{ backgroundColor: palette.accent }}
+                />
+              )}
+            </div>
+          )}
+
+          {viewMeta && !(appMode === 'stats' && profileTabOpen) && (
             <div
               ref={viewTabElRef}
               role="tab"

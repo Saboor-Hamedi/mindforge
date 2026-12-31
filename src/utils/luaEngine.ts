@@ -117,7 +117,7 @@ export function evaluateLuaConfig(source: string): LuaEvalResult {
 
   let leader = ' ';
   let appliedCount = 0;
-  let activeTableBlock: 'none' | 'setup' | 'ui' | 'lazy' | 'keybindings' = 'none';
+  let activeTableBlock: 'none' | 'setup' | 'ui' | 'terminal' | 'lazy' | 'keybindings' = 'none';
   let tableBraceDepth = 0;
 
   // Track user aliases like `local opt = vim.opt`, `local g = vim.g`, `local map = vim.keymap.set`
@@ -348,6 +348,12 @@ export function evaluateLuaConfig(source: string): LuaEvalResult {
       if (tableBraceDepth <= 0) activeTableBlock = 'none';
       continue;
     }
+    if (/^mindforge\.terminal\s*(?:\(\s*\{|=\s*\{)/.test(clean)) {
+      activeTableBlock = 'terminal';
+      tableBraceDepth = (clean.match(/\{/g)?.length ?? 0) - (clean.match(/\}/g)?.length ?? 0);
+      if (tableBraceDepth <= 0) activeTableBlock = 'none';
+      continue;
+    }
 
     // Gracefully accept lazy.nvim / packer.nvim / require("...").setup({ ... }) blocks
     if (/^require\s*\(\s*["'][^"']+["']\s*\)/.test(clean)) {
@@ -480,6 +486,58 @@ export function evaluateLuaConfig(source: string): LuaEvalResult {
               .filter(Boolean);
             if (items.length > 0) {
               settingsPatch.excludePatterns = items;
+              appliedCount++;
+            }
+          }
+        }
+      } else if (activeTableBlock === 'terminal') {
+        const kv = clean.match(/^([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*(.+?)\s*,?$/);
+        if (kv) {
+          const [, k, vRaw] = kv;
+          const v = vRaw.replace(/,$/, '').trim();
+          const lowK = k.toLowerCase();
+          if (lowK === 'cursor_style' || lowK === 'cursor') {
+            const cs = unquote(v).toLowerCase();
+            if (cs === 'block') {
+              settingsPatch.terminalCursorStyle = 'block';
+              appliedCount++;
+            } else if (cs === 'bar' || cs === 'line') {
+              settingsPatch.terminalCursorStyle = 'bar';
+              appliedCount++;
+            } else if (cs === 'underline') {
+              settingsPatch.terminalCursorStyle = 'underline';
+              appliedCount++;
+            }
+          } else if (lowK === 'cursor_blink' || lowK === 'blink') {
+            const b = parseBool(v);
+            if (b !== null) {
+              settingsPatch.terminalCursorBlink = b;
+              appliedCount++;
+            }
+          } else if (lowK === 'font_size' || lowK === 'fontsize') {
+            const num = Number(v);
+            if (!Number.isNaN(num) && num >= 10 && num <= 22) {
+              settingsPatch.terminalFontSize = Math.round(num);
+              appliedCount++;
+            }
+          } else if (lowK === 'scrollback') {
+            const num = Number(v);
+            if (!Number.isNaN(num) && num >= 1000 && num <= 50000) {
+              settingsPatch.terminalScrollback = Math.round(num);
+              appliedCount++;
+            }
+          } else if (lowK === 'default_profile' || lowK === 'profile' || lowK === 'shell') {
+            const raw = unquote(v).trim();
+            if (v === 'nil' || raw === '' || raw === 'auto') {
+              settingsPatch.terminalDefaultProfile = null;
+            } else {
+              settingsPatch.terminalDefaultProfile = raw;
+            }
+            appliedCount++;
+          } else if (lowK === 'confirm_kill_all') {
+            const b = parseBool(v);
+            if (b !== null) {
+              settingsPatch.terminalConfirmKillAll = b;
               appliedCount++;
             }
           }
@@ -807,6 +865,16 @@ export function serializeSettingsToLua(settings: AppSettings, keymaps: CustomKey
     `  show_word_count = ${settings.lunaline.showWordCount},`,
     `  zen = ${settings.zenMode},`,
     `  exclude = { ${excludeLua} },`,
+    '})',
+    '',
+    '-- Integrated Terminal Configuration',
+    'mindforge.terminal({',
+    `  default_profile = ${settings.terminalDefaultProfile ? `"${settings.terminalDefaultProfile}"` : 'nil'},`,
+    `  cursor_style = "${settings.terminalCursorStyle ?? 'block'}",`,
+    `  cursor_blink = ${settings.terminalCursorBlink ?? true},`,
+    `  font_size = ${settings.terminalFontSize ?? settings.fontSize ?? 13},`,
+    `  scrollback = ${settings.terminalScrollback ?? 10000},`,
+    `  confirm_kill_all = ${settings.terminalConfirmKillAll ?? true},`,
     '})',
     '',
   ].join('\n');

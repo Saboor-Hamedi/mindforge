@@ -31,6 +31,7 @@ import {
   tauriGetSystemInfo,
   tauriRunShellCommand,
 } from '../utils/tauriBridge';
+import { buildRunCommandForShell, dispatchToLivePty } from '../features/terminal/ptyCommandBus';
 
 export interface TerminalProfileInfo {
   user: string;
@@ -361,6 +362,28 @@ export function useTerminalRunner({
       return;
     }
     setTerminalOpen(true);
+    // In native Tauri desktop mode, execute real workspace scripts directly inside the live xterm PTY
+    if (
+      isTauriRuntime() &&
+      workspaceRootPath &&
+      !activeFile.path.startsWith('.mindforge/') &&
+      (activeFile.language === 'python' ||
+        activeFile.language === 'typescript' ||
+        activeFile.language === 'javascript' ||
+        activeFile.language === 'bash' ||
+        activeFile.language === 'rust')
+    ) {
+      setTerminalTab('console');
+      dispatchToLivePty((profileId) =>
+        buildRunCommandForShell({
+          relPath: activeFile.path,
+          language: activeFile.language,
+          activePythonPath: activePythonEnv?.path ?? null,
+          profileId,
+        }) ?? ''
+      );
+      return;
+    }
     if (activeFile.language === 'python') {
       void runPythonFileAsync(activeFile.content, activeFile.path);
       return;
@@ -425,7 +448,7 @@ export function useTerminalRunner({
         'error'
       );
     }
-  }, [activeFile, runPythonFileAsync, runQuickSql, applyLuaConfig, appendTerminalEntry]);
+  }, [activeFile, activePythonEnv, workspaceRootPath, showToast, runPythonFileAsync, runQuickSql, applyLuaConfig, appendTerminalEntry]);
 
   const handleTerminalCommand = useCallback(
     async (rawCmd: string) => {

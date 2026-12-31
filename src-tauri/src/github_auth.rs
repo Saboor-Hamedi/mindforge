@@ -246,7 +246,7 @@ pub async fn github_list_repos(access_token: String) -> Result<Vec<GitHubRepo>, 
     tauri::async_runtime::spawn_blocking(move || {
         let query = r#"query {
   viewer {
-    repositories(first: 100, orderBy: { field: UPDATED_AT, direction: DESC }, ownerAffiliations: [OWNER]) {
+    repositories(first: 30, orderBy: { field: UPDATED_AT, direction: DESC }, ownerAffiliations: [OWNER]) {
       nodes {
         name
         description

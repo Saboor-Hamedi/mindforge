@@ -15,6 +15,7 @@ import {
   Palette,
   Search,
   Sliders,
+  Terminal,
   X,
 } from 'lucide-react';
 import { IdeKeybinding, KeybindingActionId } from '../../types';
@@ -42,6 +43,7 @@ import { SettingPanel } from './SettingPanel';
 import { buildSettingQuickSearchMatches } from './settingQuickSearch';
 import { SettingAppearance } from './tabs/SettingAppearance';
 import { SettingEditor } from './tabs/SettingEditor';
+import { SettingTerminal } from './tabs/SettingTerminal';
 import { SettingKeybindings } from './tabs/SettingKeybindings';
 import { SettingDefaultInitLua } from './tabs/SettingDefaultInitLua';
 import { KeybindingRecorderModal } from './KeybindingRecorderModal';
@@ -154,6 +156,16 @@ export const Setting: React.FC<SettingProps> = React.memo(({
   }, [isActive, recordingId, quickSearch, tab, kbFilter, onClose]);
 
   const handleResetSection = () => {
+    if (tab === 'terminal') {
+      onUpdateSettings({
+        terminalCursorStyle: 'block',
+        terminalCursorBlink: true,
+        terminalFontSize: 13,
+        terminalScrollback: 10000,
+      });
+      onStatusToast?.('Terminal settings reset to defaults');
+      return;
+    }
     if (tab === 'appearance') {
       onUpdateSettings({
         caretKind: DEFAULT_SETTINGS.caretKind,
@@ -388,6 +400,13 @@ export const Setting: React.FC<SettingProps> = React.memo(({
         group: 'Preferences',
       },
       {
+        id: 'terminal',
+        label: 'Terminal',
+        subtitle: 'Default shell profile, cursor style, font size, scrollback, and safety prompts.',
+        icon: <Terminal className="h-4 w-4" />,
+        group: 'Preferences',
+      },
+      {
         id: 'keybindings',
         label: 'Shortcuts',
         subtitle: 'Rebind any keyboard shortcut with automatic conflict warnings.',
@@ -615,8 +634,14 @@ export const Setting: React.FC<SettingProps> = React.memo(({
             setQuickSearch(term);
             searchRef.current?.focus();
           }}
-          onResetSection={tab === 'appearance' || tab === 'editor' ? handleResetSection : undefined}
-          resetLabel={tab === 'appearance' ? 'Reset Appearance' : 'Reset Editor'}
+          onResetSection={tab === 'appearance' || tab === 'editor' || tab === 'terminal' ? handleResetSection : undefined}
+          resetLabel={
+            tab === 'appearance'
+              ? 'Reset Appearance'
+              : tab === 'terminal'
+                ? 'Reset Terminal'
+                : 'Reset Editor'
+          }
         >
           {tab === 'appearance' && (
             <SettingAppearance
@@ -630,6 +655,14 @@ export const Setting: React.FC<SettingProps> = React.memo(({
               settings={settings}
               palette={palette}
               onUpdateSettings={onUpdateSettings}
+            />
+          )}
+          {tab === 'terminal' && (
+            <SettingTerminal
+              settings={settings}
+              palette={palette}
+              onUpdateSettings={onUpdateSettings}
+              onStatusToast={onStatusToast}
             />
           )}
           {tab === 'keybindings' && (

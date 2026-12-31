@@ -364,6 +364,52 @@ export function importVsCodeSettingsJson(
     mark('mindforge.zenMode');
   }
 
+  // Integrated Terminal settings (VS Code-compatible keys)
+  if (typeof parsed['terminal.integrated.cursorStyle'] === 'string') {
+    const cs = parsed['terminal.integrated.cursorStyle'].trim().toLowerCase();
+    if (cs === 'block') patch.terminalCursorStyle = 'block';
+    else if (cs === 'bar' || cs === 'line') patch.terminalCursorStyle = 'bar';
+    else if (cs === 'underline') patch.terminalCursorStyle = 'underline';
+    mark('terminal.integrated.cursorStyle');
+  }
+
+  if (typeof parsed['terminal.integrated.cursorBlinking'] === 'boolean') {
+    patch.terminalCursorBlink = parsed['terminal.integrated.cursorBlinking'];
+    mark('terminal.integrated.cursorBlinking');
+  }
+
+  if (typeof parsed['terminal.integrated.fontSize'] === 'number') {
+    patch.terminalFontSize = Math.max(10, Math.min(22, Math.round(parsed['terminal.integrated.fontSize'])));
+    mark('terminal.integrated.fontSize');
+  }
+
+  if (typeof parsed['terminal.integrated.scrollback'] === 'number') {
+    patch.terminalScrollback = Math.max(1000, Math.min(50000, Math.round(parsed['terminal.integrated.scrollback'])));
+    mark('terminal.integrated.scrollback');
+  }
+
+  const rawTermProfile =
+    parsed['terminal.integrated.defaultProfile'] ??
+    parsed['terminal.integrated.defaultProfile.windows'] ??
+    parsed['terminal.integrated.defaultProfile.osx'] ??
+    parsed['terminal.integrated.defaultProfile.linux'];
+  if (typeof rawTermProfile === 'string') {
+    const cleanProf = rawTermProfile.trim();
+    patch.terminalDefaultProfile = cleanProf && cleanProf !== 'auto' ? cleanProf : null;
+    if ('terminal.integrated.defaultProfile' in parsed) mark('terminal.integrated.defaultProfile');
+    if ('terminal.integrated.defaultProfile.windows' in parsed) mark('terminal.integrated.defaultProfile.windows');
+    if ('terminal.integrated.defaultProfile.osx' in parsed) mark('terminal.integrated.defaultProfile.osx');
+    if ('terminal.integrated.defaultProfile.linux' in parsed) mark('terminal.integrated.defaultProfile.linux');
+  } else if (rawTermProfile === null && 'terminal.integrated.defaultProfile' in parsed) {
+    patch.terminalDefaultProfile = null;
+    mark('terminal.integrated.defaultProfile');
+  }
+
+  if (typeof parsed['mindforge.terminal.confirmKillAll'] === 'boolean') {
+    patch.terminalConfirmKillAll = parsed['mindforge.terminal.confirmKillAll'];
+    mark('mindforge.terminal.confirmKillAll');
+  }
+
   if (typeof parsed['workbench.statusBar.visible'] === 'boolean') {
     lunalineNext.enabled = parsed['workbench.statusBar.visible'];
     lunalineChanged = true;
@@ -670,6 +716,12 @@ export function serializeSettingsToVsCodeJson(settings: AppSettings): string {
     'mindforge.lunaline.showProgress': settings.lunaline.showProgress,
     'mindforge.lunaline.showWordCount': settings.lunaline.showWordCount,
     'mindforge.zenMode': settings.zenMode,
+    ...(settings.terminalDefaultProfile ? { 'terminal.integrated.defaultProfile': settings.terminalDefaultProfile } : {}),
+    'terminal.integrated.cursorStyle': settings.terminalCursorStyle ?? 'block',
+    'terminal.integrated.cursorBlinking': settings.terminalCursorBlink ?? true,
+    'terminal.integrated.fontSize': settings.terminalFontSize ?? settings.fontSize ?? 13,
+    'terminal.integrated.scrollback': settings.terminalScrollback ?? 10000,
+    'mindforge.terminal.confirmKillAll': settings.terminalConfirmKillAll ?? true,
     'sqltools.defaultDialect': settings.sqlDialect,
     'editor.minimap.enabled':
       settings.installedPlugins.includes('wfxr.minimap') &&

@@ -29,6 +29,12 @@ export interface LiveReleaseInfo {
 }
 
 export const GITHUB_REPO = 'Saboor-Hamedi/mindforge';
+export const UPDATE_AVAILABLE_EVENT = 'mindforge:update-available';
+
+export function broadcastUpdateInfo(info: LiveReleaseInfo): void {
+  if (typeof window === 'undefined') return;
+  window.dispatchEvent(new CustomEvent<LiveReleaseInfo>(UPDATE_AVAILABLE_EVENT, { detail: info }));
+}
 
 /** Detect the host OS from browser/WebView navigator metadata. */
 export function detectHostPlatform(): TargetPlatform {
@@ -94,7 +100,7 @@ export async function fetchLiveReleaseInfo(): Promise<LiveReleaseInfo> {
   let localPublishedAt = new Date().toISOString();
 
   try {
-    const localResp = await fetch('/api/release');
+    const localResp = await fetch('/api/release', { cache: 'no-store' });
     if (localResp.ok) {
       const localData = await safeParseJson<{
         version?: string;
@@ -111,6 +117,7 @@ export async function fetchLiveReleaseInfo(): Promise<LiveReleaseInfo> {
 
   try {
     const ghResp = await fetch(`https://api.github.com/repos/${GITHUB_REPO}/releases/latest`, {
+      cache: 'no-store',
       headers: { Accept: 'application/vnd.github+json' },
     });
     if (ghResp.ok) {

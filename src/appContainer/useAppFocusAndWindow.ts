@@ -21,6 +21,7 @@ import {
   isTauriRuntime,
   tauriIsMaximized,
   tauriSetWindowTitle,
+  tauriStartDragging,
   tauriToggleMaximizeWindow,
 } from '../utils/tauriBridge';
 
@@ -376,6 +377,20 @@ export function useAppFocusAndWindow({
       window.removeEventListener('resize', syncMax);
     };
   }, [setIsWindowMaximized]);
+
+  // Global Alt+Left-Click anywhere in the app to drag the frameless desktop window
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    const onAltMouseDown = (e: MouseEvent) => {
+      if (e.altKey && e.button === 0 && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        e.stopPropagation();
+        void tauriStartDragging();
+      }
+    };
+    window.addEventListener('mousedown', onAltMouseDown, true);
+    return () => window.removeEventListener('mousedown', onAltMouseDown, true);
+  }, []);
 
   // Prime Web Audio synth for selected typing sound profile
   useEffect(() => {

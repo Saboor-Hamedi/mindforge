@@ -1,12 +1,15 @@
 /**
  * @file src/components/ui/ConfirmDialogHost.tsx
  * @description Global non-blocking confirmation dialog rendered inside the app shell.
- * Subscribes to `src/utils/confirmDialog.ts` and replaces native `window.confirm`.
+ * Reuses the exact `DialogMenuShell` floating popover style and position as
+ * `DeleteConfirmModal`, plus an optional "Never ask me again" checkbox persisted
+ * to `app_config.json`.
  */
-import React, { useEffect, useState } from 'react';
-import { AlertTriangle } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { AlertTriangle, Check, Trash2 } from 'lucide-react';
 import type { ThemePalette } from '../../types';
 import { hexWithAlpha } from '../../data/themes';
+import { DialogMenuShell } from '../../features/commandPalette/WorkspaceDialogs';
 import {
   resolveActiveConfirmDialog,
   subscribeConfirmDialog,
@@ -19,18 +22,27 @@ export interface ConfirmDialogHostProps {
 
 export const ConfirmDialogHost: React.FC<ConfirmDialogHostProps> = ({ palette }) => {
   const [req, setReq] = useState<ConfirmDialogRequest | null>(null);
+  const [dontAskAgain, setDontAskAgain] = useState(false);
+  const dontAskAgainRef = useRef(false);
+  const confirmBtnRef = useRef<HTMLButtonElement | null>(null);
+  dontAskAgainRef.current = dontAskAgain;
 
-  useEffect(() => subscribeConfirmDialog(setReq), []);
+  useEffect(
+    () =>
+      subscribeConfirmDialog((next) => {
+        setDontAskAgain(false);
+        setReq(next);
+      }),
+    []
+  );
 
   useEffect(() => {
     if (!req) return;
+    window.requestAnimationFrame(() => confirmBtnRef.current?.focus());
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Enter' && !e.shiftKey) {
         e.preventDefault();
-        resolveActiveConfirmDialog(false);
-      } else if (e.key === 'Enter' && !e.shiftKey) {
-        e.preventDefault();
-        resolveActiveConfirmDialog(true);
+        resolveActiveConfirmDialog(true, dontAskAgainRef.current);
       }
     };
     window.addEventListener('keydown', onKeyDown, true);
@@ -39,84 +51,95 @@ export const ConfirmDialogHost: React.FC<ConfirmDialogHostProps> = ({ palette })
 
   if (!req) return null;
 
+  const showDontAsk = Boolean(req.dontAskAgainLabel || req.dontAskAgainConfigKey);
+  const dontAskLabel = req.dontAskAgainLabel || 'Never ask me again';
+  const handleClose = () => resolveActiveConfirmDialog(false, false);
+  const handleConfirm = () => resolveActiveConfirmDialog(true, dontAskAgainRef.current);
+
   return (
-    <div
-      className="fixed inset-0 z-[120] flex items-center justify-center p-4"
-      style={{
-        backgroundColor: 'rgba(0, 0, 0, 0.56)',
-        backdropFilter: 'blur(4px)',
-        fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
-      }}
-      role="alertdialog"
-      aria-modal="true"
-      aria-labelledby="mf-confirm-title"
-      onClick={() => resolveActiveConfirmDialog(false)}
+    <DialogMenuShell
+      palette={palette}
+      accentColor={req.destructive ? '#FB7185' : palette.accent}
+      icon={req.destructive ? <Trash2 className="h-3.5 w-3.5" /> : <AlertTriangle className="h-3.5 w-3.5" />}
+      title={req.title}
+      subtitle={req.subtitle}
+      onClose={handleClose}
     >
-      <div
-        className="w-full max-w-md overflow-hidden rounded-xl"
-        style={{
-          backgroundColor: palette.surface,
-          border: `1px solid ${hexWithAlpha(palette.border, 0.8)}`,
-          boxShadow: '0 24px 64px rgba(0, 0, 0, 0.55)',
-        }}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="space-y-3 p-5">
-          <div className="flex items-start gap-3">
-            {req.destructive && (
-              <div
-                className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg"
-                style={{ backgroundColor: hexWithAlpha('#F43F5E', 0.14), color: '#FB7185' }}
-              >
-                <AlertTriangle className="h-4 w-4" />
-              </div>
-            )}
-            <div className="min-w-0 flex-1 space-y-1">
-              <h2 id="mf-confirm-title" className="text-[14px] font-semibold" style={{ color: palette.text }}>
-                {req.title}
-              </h2>
-              <p className="text-[13px] leading-[1.6]" style={{ color: hexWithAlpha(palette.text, 0.84) }}>
-                {req.message}
-              </p>
-            </div>
-          </div>
-
-          {req.detail && (
-            <pre
-              className="max-h-32 overflow-auto rounded-lg px-3 py-2 font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap break-words"
-              style={{
-                backgroundColor: hexWithAlpha(palette.bg, 0.7),
-                border: `1px solid ${hexWithAlpha(palette.border, 0.5)}`,
-                color: palette.muted,
-              }}
-            >
-              {req.detail}
-            </pre>
-          )}
-        </div>
-
+      <div className="space-y-2.5 p-3.5">
         <div
-          className="flex items-center justify-end gap-2 px-5 py-3"
+          className="rounded-lg px-2.5 py-2 text-[12px] leading-relaxed"
           style={{
-            backgroundColor: hexWithAlpha(palette.bg, 0.32),
-            borderTop: `1px solid ${hexWithAlpha(palette.border, 0.45)}`,
+            backgroundColor: hexWithAlpha(palette.bg, 0.65),
+            border: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
+            color: palette.text,
           }}
         >
+          {req.message}
+        </div>
+
+        {req.detail && (
+          <pre
+            className="mf-no-scrollbar max-h-28 overflow-auto rounded-lg px-2.5 py-2 font-mono text-[11px] leading-relaxed whitespace-pre-wrap break-words"
+            style={{
+              backgroundColor: hexWithAlpha(palette.bg, 0.65),
+              border: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
+              color: palette.muted,
+            }}
+          >
+            {req.detail}
+          </pre>
+        )}
+
+        {showDontAsk && (
+          <label
+            className="flex cursor-pointer items-center gap-2 pt-0.5 text-[11.5px] select-none"
+            style={{ color: palette.muted }}
+          >
+            <button
+              type="button"
+              role="checkbox"
+              aria-checked={dontAskAgain}
+              onClick={() => setDontAskAgain((v) => !v)}
+              className="flex h-3.5 w-3.5 shrink-0 cursor-pointer items-center justify-center rounded-[4px] transition-colors"
+              style={{
+                backgroundColor: dontAskAgain ? palette.accent : hexWithAlpha(palette.bg, 0.8),
+                border: `1px solid ${dontAskAgain ? palette.accent : hexWithAlpha(palette.border, 0.75)}`,
+                color: palette.bg,
+              }}
+            >
+              {dontAskAgain && <Check className="h-2.5 w-2.5 stroke-[3]" />}
+            </button>
+            <span onClick={() => setDontAskAgain((v) => !v)}>{dontAskLabel}</span>
+          </label>
+        )}
+      </div>
+
+      <div
+        className="flex items-center justify-between px-3.5 py-2 text-[11px]"
+        style={{
+          borderTop: `1px solid ${hexWithAlpha(palette.border, 0.32)}`,
+          backgroundColor: hexWithAlpha(palette.bg, 0.3),
+        }}
+      >
+        <span className="text-[10px]" style={{ color: palette.muted }}>
+          Enter confirm · Esc cancel
+        </span>
+        <div className="flex items-center gap-1.5">
           <button
             type="button"
-            onClick={() => resolveActiveConfirmDialog(false)}
-            className="cursor-pointer rounded-lg px-3 py-1.5 text-[12px] font-medium transition-colors hover:bg-[var(--mf-hover-strong)]"
+            onClick={handleClose}
+            className="h-7 cursor-pointer rounded-md px-2.5 text-[11px] font-medium transition-colors hover:bg-[var(--mf-hover)]"
             style={{ color: palette.muted }}
           >
             {req.cancelLabel || 'Cancel'}
           </button>
           <button
+            ref={confirmBtnRef}
             type="button"
-            autoFocus
-            onClick={() => resolveActiveConfirmDialog(true)}
-            className="cursor-pointer rounded-lg px-3.5 py-1.5 text-[12px] font-semibold transition-opacity hover:opacity-90"
+            onClick={handleConfirm}
+            className="h-7 cursor-pointer rounded-md px-3 text-[11px] font-semibold transition-opacity hover:opacity-90 outline-none focus:ring-2 focus:ring-rose-400/50"
             style={{
-              backgroundColor: req.destructive ? '#E11D48' : palette.accent,
+              backgroundColor: req.destructive ? '#F43F5E' : palette.accent,
               color: req.destructive ? '#FFFFFF' : palette.bg,
             }}
           >
@@ -124,6 +147,6 @@ export const ConfirmDialogHost: React.FC<ConfirmDialogHostProps> = ({ palette })
           </button>
         </div>
       </div>
-    </div>
+    </DialogMenuShell>
   );
 };

@@ -2007,6 +2007,87 @@ async function startServer() {
     }
   }, 5 * 60 * 1000).unref?.();
 
+  app.get('/api/terminal/profiles', async (_req, res) => {
+    const profiles: Array<{
+      id: string;
+      name: string;
+      path: string;
+      args: string[];
+      icon: string;
+      isDefault: boolean;
+    }> = [];
+    const seen = new Set<string>();
+    const add = (id: string, name: string, p: string, args: string[], icon: string) => {
+      if (seen.has(id)) return;
+      seen.add(id);
+      profiles.push({ id, name, path: p, args, icon, isDefault: profiles.length === 0 });
+    };
+    const isFile = async (p: string): Promise<boolean> => {
+      try {
+        const st = await fs.stat(p);
+        return st.isFile();
+      } catch {
+        return false;
+      }
+    };
+    const findFirstFile = async (candidates: string[]): Promise<string | null> => {
+      for (const c of candidates) {
+        if (await isFile(c)) return c;
+      }
+      return null;
+    };
+    const pathDirs = (process.env.PATH || '').split(path.delimiter).filter(Boolean);
+    const findInPath = async (bin: string): Promise<string | null> => {
+      for (const d of pathDirs) {
+        const full = path.join(d, bin);
+        if (await isFile(full)) return full;
+      }
+      return null;
+    };
+
+    if (process.platform === 'win32') {
+      const pwsh =
+        (await findInPath('pwsh.exe')) ||
+        (await findFirstFile(['C:\\Program Files\\PowerShell\\7\\pwsh.exe']));
+      if (pwsh) add('pwsh', 'PowerShell 7', pwsh, ['-NoLogo'], 'powershell');
+      const winPs =
+        (await findInPath('powershell.exe')) ||
+        'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe';
+      if (await isFile(winPs)) add('powershell', 'Windows PowerShell', winPs, ['-NoLogo'], 'powershell');
+      const gb = await findFirstFile([
+        'C:\\Program Files\\Git\\usr\\bin\\bash.exe',
+        'C:\\Program Files (x86)\\Git\\usr\\bin\\bash.exe',
+      ]);
+      if (gb) add('git-bash', 'Git Bash', gb, ['-l', '-i'], 'bash');
+      const cmd = process.env.ComSpec || 'C:\\Windows\\System32\\cmd.exe';
+      if (await isFile(cmd)) add('cmd', 'Command Prompt', cmd, [], 'cmd');
+      if (await isFile('C:\\Windows\\System32\\wsl.exe')) {
+        add('wsl', 'WSL', 'C:\\Windows\\System32\\wsl.exe', [], 'wsl');
+      }
+      const zsh =
+        (await findInPath('zsh.exe')) ||
+        (await findFirstFile(['C:\\msys64\\usr\\bin\\zsh.exe']));
+      if (zsh) add('zsh', 'Zsh', zsh, ['-l', '-i'], 'zsh');
+      const fish =
+        (await findInPath('fish.exe')) ||
+        (await findFirstFile(['C:\\msys64\\usr\\bin\\fish.exe']));
+      if (fish) add('fish', 'Fish', fish, ['-l'], 'fish');
+    } else {
+      const candidates: Array<[string, string, string[], string[], string]> = [
+        ['zsh', 'Zsh', ['/bin/zsh', '/usr/bin/zsh', '/opt/homebrew/bin/zsh'], ['-l'], 'zsh'],
+        ['bash', 'Bash', ['/bin/bash', '/usr/bin/bash', '/opt/homebrew/bin/bash'], ['-l'], 'bash'],
+        ['fish', 'Fish', ['/opt/homebrew/bin/fish', '/usr/local/bin/fish', '/usr/bin/fish'], ['-l'], 'fish'],
+        ['pwsh', 'PowerShell', ['/opt/homebrew/bin/pwsh', '/usr/local/bin/pwsh', '/usr/bin/pwsh'], ['-NoLogo'], 'powershell'],
+        ['sh', 'sh', ['/bin/sh', '/usr/bin/sh'], [], 'shell'],
+      ];
+      for (const [id, name, paths, args, icon] of candidates) {
+        const found = (await findFirstFile(paths)) || (await findInPath(id));
+        if (found) add(id, name, found, args, icon);
+      }
+    }
+    res.json({ ok: true, profiles });
+  });
+
   app.get('/api/terminal/profile', async (req, res) => {
     const requestedCwd =
       typeof req.query.cwd === 'string' && req.query.cwd.trim() ? req.query.cwd.trim() : process.cwd();

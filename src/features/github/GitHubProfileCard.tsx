@@ -33,6 +33,7 @@ import {
   GitHubDeviceStart,
   GitHubProfile,
   GitHubRepo,
+  isGitHubCacheFresh,
   loadCachedGitHubProfile,
   loadCachedGitHubRepos,
   loadGitHubToken,
@@ -53,6 +54,7 @@ export const GitHubProfileCard: React.FC<GitHubProfileCardProps> = ({ palette })
   const [profile, setProfile] = useState<GitHubProfile | null>(() => loadCachedGitHubProfile());
   const [repos, setRepos] = useState<GitHubRepo[]>(() => loadCachedGitHubRepos());
   const [repoQuery, setRepoQuery] = useState('');
+  const [visibleRepoCount, setVisibleRepoCount] = useState(6);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [device, setDevice] = useState<GitHubDeviceStart | null>(null);
@@ -88,9 +90,21 @@ export const GitHubProfileCard: React.FC<GitHubProfileCardProps> = ({ palette })
   }, []);
 
   useEffect(() => {
-    if (token) void loadProfile(token);
-    return stopPolling;
-  }, [token, loadProfile, stopPolling]);
+    if (!token) return stopPolling;
+    // If cached profile & repos are already fresh (< 5 min), render immediately with zero network/IPC overhead
+    if (profile && isGitHubCacheFresh()) {
+      return stopPolling;
+    }
+    // Defer network fetch briefly so the tab transition paints smoothly at 60fps first
+    const timer = window.setTimeout(() => {
+      void loadProfile(token);
+    }, 120);
+    return () => {
+      window.clearTimeout(timer);
+      stopPolling();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [token]);
 
   const handleStartConnect = async () => {
     setError(null);
@@ -170,18 +184,21 @@ export const GitHubProfileCard: React.FC<GitHubProfileCardProps> = ({ palette })
     setError(null);
   };
 
-  const filteredRepos = useMemo(() => {
+  const matchingRepos = useMemo(() => {
     const q = repoQuery.trim().toLowerCase();
-    if (!q) return repos.slice(0, 8);
-    return repos
-      .filter(
-        (r) =>
-          r.name.toLowerCase().includes(q) ||
-          (r.description ?? '').toLowerCase().includes(q) ||
-          (r.language ?? '').toLowerCase().includes(q)
-      )
-      .slice(0, 12);
+    if (!q) return repos;
+    return repos.filter(
+      (r) =>
+        r.name.toLowerCase().includes(q) ||
+        (r.description ?? '').toLowerCase().includes(q) ||
+        (r.language ?? '').toLowerCase().includes(q)
+    );
   }, [repos, repoQuery]);
+
+  const filteredRepos = useMemo(
+    () => matchingRepos.slice(0, visibleRepoCount),
+    [matchingRepos, visibleRepoCount]
+  );
 
   const streaks = useMemo(
     () => (profile ? computeContributionStreaks(profile.weeks) : null),
@@ -427,7 +444,7 @@ export const GitHubProfileCard: React.FC<GitHubProfileCardProps> = ({ palette })
         </div>
       )}
 
-      {/* 365-day contribution heatmap */}
+      {/* 365-day contribution heatmap (single lightweight SVG — zero DOM layout thrash) */}
       {profile && profile.weeks.length > 0 && (
         <div className="space-y-2">
           <div className="flex items-center justify-between text-[11px]" style={{ color: palette.muted }}>
@@ -437,23 +454,28 @@ export const GitHubProfileCard: React.FC<GitHubProfileCardProps> = ({ palette })
             </span>
           </div>
           <div className="w-full overflow-x-auto pb-1">
-            <div
-              className="grid w-full min-w-[520px] gap-[3px]"
-              style={{ gridTemplateColumns: `repeat(${profile.weeks.length}, minmax(0, 1fr))` }}
+            <svg
+              viewBox={`0 0 ${profile.weeks.length * 13} ${7 * 13}`}
+              className="block h-auto w-full min-w-[520px]"
+              role="img"
+              aria-label="GitHub 12-month contribution heatmap"
             >
-              {profile.weeks.map((week, wIdx) => (
-                <div key={wIdx} className="flex flex-col gap-[3px]">
-                  {week.map((day) => (
-                    <div
-                      key={day.date}
-                      title={`${day.count} contribution${day.count === 1 ? '' : 's'} on ${day.date}`}
-                      className="aspect-square w-full rounded-[2px] transition-transform hover:scale-125"
-                      style={{ backgroundColor: cellColor(day.count) }}
-                    />
-                  ))}
-                </div>
-              ))}
-            </div>
+              {profile.weeks.map((week, wIdx) =>
+                week.map((day, dIdx) => (
+                  <rect
+                    key={day.date}
+                    x={wIdx * 13}
+                    y={dIdx * 13}
+                    width={10}
+                    height={10}
+                    rx={2}
+                    fill={cellColor(day.count)}
+                  >
+                    <title>{`${day.count} contribution${day.count === 1 ? '' : 's'} on ${day.date}`}</title>
+                  </rect>
+                ))
+              )}
+            </svg>
           </div>
           <div className="flex items-center justify-end gap-1 text-[10px]" style={{ color: palette.muted }}>
             <span>Less</span>
@@ -557,6 +579,22 @@ export const GitHubProfileCard: React.FC<GitHubProfileCardProps> = ({ palette })
                   </div>
                 </button>
               ))}
+            </div>
+          )}
+          {matchingRepos.length > filteredRepos.length && (
+            <div className="flex justify-center pt-1">
+              <button
+                type="button"
+                onClick={() => setVisibleRepoCount((c) => c + 8)}
+                className="cursor-pointer rounded-md px-3 py-1 text-[11px] font-medium transition-colors hover:bg-[var(--mf-hover-strong)]"
+                style={{
+                  backgroundColor: hexWithAlpha(palette.bg, 0.55),
+                  border: `1px solid ${hexWithAlpha(palette.border, 0.4)}`,
+                  color: palette.muted,
+                }}
+              >
+                Show more ({matchingRepos.length - filteredRepos.length} remaining)
+              </button>
             </div>
           )}
         </div>

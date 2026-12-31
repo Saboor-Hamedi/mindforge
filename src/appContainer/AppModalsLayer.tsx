@@ -34,7 +34,6 @@ import { GlobalTooltipLayer } from '../components/IdeTooltip';
 import { PythonEnvPickerModal } from '../features/python/PythonEnvPickerModal';
 import { NvimCmdlinePopup } from '../features/nvim/NvimCmdlinePopup';
 import { ZoomHudOverlay } from '../components/ZoomHudOverlay';
-import { UpdateWizardModal } from '../components/UpdateWizardModal';
 
 export interface AppModalsLayerProps {
   settings: AppSettings;
@@ -56,8 +55,6 @@ export interface AppModalsLayerProps {
   setRenameTarget: React.Dispatch<React.SetStateAction<WorkspaceNode | null>>;
   deleteTargets: WorkspaceNode[];
   setDeleteTargets: React.Dispatch<React.SetStateAction<WorkspaceNode[]>>;
-  updateWizardOpen: boolean;
-  setUpdateWizardOpen: React.Dispatch<React.SetStateAction<boolean>>;
   pythonEnvPickerOpen: boolean;
   setPythonEnvPickerOpen: React.Dispatch<React.SetStateAction<boolean>>;
   workspaceRootPath: string | null;
@@ -99,8 +96,6 @@ export const AppModalsLayer: React.FC<AppModalsLayerProps> = ({
   setRenameTarget,
   deleteTargets,
   setDeleteTargets,
-  updateWizardOpen,
-  setUpdateWizardOpen,
   pythonEnvPickerOpen,
   setPythonEnvPickerOpen,
   workspaceRootPath,
@@ -193,13 +188,6 @@ export const AppModalsLayer: React.FC<AppModalsLayerProps> = ({
         fontFamily={settings.fontFamily}
         onConfirm={handleDeleteNodes}
         onClose={() => setDeleteTargets([])}
-      />
-
-      <UpdateWizardModal
-        open={updateWizardOpen}
-        palette={palette}
-        onStatusToast={showToast}
-        onClose={() => setUpdateWizardOpen(false)}
       />
 
       <PythonEnvPickerModal

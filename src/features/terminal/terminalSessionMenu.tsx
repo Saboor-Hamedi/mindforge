@@ -3,7 +3,7 @@
  * @description Context-menu item builder for terminal sessions in InteractiveTerminal.
  */
 import React from 'react';
-import { Copy, Edit3, RotateCcw, Trash2, X } from 'lucide-react';
+import { Copy, Edit3, RotateCcw, Sparkles, Trash2, X } from 'lucide-react';
 import { TerminalSessionConfig } from '../../types';
 import { MenuEntry } from '../../components/ui';
 
@@ -11,11 +11,13 @@ export interface BuildSessionMenuArgs {
   menuSession: TerminalSessionConfig | null;
   menuPoint: { x: number; y: number } | null;
   totalSessions: number;
+  nativePtyMode?: boolean;
   onStartRename: (session: TerminalSessionConfig) => void;
   onOpenColorPicker: (sessionId: string, pos: { x: number; y: number }) => void;
   onDuplicate: (sessionId: string) => void;
   onClear: (sessionId: string) => void;
   onRestart: (session: TerminalSessionConfig) => void;
+  onResetProfileClean?: (session: TerminalSessionConfig) => void;
   onClose: (sessionId: string) => void;
 }
 
@@ -23,11 +25,13 @@ export function buildTerminalSessionMenuItems({
   menuSession,
   menuPoint,
   totalSessions,
+  nativePtyMode,
   onStartRename,
   onOpenColorPicker,
   onDuplicate,
   onClear,
   onRestart,
+  onResetProfileClean,
   onClose,
 }: BuildSessionMenuArgs): MenuEntry[] {
   if (!menuSession) return [];
@@ -64,6 +68,16 @@ export function buildTerminalSessionMenuItems({
       icon: <RotateCcw className="h-3.5 w-3.5" />,
       onSelect: () => onRestart(menuSession),
     },
+    ...(nativePtyMode && onResetProfileClean
+      ? [
+          {
+            id: 'reset-clean',
+            label: 'Reset Profile (Clean Shell)',
+            icon: <Sparkles className="h-3.5 w-3.5" />,
+            onSelect: () => onResetProfileClean(menuSession),
+          },
+        ]
+      : []),
     ...(totalSessions > 1
       ? [
           { kind: 'separator' as const, id: 'sep2' },

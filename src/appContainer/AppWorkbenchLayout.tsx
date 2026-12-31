@@ -154,7 +154,7 @@ export const AppWorkbenchLayout: React.FC<AppWorkbenchLayoutProps> = ({
           debugPaneProps={debugPaneProps}
           rightInspectorProps={rightInspectorProps}
           palette={palette}
-          visible={!zenMode}
+          visible={true}
         />
       </div>
 

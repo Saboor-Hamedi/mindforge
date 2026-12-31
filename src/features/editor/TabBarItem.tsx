@@ -6,8 +6,9 @@
  */
 import React from 'react';
 import {
-  BarChart3,
   BookOpen,
+  FileText,
+  Github,
   HelpCircle,
   Network,
   Package,
@@ -36,7 +37,7 @@ export function getViewTabMeta(mode: AppMode): ViewTabMeta | null {
     case 'doc':
       return { label: 'Docs', subtitle: 'Reference & Guides', icon: <BookOpen className="h-3 w-3" /> };
     case 'changelog':
-      return { label: 'Release Notes', subtitle: 'brain/changelog.md', icon: <BookOpen className="h-3 w-3" /> };
+      return { label: 'Release Notes.md', subtitle: 'Markdown Preview · Release Notes', icon: <FileText className="h-3 w-3" /> };
     case 'graph':
       return { label: 'Project Graph', subtitle: 'Interactive Architecture', icon: <Network className="h-3 w-3" /> };
     case 'schema':
@@ -45,7 +46,7 @@ export function getViewTabMeta(mode: AppMode): ViewTabMeta | null {
     case 'scan_history':
       return { label: 'Security Scan', subtitle: 'WebScan Audit', icon: <Shield className="h-3 w-3" /> };
     case 'stats':
-      return { label: 'Statistics', subtitle: 'Workspace Metrics', icon: <BarChart3 className="h-3 w-3" /> };
+      return { label: 'GitHub Profile', subtitle: 'GitHub Profile & Coding Activity', icon: <Github className="h-3 w-3" /> };
     case 'help':
       return { label: 'Help', subtitle: 'Shortcuts & Commands', icon: <HelpCircle className="h-3 w-3" /> };
     default:

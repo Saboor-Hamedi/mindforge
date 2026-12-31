@@ -45,6 +45,7 @@ import {
   fetchLiveReleaseInfo,
   launchDownloadedUpdate,
   LiveReleaseInfo,
+  UPDATE_AVAILABLE_EVENT,
 } from '../features/updater/releaseClient';
 
 const TITLEBAR_INTERACTIVE_SELECTOR =
@@ -119,15 +120,61 @@ const AppTitleBarInner: React.FC<AppTitleBarProps> = ({
   const [downloadPct, setDownloadPct] = useState<number | null>(null);
   const [downloadedInstallerPath, setDownloadedInstallerPath] = useState<string | null>(null);
 
-  // Silently check for a newer release in the background; show header update pill ONLY when an update exists
+  // Live background release checker: checks on mount, every 5 min while open,
+  // on window focus/online (throttled to 60s), and listens to manual checks from Settings.
   useEffect(() => {
     let alive = true;
-    void fetchLiveReleaseInfo().then((info) => {
-      if (!alive) return;
-      if (info.hasUpdate) setAvailableUpdate(info);
-    });
+    let lastCheckedAt = 0;
+    let inFlight = false;
+
+    const runCheck = async (force = false) => {
+      if (!alive || inFlight) return;
+      const now = Date.now();
+      if (!force && now - lastCheckedAt < 60_000) return;
+      inFlight = true;
+      lastCheckedAt = now;
+      try {
+        const info = await fetchLiveReleaseInfo();
+        if (!alive) return;
+        setAvailableUpdate(info.hasUpdate ? info : null);
+      } catch {
+        // ignore transient network failures
+      } finally {
+        inFlight = false;
+      }
+    };
+
+    void runCheck(true);
+
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void runCheck(true);
+      }
+    }, 5 * 60 * 1000);
+
+    const onFocusOrOnline = () => {
+      if (document.visibilityState === 'visible') {
+        void runCheck(false);
+      }
+    };
+
+    const onBroadcast = (ev: Event) => {
+      const info = (ev as CustomEvent<LiveReleaseInfo>).detail;
+      if (!alive || !info) return;
+      lastCheckedAt = Date.now();
+      setAvailableUpdate(info.hasUpdate ? info : null);
+    };
+
+    window.addEventListener('focus', onFocusOrOnline);
+    window.addEventListener('online', onFocusOrOnline);
+    window.addEventListener(UPDATE_AVAILABLE_EVENT, onBroadcast);
+
     return () => {
       alive = false;
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', onFocusOrOnline);
+      window.removeEventListener('online', onFocusOrOnline);
+      window.removeEventListener(UPDATE_AVAILABLE_EVENT, onBroadcast);
     };
   }, []);
 

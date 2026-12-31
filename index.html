@@ -93,14 +93,19 @@
         }
       }
       .mf-boot-track {
+        position: absolute;
+        top: 50%;
+        left: 50%;
+        transform: translate(-50%, -50%);
         display: flex;
         align-items: center;
         justify-content: center;
-        gap: 6px;
+        gap: 8px;
         background: transparent;
         overflow: visible;
         width: auto;
         height: auto;
+        pointer-events: none;
       }
       .mf-boot-dot {
         width: 5px;
@@ -144,6 +149,33 @@
         <span class="mf-boot-dot" style="animation-delay: 400ms"></span>
       </div>
     </div>
+    <script>
+      (function () {
+        var loader = document.getElementById('mf-boot-loader');
+        if (!loader) return;
+        var getWin = function () {
+          return window.__TAURI__ && window.__TAURI__.window && window.__TAURI__.window.getCurrentWindow
+            ? window.__TAURI__.window.getCurrentWindow()
+            : null;
+        };
+        loader.addEventListener('mousedown', function (e) {
+          if (e.altKey && e.button === 0) {
+            var win = getWin();
+            if (win && win.startDragging) {
+              e.preventDefault();
+              win.startDragging();
+            }
+          }
+        });
+        loader.addEventListener('dblclick', function (e) {
+          e.preventDefault();
+          var win = getWin();
+          if (win && win.toggleMaximize) {
+            win.toggleMaximize();
+          }
+        });
+      })();
+    </script>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

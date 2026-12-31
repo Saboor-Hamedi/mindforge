@@ -17,7 +17,7 @@ import { ALL_THEME_KINDS } from '../../../data/themes';
 export interface SettingSchemaDoc {
   key: string;
   luaKey: string;
-  category: 'Appearance' | 'Editor' | 'Neovim & Caret' | 'Layout & Status Bar' | 'SQL & Privacy' | 'Extensions';
+  category: 'Appearance' | 'Editor' | 'Terminal' | 'Neovim & Caret' | 'Layout & Status Bar' | 'SQL & Privacy' | 'Extensions';
   label: string;
   type: 'string' | 'number' | 'boolean' | 'enum' | 'object';
   defaultValue: string;
@@ -196,6 +196,69 @@ export const SETTINGS_SCHEMA_DOCS: SettingSchemaDoc[] = [
     enumValues: ['line', 'block', 'underline'],
     description: 'Standard VS Code cursor geometry ("line" maps to beam, "block", "underline").',
     vscodeCompatible: true,
+  },
+
+  // Terminal
+  {
+    key: 'terminal.integrated.defaultProfile',
+    luaKey: 'mindforge.terminal({ default_profile = "pwsh" })',
+    category: 'Terminal',
+    label: 'Default Shell Profile',
+    type: 'string',
+    defaultValue: 'null',
+    description: 'Default terminal shell profile ID ("pwsh", "powershell", "git-bash", "cmd", "wsl", "zsh", "bash", "fish", or null for OS auto-detect).',
+    vscodeCompatible: true,
+  },
+  {
+    key: 'terminal.integrated.cursorStyle',
+    luaKey: 'mindforge.terminal({ cursor_style = "block" })',
+    category: 'Terminal',
+    label: 'Terminal Cursor Style',
+    type: 'enum',
+    defaultValue: '"block"',
+    enumValues: ['block', 'bar', 'line', 'underline'],
+    description: 'Shape of the live xterm.js cursor ("block", "bar" / "line", or "underline").',
+    vscodeCompatible: true,
+  },
+  {
+    key: 'terminal.integrated.cursorBlinking',
+    luaKey: 'mindforge.terminal({ cursor_blink = true })',
+    category: 'Terminal',
+    label: 'Terminal Cursor Blinking',
+    type: 'boolean',
+    defaultValue: 'true',
+    description: 'Controls whether the integrated terminal cursor blinks.',
+    vscodeCompatible: true,
+  },
+  {
+    key: 'terminal.integrated.fontSize',
+    luaKey: 'mindforge.terminal({ font_size = 13 })',
+    category: 'Terminal',
+    label: 'Terminal Font Size',
+    type: 'number',
+    defaultValue: '13',
+    description: 'Integrated terminal font size in pixels (10–22), independent of editor font size.',
+    vscodeCompatible: true,
+  },
+  {
+    key: 'terminal.integrated.scrollback',
+    luaKey: 'mindforge.terminal({ scrollback = 10000 })',
+    category: 'Terminal',
+    label: 'Terminal Scrollback Buffer',
+    type: 'number',
+    defaultValue: '10000',
+    description: 'Maximum number of history lines retained per terminal session (1000–50000).',
+    vscodeCompatible: true,
+  },
+  {
+    key: 'mindforge.terminal.confirmKillAll',
+    luaKey: 'mindforge.terminal({ confirm_kill_all = true })',
+    category: 'Terminal',
+    label: 'Confirm Kill All Terminals',
+    type: 'boolean',
+    defaultValue: 'true',
+    description: 'Show a confirmation prompt before terminating all open terminal sessions.',
+    vscodeCompatible: false,
   },
 
   // Neovim & Caret

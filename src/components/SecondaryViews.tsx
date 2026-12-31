@@ -1,12 +1,12 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
-  Activity,
   AlertTriangle,
   ArrowLeft,
   BookOpen,
   CheckCircle2,
   Clock,
   FileCode2,
+  Github,
   Globe,
   History,
   Keyboard,
@@ -25,6 +25,14 @@ import { MarkdownRenderer } from '../utils/markdown';
 import { COMMAND_CATALOG } from '../utils/commands';
 import { GitHubProfileCard } from '../features/github/GitHubProfileCard';
 
+function countNewlinesFast(text: string): number {
+  let count = 1;
+  for (let i = 0; i < text.length; i++) {
+    if (text.charCodeAt(i) === 10) count++;
+  }
+  return count;
+}
+
 export const StatsView: React.FC<{
   files: FileWithPath[];
   activity: DailyActivity[];
@@ -32,39 +40,95 @@ export const StatsView: React.FC<{
   fontFamily: string;
   onOpenFile: (id: string) => void;
   onClose: () => void;
-}> = ({ files, activity, palette, fontFamily, onOpenFile, onClose }) => {
-  const summary = useMemo(() => {
+}> = ({ files, activity, palette, onOpenFile, onClose }) => {
+  const [fileStats, setFileStats] = useState<{
+    totalLines: number;
+    totalLinks: number;
+    commentLinks: number;
+    ranked: Array<{ file: FileWithPath; lines: number; links: number }>;
+    computing: boolean;
+  }>({
+    totalLines: 0,
+    totalLinks: 0,
+    commentLinks: 0,
+    ranked: [],
+    computing: files.length > 0,
+  });
+
+  // Compute workspace file breakdown incrementally in small non-blocking slices so large repos never freeze the UI
+  useEffect(() => {
+    let cancelled = false;
+    let idx = 0;
     let totalLines = 0;
     let totalLinks = 0;
     let commentLinks = 0;
-    const ranked = files
-      .map((f) => {
-        const lines = f.content.split('\n').length;
-        const links = extractFileWikilinks(f.content, f.language, true);
-        totalLines += lines;
-        totalLinks += links.length;
-        commentLinks += links.filter((l) => l.inComment).length;
-        return { file: f, lines, words: countWords(f.content), links: links.length };
-      })
-      .sort((a, b) => b.lines - a.lines);
+    const acc: Array<{ file: FileWithPath; lines: number; links: number }> = [];
+    const BATCH_SIZE = 40;
 
+    setFileStats((prev) => ({ ...prev, computing: files.length > 0 }));
+
+    const processBatch = () => {
+      if (cancelled) return;
+      const end = Math.min(files.length, idx + BATCH_SIZE);
+      for (; idx < end; idx++) {
+        const f = files[idx];
+        const lines = countNewlinesFast(f.content);
+        let linksCount = 0;
+        if (f.content.includes('[[')) {
+          const links = extractFileWikilinks(f.content, f.language, true);
+          linksCount = links.length;
+          totalLinks += linksCount;
+          for (let j = 0; j < links.length; j++) {
+            if (links[j].inComment) commentLinks++;
+          }
+        }
+        totalLines += lines;
+        acc.push({ file: f, lines, links: linksCount });
+      }
+      if (idx < files.length) {
+        window.setTimeout(processBatch, 0);
+      } else if (!cancelled) {
+        acc.sort((a, b) => b.lines - a.lines);
+        setFileStats({
+          totalLines,
+          totalLinks,
+          commentLinks,
+          ranked: acc.slice(0, 10),
+          computing: false,
+        });
+      }
+    };
+
+    const startTimer = window.setTimeout(processBatch, 16);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(startTimer);
+    };
+  }, [files]);
+
+  const activitySummary = useMemo(() => {
     const totalKeystrokes = activity.reduce((a, b) => a + b.keystrokes, 0);
     const totalMinutes = Math.round(activity.reduce((a, b) => a + b.activeSeconds, 0) / 60);
     const maxDayWords = Math.max(1, ...activity.map((d) => d.wordsWritten));
-    return { totalLines, totalLinks, commentLinks, ranked, totalKeystrokes, totalMinutes, maxDayWords };
-  }, [files, activity]);
+    return { totalKeystrokes, totalMinutes, maxDayWords };
+  }, [activity]);
+
+  const summary = {
+    ...fileStats,
+    ...activitySummary,
+  };
 
   return (
     <div
-      className="flex-1 overflow-y-auto px-6 py-6"
+      className="min-h-0 flex-1 overflow-y-auto px-6 py-6"
       style={{ backgroundColor: palette.bg, fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif" }}
     >
       <div className="mx-auto max-w-4xl space-y-6">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <Activity className="h-5 w-5" style={{ color: palette.accent }} />
+            <Github className="h-5 w-5" style={{ color: palette.accent }} />
             <h1 className="text-lg font-bold" style={{ color: palette.text }}>
-              Git &amp; Profile
+              GitHub Profile
             </h1>
           </div>
           <button
@@ -143,9 +207,9 @@ export const StatsView: React.FC<{
         >
           <div className="mb-3 flex items-center justify-between gap-2 text-xs font-semibold" style={{ color: palette.text }}>
             <span>Files Breakdown</span>
-            {summary.ranked.length > 10 && (
+            {files.length > 10 && (
               <span className="font-mono text-[10.5px] font-normal tabular-nums" style={{ color: palette.muted }}>
-                Top 10 of {summary.ranked.length.toLocaleString()}
+                Top 10 of {files.length.toLocaleString()}
               </span>
             )}
           </div>

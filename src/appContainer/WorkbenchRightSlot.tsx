@@ -73,7 +73,7 @@ export const WorkbenchRightSlot: React.FC<WorkbenchRightSlotProps> = React.memo(
   if (!visible || (!debugPaneProps && !rightInspectorProps)) return null;
 
   return (
-    <div className="relative flex h-full shrink-0" style={{ width: rightPaneWidth }}>
+    <div data-right-slot="true" className="relative flex h-full shrink-0" style={{ width: rightPaneWidth }}>
       {/* Smooth 12px Left-Edge Resize Splitter with Visible Pill Handle */}
       <div
         role="separator"

@@ -17,6 +17,12 @@ Powered by **Tauri v2**, **Rust**, **CodeMirror 6**, and **React + TypeScript** 
 
 [Features](#-features) · [Quick Start](#-quick-start) · [Keyboard Shortcuts](#-keyboard-shortcuts) · [Configuration](#-configuration-initlua) · [Contributing](CONTRIBUTING.md)
 
+<br />
+
+<img width="870" height="720" alt="MindForge IDE — Settings, Extensions, and Fast Editor Navigation" src="https://github.com/user-attachments/assets/dfccfb51-76b1-4a42-a814-85749677748f" />
+
+<sub>Instant 0ms switching between Settings &amp; Extensions, smooth keyboard navigation, and zero-lag typing.</sub>
+
 </div>
 
 ---

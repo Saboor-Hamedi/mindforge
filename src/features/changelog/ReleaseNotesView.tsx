@@ -1,103 +1,98 @@
 /**
  * @file src/features/changelog/ReleaseNotesView.tsx
- * @description VS Code-style Release Notes / Changelog tab with a left version sidebar
- * and clean Markdown reading pane. Fetches live entries from `/api/changelog`
- * (`brain/changelog.md`) so every new release immediately appears inside the IDE.
+ * @description Renders Release Notes as a proper MindForge Markdown note preview tab
+ * using the shared `MarkdownRenderer` (`src/utils/markdown.tsx`).
+ * Fetches live markdown from `/api/changelog` (`brain/changelog.md`) with automatic
+ * GitHub Releases fallback for packaged desktop builds.
  * @calledBy src/components/StudioMainSurface.tsx
- * @collaborators
- *  - src/data/themes.ts (hexWithAlpha)
- *  - brain/changelog.md (served via GET /api/changelog)
  */
-import React, { useEffect, useMemo, useState } from 'react';
-import { ArrowLeft, Download, ExternalLink, RefreshCw, Tag } from 'lucide-react';
-import { ThemePalette } from '../../types';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { ExternalLink, Eye, RefreshCw } from 'lucide-react';
+import { FileWithPath, ThemePalette } from '../../types';
 import { hexWithAlpha } from '../../data/themes';
+import { MarkdownRenderer } from '../../utils/markdown';
 import { GITHUB_REPO } from '../updater/releaseClient';
+import { openExternalUrl } from '../../utils/tauriBridge';
 
 interface ReleaseEntry {
   version: string;
   date: string;
-  bodyLines: string[];
+  markdown: string;
 }
 
 interface ReleaseNotesViewProps {
   palette: ThemePalette;
-  onOpenUpdater?: () => void;
+  fontFamily?: string;
+  fontSize?: number;
+  files?: FileWithPath[];
   onClose: () => void;
 }
 
-function parseChangelogMarkdown(raw: string): ReleaseEntry[] {
+function parseChangelogSections(raw: string): ReleaseEntry[] {
   const lines = raw.split(/\r?\n/);
   const entries: ReleaseEntry[] = [];
-  let current: ReleaseEntry | null = null;
+  let current: { version: string; date: string; lines: string[] } | null = null;
 
   for (const line of lines) {
     const heading = line.match(/^##\s+(v?\d+\.\d+\.\d+)(?:\s*\(([^)]+)\))?/i);
     if (heading) {
-      if (current) entries.push(current);
+      if (current) {
+        entries.push({
+          version: current.version,
+          date: current.date,
+          markdown: current.lines.join('\n').trim(),
+        });
+      }
+      const ver = heading[1].startsWith('v') ? heading[1] : `v${heading[1]}`;
+      const date = heading[2]?.trim() ?? '';
       current = {
-        version: heading[1].startsWith('v') ? heading[1] : `v${heading[1]}`,
-        date: heading[2]?.trim() ?? '',
-        bodyLines: [],
+        version: ver,
+        date,
+        lines: [`# MF IDE ${ver}${date ? ` — ${date}` : ''}`, ''],
       };
       continue;
     }
     if (current) {
-      current.bodyLines.push(line);
+      current.lines.push(line);
     }
   }
-  if (current) entries.push(current);
+  if (current) {
+    entries.push({
+      version: current.version,
+      date: current.date,
+      markdown: current.lines.join('\n').trim(),
+    });
+  }
   return entries;
-}
-
-function renderInlineFormatting(text: string, accent: string, textColor: string): React.ReactNode {
-  const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
-  return parts.map((part, idx) => {
-    if (part.startsWith('**') && part.endsWith('**')) {
-      return (
-        <strong key={idx} style={{ color: textColor, fontWeight: 600 }}>
-          {part.slice(2, -2)}
-        </strong>
-      );
-    }
-    if (part.startsWith('`') && part.endsWith('`')) {
-      return (
-        <code
-          key={idx}
-          className="rounded px-1 py-0.5 font-mono text-[11px]"
-          style={{ backgroundColor: hexWithAlpha(accent, 0.12), color: accent }}
-        >
-          {part.slice(1, -1)}
-        </code>
-      );
-    }
-    return <React.Fragment key={idx}>{part}</React.Fragment>;
-  });
 }
 
 export const ReleaseNotesView: React.FC<ReleaseNotesViewProps> = ({
   palette,
-  onOpenUpdater,
+  fontSize = 14,
+  files = [],
   onClose,
 }) => {
-  const [markdown, setMarkdown] = useState<string>('');
+  const [rawMarkdown, setRawMarkdown] = useState<string>('');
   const [loading, setLoading] = useState(true);
-  const [selectedVersion, setSelectedVersion] = useState<string>('');
+  const [selectedVersion, setSelectedVersion] = useState<string>('all');
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const lastGTimeRef = useRef(0);
 
   const loadChangelog = async () => {
     setLoading(true);
     try {
-      const resp = await fetch('/api/changelog');
+      const resp = await fetch('/api/changelog', { cache: 'no-store' });
       if (resp.ok) {
         const text = await resp.text();
         const lower = text.trimStart().toLowerCase();
         if (text.trim() && !lower.startsWith('<!doctype') && !lower.startsWith('<html')) {
-          setMarkdown(text);
+          setRawMarkdown(text);
           return;
         }
       }
       // Fallback for packaged desktop builds without Express server: fetch live GitHub releases
-      const ghResp = await fetch(`https://api.github.com/repos/${GITHUB_REPO}/releases?per_page=10`, {
+      const ghResp = await fetch(`https://api.github.com/repos/${GITHUB_REPO}/releases?per_page=12`, {
+        cache: 'no-store',
         headers: { Accept: 'application/vnd.github+json' },
       });
       if (ghResp.ok && (ghResp.headers.get('content-type') ?? '').includes('application/json')) {
@@ -106,16 +101,18 @@ export const ReleaseNotesView: React.FC<ReleaseNotesViewProps> = ({
           published_at?: string;
           body?: string;
         }>;
-        const md = list
-          .map(
+        const md = [
+          '# MF IDE Release Notes',
+          '',
+          ...list.map(
             (r) =>
-              `## ${r.tag_name ?? 'v1.0.0'} (${(r.published_at ?? '').slice(0, 10)})\n\n${r.body ?? ''}`
-          )
-          .join('\n\n');
-        if (md.trim()) setMarkdown(md);
+              `## ${r.tag_name ?? 'v1.0.0'} (${(r.published_at ?? '').slice(0, 10)})\n\n${(r.body ?? '').trim()}`
+          ),
+        ].join('\n\n');
+        if (md.trim()) setRawMarkdown(md);
       }
     } catch {
-      // ignore
+      // ignore offline errors
     } finally {
       setLoading(false);
     }
@@ -125,15 +122,68 @@ export const ReleaseNotesView: React.FC<ReleaseNotesViewProps> = ({
     void loadChangelog();
   }, []);
 
-  const releases = useMemo(() => parseChangelogMarkdown(markdown), [markdown]);
-
+  // Vim-style note reading navigation (j/k, Ctrl+D/Ctrl+U, gg/G, Escape to close)
   useEffect(() => {
-    if (releases.length > 0 && !releases.some((r) => r.version === selectedVersion)) {
-      setSelectedVersion(releases[0].version);
-    }
-  }, [releases, selectedVersion]);
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) {
+        return;
+      }
+      if (e.key === 'Escape' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+        e.preventDefault();
+        onClose();
+        return;
+      }
+      const el = scrollRef.current;
+      if (!el || e.metaKey || e.altKey) return;
+      const lower = e.key.toLowerCase();
+      if (e.ctrlKey && (lower === 'd' || lower === 'u')) {
+        e.preventDefault();
+        const half = Math.max(180, Math.round(el.clientHeight * 0.5));
+        el.scrollBy({ top: lower === 'd' ? half : -half, behavior: 'smooth' });
+        return;
+      }
+      if (e.ctrlKey) return;
+      if (e.key === 'j') {
+        e.preventDefault();
+        el.scrollBy({ top: 72, behavior: 'smooth' });
+      } else if (e.key === 'k') {
+        e.preventDefault();
+        el.scrollBy({ top: -72, behavior: 'smooth' });
+      } else if (e.key === 'G') {
+        e.preventDefault();
+        el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+      } else if (e.key === 'g') {
+        const now = performance.now();
+        if (now - lastGTimeRef.current < 450) {
+          e.preventDefault();
+          el.scrollTo({ top: 0, behavior: 'smooth' });
+          lastGTimeRef.current = 0;
+        } else {
+          lastGTimeRef.current = now;
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
 
-  const activeRelease = releases.find((r) => r.version === selectedVersion) ?? releases[0] ?? null;
+  const releases = useMemo(() => parseChangelogSections(rawMarkdown), [rawMarkdown]);
+
+  const activeRelease =
+    selectedVersion === 'all'
+      ? null
+      : releases.find((r) => r.version === selectedVersion) ?? releases[0] ?? null;
+
+  const previewMarkdown = useMemo(() => {
+    if (activeRelease) return activeRelease.markdown;
+    return rawMarkdown.trim();
+  }, [activeRelease, rawMarkdown]);
+
+  const githubUrl = activeRelease
+    ? `https://github.com/${GITHUB_REPO}/releases/tag/${activeRelease.version}`
+    : `https://github.com/${GITHUB_REPO}/releases`;
 
   return (
     <div
@@ -144,190 +194,109 @@ export const ReleaseNotesView: React.FC<ReleaseNotesViewProps> = ({
         fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
       }}
     >
-      {/* Top Bar */}
+      {/* Quiet Note-Preview Subheader: version pills + Preview badge + GitHub link */}
       <div
-        className="flex shrink-0 items-center justify-between gap-4 px-5 py-2.5"
+        className="flex shrink-0 items-center justify-between gap-3 px-4 py-1.5 text-[11px]"
         style={{
-          backgroundColor: palette.sidebarBg,
-          borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.5)}`,
+          backgroundColor: hexWithAlpha(palette.sidebarBg, 0.45),
+          borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.3)}`,
         }}
       >
-        <div className="flex items-center gap-3">
-          <button
-            type="button"
-            onClick={onClose}
-            className="flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium"
+        <div className="mf-no-scrollbar flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+          <span
+            className="mr-1.5 inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium"
             style={{
-              backgroundColor: palette.surface,
-              border: `1px solid ${hexWithAlpha(palette.border, 0.7)}`,
-              color: palette.text,
+              backgroundColor: hexWithAlpha(palette.accent, 0.12),
+              color: palette.accent,
             }}
           >
-            <ArrowLeft className="h-3.5 w-3.5" />
-            Editor
+            <Eye className="h-3 w-3" />
+            <span>Preview</span>
+          </span>
+
+          <button
+            type="button"
+            onClick={() => setSelectedVersion('all')}
+            className="shrink-0 cursor-pointer rounded px-2 py-0.5 font-mono text-[10.5px] transition-colors"
+            style={{
+              backgroundColor:
+                selectedVersion === 'all' ? hexWithAlpha(palette.text, 0.1) : 'transparent',
+              color: selectedVersion === 'all' ? palette.text : palette.muted,
+            }}
+          >
+            All
           </button>
-          <div className="flex items-center gap-2 text-xs">
-            <img src="/icon.png" alt="MF IDE" className="h-4 w-4 rounded object-contain" />
-            <span className="font-semibold">Release Notes</span>
-            {activeRelease && (
-              <>
-                <span style={{ color: palette.muted }}>/</span>
-                <span className="font-mono" style={{ color: palette.accent }}>
-                  {activeRelease.version}
-                </span>
-              </>
-            )}
-          </div>
+
+          {releases.slice(0, 12).map((rel, idx) => {
+            const active = selectedVersion === rel.version;
+            return (
+              <button
+                key={rel.version}
+                type="button"
+                onClick={() => setSelectedVersion(rel.version)}
+                className="shrink-0 cursor-pointer rounded px-2 py-0.5 font-mono text-[10.5px] transition-colors hover:bg-[var(--mf-hover)]"
+                style={{
+                  backgroundColor: active ? hexWithAlpha(palette.accent, 0.14) : 'transparent',
+                  color: active ? palette.accent : palette.muted,
+                }}
+              >
+                {rel.version}
+                {idx === 0 ? ' · latest' : ''}
+              </button>
+            );
+          })}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center gap-1.5">
           <button
             type="button"
             onClick={() => void loadChangelog()}
-            className="flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 text-xs"
-            style={{
-              backgroundColor: palette.surface,
-              border: `1px solid ${hexWithAlpha(palette.border, 0.6)}`,
-              color: palette.muted,
-            }}
+            title="Refresh release notes"
+            className="flex h-6 w-6 cursor-pointer items-center justify-center rounded transition-colors hover:bg-[var(--mf-hover)]"
+            style={{ color: palette.muted }}
           >
             <RefreshCw className={`h-3 w-3 ${loading ? 'animate-spin' : ''}`} />
-            Refresh
           </button>
-          {onOpenUpdater && (
-            <button
-              type="button"
-              onClick={onOpenUpdater}
-              className="flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold"
-              style={{ backgroundColor: palette.accent, color: palette.bg }}
-            >
-              <Download className="h-3.5 w-3.5" />
-              Check for Updates
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => void openExternalUrl(githubUrl)}
+            className="inline-flex cursor-pointer items-center gap-1 rounded px-2 py-0.5 text-[11px] transition-colors hover:bg-[var(--mf-hover)]"
+            style={{ color: palette.muted }}
+            title="Open on GitHub Releases"
+          >
+            <span>GitHub</span>
+            <ExternalLink className="h-3 w-3" />
+          </button>
         </div>
       </div>
 
-      {/* VS Code-Style 2-Column Layout: Version Sidebar + Release Notes Canvas */}
-      <div className="flex min-h-0 flex-1 overflow-hidden">
-        <aside
-          className="w-56 shrink-0 overflow-y-auto px-3 py-4"
-          style={{
-            backgroundColor: palette.sidebarBg,
-            borderRight: `1px solid ${hexWithAlpha(palette.border, 0.45)}`,
-          }}
-        >
-          <div
-            className="mb-2 px-2 text-[10px] font-semibold tracking-wider uppercase"
-            style={{ color: palette.muted }}
-          >
-            Versions ({releases.length})
+      {/* Markdown Note Preview Canvas */}
+      <div
+        ref={scrollRef}
+        className="flex-1 overflow-y-auto px-8 py-8 lg:px-14"
+        style={{ backgroundColor: palette.bg }}
+      >
+        {loading && !previewMarkdown ? (
+          <div className="mx-auto flex max-w-[74ch] items-center justify-center py-20">
+            <span
+              className="h-2 w-2 animate-pulse rounded-full"
+              style={{ backgroundColor: palette.accent }}
+            />
           </div>
-          <div className="space-y-0.5">
-            {releases.map((rel, idx) => {
-              const active = rel.version === activeRelease?.version;
-              return (
-                <button
-                  key={rel.version}
-                  type="button"
-                  onClick={() => setSelectedVersion(rel.version)}
-                  className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition-colors"
-                  style={{
-                    backgroundColor: active ? hexWithAlpha(palette.accent, 0.14) : 'transparent',
-                    color: active ? palette.accent : palette.text,
-                  }}
-                >
-                  <span className="flex min-w-0 items-center gap-2">
-                    <Tag className="h-3 w-3 shrink-0 opacity-75" />
-                    <span className="font-mono font-semibold">{rel.version}</span>
-                  </span>
-                  <span className="shrink-0 text-[10px]" style={{ color: palette.muted }}>
-                    {idx === 0 ? 'Latest' : rel.date}
-                  </span>
-                </button>
-              );
-            })}
+        ) : !previewMarkdown ? (
+          <div className="mx-auto max-w-[74ch] py-16 text-center text-xs" style={{ color: palette.muted }}>
+            No release notes available.
           </div>
-        </aside>
-
-        <article className="flex-1 overflow-y-auto px-8 py-7 lg:px-12">
-          {loading ? (
-            <div className="flex h-40 items-center justify-center gap-2 text-xs" style={{ color: palette.muted }}>
-              <RefreshCw className="h-4 w-4 animate-spin" style={{ color: palette.accent }} />
-              <span>Loading brain/changelog.md…</span>
-            </div>
-          ) : !activeRelease ? (
-            <div className="py-12 text-center text-xs" style={{ color: palette.muted }}>
-              No release notes found in <code className="font-mono">brain/changelog.md</code>.
-            </div>
-          ) : (
-            <div className="mx-auto max-w-[66ch] space-y-5 pb-16">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <Tag className="h-4 w-4" style={{ color: palette.accent }} />
-                    <h1 className="text-xl font-semibold tracking-tight">
-                      MF IDE {activeRelease.version}
-                    </h1>
-                  </div>
-                  {activeRelease.date && (
-                    <p className="mt-1 text-xs" style={{ color: palette.muted }}>
-                      Released {activeRelease.date} · Source: <code className="font-mono">brain/changelog.md</code>
-                    </p>
-                  )}
-                </div>
-                <a
-                  href={`https://github.com/${GITHUB_REPO}/releases/tag/${activeRelease.version}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium hover:underline"
-                  style={{
-                    backgroundColor: hexWithAlpha(palette.surface, 0.7),
-                    border: `1px solid ${hexWithAlpha(palette.border, 0.5)}`,
-                    color: palette.accent,
-                  }}
-                >
-                  View on GitHub
-                  <ExternalLink className="h-3 w-3" />
-                </a>
-              </div>
-
-              <div className="h-px" style={{ backgroundColor: hexWithAlpha(palette.border, 0.45) }} />
-
-              <div className="space-y-2.5">
-                {activeRelease.bodyLines.map((raw, idx) => {
-                  const trimmed = raw.trim();
-                  if (!trimmed) return null;
-                  if (trimmed.startsWith('### ')) {
-                    return (
-                      <h2 key={idx} className="pt-2 text-[13.5px] font-semibold" style={{ color: palette.text }}>
-                        {trimmed.slice(4)}
-                      </h2>
-                    );
-                  }
-                  if (trimmed.startsWith('- ') || trimmed.startsWith('* ')) {
-                    return (
-                      <div key={idx} className="flex items-start gap-2.5 pl-1 text-[12.5px] leading-relaxed">
-                        <span
-                          className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full"
-                          style={{ backgroundColor: palette.accent }}
-                        />
-                        <span style={{ color: hexWithAlpha(palette.text, 0.86) }}>
-                          {renderInlineFormatting(trimmed.slice(2), palette.accent, palette.text)}
-                        </span>
-                      </div>
-                    );
-                  }
-                  return (
-                    <p key={idx} className="text-[12.5px] leading-relaxed" style={{ color: palette.muted }}>
-                      {renderInlineFormatting(trimmed, palette.accent, palette.text)}
-                    </p>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-        </article>
+        ) : (
+          <article className="mx-auto max-w-[74ch] pb-20">
+            <MarkdownRenderer
+              content={previewMarkdown}
+              palette={palette}
+              files={files}
+              fontSize={Math.max(13, Math.min(16, fontSize))}
+            />
+          </article>
+        )}
       </div>
     </div>
   );

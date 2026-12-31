@@ -31,7 +31,7 @@ interface SettingPanelProps {
   children: React.ReactNode;
 }
 
-const FRIENDLY_SUGGESTIONS = ['Font', 'Theme', 'Cursor', 'Shortcuts', 'AI Agent', 'Line Numbers'];
+const FRIENDLY_SUGGESTIONS = ['Font', 'Theme', 'Terminal', 'Cursor', 'Shortcuts', 'AI Agent'];
 
 export const SettingPanel: React.FC<SettingPanelProps> = ({
   activeNav,

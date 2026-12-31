@@ -392,6 +392,10 @@ export function useIdeKeybindings(options: UseIdeKeybindingsOptions) {
             if (e.repeat) return;
             {
               const nextZen = !settings.zenMode;
+              if (nextZen) {
+                setTerminalOpen(false);
+                setRightPaneOpen(false);
+              }
               updateSettings(nextZen ? { zenMode: true, sidebarOpen: false } : { zenMode: false });
               showToast(nextZen ? 'Zen Mode enabled' : 'Zen Mode disabled');
             }
@@ -872,13 +876,22 @@ export function useIdeKeybindings(options: UseIdeKeybindingsOptions) {
       }
       if (appMode !== 'normal') return;
       const active = document.activeElement as HTMLElement | null;
-      if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.tagName === 'SELECT')) {
+      if (
+        active &&
+        (active.tagName === 'INPUT' ||
+          active.tagName === 'TEXTAREA' ||
+          active.tagName === 'SELECT' ||
+          active.closest('.xterm'))
+      ) {
         return;
       }
-      // Close sidebar first while staying in Zen Mode; next Escape exits Zen Mode
+      // Stay in Zen Mode when sidebar, terminal, or AI/inspector right panel is open
       if (settings.sidebarOpen) {
         e.preventDefault();
         updateSettings({ sidebarOpen: false });
+        return;
+      }
+      if (document.querySelector('[data-terminal-drawer="true"], [data-right-slot="true"]')) {
         return;
       }
       e.preventDefault();

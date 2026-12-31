@@ -1317,6 +1317,22 @@ fn run_checkhealth(app: tauri::AppHandle) -> Result<String, String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Prevent Windows WebView2 from throttling/freezing background terminal streams,
+    // timers, and test runners when the user switches to a browser or another window.
+    #[cfg(target_os = "windows")]
+    {
+        let existing = std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").unwrap_or_default();
+        let bg_flags = "--disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows";
+        if !existing.contains("--disable-background-timer-throttling") {
+            let combined = if existing.trim().is_empty() {
+                bg_flags.to_string()
+            } else {
+                format!("{} {}", existing.trim(), bg_flags)
+            };
+            std::env::set_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", combined);
+        }
+    }
+
     let app = tauri::Builder::default()
         .manage(pty::PtyState::default())
         .manage(lsp::LspState::default())
@@ -1354,10 +1370,13 @@ pub fn run() {
             run_shell_command,
             run_git_command,
             open_in_browser,
+            pty::pty_list_profiles,
             pty::pty_spawn,
             pty::pty_write,
             pty::pty_resize,
+            pty::pty_set_paused,
             pty::pty_kill,
+            pty::pty_kill_all,
             lsp::lsp_sync_document,
             lsp::lsp_completion,
             lsp::lsp_hover,

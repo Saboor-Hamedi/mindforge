@@ -9,6 +9,8 @@ import {
 } from '../types';
 import { MARKETPLACE_PLUGINS, normalizePluginId } from '../data/plugins';
 import { PACK_THEME_KINDS } from '../data/themes';
+import { setAppConfig } from '../utils/appConfigStore';
+import { saveDefaultProfileId } from '../features/terminal/terminalProfiles';
 import { serializeSettingsToLua, syncLuaBoolOptionInSource } from '../utils/luaEngine';
 import {
   TrackedLuaBoolMap,
@@ -50,6 +52,24 @@ export function useConfigSync({
     const initial = resolveLuaPatchWithReverts(initLuaFile.content, null);
     prevLuaBoolKeysRef.current = extractTrackedLuaBools(initial.patch);
   }, [initLuaFile?.content]);
+
+  // Mirror terminal profile & confirmation settings from init.lua / settings.json into app_config.json & live terminal
+  useEffect(() => {
+    if (settings.terminalDefaultProfile !== undefined) {
+      saveDefaultProfileId(settings.terminalDefaultProfile ?? null);
+      window.dispatchEvent(
+        new CustomEvent('mindforge:terminal-default-profile-changed', {
+          detail: settings.terminalDefaultProfile ?? null,
+        })
+      );
+    }
+  }, [settings.terminalDefaultProfile]);
+
+  useEffect(() => {
+    if (typeof settings.terminalConfirmKillAll === 'boolean') {
+      setAppConfig('mindforge_terminal_skip_kill_all_confirm_v1', !settings.terminalConfirmKillAll);
+    }
+  }, [settings.terminalConfirmKillAll]);
 
   const updateSettings = useCallback(
     (patch: Partial<AppSettings>) => {

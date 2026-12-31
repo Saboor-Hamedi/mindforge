@@ -1,19 +1,24 @@
 /**
  * @file src/components/setting/tabs/SettingUpdate.tsx
- * @description Update tab inside Settings: shows the dynamic installed version,
- * checks GitHub Releases for a newer build, and launches the in-app update wizard.
+ * @description Update tab inside Settings: displays installed version, live GitHub
+ * release status, a single check-for-updates button (no modal), and a direct link
+ * to open Release Notes as a markdown preview tab.
  */
 import React, { useEffect, useState } from 'react';
 import {
   CheckCircle2,
-  Download,
+  FileText,
   RefreshCw,
   Sparkles,
 } from 'lucide-react';
 import { ThemePalette } from '../../../types';
 import { hexWithAlpha } from '../../../data/themes';
-import { Version, getAppVersion } from '../../Version';
-import { fetchLiveReleaseInfo, LiveReleaseInfo } from '../../../features/updater/releaseClient';
+import { Version } from '../../Version';
+import {
+  broadcastUpdateInfo,
+  fetchLiveReleaseInfo,
+  LiveReleaseInfo,
+} from '../../../features/updater/releaseClient';
 import { SettingGroup, SettingRow, settingButtonStyle } from '../SettingPrimitives';
 
 interface SettingUpdateProps {
@@ -37,10 +42,11 @@ export const SettingUpdate: React.FC<SettingUpdateProps> = ({
     try {
       const info = await fetchLiveReleaseInfo();
       setRelease(info);
+      broadcastUpdateInfo(info);
       if (notify) {
         onStatusToast?.(
           info.hasUpdate
-            ? `Update available: MF IDE v${info.version}`
+            ? `Update available: MF IDE v${info.version} — use the Update button in the title bar`
             : `MF IDE v${info.currentVersion} is up to date`
         );
       }
@@ -59,9 +65,6 @@ export const SettingUpdate: React.FC<SettingUpdateProps> = ({
   }, []);
 
   const hasUpdate = Boolean(release?.hasUpdate);
-  const updateLabel = hasUpdate && release?.version
-    ? `What's New (v${release.version})`
-    : `Release Notes`;
 
   return (
     <div>
@@ -106,42 +109,26 @@ export const SettingUpdate: React.FC<SettingUpdateProps> = ({
                   : error
                     ? error
                     : hasUpdate && release
-                      ? `New release available: v${release.version}`
+                      ? `Update available: v${release.version} (ready in the title bar)`
                       : 'You are running the latest version of MindForge.'}
               </div>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => void checkForUpdates(true)}
-              disabled={loading}
-              className="flex cursor-pointer items-center gap-1.5 rounded-[5px] px-2.5 py-1.5 text-[11.5px] font-semibold transition-opacity hover:opacity-90 disabled:cursor-wait disabled:opacity-50"
-              style={settingButtonStyle(palette)}
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-              <span>Check</span>
-            </button>
-            <button
-              type="button"
-              onClick={onOpenUpdateWizard}
-              data-tooltip={
-                hasUpdate && release
-                  ? `View release notes for MF IDE v${release.version}`
-                  : `View release notes & changelog (v${getAppVersion()})`
-              }
-              data-tooltip-pos="top"
-              className="flex cursor-pointer items-center gap-1.5 rounded-[5px] px-3 py-1.5 text-[11.5px] font-semibold transition-opacity hover:opacity-90"
-              style={{
-                backgroundColor: palette.accent,
-                color: palette.bg,
-              }}
-            >
-              <Download className="h-3.5 w-3.5" />
-              <span>{updateLabel}</span>
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => void checkForUpdates(true)}
+            disabled={loading}
+            className="flex cursor-pointer items-center gap-1.5 rounded-[5px] px-3 py-1.5 text-[11.5px] font-semibold transition-opacity hover:opacity-90 disabled:cursor-wait disabled:opacity-50"
+            style={
+              hasUpdate
+                ? { backgroundColor: palette.accent, color: palette.bg }
+                : settingButtonStyle(palette)
+            }
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+            <span>{loading ? 'Checking…' : 'Check for Updates'}</span>
+          </button>
         </div>
 
         <SettingRow
@@ -163,9 +150,8 @@ export const SettingUpdate: React.FC<SettingUpdateProps> = ({
 
         <SettingRow
           label="Latest release"
-          hint="Checked live against GitHub Releases"
+          hint="Checked automatically while MindForge is open"
           palette={palette}
-          last
         >
           {loading ? (
             <span className="text-[11.5px]" style={{ color: palette.muted }}>
@@ -195,6 +181,23 @@ export const SettingUpdate: React.FC<SettingUpdateProps> = ({
               <span>Unavailable</span>
             </span>
           )}
+        </SettingRow>
+
+        <SettingRow
+          label="Release notes"
+          hint="Open changelog in a markdown preview tab"
+          palette={palette}
+          last
+        >
+          <button
+            type="button"
+            onClick={onOpenUpdateWizard}
+            className="flex cursor-pointer items-center gap-1.5 rounded-[5px] px-2.5 py-1 text-[11.5px] font-medium transition-opacity hover:opacity-90"
+            style={settingButtonStyle(palette)}
+          >
+            <FileText className="h-3.5 w-3.5" style={{ color: palette.accent }} />
+            <span>Open Release Notes</span>
+          </button>
         </SettingRow>
       </SettingGroup>
     </div>

@@ -54,6 +54,7 @@ export interface BuildAppWorkbenchPropsArgs {
   excludedInfo: { hiddenFiles: number; hiddenFolders: number };
   savedBaselines: Record<string, string>;
   appMode: AppMode;
+  profileTabOpen: boolean;
   sidebarView: SidebarView;
   rightPaneOpen: boolean;
   rightPaneTab: RightPaneTab;
@@ -66,7 +67,6 @@ export interface BuildAppWorkbenchPropsArgs {
   workspaceRootPath: string | null;
   isWorkspaceLoading: boolean;
   recentProjects: string[];
-  updateWizardOpen: boolean;
   pythonEnvPickerOpen: boolean;
   createRequest: { kind: 'file' | 'folder'; parentId: string | null; parentPath: string } | null;
   renameTarget: WorkspaceNode | null;
@@ -109,6 +109,7 @@ export interface BuildAppWorkbenchPropsArgs {
   setActiveFileId: React.Dispatch<React.SetStateAction<string | null>>;
   setSplitFileId: React.Dispatch<React.SetStateAction<string | null>>;
   setAppMode: React.Dispatch<React.SetStateAction<AppMode>>;
+  setProfileTabOpen: React.Dispatch<React.SetStateAction<boolean>>;
   setSidebarView: (view: SidebarView) => void;
   setRightPaneOpen: React.Dispatch<React.SetStateAction<boolean>>;
   setRightPaneTab: React.Dispatch<React.SetStateAction<RightPaneTab>>;
@@ -118,7 +119,6 @@ export interface BuildAppWorkbenchPropsArgs {
   setSettingsInitialSection: React.Dispatch<React.SetStateAction<SettingsSection>>;
   setDocsInitialPageId: React.Dispatch<React.SetStateAction<string | undefined>>;
   setRecentProjects: React.Dispatch<React.SetStateAction<string[]>>;
-  setUpdateWizardOpen: React.Dispatch<React.SetStateAction<boolean>>;
   setPythonEnvPickerOpen: React.Dispatch<React.SetStateAction<boolean>>;
   setCreateRequest: React.Dispatch<React.SetStateAction<{ kind: 'file' | 'folder'; parentId: string | null; parentPath: string } | null>>;
   setRenameTarget: React.Dispatch<React.SetStateAction<WorkspaceNode | null>>;
@@ -459,7 +459,6 @@ export function buildAppWorkbenchProps(a: BuildAppWorkbenchPropsArgs): AppWorkbe
       setAppMode: a.setAppMode,
       setSettingsInitialSection: a.setSettingsInitialSection,
       setDocsInitialPageId: a.setDocsInitialPageId,
-      setUpdateWizardOpen: a.setUpdateWizardOpen,
       updateSettings: configSync.updateSettings,
       syncSettingsToLua: configSync.syncSettingsToLua,
       importInitLuaSource: configSync.importInitLuaSource,
@@ -475,23 +474,28 @@ export function buildAppWorkbenchProps(a: BuildAppWorkbenchPropsArgs): AppWorkbe
       showToast: a.showToast,
     },
 
-    tabBarNode:
-      a.appMode === 'normal' ? (
-        <EditorTabBar
-          tabs={a.tabs} files={a.files} activeFileId={a.activeFileId} appMode={a.appMode}
-          showTabs={a.settings.showTabs} savedBaselines={a.savedBaselines}
-          closedTabsCount={a.closedTabsHistory.length} palette={a.palette}
-          fontFamily={a.settings.fontFamily} newFileShortcut={a.getShortcutLabel('newFile') ?? 'Ctrl+N'}
-          onSelectTab={nodeActions.openFileById} onCloseTab={tabsHook.closeTab}
-          onCloseOtherTabs={tabsHook.closeOtherTabs} onCloseTabsToRight={tabsHook.closeTabsToRight}
-          onCloseSavedTabs={tabsHook.closeSavedTabs} onCloseAllTabs={tabsHook.closeAllTabs}
-          onReopenClosedTab={tabsHook.reopenClosedTab} onReorderTabs={tabsHook.reorderTabs}
-          onSplitTab={tabsHook.openInSplitPane} splitOpen={Boolean(a.splitFile)}
-          onToggleSplit={tabsHook.toggleSplitEditor} onCloseAppMode={() => a.setAppMode('normal')}
-          onNewFile={() => a.setCreateRequest({ kind: 'file', parentId: null, parentPath: '' })}
-          onCopyPath={nodeActions.copyPathToClipboard}
-        />
-      ) : null,
+    tabBarNode: (
+      <EditorTabBar
+        tabs={a.tabs} files={a.files} activeFileId={a.activeFileId} appMode={a.appMode}
+        profileTabOpen={a.profileTabOpen}
+        onSelectProfileTab={() => a.setAppMode('stats')}
+        onCloseProfileTab={() => {
+          a.setProfileTabOpen(false);
+          if (a.appMode === 'stats') a.setAppMode('normal');
+        }}
+        showTabs={a.settings.showTabs} savedBaselines={a.savedBaselines}
+        closedTabsCount={a.closedTabsHistory.length} palette={a.palette}
+        fontFamily={a.settings.fontFamily} newFileShortcut={a.getShortcutLabel('newFile') ?? 'Ctrl+N'}
+        onSelectTab={nodeActions.openFileById} onCloseTab={tabsHook.closeTab}
+        onCloseOtherTabs={tabsHook.closeOtherTabs} onCloseTabsToRight={tabsHook.closeTabsToRight}
+        onCloseSavedTabs={tabsHook.closeSavedTabs} onCloseAllTabs={tabsHook.closeAllTabs}
+        onReopenClosedTab={tabsHook.reopenClosedTab} onReorderTabs={tabsHook.reorderTabs}
+        onSplitTab={tabsHook.openInSplitPane} splitOpen={Boolean(a.splitFile)}
+        onToggleSplit={tabsHook.toggleSplitEditor} onCloseAppMode={() => a.setAppMode('normal')}
+        onNewFile={() => a.setCreateRequest({ kind: 'file', parentId: null, parentPath: '' })}
+        onCopyPath={nodeActions.copyPathToClipboard}
+      />
+    ),
 
     editorPaneProps: {
       activeFile: a.activeFile,
@@ -606,7 +610,10 @@ export function buildAppWorkbenchProps(a: BuildAppWorkbenchPropsArgs): AppWorkbe
       files: a.files,
       palette: a.palette,
       fontFamily: a.settings.fontFamily,
-      fontSize: a.settings.fontSize,
+      fontSize: a.settings.terminalFontSize ?? a.settings.fontSize,
+      cursorStyle: a.settings.terminalCursorStyle ?? 'block',
+      cursorBlink: a.settings.terminalCursorBlink ?? true,
+      scrollback: a.settings.terminalScrollback ?? 10000,
       onToast: a.showToast,
     },
 
@@ -674,8 +681,6 @@ export function buildAppWorkbenchProps(a: BuildAppWorkbenchPropsArgs): AppWorkbe
       setRenameTarget: a.setRenameTarget,
       deleteTargets: a.deleteTargets,
       setDeleteTargets: a.setDeleteTargets,
-      updateWizardOpen: a.updateWizardOpen,
-      setUpdateWizardOpen: a.setUpdateWizardOpen,
       pythonEnvPickerOpen: a.pythonEnvPickerOpen,
       setPythonEnvPickerOpen: a.setPythonEnvPickerOpen,
       workspaceRootPath: a.workspaceRootPath,

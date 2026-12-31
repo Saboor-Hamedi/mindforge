@@ -1,15 +1,17 @@
 /**
  * @file src/appContainer/WorkbenchMainSlot.tsx
  * @description Center workbench slot for MF IDE.
- * Wraps StudioMainSurface, AppEditorPane, and the persistent InteractiveTerminal drawer.
- * Once opened, InteractiveTerminal stays mounted and hides via CSS so Ctrl+J toggles
- * are instant and never kill running PTY shells or dev servers.
+ * Places StudioMainSurface (editor, settings, extensions/marketplace, docs, graph)
+ * above a persistent InteractiveTerminal drawer so opening Settings, Extensions,
+ * or switching tabs NEVER hides, unmounts, or kills running terminal sessions.
  * @calledBy src/appContainer/AppWorkbenchLayout.tsx
  */
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { StudioMainSurface } from '../components/StudioMainSurface';
 import { InteractiveTerminal } from '../components/InteractiveTerminal';
 import { PaneErrorBoundary } from '../features/errors/GlobalErrorBell';
+import { hexWithAlpha } from '../data/themes';
+import { isTauriRuntime } from '../utils/tauriBridge';
 import { AppEditorPane, AppEditorPaneProps } from './AppEditorPane';
 
 export interface WorkbenchMainSlotProps {
@@ -33,44 +35,76 @@ export const WorkbenchMainSlot: React.FC<WorkbenchMainSlotProps> = ({
   zenMode,
   terminalOpen,
 }) => {
-  // Lazily mount the terminal on first open, then keep it alive across Ctrl+J toggles
+  // Lazily mount the terminal on first open, OR pre-warm silently ~1.2s after boot in Tauri desktop mode
+  // so the very first Ctrl+J opens instantaneously with the shell prompt already ready.
   const [hasOpenedTerminal, setHasOpenedTerminal] = useState<boolean>(terminalOpen);
+  const killedExplicitlyRef = useRef(false);
+
   useEffect(() => {
     if (terminalOpen && !hasOpenedTerminal) {
+      killedExplicitlyRef.current = false;
       setHasOpenedTerminal(true);
     }
   }, [terminalOpen, hasOpenedTerminal]);
 
-  const terminalVisible = terminalOpen && !zenMode;
+  useEffect(() => {
+    if (hasOpenedTerminal || !isTauriRuntime()) return;
+    const timer = window.setTimeout(() => {
+      if (!killedExplicitlyRef.current) {
+        setHasOpenedTerminal(true);
+      }
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, [hasOpenedTerminal]);
+
+  const terminalVisible = terminalOpen;
 
   return (
-    <PaneErrorBoundary resetKey={`${studioSurfaceProps.appMode}:${editorPaneProps.activeFile?.id ?? ''}`}>
-      <StudioMainSurface
-        {...studioSurfaceProps}
-        tabBarNode={!zenMode ? tabBarNode : undefined}
-        sidebarWidth={sidebarWidth}
-        onResizeSidebarWidth={onResizeSidebarWidth}
-      >
-        {/* Primary / Split Code Editor Pane */}
-        <PaneErrorBoundary resetKey={editorPaneProps.activeFile?.id ?? null}>
-          <AppEditorPane
-            {...editorPaneProps}
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        <PaneErrorBoundary resetKey={`${studioSurfaceProps.appMode}:${editorPaneProps.activeFile?.id ?? ''}`}>
+          <StudioMainSurface
+            {...studioSurfaceProps}
             tabBarNode={!zenMode ? tabBarNode : undefined}
-          />
-        </PaneErrorBoundary>
-
-        {/* Persistent Native PTY Terminal Drawer */}
-        {hasOpenedTerminal && (
-          <div
-            className="shrink-0 flex-col"
-            style={{ display: terminalVisible ? 'flex' : 'none' }}
+            sidebarWidth={sidebarWidth}
+            onResizeSidebarWidth={onResizeSidebarWidth}
           >
-            <PaneErrorBoundary resetKey="terminal">
-              <InteractiveTerminal {...terminalProps} panelVisible={terminalVisible} />
+            {/* Primary / Split Code Editor Pane */}
+            <PaneErrorBoundary resetKey={editorPaneProps.activeFile?.id ?? null}>
+              <AppEditorPane
+                {...editorPaneProps}
+                tabBarNode={!zenMode ? tabBarNode : undefined}
+              />
             </PaneErrorBoundary>
-          </div>
-        )}
-      </StudioMainSurface>
-    </PaneErrorBoundary>
+          </StudioMainSurface>
+        </PaneErrorBoundary>
+      </div>
+
+      {/* Persistent Native PTY Terminal Drawer — stays visible and alive across Settings, Extensions, and all tabs */}
+      {hasOpenedTerminal && (
+        <div
+          data-terminal-drawer={terminalVisible ? 'true' : undefined}
+          className={`shrink-0 flex-col overflow-hidden ${zenMode ? '' : 'mt-1.5 rounded-[5px]'}`}
+          style={{
+            display: terminalVisible ? 'flex' : 'none',
+            boxShadow: zenMode
+              ? undefined
+              : `0 8px 26px -8px rgba(0, 0, 0, 0.48), 0 0 0 1px ${hexWithAlpha(editorPaneProps.palette.border, 0.24)}`,
+          }}
+        >
+          <PaneErrorBoundary resetKey="terminal">
+            <InteractiveTerminal
+              {...terminalProps}
+              panelVisible={terminalVisible}
+              onKillAllTerminals={() => {
+                killedExplicitlyRef.current = true;
+                setHasOpenedTerminal(false);
+                terminalProps.onClose();
+              }}
+            />
+          </PaneErrorBoundary>
+        </div>
+      )}
+    </div>
   );
 };

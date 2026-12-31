@@ -28,7 +28,7 @@ interface DialogMenuShellProps {
   children: React.ReactNode;
 }
 
-const DialogMenuShell: React.FC<DialogMenuShellProps> = ({
+export const DialogMenuShell: React.FC<DialogMenuShellProps> = ({
   palette,
   accentColor,
   icon,
