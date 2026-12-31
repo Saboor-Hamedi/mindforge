@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.4.8 (2026-12-31)
+
+### Highlights
+- all errors have fixed.
+- Version and readme has updated.
+- IDE: has polished to the limit, users can create their files to make the terminal look more great.
+- Polish: terminal has become the best of the IDE.
+
 ## v1.4.6 (2026-12-31)
 
 ### Highlights
