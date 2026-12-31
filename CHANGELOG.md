@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.4.6 (2026-12-31)
+
+### Highlights
+- Fixed: Terminal has fixed, it used to take long time to open.
+
 ## v1.4.4 (2026-12-30)
 
 ### Highlights
