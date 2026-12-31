@@ -4,11 +4,11 @@
 
 # MindForge IDE
 
-**A fast, minimal desktop IDE built for Python, SQL, and Neovim.**
+**A fast, minimal, multi-language desktop IDE with Neovim parity.**
 
-Powered by **Tauri v2**, **Rust**, **CodeMirror 6**, and **React + TypeScript** — instant startup, real database connections, Open VSX themes & icon packs, a lightweight Git commit graph, and full Lua-driven Neovim parity.
+Powered by **Tauri v2**, **Rust**, **CodeMirror 6**, and **React + TypeScript** — instant startup, multi-language syntax & Mason LSP support, real database connections, Open VSX themes & icon packs, a lightweight Git commit graph, a blazing-fast native terminal, and full Lua-driven Neovim parity.
 
-[![Version](https://img.shields.io/badge/version-1.4.3-7AA2F7.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.4.6-7AA2F7.svg)](CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Built with Tauri](https://img.shields.io/badge/Tauri-v2-24C8D8?logo=tauri&logoColor=white)](https://tauri.app)
 [![Rust](https://img.shields.io/badge/Rust-1.92%2B-orange?logo=rust&logoColor=white)](https://www.rust-lang.org)
@@ -29,9 +29,9 @@ Powered by **Tauri v2**, **Rust**, **CodeMirror 6**, and **React + TypeScript** 
 
 ## Why MindForge?
 
-Most editors force you to choose between **heavy Electron suites** bloated with extensions you never use, or **hours stitching together terminal configs** just to run Python scripts, query PostgreSQL tables, and navigate Git history smoothly.
+Most editors force you to choose between **heavy Electron suites** bloated with extensions you never use, or **hours stitching together terminal configs** just to write code, query databases, and navigate Git history smoothly.
 
-MindForge delivers a single, native-speed workbench engineered specifically for **Python**, **SQL (PostgreSQL, MariaDB, MySQL, SQLite)**, **Git**, and **Neovim**.
+MindForge delivers a single, native-speed, **multi-language** workbench — supporting **TypeScript, JavaScript, Python, Rust, Lua, HTML/CSS/JSON, Markdown, Shell, SQL (PostgreSQL, MariaDB, MySQL, SQLite)**, and any toolchain via Mason LSP and the native multi-shell terminal.
 
 <p align="center">
   <img src="images/editor.png" alt="MindForge IDE Editor" width="100%" />
@@ -45,12 +45,13 @@ MindForge delivers a single, native-speed workbench engineered specifically for 
 | **⚡ Neovim Engine** | Authentic modal editing (`viw`, `vaw`, `cw`, `d^`, `%`, `J`, `D/C/Y`, counts, WORD motions, visual-line fold deletion, registers) with a live bottom `:` command line (`:set wrap`, `:set rnu`, `:set nu`, `:source`, `:lua`, `:icontheme`, `:twilight`, `:minimap`). |
 | **⌨️ 75 Cross-Platform Keybindings** | Conflict-free shortcuts across **Navigation**, **Files**, **View**, **Editor**, **Git**, and **Tools**. `ctrl+` automatically binds to `Ctrl` on Windows/Linux and `Cmd` on macOS. Customize every shortcut in **Settings → Shortcuts** or `.mindforge/init.lua`. |
 | **🌿 Fast Git & Commit Graph** | Real disk branches (`git branch --format=%(refname:short)`), zero-dependency O(N) **SVG commit graph** with clickable branch ref pills, lazy `git show --numstat` file diffs, upstream `↑ahead ↓behind` counters, real conflict detection, and **infinite-scroll Changes** built for repos with thousands of commits & files. |
-| **🐍 Python Studio** | Real **Conda / Anaconda / venv** detection & switching, smart completions, diagnostics, one-key run (`F5`), and step debugger (`Shift+F5`). |
+| **🌐 Multi-Language & Python Studio** | Syntax highlighting, Emmet, formatting, and Mason LSP across **TypeScript, JavaScript, Python, Rust, Lua, HTML, CSS, JSON, Markdown, SQL**, and more — plus built-in **Conda / Anaconda / venv** detection & switching, one-key code run (`F5` / `Ctrl+Enter`), and Python step debugging (`Shift+F5`). |
 | **🗄️ SQL Workbench** | Live connections for **PostgreSQL**, **MariaDB**, **MySQL**, and **SQLite**. Execute statements with `Ctrl+Enter`, inspect live schemas, and explore table relationships via the built-in **ER diagram**. |
 | **🗂️ Polished File Explorer** | Clean `+` / `-` folder toggles, vertical & horizontal tree connector lines, dashed drag-and-drop placeholders for files and folders, always-visible sidebar resize knobs, and GPU-composited caret rendering tuned for fast typing (98+ WPM). |
 | **🧠 Bundled Agent Brain** | Built-in `brain/` documentation indexed on install so the AI Mentor always understands IDE shortcuts, workflows, architecture, and Neovim commands offline. |
 | **🔍 Find & Replace** | Crisp `Ctrl+F` / `Ctrl+H` bar with regex, case, whole-word flags, and smooth `Tab` / `Shift+Tab` / `ArrowUp` / `ArrowDown` navigation directly between **Find** and **Replace**. |
-| **🖥️ Native Terminal & LSP** | Embedded resizable xterm terminal with PTY support, Git Bash on Windows, Mason LSP server management, and non-intrusive global error bell. |
+| **🖥️ Blazing-Fast Native Terminal** | Always-visible, background-safe **xterm.js v6** + Rust `portable-pty` terminal that never hides or kills sessions when opening Settings, Extensions, or switching apps. Features sub-ms multi-shell auto-detection (`pwsh`, PowerShell, Git Bash, CMD, WSL, Zsh, Bash, Fish), VS Code-style `+ ▾` profile launcher & default profile management, resizable split panes, in-terminal `Ctrl+F` search, OSC 7 live CWD, clickable `file:line` links, drag-and-drop file paths, direct code execution, process-tree cleanup, and one-click Kill All with *"Never ask me again"*. |
+| **👤 GitHub Profile & LSP** | Persistent, non-blocking **GitHub Profile** tab (never covers sidebar or terminal) with paginated repos and contribution heatmap, plus built-in **Mason LSP** server management (`pyright`, `ruff`, `ts_ls`, `lua_ls`, `rust-analyzer`) and compact theme-matched diagnostic tooltips. |
 
 ## 🚀 Quick Start
 
@@ -63,7 +64,7 @@ MindForge delivers a single, native-speed workbench engineered specifically for 
 ### Run in Development
 
 ```bash
-git clone https://github.com/saboorhamedi/mindforge.git
+git clone https://github.com/Saboor-Hamedi/mindforge.git
 cd mindforge
 npm install
 npm run dev          # Native Tauri desktop app
@@ -74,7 +75,7 @@ npm run dev          # Native Tauri desktop app
 
 ```bash
 npm run lint         # TypeScript type-check (tsc --noEmit)
-npm test             # Run unit & regression tests (92 tests)
+npm test             # Run unit & regression tests (95 tests)
 npm run build        # Build production frontend bundle
 npm run tauri:build  # Package native desktop app (Windows / macOS / Linux)
 ```
@@ -114,16 +115,31 @@ All 75 shortcuts work identically on **Windows, macOS (`Cmd` = `Ctrl`, `Opt` = `
 | `Ctrl+Enter` | `Cmd+Enter` | Run Active Python / JS / SQL |
 | `:` (Normal mode) | `:` | Open Neovim Command Line |
 
-## ⚙️ Configuration (`init.lua`)
+## ⚙️ Configuration (`init.lua` & `settings.json`)
 
-Open `.mindforge/init.lua` (`Ctrl+Alt+,` or `:lua`) or inspect the un-editable **Settings → Default init.lua** reference:
+Open `.mindforge/init.lua` (`Ctrl+Alt+,` or `:lua`), split your config into modular files under `~/.mindforge/lua/plugins/` (or `.mindforge/lua/plugins/`), or inspect the read-only **Settings → Default init.lua** reference. Pressing **`Ctrl+S`** or **`:w`** on `init.lua`, any modular `.lua` file, or `settings.json` applies changes **live immediately**:
 
 ```lua
+-- ~/.mindforge/init.lua (or .mindforge/init.lua)
 vim.g.mapleader = " "
 vim.g.theme = "tokyonight"
 vim.opt.number = true
 vim.opt.relativenumber = false
 vim.opt.wrap = false
+
+-- Load modular plugin configs (works globally across every project workspace)
+require("plugins.terminal")
+require("plugins.editor")
+
+-- Configure the integrated terminal directly (live-synced with Settings → Terminal & settings.json)
+mindforge.terminal({
+  default_profile = "pwsh",   -- nil (auto) | "pwsh" | "powershell" | "git-bash" | "zsh" | "bash" | "cmd" | "wsl"
+  cursor_style = "block",     -- "block" | "bar" | "underline"
+  cursor_blink = true,
+  font_size = 13,
+  scrollback = 10000,
+  confirm_kill_all = true,
+})
 
 -- Override any IDE shortcut (accepts ctrl+s, cmd+s, or <C-s>)
 mindforge.keymap("saveFile", "<C-s>")
@@ -159,7 +175,8 @@ mindforge/
 │   │   ├── nvim/           # Neovim command line popup & Lua helpers
 │   │   ├── python/         # Conda / venv environment picker
 │   │   ├── settings/       # Cross-platform keybindings & JSON sync
-│   │   └── sql/            # Database explorer, query parser & ER diagram
+│   │   ├── sql/            # Database explorer, query parser & ER diagram
+│   │   └── terminal/       # Multi-shell PTY profiles, search, split panes & runner
 │   ├── hooks/          # Command executor, Git workflow, keybindings, sync
 │   ├── styles/         # Theme-aware workbench CSS & shimmer skeletons
 │   └── utils/          # Vim engine, Lua engine, localGit, syntax & storage
