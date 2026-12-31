@@ -8,7 +8,7 @@
 
 Powered by **Tauri v2**, **Rust**, **CodeMirror 6**, and **React + TypeScript** — instant startup, multi-language syntax & Mason LSP support, real database connections, Open VSX themes & icon packs, a lightweight Git commit graph, a blazing-fast native terminal, and full Lua-driven Neovim parity.
 
-[![Version](https://img.shields.io/badge/version-1.4.6-7AA2F7.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.4.7-7AA2F7.svg)](CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Built with Tauri](https://img.shields.io/badge/Tauri-v2-24C8D8?logo=tauri&logoColor=white)](https://tauri.app)
 [![Rust](https://img.shields.io/badge/Rust-1.92%2B-orange?logo=rust&logoColor=white)](https://www.rust-lang.org)
