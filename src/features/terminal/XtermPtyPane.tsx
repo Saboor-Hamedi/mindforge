@@ -88,6 +88,7 @@ export const XtermPtyPane: React.FC<XtermPtyPaneProps> = ({
     let unlistenData: (() => void) | null = null;
     let unlistenExit: (() => void) | null = null;
     let resizeRaf: number | null = null;
+    let bootFallbackTimer: number | null = null;
     let lastCols = 0;
     let lastRows = 0;
 
@@ -218,12 +219,51 @@ export const XtermPtyPane: React.FC<XtermPtyPaneProps> = ({
         lastCols = initCols;
         lastRows = initRows;
 
+        // Pre-generate sessionId and attach BOTH Tauri event listeners BEFORE invoking `pty_spawn`
+        // so initial shell prompt bytes emitted immediately after spawn are never dropped.
+        const clientSessionId = `pty_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
+
+        const [unData, unExit] = await Promise.all([
+          listen<string>(`pty:data:${clientSessionId}`, (event) => {
+            if (disposed) return;
+            if (typeof event.payload === 'string' && event.payload.length > 0) {
+              setBooting(false);
+              if (bootFallbackTimer !== null) {
+                window.clearTimeout(bootFallbackTimer);
+                bootFallbackTimer = null;
+              }
+              term.write(event.payload);
+            }
+          }),
+          listen<{ exitCode: number | null }>(`pty:exit:${clientSessionId}`, (event) => {
+            if (disposed) return;
+            const code = event.payload?.exitCode ?? null;
+            ptyIdRef.current = null;
+            setBooting(false);
+            if (bootFallbackTimer !== null) {
+              window.clearTimeout(bootFallbackTimer);
+              bootFallbackTimer = null;
+            }
+            term.write(`\r\n\x1b[2m[process exited${code !== null ? ` with code ${code}` : ''}]\x1b[0m\r\n`);
+            onExitRef.current?.(code);
+          }),
+        ]);
+
+        if (disposed) {
+          unData();
+          unExit();
+          return;
+        }
+        unlistenData = unData;
+        unlistenExit = unExit;
+
         const spawned = await invoke<{
           sessionId: string;
           shellLabel: string;
           shellPath: string;
           cwd: string;
         }>('pty_spawn', {
+          sessionId: clientSessionId,
           cwd: cwd || null,
           shell: shell && shell !== 'sql' && shell !== 'python' ? shell : null,
           cols: initCols,
@@ -241,31 +281,13 @@ export const XtermPtyPane: React.FC<XtermPtyPaneProps> = ({
           cwd: spawned.cwd,
         });
 
-        const unData = await listen<string>(`pty:data:${spawned.sessionId}`, (event) => {
-          if (disposed) return;
-          if (typeof event.payload === 'string' && event.payload.length > 0) {
+        // Safety net: never leave the booting indicator stuck if a shell starts with a silent prompt
+        bootFallbackTimer = window.setTimeout(() => {
+          bootFallbackTimer = null;
+          if (!disposed) {
             setBooting(false);
-            term.write(event.payload);
           }
-        });
-        if (disposed) {
-          unData();
-          return;
-        }
-        unlistenData = unData;
-
-        const unExit = await listen<{ exitCode: number | null }>(`pty:exit:${spawned.sessionId}`, (event) => {
-          if (disposed) return;
-          const code = event.payload?.exitCode ?? null;
-          ptyIdRef.current = null;
-          term.write(`\r\n\x1b[2m[process exited${code !== null ? ` with code ${code}` : ''}]\x1b[0m\r\n`);
-          onExitRef.current?.(code);
-        });
-        if (disposed) {
-          unExit();
-          return;
-        }
-        unlistenExit = unExit;
+        }, 1500);
 
         // Re-fit once connected so shells like oh-my-posh / pwsh paint prompts at exact viewport width
         window.requestAnimationFrame(() => {
@@ -277,6 +299,7 @@ export const XtermPtyPane: React.FC<XtermPtyPaneProps> = ({
       } catch (err) {
         if (!disposed) {
           const msg = err instanceof Error ? err.message : String(err);
+          setBooting(false);
           setSpawnError(msg);
           term.write(`\r\n\x1b[31mFailed to start native PTY: ${msg}\x1b[0m\r\n`);
         }
@@ -286,6 +309,7 @@ export const XtermPtyPane: React.FC<XtermPtyPaneProps> = ({
     return () => {
       disposed = true;
       if (resizeRaf !== null) window.cancelAnimationFrame(resizeRaf);
+      if (bootFallbackTimer !== null) window.clearTimeout(bootFallbackTimer);
       ro.disconnect();
       dataDisposable.dispose();
       unlistenData?.();

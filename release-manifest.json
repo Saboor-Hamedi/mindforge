@@ -1,6 +1,6 @@
 {
   "name": "MINDFORGE IDE",
-  "version": "1.4.4",
+  "version": "1.4.5",
   "channel": "stable",
   "releasedAt": "2026-12-30T12:03:04.434Z",
   "repository": "Saboor-Hamedi/mindforge",
@@ -21,15 +21,15 @@
     "macosUniversalDmg": {
       "label": "macOS Universal Installer (.dmg)",
       "arch": "universal (arm64 + x86_64)",
-      "filename": "MINDFORGE-1.4.4-universal.dmg",
-      "url": "https://github.com/Saboor-Hamedi/mindforge/releases/download/v1.4.4/MINDFORGE-1.4.4-universal.dmg",
+      "filename": "MINDFORGE-1.4.5-universal.dmg",
+      "url": "https://github.com/Saboor-Hamedi/mindforge/releases/download/v1.4.5/MINDFORGE-1.4.5-universal.dmg",
       "sha256": "auto-generated-by-ci-release-workflow"
     },
     "macosUniversalPkg": {
       "label": "macOS Guided Package (.pkg)",
       "arch": "universal (arm64 + x86_64)",
-      "filename": "MINDFORGE-1.4.4-universal.pkg",
-      "url": "https://github.com/Saboor-Hamedi/mindforge/releases/download/v1.4.4/MINDFORGE-1.4.4-universal.pkg",
+      "filename": "MINDFORGE-1.4.5-universal.pkg",
+      "url": "https://github.com/Saboor-Hamedi/mindforge/releases/download/v1.4.5/MINDFORGE-1.4.5-universal.pkg",
       "sha256": "auto-generated-by-ci-release-workflow"
     },
     "homebrew": {

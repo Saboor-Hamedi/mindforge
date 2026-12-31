@@ -60,7 +60,11 @@ struct PtyExitPayload {
 }
 
 fn find_git_bash_windows() -> Option<String> {
+    // Prefer `usr\bin\bash.exe` (the real MSYS2 bash binary) over `bin\bash.exe`
+    // (a launcher shim that spawns a child process and can stall under Windows ConPTY).
     let candidates = [
+        r"C:\Program Files\Git\usr\bin\bash.exe",
+        r"C:\Program Files (x86)\Git\usr\bin\bash.exe",
         r"C:\Program Files\Git\bin\bash.exe",
         r"C:\Program Files (x86)\Git\bin\bash.exe",
     ];
@@ -70,13 +74,13 @@ fn find_git_bash_windows() -> Option<String> {
         }
     }
     if let Ok(local) = std::env::var("LOCALAPPDATA") {
-        let user_bash = Path::new(&local)
-            .join("Programs")
-            .join("Git")
-            .join("bin")
-            .join("bash.exe");
-        if user_bash.exists() {
-            return Some(user_bash.to_string_lossy().to_string());
+        for sub in [
+            Path::new(&local).join("Programs").join("Git").join("usr").join("bin").join("bash.exe"),
+            Path::new(&local).join("Programs").join("Git").join("bin").join("bash.exe"),
+        ] {
+            if sub.exists() {
+                return Some(sub.to_string_lossy().to_string());
+            }
         }
     }
     None
@@ -196,145 +200,159 @@ fn drain_valid_utf8(buf: &mut Vec<u8>) -> String {
 }
 
 #[tauri::command]
-pub fn pty_spawn(
+pub async fn pty_spawn(
     app: AppHandle,
     state: State<'_, PtyState>,
+    session_id: Option<String>,
     cwd: Option<String>,
     shell: Option<String>,
     cols: Option<u16>,
     rows: Option<u16>,
 ) -> Result<PtySpawnResult, String> {
-    let init_cols = cols.unwrap_or(100).max(2);
-    let init_rows = rows.unwrap_or(28).max(2);
+    let sessions_arc = Arc::clone(&state.sessions);
 
-    let resolved_cwd = cwd
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty() && Path::new(s).is_dir())
-        .map(String::from)
-        .or_else(|| {
-            std::env::var("HOME")
-                .or_else(|_| std::env::var("USERPROFILE"))
-                .ok()
-                .filter(|s| Path::new(s).is_dir())
-        })
-        .or_else(|| std::env::current_dir().ok().map(|p| p.to_string_lossy().to_string()))
-        .unwrap_or_else(|| String::from("."));
+    tauri::async_runtime::spawn_blocking(move || {
+        let init_cols = cols.unwrap_or(100).max(2);
+        let init_rows = rows.unwrap_or(28).max(2);
 
-    let (shell_path, shell_args, shell_label) = resolve_default_shell(shell.as_deref());
+        let resolved_cwd = cwd
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && Path::new(s).is_dir())
+            .map(String::from)
+            .or_else(|| {
+                std::env::var("HOME")
+                    .or_else(|_| std::env::var("USERPROFILE"))
+                    .ok()
+                    .filter(|s| Path::new(s).is_dir())
+            })
+            .or_else(|| std::env::current_dir().ok().map(|p| p.to_string_lossy().to_string()))
+            .unwrap_or_else(|| String::from("."));
 
-    let pty_system = native_pty_system();
-    let pair = pty_system
-        .openpty(PtySize {
-            rows: init_rows,
-            cols: init_cols,
-            pixel_width: 0,
-            pixel_height: 0,
-        })
-        .map_err(|e| format!("Failed to open PTY: {}", e))?;
+        let (shell_path, shell_args, shell_label) = resolve_default_shell(shell.as_deref());
 
-    let mut cmd = CommandBuilder::new(&shell_path);
-    for arg in &shell_args {
-        cmd.arg(arg);
-    }
-    cmd.cwd(&resolved_cwd);
-    cmd.env("TERM", "xterm-256color");
-    cmd.env("COLORTERM", "truecolor");
-    cmd.env("TERM_PROGRAM", "MindForgeIDE");
+        let pty_system = native_pty_system();
+        let pair = pty_system
+            .openpty(PtySize {
+                rows: init_rows,
+                cols: init_cols,
+                pixel_width: 0,
+                pixel_height: 0,
+            })
+            .map_err(|e| format!("Failed to open PTY: {}", e))?;
 
-    let child = pair
-        .slave
-        .spawn_command(cmd)
-        .map_err(|e| format!("Failed to spawn shell '{}': {}", shell_path, e))?;
+        let mut cmd = CommandBuilder::new(&shell_path);
+        for arg in &shell_args {
+            cmd.arg(arg);
+        }
+        cmd.cwd(&resolved_cwd);
+        cmd.env("TERM", "xterm-256color");
+        cmd.env("COLORTERM", "truecolor");
+        cmd.env("TERM_PROGRAM", "MindForgeIDE");
+        if shell_label == "git-bash" {
+            // Keep Git Bash in `resolved_cwd` instead of `cd $HOME` during `/etc/profile` login init.
+            cmd.env("CHERE_INVOKING", "1");
+            cmd.env("MSYSTEM", "MINGW64");
+        }
 
-    // Drop slave immediately so reader sees EOF when the shell exits.
-    drop(pair.slave);
+        let child = pair
+            .slave
+            .spawn_command(cmd)
+            .map_err(|e| format!("Failed to spawn shell '{}': {}", shell_path, e))?;
 
-    let mut reader = pair
-        .master
-        .try_clone_reader()
-        .map_err(|e| format!("Failed to clone PTY reader: {}", e))?;
-    let writer = pair
-        .master
-        .take_writer()
-        .map_err(|e| format!("Failed to take PTY writer: {}", e))?;
+        // Drop slave immediately so reader sees EOF when the shell exits.
+        drop(pair.slave);
 
-    let seq = NEXT_PTY_ID.fetch_add(1, Ordering::Relaxed);
-    let ts = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis())
-        .unwrap_or(0);
-    let session_id = format!("pty_{}_{}", ts, seq);
+        let mut reader = pair
+            .master
+            .try_clone_reader()
+            .map_err(|e| format!("Failed to clone PTY reader: {}", e))?;
+        let writer = pair
+            .master
+            .take_writer()
+            .map_err(|e| format!("Failed to take PTY writer: {}", e))?;
 
-    let session = Arc::new(PtySession {
-        master: Mutex::new(pair.master),
-        writer: Mutex::new(writer),
-        child: Mutex::new(child),
-    });
+        let seq = NEXT_PTY_ID.fetch_add(1, Ordering::Relaxed);
+        let ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+        let final_session_id = session_id
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| format!("pty_{}_{}", ts, seq));
 
-    {
-        let mut map = state
-            .sessions
-            .lock()
-            .map_err(|_| String::from("PTY session state poisoned"))?;
-        map.insert(session_id.clone(), Arc::clone(&session));
-    }
+        let session = Arc::new(PtySession {
+            master: Mutex::new(pair.master),
+            writer: Mutex::new(writer),
+            child: Mutex::new(child),
+        });
 
-    let sessions_ref = Arc::clone(&state.sessions);
-    let thread_session_id = session_id.clone();
-    let thread_session = Arc::clone(&session);
-    let data_event = format!("pty:data:{}", session_id);
-    let exit_event = format!("pty:exit:{}", session_id);
-
-    thread::Builder::new()
-        .name(format!("mf-pty-{}", seq))
-        .spawn(move || {
-            let mut raw = [0u8; 8192];
-            let mut pending_utf8: Vec<u8> = Vec::with_capacity(16);
-
-            loop {
-                match reader.read(&mut raw) {
-                    Ok(0) => break,
-                    Ok(n) => {
-                        pending_utf8.extend_from_slice(&raw[..n]);
-                        let text = drain_valid_utf8(&mut pending_utf8);
-                        if !text.is_empty() {
-                            let _ = app.emit(&data_event, text);
-                        }
-                    }
-                    Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
-                    Err(_) => break,
-                }
-            }
-
-            if !pending_utf8.is_empty() {
-                let tail = String::from_utf8_lossy(&pending_utf8).into_owned();
-                if !tail.is_empty() {
-                    let _ = app.emit(&data_event, tail);
-                }
-            }
-
-            let exit_code = thread_session
-                .child
+        {
+            let mut map = sessions_arc
                 .lock()
-                .ok()
-                .and_then(|mut c| c.wait().ok())
-                .map(|status| status.exit_code());
+                .map_err(|_| String::from("PTY session state poisoned"))?;
+            map.insert(final_session_id.clone(), Arc::clone(&session));
+        }
 
-            if let Ok(mut map) = sessions_ref.lock() {
-                map.remove(&thread_session_id);
-            }
+        let sessions_ref = Arc::clone(&sessions_arc);
+        let thread_session_id = final_session_id.clone();
+        let thread_session = Arc::clone(&session);
+        let data_event = format!("pty:data:{}", final_session_id);
+        let exit_event = format!("pty:exit:{}", final_session_id);
 
-            let _ = app.emit(&exit_event, PtyExitPayload { exit_code });
+        thread::Builder::new()
+            .name(format!("mf-pty-{}", seq))
+            .spawn(move || {
+                let mut raw = [0u8; 8192];
+                let mut pending_utf8: Vec<u8> = Vec::with_capacity(16);
+
+                loop {
+                    match reader.read(&mut raw) {
+                        Ok(0) => break,
+                        Ok(n) => {
+                            pending_utf8.extend_from_slice(&raw[..n]);
+                            let text = drain_valid_utf8(&mut pending_utf8);
+                            if !text.is_empty() {
+                                let _ = app.emit(&data_event, text);
+                            }
+                        }
+                        Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+                        Err(_) => break,
+                    }
+                }
+
+                if !pending_utf8.is_empty() {
+                    let tail = String::from_utf8_lossy(&pending_utf8).into_owned();
+                    if !tail.is_empty() {
+                        let _ = app.emit(&data_event, tail);
+                    }
+                }
+
+                let exit_code = thread_session
+                    .child
+                    .lock()
+                    .ok()
+                    .and_then(|mut c| c.wait().ok())
+                    .map(|status| status.exit_code());
+
+                if let Ok(mut map) = sessions_ref.lock() {
+                    map.remove(&thread_session_id);
+                }
+
+                let _ = app.emit(&exit_event, PtyExitPayload { exit_code });
+            })
+            .map_err(|e| format!("Failed to spawn PTY reader thread: {}", e))?;
+
+        Ok(PtySpawnResult {
+            session_id: final_session_id,
+            shell_label,
+            shell_path,
+            cwd: resolved_cwd,
         })
-        .map_err(|e| format!("Failed to spawn PTY reader thread: {}", e))?;
-
-    Ok(PtySpawnResult {
-        session_id,
-        shell_label,
-        shell_path,
-        cwd: resolved_cwd,
     })
+    .await
+    .map_err(|e| format!("PTY spawn task failed: {}", e))?
 }
 
 #[tauri::command]
