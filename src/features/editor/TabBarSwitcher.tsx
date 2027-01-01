@@ -10,7 +10,8 @@ import { hexWithAlpha } from '../../data/themes';
 import { UnifiedDropdown } from '../breadcrumb';
 import { FileTypeIcon } from '../explorer/FileTypeIcon';
 import { FileIconThemeId } from '../explorer/iconThemeStore';
-import { ViewTabMeta } from './TabBarItem';
+import { getViewTabKind, isAppModeMatchingViewTab } from '../../utils/viewTabs';
+import { renderUnifiedViewTabIcon, ViewTabMeta } from './TabBarItem';
 
 interface TabBarSwitcherProps {
   tabs: OpenTab[];
@@ -53,6 +54,12 @@ export const TabBarSwitcher: React.FC<TabBarSwitcherProps> = React.memo(
     const [switcherQuery, setSwitcherQuery] = useState('');
     const [switcherIdx, setSwitcherIdx] = useState(0);
 
+    const viewMetaInTabs = useMemo(
+      () => tabs.some((t) => isAppModeMatchingViewTab(appMode, t)),
+      [tabs, appMode]
+    );
+    const standaloneViewMeta = viewMeta && !viewMetaInTabs ? viewMeta : null;
+
     const filteredSwitcherTabs = useMemo(() => {
       const q = switcherQuery.trim().toLowerCase();
       if (!q) return tabs;
@@ -69,7 +76,9 @@ export const TabBarSwitcher: React.FC<TabBarSwitcherProps> = React.memo(
       );
     }, [switcherOpen, filteredSwitcherTabs.length]);
 
-    if (tabs.length === 0 && !viewMeta) return null;
+    if (tabs.length === 0 && !standaloneViewMeta) return null;
+
+    const totalOpenCount = tabs.length + (standaloneViewMeta ? 1 : 0);
 
     return (
       <div ref={switcherRef} className="relative">
@@ -80,7 +89,7 @@ export const TabBarSwitcher: React.FC<TabBarSwitcherProps> = React.memo(
             setSwitcherQuery('');
           }}
           data-tooltip="All open tabs"
-          data-tooltip-sub={`${tabs.length + (viewMeta ? 1 : 0)} open · Quick jump & close`}
+          data-tooltip-sub={`${totalOpenCount} open · Quick jump & close`}
           className="flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 text-[10.5px] font-medium tabular-nums transition-colors"
           style={{
             backgroundColor:
@@ -90,7 +99,7 @@ export const TabBarSwitcher: React.FC<TabBarSwitcherProps> = React.memo(
           }}
         >
           {(isOverflowing || tabs.length >= 4) && (
-            <span>{tabs.length + (viewMeta ? 1 : 0)}</span>
+            <span>{totalOpenCount}</span>
           )}
           <ChevronDown className="h-3 w-3" />
         </button>
@@ -118,19 +127,19 @@ export const TabBarSwitcher: React.FC<TabBarSwitcherProps> = React.memo(
             align="right"
             focusKey="tab-switcher"
             topSlot={
-              viewMeta && !switcherQuery.trim() ? (
+              standaloneViewMeta && !switcherQuery.trim() ? (
                 <div
                   className="group flex items-center justify-between gap-2 px-3 py-1.5 text-xs transition-colors"
                   style={{ backgroundColor: hexWithAlpha(palette.accent, 0.12) }}
                 >
                   <div className="flex min-w-0 items-center gap-2">
-                    <span style={{ color: palette.accent }}>{viewMeta.icon}</span>
+                    <span style={{ color: palette.accent }}>{standaloneViewMeta.icon}</span>
                     <div className="min-w-0">
                       <div className="truncate font-medium" style={{ color: palette.text }}>
-                        {viewMeta.label}
+                        {standaloneViewMeta.label}
                       </div>
                       <div className="truncate text-[10px]" style={{ color: palette.muted }}>
-                        {viewMeta.subtitle}
+                        {standaloneViewMeta.subtitle}
                       </div>
                     </div>
                   </div>
@@ -140,7 +149,7 @@ export const TabBarSwitcher: React.FC<TabBarSwitcherProps> = React.memo(
                     onClick={() => onCloseAppMode()}
                     className="flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded opacity-75 hover:opacity-100"
                     style={{ color: palette.text }}
-                    title={`Close ${viewMeta.label}`}
+                    title={`Close ${standaloneViewMeta.label}`}
                   >
                     <X className="h-3 w-3" />
                   </button>
@@ -179,16 +188,21 @@ export const TabBarSwitcher: React.FC<TabBarSwitcherProps> = React.memo(
           >
             {(registerRef) =>
               filteredSwitcherTabs.map((tab, idx) => {
-                const active = appMode === 'normal' && tab.fileId === activeFileId;
+                const viewKind = getViewTabKind(tab);
+                const active = viewKind
+                  ? appMode === viewKind
+                  : appMode === 'normal' && tab.fileId === activeFileId;
                 const highlighted = idx === switcherIdx;
-                const tabFile = fileMap.get(tab.fileId);
+                const tabFile = viewKind ? undefined : fileMap.get(tab.fileId);
                 const isTabDirty =
                   tabFile !== undefined &&
                   savedBaselines[tab.fileId] !== undefined &&
                   savedBaselines[tab.fileId] !== tabFile.content;
-                const folderPath = tab.path.includes('/')
-                  ? tab.path.slice(0, tab.path.lastIndexOf('/'))
-                  : '';
+                const folderPath = viewKind
+                  ? tab.path
+                  : tab.path.includes('/')
+                    ? tab.path.slice(0, tab.path.lastIndexOf('/'))
+                    : '';
 
                 return (
                   <div
@@ -217,7 +231,11 @@ export const TabBarSwitcher: React.FC<TabBarSwitcherProps> = React.memo(
                       }}
                       className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-left"
                     >
-                      <FileTypeIcon name={tab.title} theme={iconTheme} mutedColor={palette.muted} />
+                      {viewKind ? (
+                        renderUnifiedViewTabIcon(viewKind, active, palette)
+                      ) : (
+                        <FileTypeIcon name={tab.title} theme={iconTheme} mutedColor={palette.muted} />
+                      )}
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1.5">
                           <span
@@ -226,7 +244,7 @@ export const TabBarSwitcher: React.FC<TabBarSwitcherProps> = React.memo(
                           >
                             {tab.title}
                           </span>
-                          {isTabDirty && (
+                          {!viewKind && isTabDirty && (
                             <span
                               className="h-1.5 w-1.5 shrink-0 rounded-full"
                               style={{ backgroundColor: palette.accent }}

@@ -1,9 +1,6 @@
 /**
  * @file src/appContainer/buildAppWorkbenchProps.tsx
- * @description Assembles the strongly typed prop bags consumed by `AppWorkbenchLayout`
- * (title bar, Explorer, Databases, Git, Tests, Studio surface, primary/split editor pane,
- * terminal, Python debugger, right inspector, LunaLine status bar, and global modals).
- * Extracting this assembly keeps `AppContainer.tsx` a concise, readable orchestrator.
+ * @description Assembles the strongly typed prop bags consumed by `AppWorkbenchLayout`.
  * @calledBy src/appContainer/AppContainer.tsx
  */
 import React from 'react';
@@ -12,164 +9,13 @@ import { removeRecentProject } from '../utils/storage';
 import { removeTerminalOpenForWorkspace } from '../features/terminal/terminalHelpers';
 import { areWorkspaceRootsEqual, getWorkspaceFolderName } from '../utils/workspacePath';
 import { fsPickFolder, isTauriRuntime } from '../utils/tauriBridge';
-import type { LoadDiskWorkspaceOptions } from './useWorkspaceDiskSync';
+import { getViewTabKind } from '../utils/viewTabs';
 import { EditorTabBar } from '../components/EditorTabBar';
 import type { AppWorkbenchLayoutProps } from './AppWorkbenchLayout';
-import type {
-  AiMessage, AppDataIndexSnapshot, AppMode, AppSettings, CustomKeymap,
-  DailyActivity, DatabaseConnection, FileWithPath, KeybindingActionId,
-  LuaDiagnostic, OpenTab, PluginManifest, RightPaneTab, ScanResult,
-  SidebarView, ThemePalette, WorkspaceNode,
-} from '../types';
-import type { VimState } from '../utils/vimEngine';
-import type { FileSnapshot } from '../utils/fileHistory';
-import type { SymbolLocation } from '../utils/symbolNav';
-import type { SettingsSection } from '../components/SettingsStudio';
-import type { usePythonDebugger } from '../hooks/usePythonDebugger';
-import type { useGitWorkflow } from '../hooks/useGitWorkflow';
-import type { useTestRunner } from '../hooks/useTestRunner';
-import type { useTerminalRunner } from '../hooks/useTerminalRunner';
-import type { useWorkspaceTabs } from '../hooks/useWorkspaceTabs';
-import type { useNodeOperations } from '../hooks/useNodeOperations';
-import type { useSymbolNavigation } from '../hooks/useSymbolNavigation';
-import type { useConfigSync } from '../hooks/useConfigSync';
-import type { useWorkspaceNodeActions } from './useWorkspaceNodeActions';
-import type { useEditorBufferActions } from './useEditorBufferActions';
-import type { TestRunResult } from '../utils/testRunner';
+import type { PluginManifest } from '../types';
+import type { BuildAppWorkbenchPropsArgs } from './workbenchPropTypes';
 
-export interface BuildAppWorkbenchPropsArgs {
-  // Core state & derived data
-  nodes: WorkspaceNode[];
-  deferredNodes: WorkspaceNode[];
-  files: FileWithPath[];
-  deferredFiles: FileWithPath[];
-  visibleFiles: FileWithPath[];
-  activeFile: FileWithPath | null;
-  activeFileId: string | null;
-  splitFile: FileWithPath | null;
-  initLuaFile: FileWithPath | null;
-  tabs: OpenTab[];
-  closedTabsHistory: string[];
-  settings: AppSettings;
-  palette: ThemePalette;
-  activePlugins: Set<string>;
-  activeDatabase: DatabaseConnection | null;
-  excludedInfo: { hiddenFiles: number; hiddenFolders: number };
-  savedBaselines: Record<string, string>;
-  appMode: AppMode;
-  profileTabOpen: boolean;
-  graphTabOpen: boolean;
-  graphTabIndex: number;
-  sidebarView: SidebarView;
-  rightPaneOpen: boolean;
-  rightPaneTab: RightPaneTab;
-  studioMenuOpen: boolean;
-  isWindowMaximized: boolean;
-  commandDockOpen: boolean;
-  paletteModal: { open: boolean; mode: 'files' | 'commands' | 'symbols' | 'line' };
-  settingsInitialSection: SettingsSection;
-  docsInitialPageId: string | undefined;
-  workspaceRootPath: string | null;
-  isWorkspaceLoading: boolean;
-  loadingProjectPath: string | null;
-  recentProjects: string[];
-  pythonEnvPickerOpen: boolean;
-  createRequest: { kind: 'file' | 'folder'; parentId: string | null; parentPath: string } | null;
-  renameTarget: WorkspaceNode | null;
-  deleteTargets: WorkspaceNode[];
-  draggingFiles: boolean;
-  schemaDiagramConn: DatabaseConnection | null;
-  activePane: 'primary' | 'split';
-  splitContainerRef: React.RefObject<HTMLDivElement | null>;
-  splitRatio: number;
-  cursor: number;
-  splitCursor: number;
-  scrollPct: number;
-  vim: VimState;
-  splitVim: VimState;
-  customKeymaps: CustomKeymap[];
-  luaDiagnostics: LuaDiagnostic[];
-  fileHistory: Record<string, FileSnapshot[]>;
-  editorFocusSignal: number;
-  splitFocusSignal: number;
-  referencesPeek: { symbol: string; title: string; items: SymbolLocation[] } | null;
-  externalMentorPrompt: { id: number; prompt: string } | null;
-  cmdHistory: string[];
-  aiMessages: AiMessage[];
-  activity: DailyActivity[];
-  scans: ScanResult[];
-  activeScan: ScanResult | null;
-  scanning: boolean;
-  scanError: string | null;
-  appDataIndex: AppDataIndexSnapshot;
-  statusToast: string | null;
-  testResultsById: Record<string, TestRunResult>;
-  row: number;
-  col: number;
-  wordCount: number;
-  charCount: number;
-
-  // State setters
-  setNodes: React.Dispatch<React.SetStateAction<WorkspaceNode[]>>;
-  setTabs: React.Dispatch<React.SetStateAction<OpenTab[]>>;
-  setActiveFileId: React.Dispatch<React.SetStateAction<string | null>>;
-  setSplitFileId: React.Dispatch<React.SetStateAction<string | null>>;
-  setAppMode: React.Dispatch<React.SetStateAction<AppMode>>;
-  setProfileTabOpen: React.Dispatch<React.SetStateAction<boolean>>;
-  setGraphTabOpen: React.Dispatch<React.SetStateAction<boolean>>;
-  setGraphTabIndex: React.Dispatch<React.SetStateAction<number>>;
-  openFileAfterGraphTab: (fileId: string, opts?: { switchToEditor?: boolean }) => void;
-  setSidebarView: (view: SidebarView) => void;
-  setRightPaneOpen: React.Dispatch<React.SetStateAction<boolean>>;
-  setRightPaneTab: React.Dispatch<React.SetStateAction<RightPaneTab>>;
-  setStudioMenuOpen: React.Dispatch<React.SetStateAction<boolean>>;
-  setCommandDockOpen: React.Dispatch<React.SetStateAction<boolean>>;
-  setPaletteModal: React.Dispatch<React.SetStateAction<{ open: boolean; mode: 'files' | 'commands' | 'symbols' | 'line' }>>;
-  setSettingsInitialSection: React.Dispatch<React.SetStateAction<SettingsSection>>;
-  setDocsInitialPageId: React.Dispatch<React.SetStateAction<string | undefined>>;
-  setRecentProjects: React.Dispatch<React.SetStateAction<string[]>>;
-  setPythonEnvPickerOpen: React.Dispatch<React.SetStateAction<boolean>>;
-  setCreateRequest: React.Dispatch<React.SetStateAction<{ kind: 'file' | 'folder'; parentId: string | null; parentPath: string } | null>>;
-  setRenameTarget: React.Dispatch<React.SetStateAction<WorkspaceNode | null>>;
-  setDeleteTargets: React.Dispatch<React.SetStateAction<WorkspaceNode[]>>;
-  setDraggingFiles: React.Dispatch<React.SetStateAction<boolean>>;
-  setSchemaDiagramConn: React.Dispatch<React.SetStateAction<DatabaseConnection | null>>;
-  setActivePane: React.Dispatch<React.SetStateAction<'primary' | 'split'>>;
-  setCursor: React.Dispatch<React.SetStateAction<number>>;
-  setSplitCursor: React.Dispatch<React.SetStateAction<number>>;
-  setScrollPct: React.Dispatch<React.SetStateAction<number>>;
-  setVim: React.Dispatch<React.SetStateAction<VimState>>;
-  setSplitVim: React.Dispatch<React.SetStateAction<VimState>>;
-  setEditorFocusSignal: React.Dispatch<React.SetStateAction<number>>;
-  setSplitFocusSignal: React.Dispatch<React.SetStateAction<number>>;
-  setReferencesPeek: React.Dispatch<React.SetStateAction<{ symbol: string; title: string; items: SymbolLocation[] } | null>>;
-  setExternalMentorPrompt: React.Dispatch<React.SetStateAction<{ id: number; prompt: string } | null>>;
-  setAiMessages: React.Dispatch<React.SetStateAction<AiMessage[]>>;
-  setScans: React.Dispatch<React.SetStateAction<ScanResult[]>>;
-  setActiveScan: React.Dispatch<React.SetStateAction<ScanResult | null>>;
-  setAppDataIndex: React.Dispatch<React.SetStateAction<AppDataIndexSnapshot>>;
-
-  // Hook outputs & callbacks
-  configSync: ReturnType<typeof useConfigSync>;
-  nodeActions: ReturnType<typeof useWorkspaceNodeActions>;
-  bufferActions: ReturnType<typeof useEditorBufferActions>;
-  tabsHook: ReturnType<typeof useWorkspaceTabs>;
-  nodeOps: ReturnType<typeof useNodeOperations>;
-  debuggerHook: ReturnType<typeof usePythonDebugger>;
-  gitHook: ReturnType<typeof useGitWorkflow>;
-  testsHook: ReturnType<typeof useTestRunner>;
-  terminalHook: ReturnType<typeof useTerminalRunner>;
-  symbolNav: ReturnType<typeof useSymbolNavigation>;
-  loadDiskWorkspaceFromRoot: (rootPath: string, opts?: LoadDiskWorkspaceOptions) => Promise<WorkspaceNode[]>;
-  executeCommand: (raw: string) => void;
-  handleOpenInitLua: () => void;
-  handleToggleMaximizeWindow: () => Promise<void>;
-  getShortcutLabel: (actionId: KeybindingActionId) => string | undefined;
-  recordKeystroke: () => void;
-  showToast: (msg: string) => void;
-  /** Pre-memoized RightInspector props built in AppContainer to preserve React.memo identity. */
-  rightInspectorProps?: AppWorkbenchLayoutProps['rightInspectorProps'];
-}
+export type { BuildAppWorkbenchPropsArgs };
 
 /**
  * Pure factory producing all slot props for `<AppWorkbenchLayout />`.
@@ -231,7 +77,7 @@ export function buildAppWorkbenchProps(a: BuildAppWorkbenchPropsArgs): AppWorkbe
             activeFile: a.activeFile,
             activeCursorLine: a.rightPaneTab === 'ai' ? 1 : a.row,
             files: a.deferredFiles,
-            excludePatterns: a.settings.excludePatterns,
+            excludePatterns: a.effectiveExcludePatterns,
             hiddenNodeCount: a.excludedInfo.hiddenFiles + a.excludedInfo.hiddenFolders,
             sqlDialect: a.settings.sqlDialect,
             appDataIndex: a.appDataIndex,
@@ -261,6 +107,19 @@ export function buildAppWorkbenchProps(a: BuildAppWorkbenchPropsArgs): AppWorkbe
             onConsumeExternalPrompt: () => a.setExternalMentorPrompt(null),
           }
         : null;
+
+  const handleSelectUnifiedTab = (tabId: string) => {
+    const viewKind = getViewTabKind({ fileId: tabId });
+    if (viewKind) {
+      a.setAppMode(viewKind);
+      return;
+    }
+    nodeActions.openFileById(tabId);
+  };
+
+  const handleToggleGraphSplit = () => {
+    a.setGraphSplitOpen((prev) => !prev);
+  };
 
   return {
     zenMode: a.settings.zenMode,
@@ -311,7 +170,7 @@ export function buildAppWorkbenchProps(a: BuildAppWorkbenchPropsArgs): AppWorkbe
       view: a.sidebarView,
       nodes: a.deferredNodes,
       files: a.deferredFiles,
-      excludePatterns: a.settings.excludePatterns,
+      excludePatterns: a.effectiveExcludePatterns,
       activeFileId: a.activeFileId,
       palette: a.palette,
       fontFamily: a.settings.fontFamily,
@@ -347,8 +206,13 @@ export function buildAppWorkbenchProps(a: BuildAppWorkbenchPropsArgs): AppWorkbe
       },
       onRefreshFromDisk: () => {
         if (!a.workspaceRootPath) return;
-        void a.loadDiskWorkspaceFromRoot(a.workspaceRootPath)
-          .then((loaded) => a.showToast(`Refreshed ${Math.max(0, loaded.length - 3)} items from ${getWorkspaceFolderName(a.workspaceRootPath)}`))
+        void a
+          .loadDiskWorkspaceFromRoot(a.workspaceRootPath)
+          .then((loaded) =>
+            a.showToast(
+              `Refreshed ${Math.max(0, loaded.length - 3)} items from ${getWorkspaceFolderName(a.workspaceRootPath)}`
+            )
+          )
           .catch((err) => a.showToast(err instanceof Error ? err.message : 'Refresh failed'));
       },
       onOpenTerminal: () => terminalHook.setTerminalOpen(true),
@@ -448,6 +312,10 @@ export function buildAppWorkbenchProps(a: BuildAppWorkbenchPropsArgs): AppWorkbe
 
     studioSurfaceProps: {
       appMode: a.appMode,
+      effectiveExcludePatterns: a.effectiveExcludePatterns,
+      graphSplitOpen: a.graphSplitOpen,
+      onToggleGraphSplit: handleToggleGraphSplit,
+      onExcludePath: (relPath: string) => bufferActions.handleToggleExcludePath(relPath, false),
       schemaDiagramConn: a.schemaDiagramConn ?? a.activeDatabase,
       onClearSchemaDiagram: () => a.setSchemaDiagramConn(null),
       runQuickSql: terminalHook.runQuickSql,
@@ -495,36 +363,30 @@ export function buildAppWorkbenchProps(a: BuildAppWorkbenchPropsArgs): AppWorkbe
 
     tabBarNode: (
       <EditorTabBar
-        tabs={a.tabs} files={a.files} activeFileId={a.activeFileId} appMode={a.appMode}
-        profileTabOpen={a.profileTabOpen}
-        onSelectProfileTab={() => a.setAppMode('stats')}
-        onCloseProfileTab={() => {
-          a.setProfileTabOpen(false);
-          if (a.appMode === 'stats') a.setAppMode('normal');
-        }}
-        graphTabOpen={a.graphTabOpen}
-        graphTabIndex={a.graphTabIndex}
-        onSelectGraphTab={() => a.setAppMode('graph')}
-        onCloseGraphTab={() => {
-          a.setGraphTabOpen(false);
-          if (a.appMode === 'graph') a.setAppMode('normal');
-        }}
-        showTabs={a.settings.showTabs} savedBaselines={a.savedBaselines}
-        closedTabsCount={a.closedTabsHistory.length} palette={a.palette}
-        fontFamily={a.settings.fontFamily} newFileShortcut={a.getShortcutLabel('newFile') ?? 'Ctrl+N'}
-        onSelectTab={nodeActions.openFileById}
-        onCloseTab={(fileId: string) => {
-          const closedIdx = a.tabs.findIndex((t) => t.fileId === fileId);
-          if (a.graphTabOpen && closedIdx !== -1 && closedIdx < a.graphTabIndex) {
-            a.setGraphTabIndex((prev) => Math.max(0, prev - 1));
-          }
-          tabsHook.closeTab(fileId);
-        }}
-        onCloseOtherTabs={tabsHook.closeOtherTabs} onCloseTabsToRight={tabsHook.closeTabsToRight}
-        onCloseSavedTabs={tabsHook.closeSavedTabs} onCloseAllTabs={tabsHook.closeAllTabs}
-        onReopenClosedTab={tabsHook.reopenClosedTab} onReorderTabs={tabsHook.reorderTabs}
-        onSplitTab={tabsHook.openInSplitPane} splitOpen={Boolean(a.splitFile)}
-        onToggleSplit={tabsHook.toggleSplitEditor} onCloseAppMode={() => a.setAppMode('normal')}
+        tabs={a.tabs}
+        files={a.files}
+        activeFileId={a.activeFileId}
+        appMode={a.appMode}
+        showTabs={a.settings.showTabs}
+        savedBaselines={a.savedBaselines}
+        closedTabsCount={a.closedTabsHistory.length}
+        palette={a.palette}
+        fontFamily={a.settings.fontFamily}
+        newFileShortcut={a.getShortcutLabel('newFile') ?? 'Ctrl+N'}
+        onSelectTab={handleSelectUnifiedTab}
+        onCloseTab={tabsHook.closeTab}
+        onCloseOtherTabs={tabsHook.closeOtherTabs}
+        onCloseTabsToRight={tabsHook.closeTabsToRight}
+        onCloseSavedTabs={tabsHook.closeSavedTabs}
+        onCloseAllTabs={tabsHook.closeAllTabs}
+        onReopenClosedTab={tabsHook.reopenClosedTab}
+        onReorderTabs={tabsHook.reorderTabs}
+        onSplitTab={tabsHook.openInSplitPane}
+        splitOpen={Boolean(a.splitFile)}
+        onToggleSplit={tabsHook.toggleSplitEditor}
+        graphSplitOpen={a.graphSplitOpen}
+        onToggleGraphSplit={handleToggleGraphSplit}
+        onCloseAppMode={() => a.setAppMode('normal')}
         onNewFile={() => a.setCreateRequest({ kind: 'file', parentId: null, parentPath: '' })}
         onCopyPath={nodeActions.copyPathToClipboard}
       />
@@ -606,7 +468,8 @@ export function buildAppWorkbenchProps(a: BuildAppWorkbenchPropsArgs): AppWorkbe
             a.showToast(`${getWorkspaceFolderName(picked)} is already open`);
             return;
           }
-          void a.loadDiskWorkspaceFromRoot(picked, { restoreSession: true, ifAlreadyOpen: 'noop' })
+          void a
+            .loadDiskWorkspaceFromRoot(picked, { restoreSession: true, ifAlreadyOpen: 'noop' })
             .catch((err) => a.showToast(err instanceof Error ? err.message : 'Failed to open folder'));
         });
       },
@@ -615,7 +478,8 @@ export function buildAppWorkbenchProps(a: BuildAppWorkbenchPropsArgs): AppWorkbe
           a.showToast(`${getWorkspaceFolderName(rootPath)} is already open`);
           return;
         }
-        void a.loadDiskWorkspaceFromRoot(rootPath, { restoreSession: true, ifAlreadyOpen: 'noop' })
+        void a
+          .loadDiskWorkspaceFromRoot(rootPath, { restoreSession: true, ifAlreadyOpen: 'noop' })
           .catch((err) => a.showToast(err instanceof Error ? err.message : 'Project folder not found'));
       },
       onRemoveRecentProject: (rootPath: string) => {

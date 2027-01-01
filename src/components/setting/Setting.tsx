@@ -21,26 +21,15 @@ import {
 import { IdeKeybinding, KeybindingActionId } from '../../types';
 import { hexWithAlpha } from '../../data/themes';
 import { countExcludedNodes } from '../../utils/excludeFilter';
-import { DEFAULT_SETTINGS } from '../../utils/storage';
-import {
-  DEFAULT_KEYBINDINGS,
-  eventToKeyCombo,
-  findDuplicateKeybinding,
-  formatKeyComboDisplay,
-  importVsCodeKeybindingsJson,
-  importVsCodeSettingsJson,
-  normalizeKeyCombo,
-} from '../../utils/vscodeImport';
+import { resolveEffectiveExcludePatterns } from '../../utils/gitignoreParser';
+import { buildNodePathMap } from '../../utils/workspace';
+import { DEFAULT_KEYBINDINGS, findDuplicateKeybinding } from '../../utils/vscodeImport';
 import { WorkbenchSplitView } from '../WorkbenchSplitView';
-import {
-  mapSectionToTab,
-  SettingNavItem,
-  SettingProps,
-  SettingTabId,
-} from './SettingTypes';
+import { mapSectionToTab, SettingNavItem, SettingProps, SettingTabId } from './SettingTypes';
 import { SettingTabs } from './SettingTabs';
 import { SettingPanel } from './SettingPanel';
 import { buildSettingQuickSearchMatches } from './settingQuickSearch';
+import { useSettingActions } from './useSettingActions';
 import { SettingAppearance } from './tabs/SettingAppearance';
 import { SettingEditor } from './tabs/SettingEditor';
 import { SettingTerminal } from './tabs/SettingTerminal';
@@ -94,16 +83,27 @@ export const Setting: React.FC<SettingProps> = React.memo(({
   const nvimLuaFileRef = useRef<HTMLInputElement | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
 
+  const excludeResolution = useMemo(() => {
+    const pathMap = buildNodePathMap(allNodes);
+    const gitignoreFiles = allNodes
+      .filter((n) => n.kind === 'file' && n.name.toLowerCase() === '.gitignore')
+      .map((n) => ({ path: pathMap.get(n.id) ?? n.name, content: n.content ?? '' }));
+    return resolveEffectiveExcludePatterns(
+      settings.excludePatterns ?? [],
+      gitignoreFiles,
+      settings.respectGitignore ?? true
+    );
+  }, [allNodes, settings.excludePatterns, settings.respectGitignore]);
+
   const excludedStats = useMemo(
-    () => countExcludedNodes(allNodes, settings.excludePatterns ?? []),
-    [allNodes, settings.excludePatterns]
+    () => countExcludedNodes(allNodes, excludeResolution.effective),
+    [allNodes, excludeResolution.effective]
   );
 
   useEffect(() => {
     if (initialSection) setTab(mapSectionToTab(initialSection));
   }, [initialSection]);
 
-  // Allow Ctrl+? (or other commands) to jump directly to a Settings tab even if Settings is already open
   useEffect(() => {
     const onSwitchTab = (ev: Event) => {
       const section = (ev as CustomEvent<{ section?: Parameters<typeof mapSectionToTab>[0] }>).detail?.section;
@@ -155,244 +155,31 @@ export const Setting: React.FC<SettingProps> = React.memo(({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isActive, recordingId, quickSearch, tab, kbFilter, onClose]);
 
-  const handleResetSection = () => {
-    if (tab === 'terminal') {
-      onUpdateSettings({
-        terminalCursorStyle: 'block',
-        terminalCursorBlink: true,
-        terminalFontSize: 13,
-        terminalScrollback: 10000,
-      });
-      onStatusToast?.('Terminal settings reset to defaults');
-      return;
-    }
-    if (tab === 'appearance') {
-      onUpdateSettings({
-        caretKind: DEFAULT_SETTINGS.caretKind,
-        caretBlink: DEFAULT_SETTINGS.caretBlink,
-        caretAnimations: DEFAULT_SETTINGS.caretAnimations,
-        soundProfile: DEFAULT_SETTINGS.soundProfile,
-        lunaline: { ...DEFAULT_SETTINGS.lunaline },
-      });
-      onStatusToast?.('Appearance settings reset to defaults');
-    } else if (tab === 'editor') {
-      onUpdateSettings({
-        fontFamily: DEFAULT_SETTINGS.fontFamily,
-        fontSize: DEFAULT_SETTINGS.fontSize,
-        zoomLevel: DEFAULT_SETTINGS.zoomLevel,
-        tabSize: DEFAULT_SETTINGS.tabSize,
-        leaderKey: DEFAULT_SETTINGS.leaderKey,
-        sqlDialect: DEFAULT_SETTINGS.sqlDialect,
-        wordWrap: DEFAULT_SETTINGS.wordWrap,
-        wikilinksInComments: DEFAULT_SETTINGS.wikilinksInComments,
-        inlineMode: DEFAULT_SETTINGS.inlineMode,
-        showLineNumbers: DEFAULT_SETTINGS.showLineNumbers,
-        relativeLineNumbers: DEFAULT_SETTINGS.relativeLineNumbers,
-        highlightActiveLine: DEFAULT_SETTINGS.highlightActiveLine,
-        dimInactiveLines: DEFAULT_SETTINGS.dimInactiveLines,
-        showTabs: DEFAULT_SETTINGS.showTabs,
-        showCmdHud: DEFAULT_SETTINGS.showCmdHud,
-        sidebarOpen: DEFAULT_SETTINGS.sidebarOpen,
-        sidebarWidth: DEFAULT_SETTINGS.sidebarWidth,
-        sidebarFontSize: DEFAULT_SETTINGS.sidebarFontSize,
-      });
-      onStatusToast?.('Editor settings reset to defaults');
-    }
-  };
+  const {
+    handleResetSection,
+    commitRecordedKeybinding,
+    unbindRecording,
+    resetSingleKeybinding,
+    applyVsCodeSettingsText,
+    applyVsCodeKeybindingsText,
+    toggleExcludePattern,
+    toggleExcludeWorkspacePath,
+    addCustomExcludePattern,
+  } = useSettingActions({
+    tab,
+    settings,
+    recordingId,
+    pendingCombo,
+    customExcludeDraft,
+    setRecordingId,
+    setPendingCombo,
+    setConflictBinding,
+    setImportNote,
+    setCustomExcludeDraft,
+    onUpdateSettings,
+    onStatusToast,
+  });
 
-  const commitRecordedKeybinding = (mode: 'save' | 'unbind-other' | 'swap' = 'save') => {
-    if (!recordingId || !pendingCombo) return;
-    const targetBinding = settings.keybindings.find((kb) => kb.id === recordingId);
-    if (!targetBinding) return;
-    const dup = findDuplicateKeybinding(settings.keybindings, recordingId, pendingCombo);
-    if (dup && mode === 'save') {
-      setConflictBinding(dup);
-      return;
-    }
-    const prevKeys = targetBinding.keys;
-    const next = settings.keybindings.map((kb) => {
-      if (kb.id === recordingId) return { ...kb, keys: pendingCombo };
-      if (dup && kb.id === dup.id) {
-        return { ...kb, keys: mode === 'swap' ? prevKeys : '' };
-      }
-      return kb;
-    });
-    onUpdateSettings({ keybindings: next });
-    if (dup && mode === 'swap') {
-      onStatusToast?.(
-        `Swapped shortcuts: ${targetBinding.label} ↔ ${dup.label} (${formatKeyComboDisplay(pendingCombo)})`
-      );
-    } else if (dup && mode === 'unbind-other') {
-      onStatusToast?.(
-        `Assigned ${formatKeyComboDisplay(pendingCombo)} to ${targetBinding.label} (unbound ${dup.label})`
-      );
-    } else {
-      onStatusToast?.(`Updated ${targetBinding.label} → ${formatKeyComboDisplay(pendingCombo)}`);
-    }
-    setRecordingId(null);
-    setPendingCombo('');
-    setConflictBinding(null);
-  };
-
-  useEffect(() => {
-    if (!recordingId) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      e.preventDefault();
-      e.stopPropagation();
-      if (e.key === 'Escape') {
-        setRecordingId(null);
-        setPendingCombo('');
-        setConflictBinding(null);
-        return;
-      }
-      if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && pendingCombo) {
-        const dup = findDuplicateKeybinding(settings.keybindings, recordingId, pendingCombo);
-        commitRecordedKeybinding(dup ? 'unbind-other' : 'save');
-        return;
-      }
-      const combo = eventToKeyCombo(e);
-      if (!combo) return;
-      const norm = normalizeKeyCombo(combo);
-      setPendingCombo(norm);
-      setConflictBinding(findDuplicateKeybinding(settings.keybindings, recordingId, norm));
-    };
-    window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [recordingId, pendingCombo, settings.keybindings]);
-
-  const unbindRecording = () => {
-    if (!recordingId) return;
-    const targetBinding = settings.keybindings.find((kb) => kb.id === recordingId);
-    onUpdateSettings({
-      keybindings: settings.keybindings.map((kb) =>
-        kb.id === recordingId ? { ...kb, keys: '' } : kb
-      ),
-    });
-    if (targetBinding) onStatusToast?.(`Unbound shortcut for ${targetBinding.label}`);
-    setRecordingId(null);
-    setPendingCombo('');
-    setConflictBinding(null);
-  };
-
-  const resetSingleKeybinding = (id: KeybindingActionId) => {
-    const def = DEFAULT_KEYBINDINGS.find((d) => d.id === id);
-    if (!def) return;
-    const dup = findDuplicateKeybinding(settings.keybindings, id, def.keys);
-    const next = settings.keybindings.map((kb) => {
-      if (kb.id === id) return { ...kb, keys: def.keys };
-      if (dup && kb.id === dup.id) return { ...kb, keys: '' };
-      return kb;
-    });
-    onUpdateSettings({ keybindings: next });
-    onStatusToast?.(`Reset ${def.label} → ${formatKeyComboDisplay(def.keys)}`);
-    if (recordingId === id) {
-      setRecordingId(null);
-      setPendingCombo('');
-      setConflictBinding(null);
-    }
-  };
-
-  const applyVsCodeSettingsText = (raw: string) => {
-    const res = importVsCodeSettingsJson(raw, settings);
-    if (!res.ok) {
-      setImportNote({ ok: false, msg: res.error ?? 'Invalid settings.json' });
-      return;
-    }
-    const installedSet = new Set(settings.installedPlugins);
-    const disabledSet = new Set(settings.disabledPlugins);
-    res.pluginAdditions.forEach((id) => {
-      installedSet.add(id);
-      disabledSet.delete(id);
-    });
-    res.pluginDisables.forEach((id) => disabledSet.add(id));
-
-    onUpdateSettings({
-      ...res.patch,
-      installedPlugins: Array.from(installedSet),
-      disabledPlugins: Array.from(disabledSet),
-    });
-
-    const compatSuffix =
-      res.unsupportedKeys.length > 0
-        ? ` · ${res.unsupportedKeys.length} VS Code-only key${res.unsupportedKeys.length === 1 ? '' : 's'} safely skipped`
-        : '';
-    const msg = `Applied ${res.appliedKeys.length} setting${res.appliedKeys.length === 1 ? '' : 's'}${compatSuffix}`;
-    setImportNote({ ok: true, msg });
-    onStatusToast?.(msg);
-  };
-
-  const applyVsCodeKeybindingsText = (raw: string) => {
-    const res = importVsCodeKeybindingsJson(raw, settings.keybindings);
-    if (!res.ok) {
-      setImportNote({ ok: false, msg: res.error ?? 'Invalid keybindings.json' });
-      return;
-    }
-    onUpdateSettings({ keybindings: res.nextKeybindings });
-    const parts = [`Imported ${res.importedCount} keybinding${res.importedCount === 1 ? '' : 's'}`];
-    if (res.conflicts.length > 0) {
-      parts.push(`${res.conflicts.length} reassigned`);
-    }
-    if (res.chordSkippedCount > 0) {
-      parts.push(`${res.chordSkippedCount} chord${res.chordSkippedCount === 1 ? '' : 's'} skipped`);
-    }
-    const otherSkipped = res.skippedCount - res.chordSkippedCount;
-    if (otherSkipped > 0) {
-      parts.push(`${otherSkipped} unmapped skipped`);
-    }
-    const msg = parts.join(' · ');
-    setImportNote({ ok: true, msg });
-    onStatusToast?.(msg);
-  };
-
-  const normalizeExcludePath = (raw: string) =>
-    raw.trim().replace(/\\/g, '/').replace(/^(?:\.\/)+/, '').replace(/^\/+/, '').replace(/\/+$/, '');
-
-  const toggleExcludePattern = (pattern: string) => {
-    const norm = normalizeExcludePath(pattern);
-    if (!norm) return;
-    const current = settings.excludePatterns ?? [];
-    const exists = current.some((p) => normalizeExcludePath(p).toLowerCase() === norm.toLowerCase());
-    const next = exists
-      ? current.filter((p) => normalizeExcludePath(p).toLowerCase() !== norm.toLowerCase())
-      : [...current, norm];
-    onUpdateSettings({ excludePatterns: next });
-  };
-
-  const toggleExcludeWorkspacePath = (relPath: string, isCurrentlyExcluded: boolean) => {
-    const norm = normalizeExcludePath(relPath);
-    if (!norm) return;
-    const current = settings.excludePatterns ?? [];
-    if (isCurrentlyExcluded) {
-      const next = current.filter(
-        (p) => normalizeExcludePath(p).toLowerCase() !== norm.toLowerCase()
-      );
-      if (next.length === current.length) {
-        onStatusToast?.(`"${norm}" is hidden by a broader exclusion pattern — remove the matching rule above`);
-        return;
-      }
-      onUpdateSettings({ excludePatterns: next });
-      onStatusToast?.(`Visible again in Search, Graph & AI: ${norm}`);
-    } else {
-      const next = current.some((p) => normalizeExcludePath(p).toLowerCase() === norm.toLowerCase())
-        ? current
-        : [...current, norm];
-      onUpdateSettings({ excludePatterns: next });
-      onStatusToast?.(`Hidden from Search, Graph & AI: ${norm}`);
-    }
-  };
-
-  const addCustomExcludePattern = () => {
-    const cleaned = normalizeExcludePath(customExcludeDraft);
-    if (!cleaned) return;
-    const current = settings.excludePatterns ?? [];
-    if (!current.some((p) => normalizeExcludePath(p).toLowerCase() === cleaned.toLowerCase())) {
-      onUpdateSettings({ excludePatterns: [...current, cleaned] });
-      onStatusToast?.(`Hidden from Search, Graph & AI: ${cleaned}`);
-    }
-    setCustomExcludeDraft('');
-  };
-
-  // Friendly plain-language navigation sections grouped by daily use vs integrations
   const navItems: SettingNavItem[] = useMemo(
     () => [
       {
@@ -433,7 +220,7 @@ export const Setting: React.FC<SettingProps> = React.memo(({
       {
         id: 'exclusions',
         label: 'Exclusions',
-        subtitle: 'Choose folders and files to dim in the sidebar and skip in Search & AI.',
+        subtitle: 'Choose folders and files to dim in the sidebar and skip in Search, Graph & AI.',
         icon: <EyeOff className="h-4 w-4" />,
         group: 'Preferences',
       },
@@ -654,18 +441,10 @@ export const Setting: React.FC<SettingProps> = React.memo(({
           }
         >
           {tab === 'appearance' && (
-            <SettingAppearance
-              settings={settings}
-              palette={palette}
-              onUpdateSettings={onUpdateSettings}
-            />
+            <SettingAppearance settings={settings} palette={palette} onUpdateSettings={onUpdateSettings} />
           )}
           {tab === 'editor' && (
-            <SettingEditor
-              settings={settings}
-              palette={palette}
-              onUpdateSettings={onUpdateSettings}
-            />
+            <SettingEditor settings={settings} palette={palette} onUpdateSettings={onUpdateSettings} />
           )}
           {tab === 'terminal' && (
             <SettingTerminal
@@ -702,10 +481,16 @@ export const Setting: React.FC<SettingProps> = React.memo(({
             <SettingExclusions
               settings={settings}
               allNodes={allNodes}
+              effectiveExcludePatterns={excludeResolution.effective}
+              gitignorePatterns={excludeResolution.gitignorePatterns}
               hiddenCount={excludedStats.hiddenFiles + excludedStats.hiddenFolders}
               customExcludeDraft={customExcludeDraft}
               palette={palette}
               onCustomDraftChange={setCustomExcludeDraft}
+              onToggleRespectGitignore={(next) => {
+                onUpdateSettings({ respectGitignore: next });
+                onStatusToast?.(next ? 'Syncing .gitignore into exclusions' : 'Disabled .gitignore exclusion sync');
+              }}
               onTogglePattern={toggleExcludePattern}
               onToggleWorkspacePath={toggleExcludeWorkspacePath}
               onAddCustomPattern={addCustomExcludePattern}
@@ -721,9 +506,7 @@ export const Setting: React.FC<SettingProps> = React.memo(({
               onStatusToast={onStatusToast}
             />
           )}
-          {tab === 'agent' && (
-            <SettingAgent palette={palette} onStatusToast={onStatusToast} />
-          )}
+          {tab === 'agent' && <SettingAgent palette={palette} onStatusToast={onStatusToast} />}
           {tab === 'update' && (
             <SettingUpdate
               palette={palette}

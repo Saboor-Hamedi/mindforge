@@ -1,7 +1,7 @@
 /**
  * @file src/components/setting/tabs/SettingExclusions.tsx
- * @description Exclusions tab inside SettingPanel: dimmed hidden files/folders excluded from Search & AI,
- * with direct workspace file/folder Hide/Show parity (click or right-click) matching Explorer.
+ * @description Exclusions tab inside SettingPanel: .gitignore auto-sync toggle, presets,
+ * custom patterns, and direct workspace file/folder Hide/Show parity matching Explorer & Graph.
  */
 import React, { useMemo, useState } from 'react';
 import { Check, Eye, EyeOff, FileText, Folder, Search, X } from 'lucide-react';
@@ -14,15 +14,18 @@ import {
   PRESET_EXCLUDE_PATTERNS,
 } from '../../../utils/excludeFilter';
 import { buildNodePathMap } from '../../../utils/workspace';
-import { SettingGroup, settingButtonStyle } from '../SettingPrimitives';
+import { SettingGroup, SettingRow, SettingSwitch, settingButtonStyle } from '../SettingPrimitives';
 
 interface SettingExclusionsProps {
   settings: AppSettings;
   allNodes?: WorkspaceNode[];
+  effectiveExcludePatterns: string[];
+  gitignorePatterns: string[];
   hiddenCount: number;
   customExcludeDraft: string;
   palette: ThemePalette;
   onCustomDraftChange: (next: string) => void;
+  onToggleRespectGitignore: (next: boolean) => void;
   onTogglePattern: (pattern: string) => void;
   onToggleWorkspacePath: (relPath: string, isCurrentlyExcluded: boolean) => void;
   onAddCustomPattern: () => void;
@@ -35,10 +38,13 @@ const normalizeRule = (raw: string) =>
 export const SettingExclusions: React.FC<SettingExclusionsProps> = ({
   settings,
   allNodes = [],
+  effectiveExcludePatterns,
+  gitignorePatterns,
   hiddenCount,
   customExcludeDraft,
   palette,
   onCustomDraftChange,
+  onToggleRespectGitignore,
   onTogglePattern,
   onToggleWorkspacePath,
   onAddCustomPattern,
@@ -48,6 +54,7 @@ export const SettingExclusions: React.FC<SettingExclusionsProps> = ({
   const [onlyHidden, setOnlyHidden] = useState(false);
 
   const excludePatterns = settings.excludePatterns ?? [];
+  const respectGitignore = settings.respectGitignore ?? true;
 
   const customPatterns = excludePatterns.filter(
     (p) => !PRESET_EXCLUDE_PATTERNS.some((pr) => normalizeRule(pr.pattern) === normalizeRule(p))
@@ -61,7 +68,7 @@ export const SettingExclusions: React.FC<SettingExclusionsProps> = ({
     const mapped = userNodes
       .map((node) => {
         const relPath = (pathMap.get(node.id) ?? node.name).replace(/\\/g, '/');
-        const excluded = isPathExcluded(relPath, excludePatterns);
+        const excluded = isPathExcluded(relPath, effectiveExcludePatterns);
         return {
           id: node.id,
           name: node.name,
@@ -82,7 +89,12 @@ export const SettingExclusions: React.FC<SettingExclusionsProps> = ({
       return a.relPath.localeCompare(b.relPath);
     });
     return mapped.slice(0, 120);
-  }, [allNodes, excludePatterns, nodeFilter, onlyHidden]);
+  }, [allNodes, effectiveExcludePatterns, nodeFilter, onlyHidden]);
+
+  const gitignoreHint =
+    gitignorePatterns.length > 0
+      ? `Automatically imports ${gitignorePatterns.length} rule${gitignorePatterns.length === 1 ? '' : 's'} from workspace .gitignore files into Graph, Search & AI.`
+      : 'Automatically syncs workspace .gitignore rules into Graph, Search & AI whenever a .gitignore file is present.';
 
   return (
     <div>
@@ -95,6 +107,17 @@ export const SettingExclusions: React.FC<SettingExclusionsProps> = ({
           {hiddenCount} hidden
         </span>
       </div>
+
+      <SettingGroup label="Gitignore Sync" palette={palette}>
+        <SettingRow label="Respect .gitignore" hint={gitignoreHint} palette={palette} last>
+          <SettingSwitch
+            checked={respectGitignore}
+            ariaLabel="Respect .gitignore"
+            palette={palette}
+            onChange={onToggleRespectGitignore}
+          />
+        </SettingRow>
+      </SettingGroup>
 
       <SettingGroup label="Common Presets" palette={palette}>
         <div className="flex flex-wrap gap-1.5 py-3.5">

@@ -1,46 +1,28 @@
 /**
  * @file src/components/EditorTabBar.tsx
- * @description Scrollable editor tab bar with pointer drag-to-reorder, drag-out-to-split,
- * Explorer drop insertion, memoized TabBarItem rows, and TabBarSwitcher dropdown.
+ * @description Scrollable editor tab bar supporting unified file + view tabs (Project Graph, GitHub Profile, Schema Graph),
+ * pointer drag-to-reorder, drag-out-to-split, Explorer drop insertion, and TabBarSwitcher dropdown.
  */
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import {
-  ChevronLeft,
-  ChevronRight,
-  Columns2,
-  Github,
-  Network,
-  Plus,
-  X,
-} from 'lucide-react';
+import { ChevronLeft, ChevronRight, Columns2, Plus, X } from 'lucide-react';
 import { AppMode, FileWithPath, OpenTab, ThemePalette } from '../types';
 import { hexWithAlpha } from '../data/themes';
 import { getLanguageBadge, inferLanguageFromName } from '../utils/workspace';
 import { FileIconThemeId, getActiveIconTheme } from '../features/explorer/iconThemeStore';
 import { MenuContainer, MenuEntry } from './ui';
-import {
-  MINDFORGE_DRAG_MIME,
-  emitSplitDrag,
-  getActiveMindforgeDrag,
-  setActiveMindforgeDrag,
-} from '../utils/dragBus';
+import { MINDFORGE_DRAG_MIME, getActiveMindforgeDrag, setActiveMindforgeDrag } from '../utils/dragBus';
+import { getViewTabKind, isAppModeMatchingViewTab, VIEW_TAB_IDS } from '../utils/viewTabs';
 import { TabBarItem, getViewTabMeta } from '../features/editor/TabBarItem';
 import { TabBarSwitcher } from '../features/editor/TabBarSwitcher';
 import { buildTabBarContextMenuItems } from '../features/editor/tabBarContextMenu';
+import { useTabBarPointerDrag } from '../features/editor/useTabBarPointerDrag';
 
 interface EditorTabBarProps {
   tabs: OpenTab[];
   files: FileWithPath[];
   activeFileId: string | null;
   appMode: AppMode;
-  profileTabOpen?: boolean;
-  onSelectProfileTab?: () => void;
-  onCloseProfileTab?: () => void;
-  graphTabOpen?: boolean;
-  graphTabIndex?: number;
-  onSelectGraphTab?: () => void;
-  onCloseGraphTab?: () => void;
   showTabs: boolean;
   savedBaselines: Record<string, string>;
   closedTabsCount: number;
@@ -58,6 +40,8 @@ interface EditorTabBarProps {
   onSplitTab: (fileId: string) => void;
   splitOpen?: boolean;
   onToggleSplit?: () => void;
+  graphSplitOpen?: boolean;
+  onToggleGraphSplit?: () => void;
   onCloseAppMode: () => void;
   onNewFile: () => void;
   onCopyPath: (path: string) => void;
@@ -68,18 +52,10 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = React.memo(({
   files,
   activeFileId,
   appMode,
-  profileTabOpen = false,
-  onSelectProfileTab,
-  onCloseProfileTab,
-  graphTabOpen = false,
-  graphTabIndex,
-  onSelectGraphTab,
-  onCloseGraphTab,
   showTabs,
   savedBaselines,
   closedTabsCount,
   palette,
-  fontFamily,
   newFileShortcut,
   onSelectTab,
   onCloseTab,
@@ -92,6 +68,8 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = React.memo(({
   onSplitTab,
   splitOpen,
   onToggleSplit,
+  graphSplitOpen,
+  onToggleGraphSplit,
   onCloseAppMode,
   onNewFile,
   onCopyPath,
@@ -117,194 +95,19 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = React.memo(({
     return () => window.removeEventListener('mindforge:icon-theme-changed', onIconTheme);
   }, []);
 
-  // Pointer-based drag-to-reorder AND drag-out-to-split state
-  const [draggingFileId, setDraggingFileId] = useState<string | null>(null);
-  const [dragTranslateX, setDragTranslateX] = useState<number>(0);
-  const [splitDragGhost, setSplitDragGhost] = useState<{
-    fileId: string;
-    label: string;
-    color: string;
-    x: number;
-    y: number;
-  } | null>(null);
-  const dragStateRef = useRef<{
-    fileId: string;
-    label: string;
-    color: string;
-    index: number;
-    startX: number;
-    startY: number;
-    lastX: number;
-    lastY: number;
-    active: boolean;
-    mode: 'reorder' | 'split';
-  } | null>(null);
-  const dragCleanupRef = useRef<(() => void) | null>(null);
-  const justDraggedRef = useRef(false);
-  const tabsRef = useRef(tabs);
-  tabsRef.current = tabs;
-
-  useEffect(() => {
-    return () => {
-      dragCleanupRef.current?.();
-    };
-  }, []);
-
   const registerTabEl = useCallback((fileId: string, node: HTMLDivElement | null) => {
     if (node) tabElMapRef.current.set(fileId, node);
     else tabElMapRef.current.delete(fileId);
   }, []);
 
-  const startTabPointerDrag = useCallback(
-    (e: React.PointerEvent<HTMLDivElement>, fileId: string, index: number) => {
-      if (e.button !== 0) return;
-      if ((e.target as HTMLElement).closest('button')) return;
-
-      dragCleanupRef.current?.();
-
-      const tabMeta = tabsRef.current[index];
-      const tabLabel = tabMeta?.title ?? 'file';
-      const tabColor = getLanguageBadge(inferLanguageFromName(tabLabel)).color;
-
-      dragStateRef.current = {
-        fileId,
-        label: tabLabel,
-        color: tabColor,
-        index,
-        startX: e.clientX,
-        startY: e.clientY,
-        lastX: e.clientX,
-        lastY: e.clientY,
-        active: false,
-        mode: 'reorder',
-      };
-
-      const finishDrag = () => {
-        const st = dragStateRef.current;
-        const wasActive = st?.active ?? false;
-        const wasSplit = st?.mode === 'split';
-        dragStateRef.current = null;
-        dragCleanupRef.current = null;
-        setDraggingFileId(null);
-        setDragTranslateX(0);
-        setSplitDragGhost(null);
-        if (st && wasSplit) {
-          emitSplitDrag({
-            phase: 'drop',
-            fileIds: [st.fileId],
-            label: st.label,
-            clientX: st.lastX,
-            clientY: st.lastY,
-          });
-        } else if (wasSplit) {
-          emitSplitDrag({ phase: 'cancel', fileIds: [], label: '', clientX: 0, clientY: 0 });
-        }
-        if (wasActive) {
-          justDraggedRef.current = true;
-          window.setTimeout(() => {
-            justDraggedRef.current = false;
-          }, 120);
-        }
-        window.removeEventListener('pointermove', onPointerMove);
-        window.removeEventListener('pointerup', finishDrag);
-        window.removeEventListener('pointercancel', finishDrag);
-        window.removeEventListener('mouseup', finishDrag);
-        window.removeEventListener('blur', finishDrag);
-      };
-
-      const onPointerMove = (ev: PointerEvent) => {
-        const st = dragStateRef.current;
-        if (!st || (ev.buttons & 1) === 0) {
-          finishDrag();
-          return;
-        }
-        st.lastX = ev.clientX;
-        st.lastY = ev.clientY;
-        const dx = ev.clientX - st.startX;
-        const dy = ev.clientY - st.startY;
-
-        if (!st.active) {
-          if (Math.hypot(dx, dy) < 8) return;
-          st.active = true;
-          setDraggingFileId(st.fileId);
-        }
-
-        const barRect = tabBarRootRef.current?.getBoundingClientRect();
-        const outsideBarVertically = barRect
-          ? ev.clientY > barRect.bottom + 6 || ev.clientY < barRect.top - 14
-          : Math.abs(dy) > 28;
-
-        if (outsideBarVertically) {
-          st.mode = 'split';
-          setDragTranslateX(0);
-          setSplitDragGhost({
-            fileId: st.fileId,
-            label: st.label,
-            color: st.color,
-            x: ev.clientX,
-            y: ev.clientY,
-          });
-          emitSplitDrag({
-            phase: 'move',
-            fileIds: [st.fileId],
-            label: st.label,
-            clientX: ev.clientX,
-            clientY: ev.clientY,
-          });
-          return;
-        }
-
-        if (st.mode === 'split') {
-          st.mode = 'reorder';
-          setSplitDragGhost(null);
-          emitSplitDrag({ phase: 'cancel', fileIds: [], label: '', clientX: 0, clientY: 0 });
-        }
-
-        setDragTranslateX(dx);
-
-        const rail = scrollRailRef.current;
-        if (rail) {
-          const railRect = rail.getBoundingClientRect();
-          if (ev.clientX > railRect.right - 28) rail.scrollLeft += 10;
-          else if (ev.clientX < railRect.left + 28) rail.scrollLeft -= 10;
-        }
-
-        const currentTabs = tabsRef.current;
-        const curIdx = st.index;
-        if (dx > 0 && curIdx < currentTabs.length - 1) {
-          const nextEl = tabElMapRef.current.get(currentTabs[curIdx + 1].fileId);
-          if (nextEl) {
-            const rect = nextEl.getBoundingClientRect();
-            if (ev.clientX > rect.left + rect.width * 0.5) {
-              onReorderTabs(curIdx, curIdx + 1);
-              st.index = curIdx + 1;
-              st.startX += rect.width + 4;
-              setDragTranslateX(ev.clientX - st.startX);
-            }
-          }
-        } else if (dx < 0 && curIdx > 0) {
-          const prevEl = tabElMapRef.current.get(currentTabs[curIdx - 1].fileId);
-          if (prevEl) {
-            const rect = prevEl.getBoundingClientRect();
-            if (ev.clientX < rect.right - rect.width * 0.5) {
-              onReorderTabs(curIdx, curIdx - 1);
-              st.index = curIdx - 1;
-              st.startX -= rect.width + 4;
-              setDragTranslateX(ev.clientX - st.startX);
-            }
-          }
-        }
-      };
-
-      dragCleanupRef.current = finishDrag;
-      window.addEventListener('pointermove', onPointerMove);
-      window.addEventListener('pointerup', finishDrag);
-      window.addEventListener('pointercancel', finishDrag);
-      window.addEventListener('mouseup', finishDrag);
-      window.addEventListener('blur', finishDrag);
-    },
-    [onReorderTabs]
-  );
+  const { draggingFileId, dragTranslateX, splitDragGhost, justDraggedRef, startTabPointerDrag } =
+    useTabBarPointerDrag({
+      tabs,
+      tabBarRootRef,
+      scrollRailRef,
+      tabElMapRef,
+      onReorderTabs,
+    });
 
   const [ctxMenu, setCtxMenu] = useState<{
     x: number;
@@ -320,7 +123,7 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = React.memo(({
       if (justDraggedRef.current) return;
       onSelectTab(fileId);
     },
-    [onSelectTab]
+    [justDraggedRef, onSelectTab]
   );
 
   const handleTabContextMenu = useCallback(
@@ -340,6 +143,11 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = React.memo(({
   );
 
   const viewMeta = useMemo(() => getViewTabMeta(appMode), [appMode]);
+  const hasUnifiedViewTabForMode = useMemo(
+    () => tabs.some((t) => isAppModeMatchingViewTab(appMode, t)),
+    [tabs, appMode]
+  );
+  const showFallbackViewTab = Boolean(viewMeta) && !hasUnifiedViewTabForMode;
   const isOverflowing = canScrollLeft || canScrollRight;
 
   const updateScrollFlags = useCallback(() => {
@@ -374,8 +182,17 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = React.memo(({
   useLayoutEffect(() => {
     const rail = scrollRailRef.current;
     if (!rail) return;
-    const targetEl =
-      appMode !== 'normal'
+    const activeUnifiedViewId =
+      appMode === 'graph'
+        ? VIEW_TAB_IDS.graph
+        : appMode === 'stats'
+          ? VIEW_TAB_IDS.stats
+          : appMode === 'schema'
+            ? VIEW_TAB_IDS.schema
+            : null;
+    const targetEl = activeUnifiedViewId
+      ? tabElMapRef.current.get(activeUnifiedViewId) ?? viewTabElRef.current
+      : appMode !== 'normal'
         ? viewTabElRef.current
         : activeFileId
           ? tabElMapRef.current.get(activeFileId) ?? null
@@ -452,7 +269,7 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = React.memo(({
     );
   };
 
-  if (!showTabs && !viewMeta && !profileTabOpen && !graphTabOpen) {
+  if (!showTabs && !viewMeta && !tabs.some((t) => Boolean(getViewTabKind(t)))) {
     return (
       <div
         data-tauri-drag-region
@@ -499,6 +316,8 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = React.memo(({
     viewLabel: viewMeta?.label,
     tabCount: tabs.length,
     closedTabsCount,
+    graphSplitOpen,
+    onToggleGraphSplit,
     onCloseAppMode,
     onCloseTab,
     onCloseOtherTabs,
@@ -509,6 +328,8 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = React.memo(({
     onCopyPath,
     onReopenClosedTab,
   });
+
+  const visibleTabs = showTabs ? tabs : tabs.filter((t) => Boolean(getViewTabKind(t)));
 
   return (
     <div
@@ -582,160 +403,41 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = React.memo(({
         )}
 
         <div ref={scrollRailRef} onScroll={updateScrollFlags} className="mf-no-scrollbar flex h-full min-w-0 flex-1 items-center gap-1 overflow-x-auto px-1">
-          {(() => {
-            const clampedGraphIdx = Math.max(0, Math.min(graphTabIndex ?? tabs.length, tabs.length));
-            const graphTabEl = graphTabOpen ? (
-              <div
-                key="__mindforge_graph_tab__"
-                ref={appMode === 'graph' ? viewTabElRef : undefined}
-                role="tab"
-                aria-selected={appMode === 'graph'}
-                data-tab-item="true"
-                data-no-drag="true"
-                onClick={() => onSelectGraphTab?.()}
-                onMouseDown={(e) => {
-                  e.stopPropagation();
-                  if (e.button === 1) e.preventDefault();
-                }}
-                onAuxClick={(e) => {
-                  if (e.button === 1) {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    onCloseGraphTab?.();
-                  }
-                }}
-                data-tooltip="Project Graph"
-                data-tooltip-sub="Click to return to graph · Middle-click or × to close"
-                className="group relative flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-[11.5px] font-medium transition-colors hover:bg-[var(--mf-hover)]"
-                style={{
-                  color: appMode === 'graph' ? palette.text : palette.muted,
-                  backgroundColor: appMode === 'graph' ? hexWithAlpha(palette.bg, 0.82) : 'transparent',
-                  fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
-                }}
-              >
-                <Network
-                  className="h-3 w-3 shrink-0"
-                  style={{ color: appMode === 'graph' ? palette.accent : palette.muted }}
+          {visibleTabs.map((tab, index) => {
+            const viewKind = getViewTabKind(tab);
+            const tabFile = viewKind ? undefined : fileMap.get(tab.fileId);
+            const isDirty =
+              tabFile !== undefined &&
+              savedBaselines[tab.fileId] !== undefined &&
+              savedBaselines[tab.fileId] !== tabFile.content;
+            const isBeingDragged = draggingFileId === tab.fileId;
+            const isActive = viewKind
+              ? appMode === viewKind
+              : appMode === 'normal' && tab.fileId === activeFileId;
+            return (
+              <React.Fragment key={tab.fileId}>
+                {fileDropOver && dropInsertIdx === index && renderGhostTabPlaceholder(`ghost-${index}`)}
+                <TabBarItem
+                  tab={tab}
+                  index={index}
+                  active={isActive}
+                  isDirty={isDirty}
+                  isBeingDragged={isBeingDragged}
+                  anyDragging={Boolean(draggingFileId)}
+                  dragTranslateX={isBeingDragged ? dragTranslateX : 0}
+                  iconTheme={iconTheme}
+                  palette={palette}
+                  registerEl={registerTabEl}
+                  onPointerDown={startTabPointerDrag}
+                  onSelect={handleSelectTabSafe}
+                  onClose={onCloseTab}
+                  onContextMenu={handleTabContextMenu}
                 />
-                <span className="whitespace-nowrap">Project Graph</span>
-                <button
-                  type="button"
-                  aria-label="Close Project Graph"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onCloseGraphTab?.();
-                  }}
-                  className={`flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded transition-opacity hover:opacity-100 ${
-                    appMode === 'graph' ? 'opacity-70' : 'opacity-0 group-hover:opacity-70'
-                  }`}
-                  style={{ color: appMode === 'graph' ? palette.text : palette.muted }}
-                >
-                  <X className="h-3 w-3" />
-                </button>
-                {appMode === 'graph' && (
-                  <span
-                    aria-hidden="true"
-                    className="absolute right-2 bottom-0 left-2 h-[1.5px] rounded-full"
-                    style={{ backgroundColor: palette.accent }}
-                  />
-                )}
-              </div>
-            ) : null;
+              </React.Fragment>
+            );
+          })}
 
-            if (!showTabs) return graphTabEl;
-
-            const items: React.ReactNode[] = [];
-            tabs.forEach((tab, index) => {
-              if (graphTabEl && index === clampedGraphIdx) items.push(graphTabEl);
-              const tabFile = fileMap.get(tab.fileId);
-              const isDirty =
-                tabFile !== undefined &&
-                savedBaselines[tab.fileId] !== undefined &&
-                savedBaselines[tab.fileId] !== tabFile.content;
-              const isBeingDragged = draggingFileId === tab.fileId;
-              items.push(
-                <React.Fragment key={tab.fileId}>
-                  {fileDropOver && dropInsertIdx === index && renderGhostTabPlaceholder(`ghost-${index}`)}
-                  <TabBarItem
-                    tab={tab}
-                    index={index}
-                    active={appMode === 'normal' && tab.fileId === activeFileId}
-                    isDirty={isDirty}
-                    isBeingDragged={isBeingDragged}
-                    anyDragging={Boolean(draggingFileId)}
-                    dragTranslateX={isBeingDragged ? dragTranslateX : 0}
-                    iconTheme={iconTheme}
-                    palette={palette}
-                    registerEl={registerTabEl}
-                    onPointerDown={startTabPointerDrag}
-                    onSelect={handleSelectTabSafe}
-                    onClose={onCloseTab}
-                    onContextMenu={handleTabContextMenu}
-                  />
-                </React.Fragment>
-              );
-            });
-            if (graphTabEl && clampedGraphIdx >= tabs.length) items.push(graphTabEl);
-            return items;
-          })()}
-
-          {profileTabOpen && (
-            <div
-              role="tab"
-              aria-selected={appMode === 'stats'}
-              data-tab-item="true"
-              data-no-drag="true"
-              onClick={() => onSelectProfileTab?.()}
-              onMouseDown={(e) => {
-                e.stopPropagation();
-                if (e.button === 1) e.preventDefault();
-              }}
-              onAuxClick={(e) => {
-                if (e.button === 1) {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  onCloseProfileTab?.();
-                }
-              }}
-              data-tooltip="GitHub Profile & Coding Activity"
-              data-tooltip-sub="Click to switch · Middle-click or × to close"
-              className="group relative flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-[11.5px] font-medium transition-colors hover:bg-[var(--mf-hover)]"
-              style={{
-                color: appMode === 'stats' ? palette.text : palette.muted,
-                backgroundColor: appMode === 'stats' ? hexWithAlpha(palette.bg, 0.82) : 'transparent',
-                fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
-              }}
-            >
-              <Github
-                className="h-3 w-3 shrink-0"
-                style={{ color: appMode === 'stats' ? palette.accent : palette.muted }}
-              />
-              <span className="whitespace-nowrap">GitHub Profile</span>
-              <button
-                type="button"
-                aria-label="Close GitHub Profile"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onCloseProfileTab?.();
-                }}
-                className={`flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded transition-opacity hover:opacity-100 ${
-                  appMode === 'stats' ? 'opacity-70' : 'opacity-0 group-hover:opacity-70'
-                }`}
-                style={{ color: appMode === 'stats' ? palette.text : palette.muted }}
-              >
-                <X className="h-3 w-3" />
-              </button>
-              {appMode === 'stats' && (
-                <span
-                  aria-hidden="true"
-                  className="absolute right-2 bottom-0 left-2 h-[1.5px] rounded-full"
-                  style={{ backgroundColor: palette.accent }}
-                />
-              )}
-            </div>
-          )}
-
-          {viewMeta && !(appMode === 'stats' && profileTabOpen) && !(appMode === 'graph' && graphTabOpen) && (
+          {showFallbackViewTab && viewMeta && (
             <div
               ref={viewTabElRef}
               role="tab"
@@ -805,6 +507,21 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = React.memo(({
       )}
 
       <div className="flex shrink-0 items-center gap-0.5 pl-0.5">
+        {appMode === 'graph' && onToggleGraphSplit && (
+          <button
+            type="button"
+            onClick={onToggleGraphSplit}
+            data-tooltip={graphSplitOpen ? 'Close side-by-side editor' : 'Split graph with live editor'}
+            className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md transition-colors"
+            style={{
+              backgroundColor: graphSplitOpen ? hexWithAlpha(palette.accent, 0.16) : 'transparent',
+              color: graphSplitOpen ? palette.accent : palette.muted,
+              opacity: graphSplitOpen ? 1 : 0.7,
+            }}
+          >
+            <Columns2 className="h-3.5 w-3.5" />
+          </button>
+        )}
         {onToggleSplit && activeFileId && appMode === 'normal' && (
           <button
             type="button"

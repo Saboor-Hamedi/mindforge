@@ -1,23 +1,22 @@
 /**
  * @file src/features/graph/GraphSidebar.tsx
- * @description Clean, snappy docked right sidebar inside KnowledgeGraphView.
- * Consolidates all graph controls, search, minimap, camera, export, and node
- * inspection into a single collapsible panel with zero canvas crowding.
+ * @description Floating right-side overlay panel inside KnowledgeGraphView.
+ * Uses absolute positioning so opening or closing NEVER pushes, shifts, or resizes
+ * the graph canvas. Closing unmounts it completely.
  */
 import React, { useEffect } from 'react';
-import { ArrowLeft, ArrowUpRight, PanelRightClose } from 'lucide-react';
+import { ArrowLeft, ArrowUpRight, Columns2, PanelRightClose } from 'lucide-react';
 import { ThemePalette } from '../../types';
 import { hexWithAlpha } from '../../data/themes';
 import { GraphColorBy, GraphNodeFilter } from './graphAnalysis';
 import { GraphEdgeKind, GraphLayoutMode, GraphNode } from './graphTopology';
 import {
   CameraExportSection,
-  ConnectionItem,
   LayersDisplaySection,
   LayoutFilterColorSection,
-  NodeInspectorSection,
   SidebarSearchSection,
-} from './GraphSidebarSections';
+} from './GraphControlSections';
+import { ConnectionItem, NodeInspectorSection } from './GraphInspectorSection';
 
 export type GraphSidebarTab = 'controls' | 'inspect';
 
@@ -46,6 +45,8 @@ export interface GraphSidebarProps {
   showHulls: boolean;
   hopDepth: 1 | 2;
   hasActiveFileNode: boolean;
+  graphSplitOpen?: boolean;
+  onToggleGraphSplit?: () => void;
   selectedNode: GraphNode | null;
   isSelectedPinned: boolean;
   isSelectedInCycle: boolean;
@@ -85,6 +86,7 @@ export interface GraphSidebarProps {
   onClearSelection: () => void;
   onOpenFile: (id: string) => void;
   onFocusNode: (id: string) => void;
+  onExcludePath?: (relPath: string) => void;
   onSidebarBodyChange?: () => void;
 }
 
@@ -113,6 +115,8 @@ export const GraphSidebar: React.FC<GraphSidebarProps> = React.memo(({
   showHulls,
   hopDepth,
   hasActiveFileNode,
+  graphSplitOpen = false,
+  onToggleGraphSplit,
   selectedNode,
   isSelectedPinned,
   isSelectedInCycle,
@@ -152,9 +156,9 @@ export const GraphSidebar: React.FC<GraphSidebarProps> = React.memo(({
   onClearSelection,
   onOpenFile,
   onFocusNode,
+  onExcludePath,
   onSidebarBodyChange,
 }) => {
-  // Wake canvas minimap & zoom label immediately whenever Controls tab mounts
   useEffect(() => {
     if (activeTab === 'controls') onSidebarBodyChange?.();
   }, [activeTab, onSidebarBodyChange]);
@@ -162,10 +166,17 @@ export const GraphSidebar: React.FC<GraphSidebarProps> = React.memo(({
   return (
     <aside
       aria-label="Knowledge graph controls"
-      className="flex h-full w-[268px] shrink-0 flex-col overflow-hidden"
+      onPointerDown={(e) => e.stopPropagation()}
+      onWheel={(e) => e.stopPropagation()}
+      onContextMenu={(e) => e.stopPropagation()}
+      className="absolute top-3 right-3 bottom-3 z-20 flex w-[272px] max-w-[calc(100%-24px)] flex-col overflow-hidden rounded-[8px]"
       style={{
-        backgroundColor: palette.sidebarBg,
-        borderLeft: `1px solid ${hexWithAlpha(palette.border, 0.45)}`,
+        backgroundColor: hexWithAlpha(palette.sidebarBg, palette.isLight ? 0.96 : 0.95),
+        border: `1px solid ${hexWithAlpha(palette.border, 0.55)}`,
+        boxShadow: palette.isLight
+          ? '0 14px 36px -8px rgba(15, 23, 42, 0.16), 0 4px 12px rgba(15, 23, 42, 0.08)'
+          : '0 18px 44px -10px rgba(0, 0, 0, 0.62), 0 4px 14px rgba(0, 0, 0, 0.32)',
+        backdropFilter: 'blur(12px)',
         contain: 'layout style',
       }}
     >
@@ -195,15 +206,31 @@ export const GraphSidebar: React.FC<GraphSidebarProps> = React.memo(({
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={onCloseSidebar}
-          data-tooltip="Close sidebar"
-          className="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-[4px] transition-colors hover:bg-[var(--mf-hover)]"
-          style={{ color: palette.muted }}
-        >
-          <PanelRightClose className="h-3.5 w-3.5" />
-        </button>
+        <div className="flex shrink-0 items-center gap-0.5">
+          {onToggleGraphSplit && (
+            <button
+              type="button"
+              onClick={onToggleGraphSplit}
+              data-tooltip={graphSplitOpen ? 'Close side-by-side editor' : 'Split graph with live editor'}
+              className="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-[4px] transition-colors hover:bg-[var(--mf-hover)]"
+              style={{
+                backgroundColor: graphSplitOpen ? hexWithAlpha(palette.accent, 0.16) : 'transparent',
+                color: graphSplitOpen ? palette.accent : palette.muted,
+              }}
+            >
+              <Columns2 className="h-3.5 w-3.5" />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onCloseSidebar}
+            data-tooltip="Close sidebar"
+            className="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-[4px] transition-colors hover:bg-[var(--mf-hover)]"
+            style={{ color: palette.muted }}
+          >
+            <PanelRightClose className="h-3.5 w-3.5" />
+          </button>
+        </div>
       </div>
 
       {/* Segmented Sidebar View Switcher */}
@@ -367,6 +394,7 @@ export const GraphSidebar: React.FC<GraphSidebarProps> = React.memo(({
             onClearSelection={onClearSelection}
             onOpenFile={onOpenFile}
             onFocusNode={onFocusNode}
+            onExcludePath={onExcludePath}
           />
         )}
       </div>

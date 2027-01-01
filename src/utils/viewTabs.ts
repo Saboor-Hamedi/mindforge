@@ -1,0 +1,67 @@
+/**
+ * @file src/utils/viewTabs.ts
+ * @description Canonical helpers unifying special workspace views (Project Graph,
+ * GitHub Profile, Schema Graph) into the standard OpenTab list so they support
+ * drag-to-reorder, automatic index preservation, and split-pane viewing.
+ */
+import type { AppMode, OpenTab } from '../types';
+
+export type UnifiedViewTabKind = 'graph' | 'stats' | 'schema';
+
+export const VIEW_TAB_IDS: Record<UnifiedViewTabKind, string> = {
+  graph: '__view__:graph',
+  stats: '__view__:stats',
+  schema: '__view__:schema',
+};
+
+const ID_TO_KIND: Record<string, UnifiedViewTabKind> = {
+  [VIEW_TAB_IDS.graph]: 'graph',
+  [VIEW_TAB_IDS.stats]: 'stats',
+  [VIEW_TAB_IDS.schema]: 'schema',
+};
+
+export function getViewTabKind(
+  tabOrId: Pick<OpenTab, 'fileId' | 'kind'> | string | null | undefined
+): UnifiedViewTabKind | null {
+  if (!tabOrId) return null;
+  if (typeof tabOrId === 'string') return ID_TO_KIND[tabOrId] ?? null;
+  if (tabOrId.kind && tabOrId.kind !== 'file') return tabOrId.kind;
+  return ID_TO_KIND[tabOrId.fileId] ?? null;
+}
+
+export function isViewTab(tabOrId: Pick<OpenTab, 'fileId' | 'kind'> | string | null | undefined): boolean {
+  return getViewTabKind(tabOrId) !== null;
+}
+
+export function makeViewTab(kind: UnifiedViewTabKind, subtitle?: string): OpenTab {
+  if (kind === 'graph') {
+    return {
+      fileId: VIEW_TAB_IDS.graph,
+      kind: 'graph',
+      title: 'Project Graph',
+      path: 'Interactive Architecture Graph',
+      isDirty: false,
+    };
+  }
+  if (kind === 'stats') {
+    return {
+      fileId: VIEW_TAB_IDS.stats,
+      kind: 'stats',
+      title: 'GitHub Profile',
+      path: 'GitHub Profile & Coding Activity',
+      isDirty: false,
+    };
+  }
+  return {
+    fileId: VIEW_TAB_IDS.schema,
+    kind: 'schema',
+    title: subtitle ? `${subtitle} Schema` : 'Schema Graph',
+    path: 'Database ER Diagram',
+    isDirty: false,
+  };
+}
+
+export function isAppModeMatchingViewTab(appMode: AppMode, tab: OpenTab): boolean {
+  const kind = getViewTabKind(tab);
+  return kind !== null && appMode === kind;
+}

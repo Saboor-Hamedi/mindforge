@@ -85,7 +85,7 @@ export const WorkbenchMainSlot: React.FC<WorkbenchMainSlotProps> = ({
             <PaneErrorBoundary resetKey={editorPaneProps.activeFile?.id ?? null}>
               <AppEditorPane
                 {...editorPaneProps}
-                tabBarNode={!zenMode ? tabBarNode : undefined}
+                tabBarNode={!zenMode && studioSurfaceProps.appMode === 'normal' ? tabBarNode : undefined}
               />
             </PaneErrorBoundary>
           </StudioMainSurface>

@@ -381,6 +381,7 @@ export interface CompletionItem {
 
 export interface OpenTab {
   fileId: string;
+  kind?: 'file' | 'graph' | 'stats' | 'schema';
   title: string;
   path: string;
   isDirty: boolean;
@@ -523,6 +524,7 @@ export interface AppSettings {
   databaseConnections: DatabaseConnection[];
   activeDatabaseId: string | null;
   excludePatterns: string[];
+  respectGitignore?: boolean;
   keybindings: IdeKeybinding[];
   installedPlugins: string[];
   disabledPlugins: string[];

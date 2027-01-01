@@ -1,9 +1,11 @@
 import { useCallback } from 'react';
 import { AppMode, FileWithPath, OpenTab } from '../types';
+import { getViewTabKind, isViewTab } from '../utils/viewTabs';
 
 interface UseWorkspaceTabsOptions {
   tabs: OpenTab[];
   files: FileWithPath[];
+  appMode: AppMode;
   activeFileId: string | null;
   splitFileId: string | null;
   closedTabsHistory: string[];
@@ -26,6 +28,7 @@ interface UseWorkspaceTabsOptions {
 export function useWorkspaceTabs({
   tabs,
   files,
+  appMode,
   activeFileId,
   splitFileId,
   closedTabsHistory,
@@ -46,14 +49,35 @@ export function useWorkspaceTabs({
 }: UseWorkspaceTabsOptions) {
   const closeTab = useCallback(
     (fileId: string) => {
-      setClosedTabsHistory((hist) => [fileId, ...hist.filter((id) => id !== fileId)].slice(0, 25));
+      const closingViewKind = getViewTabKind({ fileId });
+      if (!closingViewKind) {
+        setClosedTabsHistory((hist) => [fileId, ...hist.filter((id) => id !== fileId)].slice(0, 25));
+      }
       setTabs((prev) => {
         const idx = prev.findIndex((t) => t.fileId === fileId);
         const next = prev.filter((t) => t.fileId !== fileId);
+
+        if (closingViewKind) {
+          if (appMode === closingViewKind) {
+            const neighbor = next[Math.min(idx, next.length - 1)] ?? null;
+            const neighborView = neighbor ? getViewTabKind(neighbor) : null;
+            if (neighborView) {
+              setAppMode(neighborView);
+            } else {
+              setAppMode('normal');
+              if (neighbor) setActiveFileId(neighbor.fileId);
+            }
+          }
+          return next;
+        }
+
         if (activeFileId === fileId) {
-          const fallback = next[Math.min(idx, next.length - 1)]?.fileId ?? null;
-          if (fallback) {
-            setActiveFileId(fallback);
+          const fallbackFileTab =
+            next.slice(Math.min(idx, next.length)).find((t) => !isViewTab(t)) ??
+            [...next.slice(0, Math.min(idx, next.length))].reverse().find((t) => !isViewTab(t)) ??
+            null;
+          if (fallbackFileTab) {
+            setActiveFileId(fallbackFileTab.fileId);
           } else if (splitFileId && splitFileId !== fileId) {
             // Promote the surviving split pane cleanly to be the sole primary tab (never close both!)
             const splitNode = files.find((f) => f.id === splitFileId);
@@ -62,7 +86,7 @@ export function useWorkspaceTabs({
             setActivePane('primary');
             setEditorFocusSignal((s) => s + 1);
             if (splitNode) {
-              return [{ fileId: splitNode.id, title: splitNode.name, path: splitNode.path, isDirty: false }];
+              return [...next, { fileId: splitNode.id, title: splitNode.name, path: splitNode.path, isDirty: false }];
             }
           } else {
             setActiveFileId(null);
@@ -76,11 +100,13 @@ export function useWorkspaceTabs({
       });
     },
     [
+      appMode,
       activeFileId,
       splitFileId,
       files,
       setClosedTabsHistory,
       setTabs,
+      setAppMode,
       setActiveFileId,
       setSplitFileId,
       setActivePane,
@@ -90,15 +116,22 @@ export function useWorkspaceTabs({
 
   const closeOtherTabs = useCallback(
     (keepFileId: string) => {
+      const keepViewKind = getViewTabKind({ fileId: keepFileId });
       setTabs((prev) => {
-        const removedIds = prev.filter((t) => t.fileId !== keepFileId).map((t) => t.fileId);
-        if (removedIds.length > 0) {
-          setClosedTabsHistory((hist) => [...removedIds.reverse(), ...hist].slice(0, 25));
+        const removedFileIds = prev
+          .filter((t) => t.fileId !== keepFileId && !isViewTab(t))
+          .map((t) => t.fileId);
+        if (removedFileIds.length > 0) {
+          setClosedTabsHistory((hist) => [...removedFileIds.reverse(), ...hist].slice(0, 25));
         }
         return prev.filter((t) => t.fileId === keepFileId);
       });
-      setActiveFileId(keepFileId);
-      setAppMode('normal');
+      if (keepViewKind) {
+        setAppMode(keepViewKind);
+      } else {
+        setActiveFileId(keepFileId);
+        setAppMode('normal');
+      }
     },
     [setTabs, setClosedTabsHistory, setActiveFileId, setAppMode]
   );
@@ -109,35 +142,48 @@ export function useWorkspaceTabs({
         const idx = prev.findIndex((t) => t.fileId === anchorFileId);
         if (idx === -1 || idx >= prev.length - 1) return prev;
         const kept = prev.slice(0, idx + 1);
-        const removedIds = prev.slice(idx + 1).map((t) => t.fileId);
-        setClosedTabsHistory((hist) => [...removedIds.reverse(), ...hist].slice(0, 25));
-        if (activeFileId && removedIds.includes(activeFileId)) {
-          setActiveFileId(anchorFileId);
+        const removedTabs = prev.slice(idx + 1);
+        const removedFileIds = removedTabs.filter((t) => !isViewTab(t)).map((t) => t.fileId);
+        if (removedFileIds.length > 0) {
+          setClosedTabsHistory((hist) => [...removedFileIds.reverse(), ...hist].slice(0, 25));
+        }
+        if (removedTabs.some((t) => getViewTabKind(t) === appMode)) {
+          const anchorView = getViewTabKind({ fileId: anchorFileId });
+          setAppMode(anchorView ?? 'normal');
+        }
+        if (activeFileId && removedFileIds.includes(activeFileId)) {
+          const fallbackFile = [...kept].reverse().find((t) => !isViewTab(t));
+          setActiveFileId(fallbackFile?.fileId ?? null);
         }
         return kept;
       });
     },
-    [activeFileId, setTabs, setClosedTabsHistory, setActiveFileId]
+    [appMode, activeFileId, setTabs, setClosedTabsHistory, setAppMode, setActiveFileId]
   );
 
   const closeSavedTabs = useCallback(() => {
     setTabs((prev) => {
       const next: OpenTab[] = [];
-      const removedIds: string[] = [];
+      const removedFileIds: string[] = [];
       for (const tab of prev) {
+        if (isViewTab(tab)) {
+          next.push(tab);
+          continue;
+        }
         const f = files.find((x) => x.id === tab.fileId);
         const isDirty =
           f !== undefined &&
           savedBaselines[tab.fileId] !== undefined &&
           savedBaselines[tab.fileId] !== f.content;
         if (isDirty) next.push(tab);
-        else removedIds.push(tab.fileId);
+        else removedFileIds.push(tab.fileId);
       }
-      if (removedIds.length > 0) {
-        setClosedTabsHistory((hist) => [...removedIds.reverse(), ...hist].slice(0, 25));
+      if (removedFileIds.length > 0) {
+        setClosedTabsHistory((hist) => [...removedFileIds.reverse(), ...hist].slice(0, 25));
       }
       if (activeFileId && !next.some((t) => t.fileId === activeFileId)) {
-        setActiveFileId(next[0]?.fileId ?? null);
+        const firstFile = next.find((t) => !isViewTab(t));
+        setActiveFileId(firstFile?.fileId ?? null);
       }
       return next;
     });
@@ -145,15 +191,19 @@ export function useWorkspaceTabs({
 
   const closeAllTabs = useCallback(() => {
     setTabs((prev) => {
-      if (prev.length > 0) {
-        setClosedTabsHistory((hist) => [...prev.map((t) => t.fileId).reverse(), ...hist].slice(0, 25));
+      const fileIds = prev.filter((t) => !isViewTab(t)).map((t) => t.fileId);
+      if (fileIds.length > 0) {
+        setClosedTabsHistory((hist) => [...fileIds.reverse(), ...hist].slice(0, 25));
       }
       return [];
     });
     setActiveFileId(null);
     setSplitFileId(null);
     setActivePane('primary');
-  }, [setTabs, setClosedTabsHistory, setActiveFileId, setSplitFileId, setActivePane]);
+    if (appMode === 'graph' || appMode === 'stats' || appMode === 'schema') {
+      setAppMode('normal');
+    }
+  }, [appMode, setTabs, setClosedTabsHistory, setActiveFileId, setSplitFileId, setActivePane, setAppMode]);
 
   const reopenClosedTab = useCallback(() => {
     const validTarget = closedTabsHistory.find(
@@ -182,6 +232,7 @@ export function useWorkspaceTabs({
 
   const openInSplitPane = useCallback(
     (fileId: string) => {
+      if (isViewTab({ fileId })) return;
       setSplitFileId(fileId);
       setSplitCursor(0);
       setActivePane('split');
@@ -199,7 +250,7 @@ export function useWorkspaceTabs({
       return;
     }
     if (!activeFileId) return;
-    const otherTab = tabs.find((t) => t.fileId !== activeFileId);
+    const otherTab = tabs.find((t) => !isViewTab(t) && t.fileId !== activeFileId);
     const targetId = otherTab?.fileId ?? activeFileId;
     setSplitFileId(targetId);
     setSplitCursor(0);

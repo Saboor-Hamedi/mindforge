@@ -19,6 +19,7 @@ import {
 import { AppMode, OpenTab, ThemePalette } from '../../types';
 import { hexWithAlpha } from '../../data/themes';
 import { inferLanguageFromName } from '../../utils/workspace';
+import { getViewTabKind, UnifiedViewTabKind } from '../../utils/viewTabs';
 import { FileTypeIcon } from '../explorer/FileTypeIcon';
 import { FileIconThemeId } from '../explorer/iconThemeStore';
 
@@ -52,6 +53,12 @@ export function getViewTabMeta(mode: AppMode): ViewTabMeta | null {
     default:
       return null;
   }
+}
+
+export function renderUnifiedViewTabIcon(kind: UnifiedViewTabKind, active: boolean, palette: ThemePalette): React.ReactNode {
+  const color = active ? palette.accent : palette.muted;
+  if (kind === 'stats') return <Github className="h-3 w-3 shrink-0" style={{ color }} />;
+  return <Network className="h-3 w-3 shrink-0" style={{ color }} />;
 }
 
 interface TabBarItemProps {
@@ -88,7 +95,16 @@ export const TabBarItem: React.FC<TabBarItemProps> = React.memo(
     onClose,
     onContextMenu,
   }) => {
-    const tabLang = inferLanguageFromName(tab.title);
+    const viewKind = getViewTabKind(tab);
+    const tabLang = viewKind ? null : inferLanguageFromName(tab.title);
+    const tooltipSub = anyDragging
+      ? undefined
+      : viewKind
+        ? 'Drag to reorder · Middle-click or × to close'
+        : isDirty
+          ? 'Unsaved · Drag to reorder · Middle-click to close'
+          : `${(tabLang ?? 'text').toUpperCase()} · Drag to reorder · Middle-click to close`;
+
     return (
       <div
         role="tab"
@@ -114,14 +130,8 @@ export const TabBarItem: React.FC<TabBarItemProps> = React.memo(
           }
         }}
         onContextMenu={(e) => onContextMenu(e, tab.fileId, tab.path, index)}
-        data-tooltip={anyDragging ? undefined : tab.path}
-        data-tooltip-sub={
-          anyDragging
-            ? undefined
-            : isDirty
-              ? 'Unsaved · Drag to reorder · Middle-click to close'
-              : `${tabLang.toUpperCase()} · Drag to reorder · Middle-click to close`
-        }
+        data-tooltip={anyDragging ? undefined : viewKind ? tab.title : tab.path}
+        data-tooltip-sub={tooltipSub}
         className="group relative flex h-7 max-w-[184px] shrink-0 items-center gap-1.5 rounded-[5px] px-2.5 text-[11.5px] select-none"
         style={{
           color: active || isBeingDragged ? palette.text : hexWithAlpha(palette.muted, 0.72),
@@ -142,11 +152,15 @@ export const TabBarItem: React.FC<TabBarItemProps> = React.memo(
         }}
       >
         <span className={active ? 'inline-flex shrink-0' : 'inline-flex shrink-0 opacity-75'}>
-          <FileTypeIcon name={tab.title} theme={iconTheme} mutedColor={palette.muted} />
+          {viewKind ? (
+            renderUnifiedViewTabIcon(viewKind, active, palette)
+          ) : (
+            <FileTypeIcon name={tab.title} theme={iconTheme} mutedColor={palette.muted} />
+          )}
         </span>
         <span className="truncate">{tab.title}</span>
 
-        {isDirty && (
+        {!viewKind && isDirty && (
           <span
             className="h-1.5 w-1.5 shrink-0 rounded-full"
             style={{ backgroundColor: palette.accent }}

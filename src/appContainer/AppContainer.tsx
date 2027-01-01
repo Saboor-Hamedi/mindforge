@@ -2,18 +2,9 @@
  * @file src/appContainer/AppContainer.tsx
  * @description Top-level state and workflow orchestrator for MindForge IDE.
  * Coordinates focused container hooks and passes assembled slot props to `AppWorkbenchLayout`.
- *
- * Modular architecture under `src/appContainer/`:
- *  - `useAppFocusAndWindow.ts`   → focus restoration, per-file Vim isolation, auto-save, Tauri chrome
- *  - `useWorkspaceDiskSync.ts`   → disk folder loading, session persistence, OS drag-and-drop
- *  - `useWorkspaceNodeActions.ts`→ open/create files, wikilinks, disk jump, snapshots, plugin install
- *  - `useEditorBufferActions.ts` → safe content edits, import/export, WebScan, quick actions
- *  - `buildAppWorkbenchProps.tsx`→ strongly typed prop bags for `AppWorkbenchLayout`
- *  - `useAppPersistence.ts`      → debounced AppData persistence & telemetry mirror
- *
  * @calledBy src/App.tsx
  */
-import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ConfirmDialogHost } from '../components/ui/ConfirmDialogHost';
 import {
   AiMessage,
@@ -23,7 +14,6 @@ import {
   CustomKeymap,
   DailyActivity,
   DatabaseConnection,
-  FileWithPath,
   KeybindingActionId,
   LuaDiagnostic,
   OpenTab,
@@ -32,11 +22,7 @@ import {
   SidebarView,
   WorkspaceNode,
 } from '../types';
-import { getThemePalette } from '../data/themes';
 import { syncAppDataIndex } from '../utils/appDataIndex';
-import { countWords, getRowCol } from '../utils/wikilinks';
-import { getAllFilesWithPaths } from '../utils/workspace';
-import { countExcludedNodes, filterVisibleFiles } from '../utils/excludeFilter';
 import { FileSnapshot, loadFileHistory } from '../utils/fileHistory';
 import { formatKeyComboDisplay } from '../utils/vscodeImport';
 import { createInitialVimState, VimState } from '../utils/vimEngine';
@@ -76,6 +62,7 @@ import { useAppFocusAndWindow } from './useAppFocusAndWindow';
 import { useWorkspaceDiskSync } from './useWorkspaceDiskSync';
 import { useWorkspaceNodeActions } from './useWorkspaceNodeActions';
 import { useEditorBufferActions } from './useEditorBufferActions';
+import { useAppDerivedState } from './useAppDerivedState';
 import { buildAppWorkbenchProps } from './buildAppWorkbenchProps';
 
 export function AppContainer() {
@@ -113,9 +100,7 @@ export function AppContainer() {
 
   // --- Layout, split pane & overlay state ---
   const [appMode, setAppMode] = useState<AppMode>('normal');
-  const [profileTabOpen, setProfileTabOpen] = useState(false);
-  const [graphTabOpen, setGraphTabOpen] = useState(false);
-  const [graphTabIndex, setGraphTabIndex] = useState(0);
+  const [graphSplitOpen, setGraphSplitOpen] = useState(false);
   const [sidebarView, setSidebarView] = useState<SidebarView>('explorer');
   const [rightPaneOpen, setRightPaneOpen] = useState(false);
   const [rightPaneTab, setRightPaneTab] = useState<RightPaneTab>('ai');
@@ -178,33 +163,6 @@ export function AppContainer() {
   const [appDataIndex, setAppDataIndex] = useState<AppDataIndexSnapshot>(() => syncAppDataIndex(settings));
   const [testResultsById, setTestResultsById] = useState<Record<string, TestRunResult>>({});
 
-  // Keep GitHub Profile tab pinned open once opened until explicitly closed with ×
-  React.useEffect(() => {
-    if (appMode === 'stats' && !profileTabOpen) {
-      setProfileTabOpen(true);
-    }
-  }, [appMode, profileTabOpen]);
-
-  // Keep Project Graph tab pinned open at the position where it was opened until explicitly closed with ×
-  const tabsLenRef = useRef(tabs.length);
-  tabsLenRef.current = tabs.length;
-  const graphTabIndexRef = useRef(graphTabIndex);
-  graphTabIndexRef.current = graphTabIndex;
-
-  React.useEffect(() => {
-    if (appMode === 'graph' && !graphTabOpen) {
-      setGraphTabIndex(tabsLenRef.current);
-      setGraphTabOpen(true);
-    }
-  }, [appMode, graphTabOpen]);
-
-  // Keep graphTabIndex clamped if tabs are closed or cleared
-  React.useEffect(() => {
-    if (graphTabOpen && graphTabIndex > tabs.length) {
-      setGraphTabIndex(tabs.length);
-    }
-  }, [graphTabOpen, graphTabIndex, tabs.length]);
-
   // --- Shared mutable refs for zero-lag callbacks ---
   const toastTimerRef = useRef<number | null>(null);
   const pendingKeystrokesRef = useRef(0);
@@ -251,93 +209,54 @@ export function AppContainer() {
     setAppDataIndex,
   });
 
-  // --- Structural cache: patch only modified content entries in O(N) on typing ---
-  const filesCacheRef = useRef<{ nodes: WorkspaceNode[]; files: FileWithPath[]; pathMap: Map<string, string> } | null>(null);
-  const { files, nodePathMap } = useMemo(() => {
-    const prev = filesCacheRef.current;
-    if (prev && prev.nodes.length === nodes.length) {
-      let structuralMatch = true;
-      for (let i = 0; i < nodes.length; i++) {
-        const a = prev.nodes[i];
-        const b = nodes[i];
-        if (a.id !== b.id || a.parentId !== b.parentId || a.name !== b.name || a.kind !== b.kind || a.language !== b.language) {
-          structuralMatch = false;
-          break;
-        }
-      }
-      if (structuralMatch) {
-        let changed: Map<string, WorkspaceNode> | null = null;
-        for (let i = 0; i < nodes.length; i++) {
-          if (nodes[i] !== prev.nodes[i] && nodes[i].kind === 'file') {
-            if (!changed) changed = new Map();
-            changed.set(nodes[i].id, nodes[i]);
-          }
-        }
-        if (!changed) return { files: prev.files, nodePathMap: prev.pathMap };
-        const nextFiles = prev.files.map((f) => {
-          const u = changed!.get(f.id);
-          return u ? { ...f, content: u.content ?? '', updatedAt: u.updatedAt } : f;
-        });
-        filesCacheRef.current = { nodes, files: nextFiles, pathMap: prev.pathMap };
-        return { files: nextFiles, nodePathMap: prev.pathMap };
-      }
-    }
-    const nextPathMap = new Map<string, string>();
-    const nextFiles = getAllFilesWithPaths(nodes);
-    for (let i = 0; i < nextFiles.length; i++) nextPathMap.set(nextFiles[i].id, nextFiles[i].path);
-    filesCacheRef.current = { nodes, files: nextFiles, pathMap: nextPathMap };
-    return { files: nextFiles, nodePathMap: nextPathMap };
-  }, [nodes]);
+  // --- Derived workspace selectors, .gitignore exclusions & unified view tabs ---
+  const {
+    files,
+    nodePathMap,
+    deferredNodes,
+    deferredFiles,
+    activeDatabase,
+    effectiveExcludePatterns,
+    visibleFiles,
+    excludedInfo,
+    activeFile,
+    splitFile,
+    initLuaFile,
+    activePlugins,
+    palette,
+    deferredActiveFile,
+    row,
+    col,
+    wordCount,
+    charCount,
+    openFileAfterGraphTab,
+  } = useAppDerivedState({
+    nodes,
+    tabs,
+    appMode,
+    activeFileId,
+    splitFileId,
+    cursor,
+    settings,
+    cursorByFileRef,
+    setTabs,
+    setActiveFileId,
+    setAppMode,
+    setCursor,
+    setScrollPct,
+    setVim,
+    setEditorFocusSignal,
+    showToast,
+  });
 
-  const deferredNodes = useDeferredValue(nodes);
-  const deferredFiles = useDeferredValue(files);
-
-  // --- Derived workspace & theme selectors ---
-  const activeDatabase = useMemo(() => {
-    const list = settings.databaseConnections ?? [];
-    return (
-      list.find((c) => c.id === settings.activeDatabaseId) ??
-      list.find((c) => c.dialect === settings.sqlDialect) ??
-      list[0] ??
-      null
-    );
-  }, [settings.databaseConnections, settings.activeDatabaseId, settings.sqlDialect]);
-
-  const visibleFiles = useMemo(() => filterVisibleFiles(deferredFiles, settings.excludePatterns), [deferredFiles, settings.excludePatterns]);
-  const excludedInfo = useMemo(() => countExcludedNodes(deferredNodes, settings.excludePatterns), [deferredNodes, settings.excludePatterns]);
-  const activeFile = useMemo(() => files.find((f) => f.id === activeFileId) ?? null, [files, activeFileId]);
-  const splitFile = useMemo(() => files.find((f) => f.id === splitFileId) ?? null, [files, splitFileId]);
-  const initLuaFile = useMemo(
-    () =>
-      files.find((f) => f.path.toLowerCase() === 'init.lua') ??
-      files.find((f) => f.path.toLowerCase().endsWith('init.lua')) ??
-      null,
-    [files]
-  );
-  const activePlugins = useMemo(
-    () => new Set(settings.installedPlugins.filter((id) => !settings.disabledPlugins.includes(id))),
-    [settings.installedPlugins, settings.disabledPlugins]
-  );
-  const palette = useMemo(
-    () => getThemePalette(settings.themeKind, settings.accentOverrides, settings.customThemeId),
-    [settings.themeKind, settings.accentOverrides, settings.customThemeId]
-  );
   const anyModalOpen = Boolean(
     createRequest || renameTarget || deleteTargets.length > 0 || paletteModal.open || commandDockOpen
   );
 
   // --- Modular container hooks ---
   const configSync = useConfigSync({
-    nodes,
-    settings,
-    customKeymaps,
-    initLuaFile,
-    setNodes,
-    setSettings,
-    setCustomKeymaps,
-    setLuaDiagnostics,
-    setSavedBaselines,
-    showToast,
+    nodes, settings, customKeymaps, initLuaFile, setNodes, setSettings,
+    setCustomKeymaps, setLuaDiagnostics, setSavedBaselines, showToast,
   });
 
   const terminalOpenControlRef = useRef<{
@@ -348,13 +267,9 @@ export function AppContainer() {
 
   const handleCrossProjectSwitch = useCallback((nextRootPath: string) => {
     const outgoingRoot = terminalOpenControlRef.current.wsRoot;
-    if (outgoingRoot) {
-      saveTerminalOpenForWorkspace(outgoingRoot, terminalOpenControlRef.current.open);
-    }
-    const nextTerminalOpen = loadTerminalOpenForWorkspace(nextRootPath);
-    terminalOpenControlRef.current.setOpen(nextTerminalOpen);
+    if (outgoingRoot) saveTerminalOpenForWorkspace(outgoingRoot, terminalOpenControlRef.current.open);
+    terminalOpenControlRef.current.setOpen(loadTerminalOpenForWorkspace(nextRootPath));
 
-    // Reset all transient, project-scoped UI and editor state so nothing leaks from the old project.
     setClosedTabsHistory([]);
     setReferencesPeek(null);
     navHistoryRef.current = [];
@@ -371,268 +286,76 @@ export function AppContainer() {
     setCommandDockOpen(false);
     setPaletteModal((prev) => (prev.open ? { ...prev, open: false } : prev));
     setActivePane('primary');
+    setGraphSplitOpen(false);
     setAppMode('normal');
     setEditorSelectionSnapshot(null);
     setSettings((prev) => (prev.sidebarOpen ? prev : { ...prev, sidebarOpen: true }));
     setSidebarView('explorer');
     if (typeof window !== 'undefined') {
-      window.dispatchEvent(
-        new CustomEvent('mindforge:workspace-switched', { detail: { rootPath: nextRootPath } })
-      );
+      window.dispatchEvent(new CustomEvent('mindforge:workspace-switched', { detail: { rootPath: nextRootPath } }));
     }
     const parts = nextRootPath.replace(/\\/g, '/').replace(/\/+$/, '').split('/').filter(Boolean);
-    const folderName = parts[parts.length - 1] || nextRootPath;
-    showToast(`Switched to ${folderName}`);
+    showToast(`Switched to ${parts[parts.length - 1] || nextRootPath}`);
   }, [showToast]);
 
   const { loadDiskWorkspaceFromRoot, loadingProjectPath } = useWorkspaceDiskSync({
-    nodes,
-    tabs,
-    activeFileId,
-    splitFileId,
-    cursor,
-    nodePathMap,
-    workspaceRootPath,
-    isWorkspaceLoading,
-    savedBaselines,
-    cursorRef,
-    cursorByFileRef,
-    hydratedRootRef,
-    setNodes,
-    setSavedBaselines,
-    setTabs,
-    setActiveFileId,
-    setSplitFileId,
-    setCursor,
-    setSplitCursor,
-    setAppMode,
-    setWorkspaceRootPath,
-    setRecentProjects,
-    setIsWorkspaceLoading,
-    setDraggingFiles,
-    onCrossProjectSwitch: handleCrossProjectSwitch,
-    showToast,
+    nodes, tabs, activeFileId, splitFileId, cursor, nodePathMap, workspaceRootPath,
+    isWorkspaceLoading, savedBaselines, cursorRef, cursorByFileRef, hydratedRootRef,
+    setNodes, setSavedBaselines, setTabs, setActiveFileId, setSplitFileId, setCursor,
+    setSplitCursor, setAppMode, setWorkspaceRootPath, setRecentProjects,
+    setIsWorkspaceLoading, setDraggingFiles, onCrossProjectSwitch: handleCrossProjectSwitch, showToast,
   });
 
   const nodeActions = useWorkspaceNodeActions({
-    nodes,
-    files,
-    activeFileId,
-    cursor,
-    workspaceRootPath,
-    sqlDialect: settings.sqlDialect,
-    latestNodesRef,
-    cursorByFileRef,
-    navHistoryRef,
-    preModalFocusRef,
-    setNodes,
-    setTabs,
-    setActiveFileId,
-    setAppMode,
-    setCursor,
-    setScrollPct,
-    setVim,
-    setSavedBaselines,
-    setEditorFocusSignal,
-    setActivity,
-    setFileHistory,
-    loadDiskWorkspaceFromRoot,
-    handleInstallPlugin: configSync.handleInstallPlugin,
-    showToast,
+    nodes, files, activeFileId, cursor, workspaceRootPath, sqlDialect: settings.sqlDialect,
+    latestNodesRef, cursorByFileRef, navHistoryRef, preModalFocusRef, setNodes, setTabs,
+    setActiveFileId, setAppMode, setCursor, setScrollPct, setVim, setSavedBaselines,
+    setEditorFocusSignal, setActivity, setFileHistory, loadDiskWorkspaceFromRoot,
+    handleInstallPlugin: configSync.handleInstallPlugin, showToast,
   });
 
-  // Open a file tab strictly AFTER the Project Graph tab; optionally stay inside the graph tab.
-  const tabsRefForGraph = useRef(tabs);
-  tabsRefForGraph.current = tabs;
-  const graphTabOpenRef = useRef(graphTabOpen);
-  graphTabOpenRef.current = graphTabOpen;
-
-  const openFileAfterGraphTab = useCallback(
-    (fileId: string, opts?: { switchToEditor?: boolean }) => {
-      const found = files.find((f) => f.id === fileId);
-      if (!found) return;
-      const switchToEditor = opts?.switchToEditor ?? false;
-      const prevTabs = tabsRefForGraph.current;
-      const isGraphPinned = graphTabOpenRef.current;
-      const gIdx = Math.max(0, Math.min(graphTabIndexRef.current, prevTabs.length));
-      const existingIdx = prevTabs.findIndex((t) => t.fileId === fileId);
-
-      if (existingIdx !== -1) {
-        if (isGraphPinned && existingIdx < gIdx) {
-          const moved = prevTabs[existingIdx];
-          const without = [...prevTabs.slice(0, existingIdx), ...prevTabs.slice(existingIdx + 1)];
-          const nextGIdx = Math.max(0, gIdx - 1);
-          const nextTabs = [...without.slice(0, nextGIdx), moved, ...without.slice(nextGIdx)];
-          graphTabIndexRef.current = nextGIdx;
-          tabsRefForGraph.current = nextTabs;
-          setGraphTabIndex(nextGIdx);
-          setTabs(nextTabs);
-        }
-      } else {
-        const newTab: OpenTab = { fileId, title: found.name, path: found.path, isDirty: false };
-        setTabs((prev) => {
-          if (prev.some((t) => t.fileId === fileId)) return prev;
-          const insertAt = isGraphPinned ? Math.max(0, Math.min(graphTabIndexRef.current, prev.length)) : prev.length;
-          const nextTabs = [...prev.slice(0, insertAt), newTab, ...prev.slice(insertAt)];
-          tabsRefForGraph.current = nextTabs;
-          return nextTabs;
-        });
-      }
-
-      if (switchToEditor) {
-        if (activeFileId) cursorByFileRef.current[activeFileId] = cursor;
-        setActiveFileId(fileId);
-        setAppMode('normal');
-        const restoredOffset = Math.max(0, Math.min(cursorByFileRef.current[fileId] ?? 0, found.content.length));
-        setCursor(restoredOffset);
-        setScrollPct(0);
-        setVim((v) => ({ ...createInitialVimState(), register: v.register, registerLinewise: v.registerLinewise }));
-        setEditorFocusSignal((s) => s + 1);
-      } else {
-        setActiveFileId(fileId);
-        showToast(
-          existingIdx !== -1 && (!isGraphPinned || existingIdx >= gIdx)
-            ? `${found.name} is already open`
-            : `Opened ${found.name} after Project Graph`
-        );
-      }
-    },
-    [files, activeFileId, cursor, cursorByFileRef, setTabs, setActiveFileId, setAppMode, setCursor, setScrollPct, setVim, setEditorFocusSignal, showToast]
-  );
-
   const { handleToggleMaximizeWindow } = useAppFocusAndWindow({
-    appMode,
-    setAppMode,
-    rightPaneOpen,
-    activePane,
-    activeFileId,
-    splitFileId,
-    activeFile,
-    initLuaFile,
-    cursor,
-    splitCursor,
-    setCursor,
-    vim,
-    setVim,
-    setSplitVim,
-    setCustomKeymaps,
-    setLuaDiagnostics,
-    setActivity,
-    setEditorFocusSignal,
-    setSplitFocusSignal,
-    setIsWindowMaximized,
-    setSavedBaselines,
-    savedBaselines,
-    activePlugins,
-    nodes,
-    settings,
-    palette,
-    anyModalOpen,
-    cursorByFileRef,
-    vimByFileRef,
-    preModalFocusRef,
+    appMode, setAppMode, rightPaneOpen, activePane, activeFileId, splitFileId, activeFile,
+    initLuaFile, cursor, splitCursor, setCursor, vim, setVim, setSplitVim, setCustomKeymaps,
+    setLuaDiagnostics, setActivity, setEditorFocusSignal, setSplitFocusSignal,
+    setIsWindowMaximized, setSavedBaselines, savedBaselines, activePlugins, nodes, settings,
+    palette, anyModalOpen, cursorByFileRef, vimByFileRef, preModalFocusRef,
     onInstallPluginById: nodeActions.handleInstallPluginById,
   });
 
   const bufferActions = useEditorBufferActions({
-    nodes,
-    files,
-    activeFile,
-    activeFileId,
-    scans,
-    settings,
-    latestNodesRef,
-    cursorRef,
-    vimByFileRef,
-    setNodes,
-    setTabs,
-    setActiveFileId,
-    setSplitFileId,
-    setRightPaneTab,
-    setRightPaneOpen,
-    setExternalMentorPrompt,
-    setCursor,
-    setSplitCursor,
-    setFileHistory,
-    setAppMode,
-    setScanning,
-    setScanError,
-    setActiveScan,
-    setScans,
-    openFileById: nodeActions.openFileById,
-    updateSettings: configSync.updateSettings,
-    showToast,
+    nodes, files, activeFile, activeFileId, scans, settings, latestNodesRef, cursorRef,
+    vimByFileRef, setNodes, setTabs, setActiveFileId, setSplitFileId, setRightPaneTab,
+    setRightPaneOpen, setExternalMentorPrompt, setCursor, setSplitCursor, setFileHistory,
+    setAppMode, setScanning, setScanError, setActiveScan, setScans,
+    openFileById: nodeActions.openFileById, updateSettings: configSync.updateSettings, showToast,
   });
 
   // --- Feature workflow hooks ---
   const tabsHook = useWorkspaceTabs({
-    tabs,
-    files,
-    activeFileId,
-    splitFileId,
-    closedTabsHistory,
-    savedBaselines,
-    splitContainerRef,
-    setTabs,
-    setClosedTabsHistory,
-    setActiveFileId,
-    setAppMode,
-    setSplitFileId,
-    setSplitCursor,
-    setActivePane,
-    setSplitRatio,
-    setEditorFocusSignal,
-    setSplitFocusSignal,
-    openFileById: nodeActions.openFileById,
-    showToast,
+    tabs, files, appMode, activeFileId, splitFileId, closedTabsHistory, savedBaselines,
+    splitContainerRef, setTabs, setClosedTabsHistory, setActiveFileId, setAppMode,
+    setSplitFileId, setSplitCursor, setActivePane, setSplitRatio, setEditorFocusSignal,
+    setSplitFocusSignal, openFileById: nodeActions.openFileById, showToast,
   });
 
   const debuggerHook = usePythonDebugger({
-    activeFile,
-    activeFileId,
-    splitFileId,
-    files,
-    activeDatabase,
-    setRightPaneOpen,
-    setAppMode,
-    setCursor,
-    setSplitCursor,
-    setEditorFocusSignal,
-    setSplitFocusSignal,
-    openFileById: nodeActions.openFileById,
-    showToast,
+    activeFile, activeFileId, splitFileId, files, activeDatabase, setRightPaneOpen,
+    setAppMode, setCursor, setSplitCursor, setEditorFocusSignal, setSplitFocusSignal,
+    openFileById: nodeActions.openFileById, showToast,
   });
 
   const nodeOps = useNodeOperations({
-    nodes,
-    workspaceRootPath,
-    activeFileId,
-    splitFileId,
-    latestNodesRef,
-    setNodes,
-    setTabs,
-    setActiveFileId,
-    setSplitFileId,
-    setFileHistory,
-    setSavedBaselines,
-    setSettingsInitialSection,
-    setAppMode,
-    updateSettings: configSync.updateSettings,
-    createNodeByPath: nodeActions.createNodeByPath,
-    showToast,
+    nodes, workspaceRootPath, activeFileId, splitFileId, latestNodesRef, setNodes, setTabs,
+    setActiveFileId, setSplitFileId, setFileHistory, setSavedBaselines, setSettingsInitialSection,
+    setAppMode, updateSettings: configSync.updateSettings,
+    createNodeByPath: nodeActions.createNodeByPath, showToast,
   });
 
   const terminalHook = useTerminalRunner({
-    files,
-    activeFile,
-    activeDatabase,
-    sqlDialect: settings.sqlDialect ?? 'postgresql',
-    sqlAutoLimit: settings.sqlAutoLimit,
-    workspaceRootPath,
-    applyLuaConfig: configSync.applyLuaConfig,
-    setTestResultsById,
-    executeCommandRef,
-    showToast,
+    files, activeFile, activeDatabase, sqlDialect: settings.sqlDialect ?? 'postgresql',
+    sqlAutoLimit: settings.sqlAutoLimit, workspaceRootPath, applyLuaConfig: configSync.applyLuaConfig,
+    setTestResultsById, executeCommandRef, showToast,
   });
 
   terminalOpenControlRef.current = {
@@ -652,48 +375,19 @@ export function AppContainer() {
   }, [workspaceRootPath, isWorkspaceLoading, terminalHook.terminalOpen]);
 
   const executeCommand = useCommandExecutor({
-    nodes,
-    files,
-    activeFile,
-    activeFileId,
-    appMode,
-    workspaceRootPath,
-    initLuaFile,
-    settings,
-    customKeymaps,
-    cursor,
-    rightPaneOpen,
-    rightPaneTab,
-    setCmdHistory,
-    setSavedBaselines,
-    setAppMode,
-    setCreateRequest,
-    setRenameTarget,
-    setDeleteTargets,
-    setPythonEnvPickerOpen,
-    setSidebarView,
-    setSplitFileId,
-    setRightPaneTab,
-    setRightPaneOpen,
-    setTerminalOpen: terminalHook.setTerminalOpen,
-    setSettingsInitialSection,
-    setVim,
-    loadDiskWorkspaceFromRoot,
-    applyLuaConfig: configSync.applyLuaConfig,
-    syncLuaBoolOption: configSync.syncLuaBoolOption,
-    closeTab: tabsHook.closeTab,
-    createNodeByPath: nodeActions.createNodeByPath,
-    handleRenameNode: nodeOps.handleRenameNode,
-    handleAdjustZoom: configSync.handleAdjustZoom,
-    handleChangeContent: bufferActions.handleChangeContent,
-    runActiveCodeFile: terminalHook.runActiveCodeFile,
-    startPythonDebug: debuggerHook.startPythonDebug,
-    openFileById: nodeActions.openFileById,
-    exportActiveFile: bufferActions.exportActiveFile,
-    exportVaultJson: bufferActions.exportVaultJson,
-    updateSettings: configSync.updateSettings,
-    runWebScan: bufferActions.runWebScan,
-    showToast,
+    nodes, files, activeFile, activeFileId, appMode, workspaceRootPath, initLuaFile, settings,
+    customKeymaps, cursor, rightPaneOpen, rightPaneTab, setCmdHistory, setSavedBaselines,
+    setAppMode, setCreateRequest, setRenameTarget, setDeleteTargets, setPythonEnvPickerOpen,
+    setSidebarView, setSplitFileId, setRightPaneTab, setRightPaneOpen,
+    setTerminalOpen: terminalHook.setTerminalOpen, setSettingsInitialSection, setVim,
+    loadDiskWorkspaceFromRoot, applyLuaConfig: configSync.applyLuaConfig,
+    syncLuaBoolOption: configSync.syncLuaBoolOption, closeTab: tabsHook.closeTab,
+    createNodeByPath: nodeActions.createNodeByPath, handleRenameNode: nodeOps.handleRenameNode,
+    handleAdjustZoom: configSync.handleAdjustZoom, handleChangeContent: bufferActions.handleChangeContent,
+    runActiveCodeFile: terminalHook.runActiveCodeFile, startPythonDebug: debuggerHook.startPythonDebug,
+    openFileById: nodeActions.openFileById, exportActiveFile: bufferActions.exportActiveFile,
+    exportVaultJson: bufferActions.exportVaultJson, updateSettings: configSync.updateSettings,
+    runWebScan: bufferActions.runWebScan, showToast,
   });
   executeCommandRef.current = executeCommand;
 
@@ -703,42 +397,21 @@ export function AppContainer() {
   }, [initLuaFile, nodeActions, executeCommand]);
 
   const gitHook = useGitWorkflow({
-    initialFiles: files,
-    nodes,
-    files,
-    visibleFiles,
-    workspaceRootPath,
+    initialFiles: files, nodes, files, visibleFiles, workspaceRootPath,
     createNodeByPath: nodeActions.createNodeByPath,
     handleChangeFileContent: bufferActions.handleChangeFileContent,
-    setDeleteTargets,
-    setTerminalOpen: terminalHook.setTerminalOpen,
-    appendTerminalEntry: terminalHook.appendTerminalEntry,
-    showToast,
+    setDeleteTargets, setTerminalOpen: terminalHook.setTerminalOpen,
+    appendTerminalEntry: terminalHook.appendTerminalEntry, showToast,
   });
 
   const symbolNav = useSymbolNavigation({
-    activeFile,
-    activeFileId,
-    cursor,
-    files,
-    excludePatterns: settings.excludePatterns,
-    navHistoryRef,
-    setReferencesPeek,
-    openFileById: nodeActions.openFileById,
-    showToast,
+    activeFile, activeFileId, cursor, files, excludePatterns: effectiveExcludePatterns,
+    navHistoryRef, setReferencesPeek, openFileById: nodeActions.openFileById, showToast,
   });
 
   const testsHook = useTestRunner({
-    visibleFiles,
-    files,
-    activeFile,
-    splitFile,
-    activeDatabase,
-    testResultsById,
-    setTestResultsById,
-    createNodeByPath: nodeActions.createNodeByPath,
-    setSidebarView,
-    showToast,
+    visibleFiles, files, activeFile, splitFile, activeDatabase, testResultsById,
+    setTestResultsById, createNodeByPath: nodeActions.createNodeByPath, setSidebarView, showToast,
   });
 
   const getShortcutLabel = useCallback(
@@ -750,72 +423,27 @@ export function AppContainer() {
   );
 
   useIdeKeybindings({
-    nodes,
-    files,
-    onApplyFileContent: (fileId, nextContent) => bufferActions.handleChangeFileContent(fileId, nextContent),
-    settings,
-    appMode,
-    activeFile,
-    activeFileId,
-    splitFile,
-    activePane,
-    setActivePane,
-    setEditorFocusSignal,
-    setSplitFocusSignal,
-    tabs,
-    workspaceRootPath,
-    debugSession: debuggerHook.debugSession,
-    navHistoryRef,
-    setPaletteModal,
-    sidebarView,
-    setSidebarView,
-    setSavedBaselines,
-    setCreateRequest,
-    setAppMode,
-    setSettingsInitialSection,
-    setRightPaneOpen,
-    setRightPaneTab,
-    setSplitFileId,
-    setTerminalOpen: terminalHook.setTerminalOpen,
-    setRenameTarget,
-    setCommandDockOpen,
-    applyLuaConfig: configSync.applyLuaConfig,
-    updateSettings: configSync.updateSettings,
-    handleAdjustZoom: configSync.handleAdjustZoom,
-    closeTab: tabsHook.closeTab,
-    reopenClosedTab: tabsHook.reopenClosedTab,
-    openFileById: nodeActions.openFileById,
-    executeCommand,
-    runActiveCodeFile: terminalHook.runActiveCodeFile,
-    runQuickSql: terminalHook.runQuickSql,
-    cursor,
-    toggleSplitEditor: tabsHook.toggleSplitEditor,
-    recordFileSnapshot: nodeActions.recordFileSnapshot,
-    startPythonDebug: debuggerHook.startPythonDebug,
-    debugContinue: debuggerHook.debugContinue,
-    debugStepOver: debuggerHook.debugStepOver,
-    debugStepInto: debuggerHook.debugStepInto,
-    debugStepOut: debuggerHook.debugStepOut,
+    nodes, files, onApplyFileContent: (fileId, nextContent) => bufferActions.handleChangeFileContent(fileId, nextContent),
+    settings, appMode, activeFile, activeFileId, splitFile, activePane, setActivePane,
+    setEditorFocusSignal, setSplitFocusSignal, tabs, workspaceRootPath,
+    debugSession: debuggerHook.debugSession, navHistoryRef, setPaletteModal, sidebarView,
+    setSidebarView, setSavedBaselines, setCreateRequest, setAppMode, setSettingsInitialSection,
+    setRightPaneOpen, setRightPaneTab, setSplitFileId, setTerminalOpen: terminalHook.setTerminalOpen,
+    setRenameTarget, setCommandDockOpen, applyLuaConfig: configSync.applyLuaConfig,
+    updateSettings: configSync.updateSettings, handleAdjustZoom: configSync.handleAdjustZoom,
+    closeTab: tabsHook.closeTab, reopenClosedTab: tabsHook.reopenClosedTab,
+    openFileById: nodeActions.openFileById, executeCommand,
+    runActiveCodeFile: terminalHook.runActiveCodeFile, runQuickSql: terminalHook.runQuickSql,
+    cursor, toggleSplitEditor: tabsHook.toggleSplitEditor,
+    recordFileSnapshot: nodeActions.recordFileSnapshot, startPythonDebug: debuggerHook.startPythonDebug,
+    debugContinue: debuggerHook.debugContinue, debugStepOver: debuggerHook.debugStepOver,
+    debugStepInto: debuggerHook.debugStepInto, debugStepOut: debuggerHook.debugStepOut,
     handleGoToDefinition: symbolNav.handleGoToDefinition,
     handleFindReferences: symbolNav.handleFindReferences,
-    handleNavigateBack: symbolNav.handleNavigateBack,
-    showToast,
+    handleNavigateBack: symbolNav.handleNavigateBack, showToast,
   });
 
-  // --- Deferred cursor & word metrics for the LunaLine status bar (zero typing/j/k lag) ---
-  const deferredActiveFile = useDeferredValue(activeFile);
-  const deferredCursor = useDeferredValue(cursor);
-  const { row, col } = useMemo(
-    () => (deferredActiveFile ? getRowCol(deferredActiveFile.content, deferredCursor) : { row: 1, col: 1 }),
-    [deferredActiveFile, deferredCursor]
-  );
-  const wordCount = useMemo(
-    () => (deferredActiveFile ? countWords(deferredActiveFile.content) : 0),
-    [deferredActiveFile]
-  );
-  const charCount = deferredActiveFile ? deferredActiveFile.content.length : 0;
-
-  // --- Stable RightInspector callbacks & memoized prop bag (prevents caret/typing re-renders) ---
+  // --- Stable RightInspector callbacks & memoized prop bag ---
   const applyLuaConfigRef = useRef(configSync.applyLuaConfig);
   applyLuaConfigRef.current = configSync.applyLuaConfig;
   const onClearSplit = useCallback(() => setSplitFileId(null), []);
@@ -827,10 +455,11 @@ export function AppContainer() {
   const stableRowForInspector = rightPaneTab === 'ai' ? 1 : row;
   const hiddenNodeCount = excludedInfo.hiddenFiles + excludedInfo.hiddenFolders;
   const hasDebugSession = Boolean(debuggerHook.debugSession);
+
   const rightInspectorProps = useMemo(() => (!rightPaneOpen || hasDebugSession) ? null : {
     open: true, activeTab: rightPaneTab, splitFile: null, onClearSplit, onSelectTab: setRightPaneTab,
     onClose: onCloseRightPane, activeFile: deferredActiveFile, activeCursorLine: stableRowForInspector,
-    files: deferredFiles, excludePatterns: settings.excludePatterns, hiddenNodeCount,
+    files: deferredFiles, excludePatterns: effectiveExcludePatterns, hiddenNodeCount,
     sqlDialect: settings.sqlDialect, appDataIndex, palette, fontFamily: settings.fontFamily,
     fontSize: settings.fontSize, customKeymaps, luaDiagnostics, aiMessages,
     onAiMessagesChange: setAiMessages, onOpenWikilink: nodeActions.openWikilink,
@@ -842,23 +471,23 @@ export function AppContainer() {
     externalPromptRequest: externalMentorPrompt, onConsumeExternalPrompt,
   }, [
     rightPaneOpen, hasDebugSession, rightPaneTab, onClearSplit, onCloseRightPane, deferredActiveFile,
-    stableRowForInspector, deferredFiles, settings.excludePatterns, hiddenNodeCount, settings.sqlDialect,
+    stableRowForInspector, deferredFiles, effectiveExcludePatterns, hiddenNodeCount, settings.sqlDialect,
     appDataIndex, palette, settings.fontFamily, settings.fontSize, customKeymaps, luaDiagnostics, aiMessages,
     nodeActions.openWikilink, nodeActions.openFileById, bufferActions.handleChangeFileContent, onJumpToOffset, bufferActions.toggleCheckboxAtLine,
     onApplyLuaConfigStable, nodeOps.handleOpenExcludeSettings, onOpenAgentSettings, externalMentorPrompt, onConsumeExternalPrompt,
   ]);
 
   const layoutProps = buildAppWorkbenchProps({
-    nodes, deferredNodes, files, deferredFiles, visibleFiles, activeFile, activeFileId, splitFile, initLuaFile,
+    nodes, deferredNodes, files, deferredFiles, visibleFiles, effectiveExcludePatterns, activeFile, activeFileId, splitFile, initLuaFile,
     tabs, closedTabsHistory, settings, palette, activePlugins, activeDatabase, excludedInfo, savedBaselines,
-    appMode, profileTabOpen, graphTabOpen, graphTabIndex, sidebarView, rightPaneOpen, rightPaneTab, studioMenuOpen, isWindowMaximized, commandDockOpen,
+    appMode, graphSplitOpen, sidebarView, rightPaneOpen, rightPaneTab, studioMenuOpen, isWindowMaximized, commandDockOpen,
     paletteModal, settingsInitialSection, docsInitialPageId, workspaceRootPath, isWorkspaceLoading, loadingProjectPath, recentProjects,
     pythonEnvPickerOpen, createRequest, renameTarget, deleteTargets, draggingFiles, schemaDiagramConn,
     activePane, splitContainerRef, splitRatio, cursor, splitCursor, scrollPct, vim, splitVim, customKeymaps,
     luaDiagnostics, fileHistory, editorFocusSignal, splitFocusSignal, referencesPeek, externalMentorPrompt,
     cmdHistory, aiMessages, activity, scans, activeScan, scanning, scanError, appDataIndex, statusToast,
     testResultsById, row, col, wordCount, charCount, rightInspectorProps,
-    setNodes, setTabs, setActiveFileId, setSplitFileId, setAppMode, setProfileTabOpen, setGraphTabOpen, setGraphTabIndex, setSidebarView, setRightPaneOpen, setRightPaneTab,
+    setNodes, setTabs, setActiveFileId, setSplitFileId, setAppMode, setGraphSplitOpen, setSidebarView, setRightPaneOpen, setRightPaneTab,
     openFileAfterGraphTab,
     setStudioMenuOpen, setCommandDockOpen, setPaletteModal, setSettingsInitialSection, setDocsInitialPageId,
     setRecentProjects, setPythonEnvPickerOpen, setCreateRequest, setRenameTarget,

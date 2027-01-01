@@ -3,7 +3,7 @@
  * @description Sleek, collapsible Workspace Problems Panel listing errors, warnings, and info
  * diagnostics across all project files with severity filters, search, and one-click jump to file:line:col.
  */
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
@@ -16,7 +16,8 @@ import {
 } from 'lucide-react';
 import type { FileWithPath, ThemePalette } from '../../types';
 import { hexWithAlpha } from '../../data/themes';
-import { lineColToOffset, scanWorkspaceDiagnostics } from './workspaceDiagnostics';
+import { lineColToOffset, WorkspaceProblemsReport } from './workspaceDiagnostics';
+import { scanWorkspaceDiagnosticsAsync } from '../../workers/workspaceIndexClient';
 
 export interface ProblemsPanelProps {
   open: boolean;
@@ -43,9 +44,24 @@ export const ProblemsPanel: React.FC<ProblemsPanelProps> = ({
   const [query, setQuery] = useState('');
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
 
-  const report = useMemo(() => {
-    if (!open) return { problems: [], fileGroups: [], errorCount: 0, warningCount: 0, infoCount: 0 };
-    return scanWorkspaceDiagnostics(files, { enableRuff, sqlDialect });
+  const [report, setReport] = useState<WorkspaceProblemsReport>({
+    problems: [],
+    fileGroups: [],
+    errorCount: 0,
+    warningCount: 0,
+    infoCount: 0,
+  });
+  const reqSeqRef = useRef(0);
+
+  useEffect(() => {
+    if (!open) return;
+    const seq = ++reqSeqRef.current;
+    const timer = window.setTimeout(() => {
+      void scanWorkspaceDiagnosticsAsync(files, { enableRuff, sqlDialect }).then((next) => {
+        if (reqSeqRef.current === seq) setReport(next);
+      });
+    }, 90);
+    return () => window.clearTimeout(timer);
   }, [open, files, enableRuff, sqlDialect]);
 
   const fileMap = useMemo(() => {

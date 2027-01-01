@@ -12,6 +12,7 @@ import { DEFAULT_INSTALLED_PLUGINS, normalizePluginId } from '../data/plugins';
 import { deduplicateWorkspaceNodes, getAllFilesWithPaths } from './workspace';
 import { DEFAULT_KEYBINDINGS } from './vscodeImport';
 import { DEFAULT_EXCLUDE_PATTERNS, isInternalIdePath } from './excludeFilter';
+import { isViewTab } from './viewTabs';
 import { getAppConfig, getAppConfigString, persistAppConfigNow, removeAppConfig, setAppConfig } from './appConfigStore';
 import { writeStandaloneInitLua, writeWorkspaceStorage } from './workspaceStorage';
 import { normalizeRelWorkspacePath, normalizeWorkspaceRootKey } from './workspacePath';
@@ -158,6 +159,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   ] as DatabaseConnection[],
   activeDatabaseId: 'db_pg_local',
   excludePatterns: DEFAULT_EXCLUDE_PATTERNS,
+  respectGitignore: true,
   keybindings: DEFAULT_KEYBINDINGS,
   installedPlugins: DEFAULT_INSTALLED_PLUGINS,
   disabledPlugins: [],
@@ -417,6 +419,7 @@ export function loadSettings(): AppSettings {
     excludePatterns: Array.isArray(stored.excludePatterns)
       ? stored.excludePatterns.filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
       : DEFAULT_EXCLUDE_PATTERNS,
+    respectGitignore: typeof stored.respectGitignore === 'boolean' ? stored.respectGitignore : true,
     keybindings: Array.isArray(stored.keybindings) && stored.keybindings.length > 0
       ? DEFAULT_KEYBINDINGS.map((def) => {
           const match = stored.keybindings?.find((k) => k.id === def.id);
@@ -475,7 +478,7 @@ export function loadTabs(nodes: WorkspaceNode[]): OpenTab[] {
 export function saveTabs(tabs: OpenTab[]): void {
   const seen = new Set<string>();
   const unique = tabs.filter((t) => {
-    if (seen.has(t.fileId)) return false;
+    if (isViewTab(t) || seen.has(t.fileId)) return false;
     seen.add(t.fileId);
     return true;
   });
@@ -485,8 +488,8 @@ export function saveTabs(tabs: OpenTab[]): void {
 export function loadActiveFileId(tabs: OpenTab[]): string | null {
   const stored = safeRead<string | null>(scopedKey(KEYS.activeFileId), undefined as unknown as null);
   if (stored === null) return null;
-  if (typeof stored === 'string' && tabs.some((t) => t.fileId === stored)) return stored;
-  return tabs[0]?.fileId ?? null;
+  if (typeof stored === 'string' && tabs.some((t) => !isViewTab(t) && t.fileId === stored)) return stored;
+  return tabs.find((t) => !isViewTab(t))?.fileId ?? null;
 }
 
 export function saveActiveFileId(id: string | null): void {

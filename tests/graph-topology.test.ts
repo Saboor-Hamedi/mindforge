@@ -26,6 +26,21 @@ import {
   isPathExcluded,
 } from '../src/utils/excludeFilter';
 import { buildNodePathMap } from '../src/utils/workspace';
+import {
+  extractGitignorePatterns,
+  parseGitignoreContent,
+  resolveEffectiveExcludePatterns,
+} from '../src/utils/gitignoreParser';
+import {
+  getViewTabKind,
+  isAppModeMatchingViewTab,
+  isViewTab,
+  makeViewTab,
+} from '../src/utils/viewTabs';
+import {
+  buildGraphTopologyAsync,
+  scanWorkspaceDiagnosticsAsync,
+} from '../src/workers/workspaceIndexClient';
 import { FileWithPath, WorkspaceNode } from '../src/types';
 
 function makeSyntheticWorkspace(fileCount: number): { nodes: WorkspaceNode[]; files: FileWithPath[] } {
@@ -329,3 +344,84 @@ test('excluded folders, wildcard descendants, and emptied folders never appear o
   assert.equal(counts.hiddenFolders, 1);
   assert.equal(counts.hiddenFiles, 2);
 });
+
+test('gitignoreParser imports root & nested .gitignore rules cleanly and respects toggle', () => {
+  const parsed = parseGitignoreContent('# Comment\n\n/build/\n*.log\n!keep.log\ndist/\n', '');
+  assert.deepEqual(parsed, ['build', '*.log', 'dist']);
+
+  const nested = parseGitignoreContent('cache/\n*.tmp\n', 'packages/web');
+  assert.deepEqual(nested, ['packages/web/**/cache', 'packages/web/**/*.tmp']);
+
+  const now = new Date().toISOString();
+  const files: FileWithPath[] = [
+    {
+      id: 'gi_root',
+      name: '.gitignore',
+      kind: 'file',
+      language: 'text',
+      parentId: null,
+      path: '.gitignore',
+      content: 'coverage/\n.env.local\n',
+      createdAt: now,
+      updatedAt: now,
+    },
+    {
+      id: 'gi_pkg',
+      name: '.gitignore',
+      kind: 'file',
+      language: 'text',
+      parentId: null,
+      path: 'apps/web/.gitignore',
+      content: 'generated/\n',
+      createdAt: now,
+      updatedAt: now,
+    },
+  ];
+
+  const extracted = extractGitignorePatterns(files);
+  assert.deepEqual(extracted, ['coverage', '.env.local', 'apps/web/**/generated']);
+
+  const mergedOn = resolveEffectiveExcludePatterns(['node_modules', 'coverage'], files, true);
+  assert.deepEqual(mergedOn.effective, ['node_modules', 'coverage', '.env.local', 'apps/web/**/generated']);
+  assert.deepEqual(mergedOn.gitignorePatterns, ['coverage', '.env.local', 'apps/web/**/generated']);
+
+  const mergedOff = resolveEffectiveExcludePatterns(['node_modules'], files, false);
+  assert.deepEqual(mergedOff.effective, ['node_modules']);
+  assert.deepEqual(mergedOff.gitignorePatterns, []);
+});
+
+test('viewTabs helpers identify unified special view tabs and map appMode cleanly', () => {
+  const graphTab = makeViewTab('graph');
+  const statsTab = makeViewTab('stats');
+  const schemaTab = makeViewTab('schema');
+  const fileTab = { fileId: 'file_1', isDirty: false };
+
+  assert.equal(isViewTab(graphTab), true);
+  assert.equal(getViewTabKind(graphTab), 'graph');
+  assert.equal(getViewTabKind(statsTab), 'stats');
+  assert.equal(getViewTabKind(schemaTab), 'schema');
+  assert.equal(isViewTab(fileTab), false);
+  assert.equal(getViewTabKind(fileTab), null);
+
+  assert.equal(isAppModeMatchingViewTab('graph', graphTab), true);
+  assert.equal(isAppModeMatchingViewTab('normal', graphTab), false);
+  assert.equal(isAppModeMatchingViewTab('stats', statsTab), true);
+  assert.equal(isAppModeMatchingViewTab('schema', schemaTab), true);
+});
+
+test('workspaceIndexClient async topology and diagnostics match sync fallback in Node', async () => {
+  const { nodes, files } = makeSyntheticWorkspace(10);
+  const pathMap = buildNodePathMap(nodes);
+  const syncTopo = buildGraphTopology(nodes, files, nodes, '#7AA2F7', pathMap);
+  const asyncRes = await buildGraphTopologyAsync(nodes, files, '#7AA2F7', pathMap);
+  assert.equal(asyncRes.topology.nodeList.length, syncTopo.nodeList.length);
+  assert.equal(asyncRes.topology.rawEdges.length, syncTopo.rawEdges.length);
+  assert.ok(asyncRes.projectProfile.title.length > 0);
+
+  const diag = await scanWorkspaceDiagnosticsAsync(files, { enableRuff: false });
+  assert.equal(typeof diag.errorCount, 'number');
+  assert.equal(typeof diag.warningCount, 'number');
+  assert.ok(Array.isArray(diag.problems));
+  assert.ok(Array.isArray(diag.fileGroups));
+});
+

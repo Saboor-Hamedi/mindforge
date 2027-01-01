@@ -45,6 +45,10 @@ const WebScanView = React.lazy(() =>
 interface StudioMainSurfaceProps {
   appMode: AppMode;
   tabBarNode?: React.ReactNode;
+  effectiveExcludePatterns?: string[];
+  graphSplitOpen?: boolean;
+  onToggleGraphSplit?: () => void;
+  onExcludePath?: (relPath: string) => void;
   schemaDiagramConn?: DatabaseConnection | null;
   onClearSchemaDiagram?: () => void;
   runQuickSql?: (sql: string, label?: string) => Promise<void> | void;
@@ -96,6 +100,10 @@ interface StudioMainSurfaceProps {
 export const StudioMainSurface: React.FC<StudioMainSurfaceProps> = ({
   appMode,
   tabBarNode,
+  effectiveExcludePatterns,
+  graphSplitOpen = false,
+  onToggleGraphSplit,
+  onExcludePath,
   schemaDiagramConn,
   onClearSchemaDiagram,
   runQuickSql,
@@ -145,9 +153,28 @@ export const StudioMainSurface: React.FC<StudioMainSurfaceProps> = ({
 }) => {
   const isTwoPaneStudio = appMode === 'settings';
   const prevAppModeRef = useRef<AppMode>(appMode);
+  const graphSplitRef = useRef<HTMLDivElement | null>(null);
+  const [graphSplitRatio, setGraphSplitRatio] = useState(0.56);
   const [hasOpenedSettings, setHasOpenedSettings] = useState(appMode === 'settings');
   const [hasOpenedMarketplace, setHasOpenedMarketplace] = useState(appMode === 'marketplace');
   const [hasOpenedGraph, setHasOpenedGraph] = useState(appMode === 'graph');
+
+  const startGraphSplitResize = (e: React.MouseEvent) => {
+    e.preventDefault();
+    const container = graphSplitRef.current;
+    if (!container) return;
+    const rect = container.getBoundingClientRect();
+    const onMove = (ev: MouseEvent) => {
+      const next = Math.max(0.28, Math.min(0.75, (ev.clientX - rect.left) / Math.max(1, rect.width)));
+      setGraphSplitRatio(next);
+    };
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
 
   useEffect(() => {
     if (prevAppModeRef.current !== appMode) {
@@ -253,33 +280,64 @@ export const StudioMainSurface: React.FC<StudioMainSurfaceProps> = ({
       {showGraph && (
         <div className={appMode === 'graph' ? 'flex min-h-0 min-w-0 flex-1 flex-col' : 'hidden'}>
           {!settings.zenMode && tabBarNode}
-          <KnowledgeGraphView
-            isActive={appMode === 'graph'}
-            nodes={nodes}
-            files={files}
-            activeFileId={activeFileId}
-            workspaceRootPath={workspaceRootPath}
-            gitStatusByPath={gitStatusByPath}
-            excludePatterns={settings.excludePatterns}
-            palette={palette}
-            fontFamily={settings.fontFamily}
-            onOpenFile={(id) => {
-              openFileById(id);
-              updateSettings({ sidebarOpen: true });
-              window.setTimeout(() => {
-                window.dispatchEvent(new CustomEvent('mindforge:reveal-node', { detail: { nodeId: id } }));
-              }, 40);
-            }}
-            onOpenFileInBackground={onOpenFileInBackground}
-            onOpenFolder={(folderId) => {
-              setAppMode('normal');
-              updateSettings({ sidebarOpen: true });
-              window.setTimeout(() => {
-                window.dispatchEvent(new CustomEvent('mindforge:reveal-node', { detail: { nodeId: folderId } }));
-              }, 60);
-            }}
-            onClose={() => setAppMode(popPreviousAppMode('graph'))}
-          />
+          <div ref={graphSplitRef} className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
+            <div
+              className="flex min-h-0 min-w-0 flex-col overflow-hidden"
+              style={{ width: graphSplitOpen ? `${Math.round(graphSplitRatio * 1000) / 10}%` : '100%' }}
+            >
+              <KnowledgeGraphView
+                isActive={appMode === 'graph'}
+                nodes={nodes}
+                files={files}
+                activeFileId={activeFileId}
+                workspaceRootPath={workspaceRootPath}
+                gitStatusByPath={gitStatusByPath}
+                excludePatterns={effectiveExcludePatterns ?? settings.excludePatterns}
+                palette={palette}
+                fontFamily={settings.fontFamily}
+                graphSplitOpen={graphSplitOpen}
+                onToggleGraphSplit={onToggleGraphSplit}
+                onExcludePath={onExcludePath}
+                onOpenFile={(id) => {
+                  openFileById(id);
+                  updateSettings({ sidebarOpen: true });
+                  window.setTimeout(() => {
+                    window.dispatchEvent(new CustomEvent('mindforge:reveal-node', { detail: { nodeId: id } }));
+                  }, 40);
+                }}
+                onOpenFileInBackground={onOpenFileInBackground}
+                onOpenFolder={(folderId) => {
+                  setAppMode('normal');
+                  updateSettings({ sidebarOpen: true });
+                  window.setTimeout(() => {
+                    window.dispatchEvent(new CustomEvent('mindforge:reveal-node', { detail: { nodeId: folderId } }));
+                  }, 60);
+                }}
+                onClose={() => setAppMode(popPreviousAppMode('graph'))}
+              />
+            </div>
+
+            {appMode === 'graph' && graphSplitOpen && (
+              <>
+                <div
+                  role="separator"
+                  aria-orientation="vertical"
+                  aria-label="Resize graph and code editor"
+                  onMouseDown={startGraphSplitResize}
+                  className="group relative w-[5px] shrink-0 cursor-col-resize select-none"
+                  style={{ backgroundColor: 'transparent' }}
+                >
+                  <div
+                    className="mx-auto h-full w-px transition-colors group-hover:w-[2px]"
+                    style={{ backgroundColor: hexWithAlpha(palette.border, 0.36) }}
+                  />
+                </div>
+                <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+                  {children}
+                </div>
+              </>
+            )}
+          </div>
         </div>
       )}
 
