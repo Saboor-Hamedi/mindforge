@@ -17,6 +17,7 @@ export interface SavedGraphPrefs {
   scale?: number;
   layoutMode?: GraphLayoutMode;
   colorBy?: GraphColorBy;
+  sidebarOpen?: boolean;
   pinnedIds?: string[];
   collapsedFolderIds?: string[];
   positions?: Record<string, [number, number]>;

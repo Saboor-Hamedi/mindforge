@@ -1,20 +1,22 @@
 /**
  * @file src/features/graph/graphRenderLoop.ts
- * @description Lightweight requestAnimationFrame triple-pass renderer for
- * KnowledgeGraphView: Barnes-Hut physics/layout morphing, two-tier static vs.
- * pulse dirty caching, dynamic Radial ring & Layers swimlane guides, distinct
- * low-alpha Cluster hulls, WebGL SDF nodes, pill-backed hover labels, edge
- * relation micro-labels, zero-rerender hover card positioning, and minimap.
+ * @description Ultra-fast, on-demand WebGL + 2D Canvas renderer for KnowledgeGraphView.
+ *
+ * Key performance invariants:
+ * 1. Two-tier dirty pipeline: panning & zooming NEVER rebuild or re-upload GPU buffers;
+ *    they only update camera uniforms (u_cam, u_scale) and draw accent 2D curves.
+ * 2. Cached cluster hull geometry & offscreen-cached minimap (zero per-frame scans).
+ * 3. True idle sleep: when settled and flow pulses are off, RAF stops completely until
+ *    woken via `wake()` on user input or state change.
+ * 4. Cycle highlights ONLY activate in the explicit `cycles` filter — never on hover.
  */
 import { MutableRefObject } from 'react';
 import { ThemePalette } from '../../types';
 import { hexWithAlpha } from '../../data/themes';
 import {
   BarnesHutEngine,
-  isSegmentInFrustum,
   LabelOccupancyGrid,
   SpatialHashGrid,
-  WorldRect,
 } from '../../utils/graphSpatial';
 import {
   ActiveGraph,
@@ -64,6 +66,11 @@ export interface GraphSimState {
   layerBands: LayerBandGuide[];
 }
 
+export interface GraphRenderLoopHandle {
+  dispose: () => void;
+  wake: () => void;
+}
+
 export interface GraphRenderLoopParams {
   container: HTMLDivElement;
   edgeCanvas: HTMLCanvasElement;
@@ -71,7 +78,6 @@ export interface GraphRenderLoopParams {
   labelCanvas: HTMLCanvasElement;
   minimapCanvasRef: MutableRefObject<HTMLCanvasElement | null>;
   zoomLabelRef?: MutableRefObject<HTMLButtonElement | null>;
-  hoverCardRef?: MutableRefObject<HTMLDivElement | null>;
   simRef: MutableRefObject<GraphSimState>;
   barnesHutRef: MutableRefObject<BarnesHutEngine | null>;
   spatialHashRef: MutableRefObject<SpatialHashGrid | null>;
@@ -102,6 +108,39 @@ export interface GraphRenderLoopParams {
   gitStatusByPathRef?: MutableRefObject<Record<string, 'M' | 'A' | 'D' | 'U'> | undefined>;
 }
 
+interface AccentEdgeItem {
+  idx: number;
+  r: number;
+  g: number;
+  b: number;
+  alpha: number;
+  width: number;
+  arrow: boolean;
+  direct: boolean;
+}
+
+interface FlowEdgeCache {
+  fromIdx: number;
+  toIdx: number;
+  curveOffset: number;
+  batched: boolean;
+  r: number;
+  g: number;
+  b: number;
+  direct: boolean;
+  phaseOffset: number;
+}
+
+interface CachedHull {
+  cx: number;
+  cy: number;
+  maxR: number;
+  label: string;
+  labelW: number;
+  rgb: [number, number, number];
+  memberSet: Set<number>;
+}
+
 function drawRoundedRectPath(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -126,8 +165,8 @@ function shortRelationLabel(relation: string): string {
   return relation.slice(0, 16);
 }
 
-/** Start the triple-pass WebGL/Canvas graph renderer and return its disposer. */
-export function startGraphRenderLoop(params: GraphRenderLoopParams): () => void {
+/** Start the on-demand WebGL/Canvas graph renderer and return its control handle. */
+export function startGraphRenderLoop(params: GraphRenderLoopParams): GraphRenderLoopHandle {
   const {
     container,
     edgeCanvas,
@@ -135,7 +174,6 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): () => void 
     labelCanvas,
     minimapCanvasRef,
     zoomLabelRef,
-    hoverCardRef,
     simRef,
     barnesHutRef,
     spatialHashRef,
@@ -169,7 +207,7 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): () => void 
   const edgeCtx = edgeCanvas.getContext('2d');
   const gl = glCanvas.getContext('webgl', { antialias: true, alpha: true, premultipliedAlpha: false });
   const labelCtx = labelCanvas.getContext('2d');
-  if (!edgeCtx || !labelCtx) return () => {};
+  if (!edgeCtx || !labelCtx) return { dispose: () => {}, wake: () => {} };
 
   const glRes = gl ? initGraphGlResources(gl) : null;
 
@@ -180,29 +218,17 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): () => void 
   let nodeGlowScratch = new Float32Array(nodeCap);
   let nodePinScratch = new Float32Array(nodeCap);
 
-  const MAX_PULSES = 96;
+  const MAX_PULSES = 80;
   const pulsePosScratch = new Float32Array(MAX_PULSES * 2);
   const pulseSizeScratch = new Float32Array(MAX_PULSES);
   const pulseColScratch = new Float32Array(MAX_PULSES * 4);
-  // Pre-cached active flow edge metadata so pulse-only frames skip scanning all edges.
-  interface FlowEdgeCache {
-    fromIdx: number;
-    toIdx: number;
-    curveOffset: number;
-    batched: boolean;
-    r: number;
-    g: number;
-    b: number;
-    direct: boolean;
-    phaseOffset: number;
-  }
   let flowEdgeCache: FlowEdgeCache[] = [];
+  let accentEdges: AccentEdgeItem[] = [];
 
   let edgeCap = 512;
   let edgePosScratch = new Float32Array(edgeCap * 4);
   let edgeColScratch = new Float32Array(edgeCap * 8);
 
-  // Track allocated GPU buffer byte capacities so we reuse buffers with bufferSubData instead of reallocating.
   let glEdgePosCap = 0;
   let glEdgeColCap = 0;
   let glNodePosCap = 0;
@@ -213,6 +239,8 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): () => void 
   let glPulsePosCap = 0;
   let glPulseSizeCap = 0;
   let glPulseColCap = 0;
+  let uploadedEdgeCount = 0;
+  let uploadedNodeCount = 0;
 
   const uploadFloatBuffer = (buf: WebGLBuffer, data: Float32Array, currentCap: number): number => {
     if (!gl) return currentCap;
@@ -228,7 +256,7 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): () => void 
     return currentCap;
   };
 
-  // Cached per-graph / per-colorBy / per-search typed tables to avoid per-frame regex/Map/toLowerCase work.
+  // Cached per-graph lookup tables
   let metaGraphRef: ActiveGraph | null = null;
   let lowerLabels: string[] = [];
   let lowerPaths: string[] = [];
@@ -239,6 +267,12 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): () => void 
   let dirtyGitMask = new Uint8Array(0);
   let searchCacheKey = '';
   let searchMatchMask = new Uint8Array(0);
+  let cachedHulls: CachedHull[] = [];
+  let hullsDirty = true;
+
+  // Offscreen static minimap cache so pan/zoom only blits 1 image + 1 rect
+  const minimapCacheCanvas = document.createElement('canvas');
+  let minimapCacheSig = '';
 
   const ensureGraphMeta = (g: ActiveGraph) => {
     if (metaGraphRef === g) return;
@@ -257,6 +291,8 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): () => void 
     if (searchMatchMask.length < n) searchMatchMask = new Uint8Array(n);
     colorCacheSig = '';
     searchCacheKey = '';
+    hullsDirty = true;
+    minimapCacheSig = '';
   };
 
   const ensureColorCache = (
@@ -310,53 +346,96 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): () => void 
     edgeColScratch = new Float32Array(edgeCap * 8);
   };
 
-  // Track container size & position via ResizeObserver to avoid forced layout reads inside renderFrame.
+  const rebuildCachedHulls = (g: ActiveGraph, sim: GraphSimState) => {
+    hullsDirty = false;
+    cachedHulls = [];
+    if (g.clusters.length === 0 || g.nodes.length >= 4000 || sim.px.length !== g.nodes.length) return;
+    const worldSpan = Math.max(
+      180,
+      Math.hypot(sim.worldBounds.maxX - sim.worldBounds.minX, sim.worldBounds.maxY - sim.worldBounds.minY)
+    );
+    edgeCtx.font = `600 10px "${fontFamilyRef.current}", system-ui, sans-serif`;
+    for (let ci = 0; ci < g.clusters.length; ci++) {
+      const cluster = g.clusters[ci];
+      let sumX = 0;
+      let sumY = 0;
+      for (let mi = 0; mi < cluster.members.length; mi++) {
+        const mIdx = cluster.members[mi];
+        sumX += sim.px[mIdx];
+        sumY += sim.py[mIdx];
+      }
+      const cx = sumX / cluster.members.length;
+      const cy = sumY / cluster.members.length;
+      let maxR = 42;
+      for (let mi = 0; mi < cluster.members.length; mi++) {
+        const mIdx = cluster.members[mi];
+        const dist = Math.hypot(sim.px[mIdx] - cx, sim.py[mIdx] - cy) + g.nodes[mIdx].radius + 22;
+        if (dist > maxR) maxR = dist;
+      }
+      if (maxR > worldSpan * 0.44) continue;
+      cachedHulls.push({
+        cx,
+        cy,
+        maxR,
+        label: cluster.label,
+        labelW: Math.min(130, edgeCtx.measureText(cluster.label).width + 12),
+        rgb: cluster.rgb,
+        memberSet: cluster.memberSet,
+      });
+    }
+  };
+
   let cachedW = Math.max(1, container.clientWidth);
   let cachedH = Math.max(1, container.clientHeight);
-  let cachedRectLeft = 0;
-  let cachedRectTop = 0;
   let rectDirty = true;
   const syncContainerRect = () => {
     const r = container.getBoundingClientRect();
     if (r.width > 0 && r.height > 0) {
       cachedW = Math.max(1, Math.floor(r.width));
       cachedH = Math.max(1, Math.floor(r.height));
-      cachedRectLeft = r.left;
-      cachedRectTop = r.top;
     }
     rectDirty = false;
   };
-  const ro = new ResizeObserver(() => {
-    rectDirty = true;
-  });
-  ro.observe(container);
-  const onWinResizeOrScroll = () => {
-    rectDirty = true;
-  };
-  window.addEventListener('resize', onWinResizeOrScroll, { passive: true });
-  window.addEventListener('scroll', onWinResizeOrScroll, { passive: true, capture: true });
-
-  // Cache hover card height per hovered node index so moving/panning never triggers forced reflow.
-  let lastCardHoveredIdx = -1;
-  let cachedCardH = 176;
-
-  // Remember how many vertices are currently uploaded to GPU buffers so pulse-only frames skip re-upload.
-  let uploadedEdgeCount = 0;
-  let uploadedNodeCount = 0;
 
   let rafId = 0;
-  let idleTimerId: number | null = null;
   let disposed = false;
-  let lastSig = '';
-  let lastMinimapSig = '';
+  let lastGeoSig = '';
+  let lastCamSig = '';
+  let lastMinimapFrameSig = '';
+  let lastMinimapEl: HTMLCanvasElement | null = null;
+  let lastZoomEl: HTMLButtonElement | null = null;
   let lastZoomPct = -1;
   let lastPulseDrawMs = 0;
-  let lastActiveMs = 0;
   let lastFrameMs = performance.now();
   let prevCamX = simRef.current.camX;
   let prevCamY = simRef.current.camY;
   let prevScale = simRef.current.scale;
   let prevGraphRef = graphRef.current;
+  let wasMovingCamera = false;
+
+  const scheduleNextFrame = () => {
+    if (disposed || rafId !== 0) return;
+    rafId = window.requestAnimationFrame(renderFrame);
+  };
+
+  const wake = () => {
+    if (disposed) return;
+    if (isActiveRef && !isActiveRef.current) return;
+    lastFrameMs = performance.now();
+    scheduleNextFrame();
+  };
+
+  const ro = new ResizeObserver(() => {
+    rectDirty = true;
+    wake();
+  });
+  ro.observe(container);
+
+  const onWinResize = () => {
+    rectDirty = true;
+    wake();
+  };
+  window.addEventListener('resize', onWinResize, { passive: true });
 
   const setActiveAttribs = (maxEnabled: number) => {
     if (!gl) return;
@@ -453,53 +532,114 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): () => void 
       }
       pulsePosScratch[k * 2] = pxW;
       pulsePosScratch[k * 2 + 1] = pyW;
-      pulseSizeScratch[k] = fe.direct ? 4.4 : 2.8;
+      pulseSizeScratch[k] = fe.direct ? 4.2 : 2.6;
       pulseColScratch[k * 4] = fe.r;
       pulseColScratch[k * 4 + 1] = fe.g;
       pulseColScratch[k * 4 + 2] = fe.b;
-      pulseColScratch[k * 4 + 3] = fe.direct ? 0.96 : 0.72;
+      pulseColScratch[k * 4 + 3] = fe.direct ? 0.94 : 0.68;
     }
     return n;
   };
 
-  const syncHoverCard = (sim: GraphSimState, w: number, h: number) => {
-    const card = hoverCardRef?.current;
-    if (!card) return;
-    if (sim.hoveredIdx < 0 || sim.hoveredIdx >= sim.px.length || sim.dragIdx !== -1 || sim.isPanning) {
-      card.style.opacity = '0';
-      lastCardHoveredIdx = -1;
-      return;
+  const drawMinimap = (
+    sim: GraphSimState,
+    g: ActiveGraph,
+    pal: ThemePalette,
+    w: number,
+    h: number,
+    dpr: number,
+    focusIdx: number,
+    forceStaticRedraw: boolean
+  ) => {
+    const mm = minimapCanvasRef.current;
+    const count = g.nodes.length;
+    if (!mm || count === 0 || sim.px.length !== count) return;
+
+    const mw = 236;
+    const mh = 104;
+    const targetW = Math.floor(mw * dpr);
+    const targetH = Math.floor(mh * dpr);
+    let sizeChanged = mm !== lastMinimapEl;
+    lastMinimapEl = mm;
+    if (mm.width !== targetW || mm.height !== targetH) {
+      mm.width = targetW;
+      mm.height = targetH;
+      sizeChanged = true;
     }
-    if (lastCardHoveredIdx !== sim.hoveredIdx) {
-      lastCardHoveredIdx = sim.hoveredIdx;
-      cachedCardH = card.offsetHeight || 176;
+
+    const frameSig = `${Math.round(sim.camX)}|${Math.round(sim.camY)}|${Math.round(sim.scale * 200)}|${focusIdx}|${pal.bg}|${targetW}`;
+    if (!forceStaticRedraw && !sizeChanged && frameSig === lastMinimapFrameSig) return;
+    lastMinimapFrameSig = frameSig;
+
+    const b = sim.worldBounds;
+    const spanX = Math.max(120, b.maxX - b.minX);
+    const spanY = Math.max(100, b.maxY - b.minY);
+    const mScale = Math.min((mw - 16) / spanX, (mh - 16) / spanY);
+    const ox = (mw - spanX * mScale) * 0.5;
+    const oy = (mh - spanY * mScale) * 0.5;
+    const mx = (wx: number) => ox + (wx - b.minX) * mScale;
+    const my = (wy: number) => oy + (wy - b.minY) * mScale;
+
+    // Rebuild static offscreen minimap bitmap ONLY when topology/positions/theme change
+    const staticSig = `${count}|${g.edges.length}|${pal.bg}|${Math.round(b.minX)}|${Math.round(b.maxX)}|${targetW}`;
+    if (forceStaticRedraw || minimapCacheSig !== staticSig || minimapCacheCanvas.width !== targetW) {
+      minimapCacheSig = staticSig;
+      minimapCacheCanvas.width = targetW;
+      minimapCacheCanvas.height = targetH;
+      const sctx = minimapCacheCanvas.getContext('2d');
+      if (sctx) {
+        sctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        sctx.clearRect(0, 0, mw, mh);
+
+        const edgeStride = Math.max(1, Math.floor(g.edges.length / 600));
+        sctx.strokeStyle = hexWithAlpha(pal.border, 0.34);
+        sctx.lineWidth = 0.6;
+        sctx.beginPath();
+        for (let ei = 0; ei < g.edges.length; ei += edgeStride) {
+          const e = g.edges[ei];
+          if (e.fromIdx >= sim.px.length || e.toIdx >= sim.px.length) continue;
+          sctx.moveTo(mx(sim.px[e.fromIdx]), my(sim.py[e.fromIdx]));
+          sctx.lineTo(mx(sim.px[e.toIdx]), my(sim.py[e.toIdx]));
+        }
+        sctx.stroke();
+
+        const nodeStride = Math.max(1, Math.floor(count / 900));
+        for (let i = 0; i < count; i += nodeStride) {
+          sctx.fillStyle = g.nodes[i].color;
+          sctx.fillRect(mx(sim.px[i]) - 1.2, my(sim.py[i]) - 1.2, 2.4, 2.4);
+        }
+      }
     }
-    const sx = cachedRectLeft + (sim.px[sim.hoveredIdx] - sim.camX) * sim.scale + w * 0.5;
-    const sy = cachedRectTop + (sim.py[sim.hoveredIdx] - sim.camY) * sim.scale + h * 0.5;
-    const cardW = 288;
-    const cardH = cachedCardH;
-    let tx = sx + 18;
-    let ty = sy - 18;
-    if (tx + cardW > window.innerWidth - 12) tx = sx - cardW - 18;
-    if (tx < 12) tx = 12;
-    if (ty + cardH > window.innerHeight - 12) ty = window.innerHeight - cardH - 12;
-    if (ty < 12) ty = 12;
-    card.style.transform = `translate3d(${Math.round(tx)}px, ${Math.round(ty)}px, 0)`;
-    card.style.opacity = '1';
+
+    const mctx = mm.getContext('2d');
+    if (!mctx) return;
+    mctx.setTransform(1, 0, 0, 1, 0, 0);
+    mctx.clearRect(0, 0, targetW, targetH);
+    mctx.drawImage(minimapCacheCanvas, 0, 0);
+
+    mctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    if (focusIdx >= 0 && focusIdx < count) {
+      mctx.fillStyle = '#79C0FF';
+      mctx.beginPath();
+      mctx.arc(mx(sim.px[focusIdx]), my(sim.py[focusIdx]), 2.8, 0, Math.PI * 2);
+      mctx.fill();
+    }
+
+    const viewW = w / Math.max(0.015, sim.scale);
+    const viewH = h / Math.max(0.015, sim.scale);
+    mctx.strokeStyle = 'rgba(121, 192, 255, 0.85)';
+    mctx.fillStyle = 'rgba(121, 192, 255, 0.08)';
+    mctx.lineWidth = 1;
+    mctx.fillRect(mx(sim.camX - viewW * 0.5), my(sim.camY - viewH * 0.5), viewW * mScale, viewH * mScale);
+    mctx.strokeRect(mx(sim.camX - viewW * 0.5), my(sim.camY - viewH * 0.5), viewW * mScale, viewH * mScale);
   };
 
   const renderFrame = (nowMs: number) => {
+    rafId = 0;
     const dt = Math.min(0.05, Math.max(0.001, (nowMs - lastFrameMs) * 0.001));
     lastFrameMs = nowMs;
 
-    if (isActiveRef && !isActiveRef.current) {
-      if (hoverCardRef?.current) hoverCardRef.current.style.opacity = '0';
-      idleTimerId = window.setTimeout(() => {
-        idleTimerId = null;
-        if (!disposed) rafId = window.requestAnimationFrame(renderFrame);
-      }, 250);
-      return;
-    }
+    if (isActiveRef && !isActiveRef.current) return;
 
     if (rectDirty) syncContainerRect();
     const w = cachedW;
@@ -530,26 +670,43 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): () => void 
     const spatialHash = spatialHashRef.current!;
     const labelGrid = labelGridRef.current!;
 
+    // Camera interpolation (zero-lag 1:1 while panning)
+    let camSettling = false;
     if (sim.isPanning) {
-      // Zero-lag 1:1 mouse tracking while dragging the canvas.
       sim.camX = sim.targetCamX;
       sim.camY = sim.targetCamY;
     } else {
-      const kCam = 1 - Math.exp(-22 * dt);
+      const kCam = 1 - Math.exp(-24 * dt);
       const dCamX = sim.targetCamX - sim.camX;
       const dCamY = sim.targetCamY - sim.camY;
-      sim.camX = Math.abs(dCamX) > 0.08 ? sim.camX + dCamX * kCam : sim.targetCamX;
-      sim.camY = Math.abs(dCamY) > 0.08 ? sim.camY + dCamY * kCam : sim.targetCamY;
+      if (Math.abs(dCamX) > 0.08 || Math.abs(dCamY) > 0.08) {
+        sim.camX += dCamX * kCam;
+        sim.camY += dCamY * kCam;
+        camSettling = true;
+      } else {
+        sim.camX = sim.targetCamX;
+        sim.camY = sim.targetCamY;
+      }
     }
-    const kZoom = 1 - Math.exp(-24 * dt);
+    const kZoom = 1 - Math.exp(-26 * dt);
     const dScale = sim.targetScale - sim.scale;
-    sim.scale = Math.abs(dScale) > 0.0004 ? sim.scale + dScale * kZoom : sim.targetScale;
+    if (Math.abs(dScale) > 0.0004) {
+      sim.scale += dScale * kZoom;
+      camSettling = true;
+    } else {
+      sim.scale = sim.targetScale;
+    }
 
-    if (zoomLabelRef?.current) {
+    const zoomEl = zoomLabelRef?.current ?? null;
+    if (zoomEl !== lastZoomEl) {
+      lastZoomEl = zoomEl;
+      lastZoomPct = -1;
+    }
+    if (zoomEl) {
       const pct = Math.max(2, Math.round(sim.scale * 100));
       if (pct !== lastZoomPct) {
         lastZoomPct = pct;
-        zoomLabelRef.current.textContent = `${pct}%`;
+        zoomEl.textContent = `${pct}%`;
       }
     }
 
@@ -565,14 +722,14 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): () => void 
     const graphReplaced = g !== prevGraphRef;
     prevGraphRef = g;
 
-    // Scalable O(N log N) Barnes-Hut physics or target layout morphing
+    // Physics / structured layout morphing (never re-runs while idle or dragging a single node)
     let positionsChanged = false;
     if (count > 0 && sim.px.length === count) {
       const { px, py, vx, vy, radii } = sim;
       if (mode === 'force') {
-        if (sim.energy > 0.012) {
+        if (sim.energy > 0.012 && sim.dragIdx === -1) {
           positionsChanged = true;
-          const theta = count > 2000 ? 0.92 : count > 400 ? 0.8 : 0.72;
+          const theta = count > 2000 ? 0.94 : count > 400 ? 0.82 : 0.74;
           bh.applyRepulsion(px, py, vx, vy, radii, count, 1800, 64, theta, 0.22 * Math.min(1, sim.energy + 0.2));
 
           for (let ei = 0; ei < g.edges.length; ei++) {
@@ -592,7 +749,7 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): () => void 
           }
           let maxSpeed = 0;
           for (let i = 0; i < count; i++) {
-            if (i === sim.dragIdx || pinned.has(g.nodes[i].id)) {
+            if (pinned.has(g.nodes[i].id)) {
               vx[i] = 0;
               vy[i] = 0;
               continue;
@@ -608,15 +765,15 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): () => void 
               py[i] += Math.max(-8, Math.min(8, vy[i]));
             }
           }
-          const nextEnergy = sim.dragIdx !== -1 ? 0.14 : Math.min(sim.energy * 0.9, maxSpeed * 0.12);
-          if (nextEnergy <= 0.012 && sim.dragIdx === -1) {
+          const nextEnergy = Math.min(sim.energy * 0.88, maxSpeed * 0.12);
+          if (nextEnergy <= 0.012) {
             sim.energy = 0;
             vx.fill(0);
             vy.fill(0);
           } else {
             sim.energy = nextEnergy;
           }
-        } else if (sim.energy !== 0) {
+        } else if (sim.energy !== 0 && sim.dragIdx === -1) {
           sim.energy = 0;
           vx.fill(0);
           vy.fill(0);
@@ -633,8 +790,8 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): () => void 
             py[i] = sim.ty[i];
             continue;
           }
-          px[i] += dx * 0.18;
-          py[i] += dy * 0.18;
+          px[i] += dx * 0.2;
+          py[i] += dy * 0.2;
           const d = Math.hypot(dx, dy);
           if (d > maxDelta) maxDelta = d;
         }
@@ -643,6 +800,7 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): () => void 
 
       if (positionsChanged) {
         spatialHash.dirty = true;
+        hullsDirty = true;
         let minX = Infinity;
         let maxX = -Infinity;
         let minY = Infinity;
@@ -673,68 +831,263 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): () => void 
     const blastEdges = blastOn ? blastEdgeIdsRef?.current : null;
     const gitMap = gitStatusByPathRef?.current;
     const hasPathHighlight = Boolean(pathNodes && pathNodes.size > 0);
-
     const gitCount = gitMap ? Object.keys(gitMap).length : 0;
-    const dragTick = sim.dragIdx !== -1 ? `${Math.round(sim.px[sim.dragIdx] ?? 0)}:${Math.round(sim.py[sim.dragIdx] ?? 0)}` : '';
-    const frameSig = [
-      w, h, dpr, Math.round(sim.camX * 2), Math.round(sim.camY * 2), Math.round(sim.scale * 1000),
-      focusIdx, sim.hoveredIdx, sim.dragIdx, dragTick, sim.isPanning ? 1 : 0, q, mode,
+
+    const dragTick =
+      sim.dragIdx !== -1 ? `${Math.round(sim.px[sim.dragIdx] ?? 0)}:${Math.round(sim.py[sim.dragIdx] ?? 0)}` : '';
+    const isMovingCamera = sim.isPanning || isZooming || sim.dragIdx !== -1;
+    const movementJustStopped = wasMovingCamera && !isMovingCamera;
+    wasMovingCamera = isMovingCamera;
+
+    const geoSig = [
+      focusIdx, sim.hoveredIdx, sim.dragIdx, dragTick, q, mode,
       activeFileIdRef.current ?? '', showHullsRef.current ? 1 : 0, flowOn ? 1 : 0,
-      hopDepthRef.current, pinned.size, pal.bg, fontFamilyRef.current,
-      colorBy, nodeFilter, blastOn ? blastNodes?.size ?? 0 : 0, hasPathHighlight ? pathOrder.join(',') : '',
-      cycleNodes?.size ?? 0, gitCount,
+      hopDepthRef.current, pinned.size, pal.bg, colorBy, nodeFilter,
+      blastOn ? blastNodes?.size ?? 0 : 0,
+      hasPathHighlight ? pathOrder.join(',') : '',
+      nodeFilter === 'cycles' ? (cycleNodes?.size ?? 0) : 0,
+      gitCount,
     ].join('|');
 
-    const staticDirty = resized || graphReplaced || positionsChanged || camMoved || frameSig !== lastSig;
+    const camSig = `${w}|${h}|${dpr}|${Math.round(sim.camX * 2)}|${Math.round(sim.camY * 2)}|${Math.round(sim.scale * 1000)}|${isMovingCamera ? 1 : 0}|${fontFamilyRef.current}`;
 
-    // Fast path: when camera/layout are settled, ONLY animate GPU pulses without touching 2D canvases or node/edge buffers!
-    if (!staticDirty) {
-      if (sim.hoveredIdx !== -1 && hoverCardRef?.current && hoverCardRef.current.style.opacity !== '1') {
-        syncHoverCard(sim, w, h);
+    const geometryDirty = graphReplaced || positionsChanged || geoSig !== lastGeoSig;
+    const cameraDirty = resized || camMoved || movementJustStopped || camSig !== lastCamSig;
+
+    // Fast idle path: nothing moved — sync newly mounted minimap if needed, pulse GPU dots if flow is on, else stop RAF
+    if (!geometryDirty && !cameraDirty) {
+      if (minimapCanvasRef.current !== lastMinimapEl) {
+        if (minimapCanvasRef.current) {
+          lastMinimapFrameSig = '';
+          drawMinimap(sim, g, pal, w, h, dpr, focusIdx, false);
+        } else {
+          lastMinimapEl = null;
+        }
       }
-      if (flowOn && gl && glRes && flowEdgeCache.length > 0 && nowMs - lastPulseDrawMs >= 36) {
-        lastPulseDrawMs = nowMs;
-        const pCount = buildPulses(sim, nowMs * 0.001);
-        drawGlScene(w, h, dpr, sim, pCount);
-      } else if (!flowOn && nowMs - lastActiveMs > 320) {
-        idleTimerId = window.setTimeout(() => {
-          idleTimerId = null;
-          if (!disposed) rafId = window.requestAnimationFrame(renderFrame);
-        }, 64);
-        return;
+      if (flowOn && gl && glRes && flowEdgeCache.length > 0) {
+        if (nowMs - lastPulseDrawMs >= 36) {
+          lastPulseDrawMs = nowMs;
+          const pCount = buildPulses(sim, nowMs * 0.001);
+          drawGlScene(w, h, dpr, sim, pCount);
+        }
+        scheduleNextFrame();
+      } else if (sim.energy > 0.003 || camSettling) {
+        scheduleNextFrame();
       }
-      if (!disposed) rafId = window.requestAnimationFrame(renderFrame);
       return;
     }
 
-    lastSig = frameSig;
-    lastActiveMs = nowMs;
+    lastGeoSig = geoSig;
+    lastCamSig = camSig;
     lastPulseDrawMs = nowMs;
 
     ensureGraphMeta(g);
     ensureColorCache(g, colorBy, gitMap, gitCount);
     ensureSearchMask(g, q);
 
-    const invScale = 1 / Math.max(0.015, sim.scale);
-    const padWorld = 96 * invScale;
-    const viewRect: WorldRect = {
-      minX: sim.camX - w * 0.5 * invScale - padWorld,
-      maxX: sim.camX + w * 0.5 * invScale + padWorld,
-      minY: sim.camY - h * 0.5 * invScale - padWorld,
-      maxY: sim.camY + h * 0.5 * invScale + padWorld,
-    };
-
     const focusNeighbors =
       focusIdx !== -1
-        ? hopDepthRef.current === 2 ? g.getTwoHopSet(focusIdx) : g.neighborSets[focusIdx]
+        ? hopDepthRef.current === 2
+          ? g.getTwoHopSet(focusIdx)
+          : g.neighborSets[focusIdx]
         : null;
     const directNeighbors = focusIdx !== -1 ? g.neighborSets[focusIdx] : null;
-    // Aggressively batch non-focused edges on GPU during pan/zoom or medium+ graphs for silky 60fps interaction.
-    const useGpuEdgeBatch = Boolean(
-      gl && glRes && (g.edges.length > 48 || sim.scale < 0.75 || sim.isPanning || isZooming)
-    );
 
-    // Pass 1: Layout guides, distinct non-muddy cluster hulls, and curved Bezier edges
+    // TIER 1: Rebuild GPU node & edge buffers ONLY when geometry/selection/filter changed (NEVER on pan/zoom!)
+    if (geometryDirty) {
+      if (hullsDirty && showHullsRef.current && mode === 'force') {
+        rebuildCachedHulls(g, sim);
+      }
+
+      accentEdges = [];
+      flowEdgeCache = [];
+      let gpuEdgeCount = 0;
+      const canBatchGpu = Boolean(gl && glRes);
+      if (canBatchGpu) ensureEdgeScratch(g.edges.length);
+
+      for (let i = 0; i < g.edges.length; i++) {
+        const e = g.edges[i];
+        const x0 = sim.px[e.fromIdx];
+        const y0 = sim.py[e.fromIdx];
+        const x1 = sim.px[e.toIdx];
+        const y1 = sim.py[e.toIdx];
+
+        const isDirectFocus = focusIdx !== -1 && (e.fromIdx === focusIdx || e.toIdx === focusIdx);
+        const isTwoHopFocus =
+          focusIdx !== -1 &&
+          hopDepthRef.current === 2 &&
+          !isDirectFocus &&
+          (directNeighbors?.has(e.fromIdx) || directNeighbors?.has(e.toIdx)) &&
+          Boolean(focusNeighbors?.has(e.fromIdx) && focusNeighbors?.has(e.toIdx));
+        const isPathEdge = Boolean(hasPathHighlight && pathEdges?.has(e.id));
+        const isBlastEdge = Boolean(blastOn && blastEdges?.has(e.id));
+        // Strictly highlight cycle edges ONLY in the explicit Cycles filter (never on hover!)
+        const isCycleEdge = nodeFilter === 'cycles' && Boolean(cycleEdges?.has(e.id));
+
+        let alpha =
+          focusIdx === -1
+            ? e.kind === 'structure'
+              ? 0.2
+              : 0.42
+            : isDirectFocus
+              ? 0.92
+              : isTwoHopFocus
+                ? 0.4
+                : 0.04;
+        if (hasPathHighlight) alpha = isPathEdge ? 0.98 : 0.045;
+        else if (blastOn) alpha = isBlastEdge ? 0.94 : 0.04;
+        else if (nodeFilter === 'cycles') alpha = isCycleEdge ? 0.92 : 0.04;
+        else if (nodeFilter === 'orphans') alpha = 0.05;
+        else if (nodeFilter === 'hotspots') {
+          const bothHot = hotspots?.has(e.from) || hotspots?.has(e.to);
+          alpha = bothHot ? Math.max(alpha, 0.52) : 0.045;
+        }
+
+        let [r, gr, b] = EDGE_COLORS[e.kind];
+        if (isPathEdge) {
+          r = 0.13; gr = 0.83; b = 0.93;
+        } else if (isCycleEdge) {
+          r = 0.98; gr = 0.65; b = 0.15;
+        } else if (isBlastEdge) {
+          r = 0.98; gr = 0.68; b = 0.22;
+        }
+
+        const drawAs2dAccent =
+          !canBatchGpu ||
+          isDirectFocus ||
+          isPathEdge ||
+          isBlastEdge ||
+          (isCycleEdge && accentEdges.length < 180);
+
+        if (!drawAs2dAccent) {
+          const pOff = gpuEdgeCount * 4;
+          edgePosScratch[pOff] = x0;
+          edgePosScratch[pOff + 1] = y0;
+          edgePosScratch[pOff + 2] = x1;
+          edgePosScratch[pOff + 3] = y1;
+          const cOff = gpuEdgeCount * 8;
+          edgeColScratch[cOff] = r;
+          edgeColScratch[cOff + 1] = gr;
+          edgeColScratch[cOff + 2] = b;
+          edgeColScratch[cOff + 3] = alpha;
+          edgeColScratch[cOff + 4] = r;
+          edgeColScratch[cOff + 5] = gr;
+          edgeColScratch[cOff + 6] = b;
+          edgeColScratch[cOff + 7] = alpha;
+          gpuEdgeCount++;
+        } else {
+          accentEdges.push({
+            idx: i,
+            r,
+            g: gr,
+            b,
+            alpha,
+            width: isPathEdge ? 2.6 : isBlastEdge || isCycleEdge ? 2.1 : isDirectFocus ? 1.9 : e.kind === 'structure' ? 1 : 1.2,
+            arrow: (isDirectFocus || isPathEdge || isBlastEdge || isCycleEdge) && e.kind !== 'structure',
+            direct: isDirectFocus,
+          });
+        }
+
+        if (
+          flowOn &&
+          flowEdgeCache.length < MAX_PULSES &&
+          e.kind !== 'structure' &&
+          (hasPathHighlight
+            ? isPathEdge
+            : blastOn
+              ? isBlastEdge
+              : nodeFilter === 'cycles'
+                ? isCycleEdge
+                : focusIdx === -1 || isDirectFocus || isTwoHopFocus)
+        ) {
+          flowEdgeCache.push({
+            fromIdx: e.fromIdx,
+            toIdx: e.toIdx,
+            curveOffset: e.curveOffset,
+            batched: !drawAs2dAccent,
+            r,
+            g: gr,
+            b,
+            direct: isDirectFocus || isPathEdge || isBlastEdge || isCycleEdge,
+            phaseOffset: (i * 0.37) % 1,
+          });
+        }
+      }
+
+      if (gl && glRes) {
+        uploadedEdgeCount = gpuEdgeCount;
+        if (gpuEdgeCount > 0) {
+          glEdgePosCap = uploadFloatBuffer(glRes.edgePosBuf, edgePosScratch.subarray(0, gpuEdgeCount * 4), glEdgePosCap);
+          glEdgeColCap = uploadFloatBuffer(glRes.edgeColBuf, edgeColScratch.subarray(0, gpuEdgeCount * 8), glEdgeColCap);
+        }
+
+        uploadedNodeCount = 0;
+        if (count > 0 && sim.px.length === count) {
+          ensureNodeScratch(count);
+          const activeId = activeFileIdRef.current;
+          for (let i = 0; i < count; i++) {
+            const n = g.nodes[i];
+            const matchesSearch = searchMatchMask[i] === 1;
+            const isFocus = i === focusIdx;
+            const isDirect = directNeighbors?.has(i) ?? false;
+            const isTwoHop = focusNeighbors?.has(i) ?? false;
+            const isActiveFile = n.id === activeId;
+            const isInPath = Boolean(hasPathHighlight && pathNodes?.has(n.id));
+            const isInBlast = Boolean(blastOn && blastNodes?.has(n.id));
+            const isInCycle = nodeFilter === 'cycles' && Boolean(cycleNodes?.has(n.id));
+            const isDirtyGit = dirtyGitMask[i] === 1;
+
+            let filterMatch = true;
+            if (nodeFilter === 'hotspots') filterMatch = Boolean(hotspots?.has(n.id));
+            else if (nodeFilter === 'orphans') filterMatch = Boolean(orphans?.has(n.id));
+            else if (nodeFilter === 'cycles') filterMatch = isInCycle;
+
+            let alpha = 0.96;
+            if (!matchesSearch || !filterMatch) alpha = 0.14;
+            else if (hasPathHighlight) alpha = isInPath ? 1 : 0.14;
+            else if (blastOn) alpha = isInBlast ? 1 : 0.12;
+            else if (focusIdx !== -1 && !isFocus && !isTwoHop) alpha = 0.18;
+            else if (focusIdx !== -1 && !isFocus && !isDirect && isTwoHop) alpha = 0.65;
+
+            const glow =
+              isFocus || isInPath
+                ? 1.0
+                : isInBlast
+                  ? 0.85
+                  : isActiveFile
+                    ? 0.72
+                    : isDirtyGit
+                      ? 0.65
+                      : isInCycle
+                        ? 0.82
+                        : isDirect
+                          ? 0.56
+                          : isTwoHop
+                            ? 0.25
+                            : 0.1;
+
+            nodePosScratch[i * 2] = sim.px[i];
+            nodePosScratch[i * 2 + 1] = sim.py[i];
+            nodeSizeScratch[i] =
+              n.radius * (isFocus || isInPath ? 1.32 : isInBlast || isDirect ? 1.12 : isActiveFile ? 1.14 : 1.0);
+            nodeGlowScratch[i] = glow;
+            nodePinScratch[i] = pinned.has(n.id) ? 1.0 : 0.0;
+            nodeColScratch[i * 4] = isInPath ? 0.13 : resolvedRgb[i * 3];
+            nodeColScratch[i * 4 + 1] = isInPath ? 0.83 : resolvedRgb[i * 3 + 1];
+            nodeColScratch[i * 4 + 2] = isInPath ? 0.93 : resolvedRgb[i * 3 + 2];
+            nodeColScratch[i * 4 + 3] = alpha;
+          }
+          uploadedNodeCount = count;
+          glNodePosCap = uploadFloatBuffer(glRes.nodePosBuf, nodePosScratch.subarray(0, count * 2), glNodePosCap);
+          glNodeSizeCap = uploadFloatBuffer(glRes.nodeSizeBuf, nodeSizeScratch.subarray(0, count), glNodeSizeCap);
+          glNodeColCap = uploadFloatBuffer(glRes.nodeColBuf, nodeColScratch.subarray(0, count * 4), glNodeColCap);
+          glNodeGlowCap = uploadFloatBuffer(glRes.nodeGlowBuf, nodeGlowScratch.subarray(0, count), glNodeGlowCap);
+          glNodePinCap = uploadFloatBuffer(glRes.nodePinBuf, nodePinScratch.subarray(0, count), glNodePinCap);
+        }
+      }
+    }
+
+    // TIER 2: Fast screen-space draw pass (runs at 120fps on pan/zoom with ZERO buffer uploads!)
     edgeCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
     edgeCtx.clearRect(0, 0, w, h);
     const toScreenX = (wx: number) => (wx - sim.camX) * sim.scale + w * 0.5;
@@ -744,7 +1097,7 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): () => void 
       const cx = toScreenX(0);
       const cy = toScreenY(0);
       edgeCtx.save();
-      edgeCtx.strokeStyle = hexWithAlpha(pal.border, 0.48);
+      edgeCtx.strokeStyle = hexWithAlpha(pal.border, 0.45);
       edgeCtx.setLineDash([4, 6]);
       edgeCtx.lineWidth = 1;
       for (const ring of sim.radialRings) {
@@ -754,23 +1107,24 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): () => void 
         edgeCtx.arc(cx, cy, sr, 0, Math.PI * 2);
         edgeCtx.stroke();
       }
-      edgeCtx.setLineDash([]);
-      edgeCtx.font = `600 10px "${fontFamilyRef.current}", system-ui, sans-serif`;
-      edgeCtx.textAlign = 'center';
-      edgeCtx.textBaseline = 'middle';
-      for (const ring of sim.radialRings) {
-        const sr = ring.radius * sim.scale;
-        if (sr < 32) continue;
-        const label = `${ring.label} (${ring.count})`;
-        const tw = edgeCtx.measureText(label).width + 12;
-        const lx = cx;
-        const ly = cy - sr;
-        if (ly < -20 || ly > h + 20) continue;
-        edgeCtx.fillStyle = hexWithAlpha(pal.sidebarBg, 0.88);
-        drawRoundedRectPath(edgeCtx, lx - tw * 0.5, ly - 8, tw, 16, 6);
-        edgeCtx.fill();
-        edgeCtx.fillStyle = hexWithAlpha(pal.muted, 0.95);
-        edgeCtx.fillText(label, lx, ly);
+      if (!isMovingCamera) {
+        edgeCtx.setLineDash([]);
+        edgeCtx.font = `600 10px "${fontFamilyRef.current}", system-ui, sans-serif`;
+        edgeCtx.textAlign = 'center';
+        edgeCtx.textBaseline = 'middle';
+        for (const ring of sim.radialRings) {
+          const sr = ring.radius * sim.scale;
+          if (sr < 32) continue;
+          const ly = cy - sr;
+          if (ly < -20 || ly > h + 20) continue;
+          const label = `${ring.label} (${ring.count})`;
+          const tw = edgeCtx.measureText(label).width + 12;
+          edgeCtx.fillStyle = hexWithAlpha(pal.sidebarBg, 0.88);
+          drawRoundedRectPath(edgeCtx, cx - tw * 0.5, ly - 8, tw, 16, 5);
+          edgeCtx.fill();
+          edgeCtx.fillStyle = hexWithAlpha(pal.muted, 0.95);
+          edgeCtx.fillText(label, cx, ly);
+        }
       }
       edgeCtx.restore();
     }
@@ -789,289 +1143,139 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): () => void 
         const [r, gr, b] = band.rgb;
         const bw = Math.max(40, sx1 - sx0);
         const bhPx = Math.max(24, sy1 - sy0);
-        edgeCtx.fillStyle = `rgba(${Math.round(r * 255)}, ${Math.round(gr * 255)}, ${Math.round(b * 255)}, 0.038)`;
+        edgeCtx.fillStyle = `rgba(${Math.round(r * 255)}, ${Math.round(gr * 255)}, ${Math.round(b * 255)}, 0.036)`;
         edgeCtx.strokeStyle = `rgba(${Math.round(r * 255)}, ${Math.round(gr * 255)}, ${Math.round(b * 255)}, 0.2)`;
         edgeCtx.lineWidth = 1;
-        drawRoundedRectPath(edgeCtx, sx0, sy0, bw, bhPx, 12);
+        drawRoundedRectPath(edgeCtx, sx0, sy0, bw, bhPx, 5);
         edgeCtx.fill();
         edgeCtx.stroke();
-
-        const title = `${band.label} · ${band.count}`;
         edgeCtx.fillStyle = `rgba(${Math.round(r * 255)}, ${Math.round(gr * 255)}, ${Math.round(b * 255)}, 0.9)`;
-        edgeCtx.fillText(title, sx0 + 14, sy0 + 15);
+        edgeCtx.fillText(`${band.label} · ${band.count}`, sx0 + 12, sy0 + 15);
       }
       edgeCtx.restore();
     }
 
-    if (showHullsRef.current && mode === 'force' && g.clusters.length > 0 && count < 4000) {
-      const worldSpan = Math.max(
-        180,
-        Math.hypot(sim.worldBounds.maxX - sim.worldBounds.minX, sim.worldBounds.maxY - sim.worldBounds.minY)
-      );
-      edgeCtx.save();
-      edgeCtx.font = `600 10px "${fontFamilyRef.current}", system-ui, sans-serif`;
-      edgeCtx.textAlign = 'center';
-      edgeCtx.textBaseline = 'middle';
-      for (let ci = 0; ci < g.clusters.length; ci++) {
-        const cluster = g.clusters[ci];
-        let sumX = 0;
-        let sumY = 0;
-        for (let mi = 0; mi < cluster.members.length; mi++) {
-          const mIdx = cluster.members[mi];
-          sumX += sim.px[mIdx];
-          sumY += sim.py[mIdx];
-        }
-        const cx = sumX / cluster.members.length;
-        const cy = sumY / cluster.members.length;
-        let maxR = 42;
-        for (let mi = 0; mi < cluster.members.length; mi++) {
-          const mIdx = cluster.members[mi];
-          const dist = Math.hypot(sim.px[mIdx] - cx, sim.py[mIdx] - cy) + g.nodes[mIdx].radius + 22;
-          if (dist > maxR) maxR = dist;
-        }
-        // Skip giant outer hulls so overlapping ancestor folders never wash out the canvas.
-        if (maxR > worldSpan * 0.44) continue;
-        const sx = toScreenX(cx);
-        const sy = toScreenY(cy);
-        const sr = maxR * sim.scale;
-        if (sr < 18 || sx + sr < 0 || sx - sr > w || sy + sr < 0 || sy - sr > h) continue;
-        const [r, gr, b] = cluster.rgb;
-        const activeCluster = focusIdx === -1 || cluster.memberSet.has(focusIdx);
-        const dim = activeCluster ? 1 : 0.25;
-        edgeCtx.fillStyle = `rgba(${Math.round(r * 255)}, ${Math.round(gr * 255)}, ${Math.round(b * 255)}, ${(0.028 * dim).toFixed(3)})`;
-        edgeCtx.strokeStyle = `rgba(${Math.round(r * 255)}, ${Math.round(gr * 255)}, ${Math.round(b * 255)}, ${(0.24 * dim).toFixed(3)})`;
+    if (showHullsRef.current && mode === 'force') {
+      if (hullsDirty) rebuildCachedHulls(g, sim);
+      if (cachedHulls.length > 0) {
+        edgeCtx.save();
+        edgeCtx.font = `600 10px "${fontFamilyRef.current}", system-ui, sans-serif`;
+        edgeCtx.textAlign = 'center';
+        edgeCtx.textBaseline = 'middle';
         edgeCtx.lineWidth = 1;
-        edgeCtx.setLineDash([4, 5]);
-        edgeCtx.beginPath();
-        edgeCtx.arc(sx, sy, sr, 0, Math.PI * 2);
-        edgeCtx.fill();
-        edgeCtx.stroke();
-        edgeCtx.setLineDash([]);
+        for (let ci = 0; ci < cachedHulls.length; ci++) {
+          const hull = cachedHulls[ci];
+          const sx = toScreenX(hull.cx);
+          const sy = toScreenY(hull.cy);
+          const sr = hull.maxR * sim.scale;
+          if (sr < 18 || sx + sr < 0 || sx - sr > w || sy + sr < 0 || sy - sr > h) continue;
+          const [r, gr, b] = hull.rgb;
+          const activeCluster = focusIdx === -1 || hull.memberSet.has(focusIdx);
+          const dim = activeCluster ? 1 : 0.25;
+          edgeCtx.fillStyle = `rgba(${Math.round(r * 255)}, ${Math.round(gr * 255)}, ${Math.round(b * 255)}, ${(0.025 * dim).toFixed(3)})`;
+          edgeCtx.strokeStyle = `rgba(${Math.round(r * 255)}, ${Math.round(gr * 255)}, ${Math.round(b * 255)}, ${(0.22 * dim).toFixed(3)})`;
+          edgeCtx.setLineDash([4, 5]);
+          edgeCtx.beginPath();
+          edgeCtx.arc(sx, sy, sr, 0, Math.PI * 2);
+          edgeCtx.fill();
+          edgeCtx.stroke();
 
-        if (sr > 36 && sim.scale >= 0.22) {
-          const lbl = cluster.label;
-          const tw = Math.min(130, edgeCtx.measureText(lbl).width + 12);
-          const ly = sy - sr;
-          if (ly > 8 && ly < h - 8) {
-            edgeCtx.globalAlpha = dim;
-            edgeCtx.fillStyle = hexWithAlpha(pal.sidebarBg, 0.86);
-            drawRoundedRectPath(edgeCtx, sx - tw * 0.5, ly - 8, tw, 16, 6);
-            edgeCtx.fill();
-            edgeCtx.fillStyle = `rgb(${Math.round(r * 255)}, ${Math.round(gr * 255)}, ${Math.round(b * 255)})`;
-            edgeCtx.fillText(lbl, sx, ly, tw - 8);
-            edgeCtx.globalAlpha = 1;
+          if (!isMovingCamera && sr > 36 && sim.scale >= 0.24) {
+            const ly = sy - sr;
+            if (ly > 8 && ly < h - 8) {
+              edgeCtx.setLineDash([]);
+              edgeCtx.globalAlpha = dim;
+              edgeCtx.fillStyle = hexWithAlpha(pal.sidebarBg, 0.88);
+              drawRoundedRectPath(edgeCtx, sx - hull.labelW * 0.5, ly - 8, hull.labelW, 16, 4);
+              edgeCtx.fill();
+              edgeCtx.fillStyle = `rgb(${Math.round(r * 255)}, ${Math.round(gr * 255)}, ${Math.round(b * 255)})`;
+              edgeCtx.fillText(hull.label, sx, ly, hull.labelW - 8);
+              edgeCtx.globalAlpha = 1;
+            }
           }
         }
+        edgeCtx.restore();
       }
-      edgeCtx.restore();
     }
 
-    let gpuEdgeCount = 0;
-    flowEdgeCache = [];
+    // Draw only the tiny set of curved 2D accent edges (focused, path, blast, or explicit cycle filter)
     const directRelationLabels: Array<{ x: number; y: number; text: string; color: string }> = [];
-    const collectRelationLabels = focusIdx !== -1 && directNeighbors !== null && directNeighbors.size <= 14 && sim.scale >= 0.34;
-    if (useGpuEdgeBatch) ensureEdgeScratch(g.edges.length);
+    const collectRelationLabels =
+      !isMovingCamera && focusIdx !== -1 && directNeighbors !== null && directNeighbors.size <= 12 && sim.scale >= 0.42;
 
-    for (let i = 0; i < g.edges.length; i++) {
-      const e = g.edges[i];
+    for (let k = 0; k < accentEdges.length; k++) {
+      const ae = accentEdges[k];
+      const e = g.edges[ae.idx];
+      if (!e || e.fromIdx >= sim.px.length || e.toIdx >= sim.px.length) continue;
       const x0 = sim.px[e.fromIdx];
       const y0 = sim.py[e.fromIdx];
       const x1 = sim.px[e.toIdx];
       const y1 = sim.py[e.toIdx];
-      if (!isSegmentInFrustum(x0, y0, x1, y1, viewRect)) continue;
-
-      const isDirectFocus = focusIdx !== -1 && (e.fromIdx === focusIdx || e.toIdx === focusIdx);
-      const isTwoHopFocus =
-        focusIdx !== -1 &&
-        hopDepthRef.current === 2 &&
-        !isDirectFocus &&
-        (directNeighbors?.has(e.fromIdx) || directNeighbors?.has(e.toIdx)) &&
-        Boolean(focusNeighbors?.has(e.fromIdx) && focusNeighbors?.has(e.toIdx));
-      const isPathEdge = Boolean(hasPathHighlight && pathEdges?.has(e.id));
-      const isBlastEdge = Boolean(blastOn && blastEdges?.has(e.id));
-      const isCycleEdge = Boolean((nodeFilter === 'cycles' || (focusIdx !== -1 && cycleNodes?.has(g.nodes[focusIdx].id))) && cycleEdges?.has(e.id));
-
-      let alpha =
-        focusIdx === -1 ? (e.kind === 'structure' ? 0.22 : 0.44) : isDirectFocus ? 0.92 : isTwoHopFocus ? 0.42 : 0.045;
-      if (hasPathHighlight) alpha = isPathEdge ? 0.98 : 0.05;
-      else if (blastOn) alpha = isBlastEdge ? 0.94 : 0.04;
-      else if (nodeFilter === 'cycles') alpha = isCycleEdge ? 0.95 : 0.045;
-      else if (nodeFilter === 'orphans') alpha = 0.06;
-      else if (nodeFilter === 'hotspots') {
-        const bothHot = hotspots?.has(e.from) || hotspots?.has(e.to);
-        alpha = bothHot ? Math.max(alpha, 0.55) : 0.05;
-      }
-
-      let [r, gr, b] = EDGE_COLORS[e.kind];
-      if (isPathEdge) { r = 0.13; gr = 0.83; b = 0.93; }
-      else if (isCycleEdge) { r = 0.98; gr = 0.65; b = 0.15; }
-      else if (isBlastEdge) { r = 0.98; gr = 0.68; b = 0.22; }
-
-      const batchedThisEdge = useGpuEdgeBatch && !isDirectFocus && !isPathEdge && !isBlastEdge && !isCycleEdge;
-      if (batchedThisEdge) {
-        const pOff = gpuEdgeCount * 4;
-        edgePosScratch[pOff] = x0;
-        edgePosScratch[pOff + 1] = y0;
-        edgePosScratch[pOff + 2] = x1;
-        edgePosScratch[pOff + 3] = y1;
-        const cOff = gpuEdgeCount * 8;
-        edgeColScratch[cOff] = r; edgeColScratch[cOff + 1] = gr; edgeColScratch[cOff + 2] = b; edgeColScratch[cOff + 3] = alpha;
-        edgeColScratch[cOff + 4] = r; edgeColScratch[cOff + 5] = gr; edgeColScratch[cOff + 6] = b; edgeColScratch[cOff + 7] = alpha;
-        gpuEdgeCount++;
-      } else {
-        const [cx, cy] = computeControlPoint(x0, y0, x1, y1, e.curveOffset);
-        const sx0 = toScreenX(x0);
-        const sy0 = toScreenY(y0);
-        const scx = toScreenX(cx);
-        const scy = toScreenY(cy);
-        const sx1 = toScreenX(x1);
-        const sy1 = toScreenY(y1);
-
-        edgeCtx.strokeStyle = `rgba(${Math.round(r * 255)}, ${Math.round(gr * 255)}, ${Math.round(b * 255)}, ${alpha})`;
-        edgeCtx.lineWidth = isPathEdge ? 2.8 : isBlastEdge || isCycleEdge ? 2.3 : isDirectFocus ? 2.0 : e.kind === 'structure' ? 1 : 1.25;
-        edgeCtx.beginPath();
-        edgeCtx.moveTo(sx0, sy0);
-        edgeCtx.quadraticCurveTo(scx, scy, sx1, sy1);
-        edgeCtx.stroke();
-
-        if ((isDirectFocus || isPathEdge || isBlastEdge || isCycleEdge) && e.kind !== 'structure') {
-          const [ax, ay] = evalQuadBezier(sx0, sy0, scx, scy, sx1, sy1, 0.82);
-          const [bx, by] = evalQuadBezier(sx0, sy0, scx, scy, sx1, sy1, 0.78);
-          const ang = Math.atan2(ay - by, ax - bx);
-          edgeCtx.fillStyle = `rgba(${Math.round(r * 255)}, ${Math.round(gr * 255)}, ${Math.round(b * 255)}, 0.96)`;
-          edgeCtx.beginPath();
-          edgeCtx.moveTo(ax, ay);
-          edgeCtx.lineTo(ax - 7.5 * Math.cos(ang - 0.42), ay - 7.5 * Math.sin(ang - 0.42));
-          edgeCtx.lineTo(ax - 7.5 * Math.cos(ang + 0.42), ay - 7.5 * Math.sin(ang + 0.42));
-          edgeCtx.closePath();
-          edgeCtx.fill();
-        }
-
-        if (collectRelationLabels && isDirectFocus && e.kind !== 'structure') {
-          const [mx, my] = evalQuadBezier(sx0, sy0, scx, scy, sx1, sy1, 0.5);
-          directRelationLabels.push({
-            x: mx,
-            y: my,
-            text: shortRelationLabel(e.relation),
-            color: `rgb(${Math.round(r * 255)}, ${Math.round(gr * 255)}, ${Math.round(b * 255)})`,
-          });
-        }
-      }
-
+      const sx0 = toScreenX(x0);
+      const sy0 = toScreenY(y0);
+      const sx1 = toScreenX(x1);
+      const sy1 = toScreenY(y1);
       if (
-        flowOn &&
-        flowEdgeCache.length < MAX_PULSES &&
-        e.kind !== 'structure' &&
-        (hasPathHighlight ? isPathEdge : blastOn ? isBlastEdge : nodeFilter === 'cycles' ? isCycleEdge : focusIdx === -1 || isDirectFocus || isTwoHopFocus)
+        (sx0 < -80 && sx1 < -80) ||
+        (sx0 > w + 80 && sx1 > w + 80) ||
+        (sy0 < -80 && sy1 < -80) ||
+        (sy0 > h + 80 && sy1 > h + 80)
       ) {
-        flowEdgeCache.push({
-          fromIdx: e.fromIdx,
-          toIdx: e.toIdx,
-          curveOffset: e.curveOffset,
-          batched: batchedThisEdge,
-          r,
-          g: gr,
-          b,
-          direct: isDirectFocus || isPathEdge || isBlastEdge || isCycleEdge,
-          phaseOffset: (i * 0.37) % 1,
+        continue;
+      }
+      const [cx, cy] = computeControlPoint(x0, y0, x1, y1, e.curveOffset);
+      const scx = toScreenX(cx);
+      const scy = toScreenY(cy);
+      const rgbStr = `${Math.round(ae.r * 255)}, ${Math.round(ae.g * 255)}, ${Math.round(ae.b * 255)}`;
+
+      edgeCtx.strokeStyle = `rgba(${rgbStr}, ${ae.alpha})`;
+      edgeCtx.lineWidth = ae.width;
+      edgeCtx.beginPath();
+      edgeCtx.moveTo(sx0, sy0);
+      edgeCtx.quadraticCurveTo(scx, scy, sx1, sy1);
+      edgeCtx.stroke();
+
+      if (ae.arrow && !isMovingCamera) {
+        const [ax, ay] = evalQuadBezier(sx0, sy0, scx, scy, sx1, sy1, 0.82);
+        const [bx, by] = evalQuadBezier(sx0, sy0, scx, scy, sx1, sy1, 0.78);
+        const ang = Math.atan2(ay - by, ax - bx);
+        edgeCtx.fillStyle = `rgba(${rgbStr}, 0.94)`;
+        edgeCtx.beginPath();
+        edgeCtx.moveTo(ax, ay);
+        edgeCtx.lineTo(ax - 7 * Math.cos(ang - 0.42), ay - 7 * Math.sin(ang - 0.42));
+        edgeCtx.lineTo(ax - 7 * Math.cos(ang + 0.42), ay - 7 * Math.sin(ang + 0.42));
+        edgeCtx.closePath();
+        edgeCtx.fill();
+      }
+
+      if (collectRelationLabels && ae.direct && e.kind !== 'structure') {
+        const [mx, my] = evalQuadBezier(sx0, sy0, scx, scy, sx1, sy1, 0.5);
+        directRelationLabels.push({
+          x: mx,
+          y: my,
+          text: shortRelationLabel(e.relation),
+          color: `rgb(${rgbStr})`,
         });
       }
     }
 
-    // Pass 2: Stream static GPU buffers via bufferSubData (zero reallocation), then draw
+    // Draw GPU pass (nodes + batched GPU edges + optional pulses)
     if (gl && glRes) {
-      uploadedEdgeCount = gpuEdgeCount;
-      if (gpuEdgeCount > 0) {
-        glEdgePosCap = uploadFloatBuffer(glRes.edgePosBuf, edgePosScratch.subarray(0, gpuEdgeCount * 4), glEdgePosCap);
-        glEdgeColCap = uploadFloatBuffer(glRes.edgeColBuf, edgeColScratch.subarray(0, gpuEdgeCount * 8), glEdgeColCap);
-      }
-
-      uploadedNodeCount = 0;
-      if (count > 0 && sim.px.length === count) {
-        ensureNodeScratch(count);
-        let visCount = 0;
-        const activeId = activeFileIdRef.current;
-        for (let i = 0; i < count; i++) {
-          const x = sim.px[i];
-          const y = sim.py[i];
-          if (x < viewRect.minX || x > viewRect.maxX || y < viewRect.minY || y > viewRect.maxY) continue;
-          const n = g.nodes[i];
-          const matchesSearch = searchMatchMask[i] === 1;
-          const isFocus = i === focusIdx;
-          const isDirect = directNeighbors?.has(i) ?? false;
-          const isTwoHop = focusNeighbors?.has(i) ?? false;
-          const isActiveFile = n.id === activeId;
-          const isInPath = Boolean(hasPathHighlight && pathNodes?.has(n.id));
-          const isInBlast = Boolean(blastOn && blastNodes?.has(n.id));
-          const isInCycle = Boolean(cycleNodes?.has(n.id));
-          const isDirtyGit = dirtyGitMask[i] === 1;
-
-          let filterMatch = true;
-          if (nodeFilter === 'hotspots') filterMatch = Boolean(hotspots?.has(n.id));
-          else if (nodeFilter === 'orphans') filterMatch = Boolean(orphans?.has(n.id));
-          else if (nodeFilter === 'cycles') filterMatch = isInCycle;
-
-          let alpha = 0.96;
-          if (!matchesSearch || !filterMatch) alpha = 0.14;
-          else if (hasPathHighlight) alpha = isInPath ? 1 : 0.14;
-          else if (blastOn) alpha = isInBlast ? 1 : 0.12;
-          else if (focusIdx !== -1 && !isFocus && !isTwoHop) alpha = 0.18;
-          else if (focusIdx !== -1 && !isFocus && !isDirect && isTwoHop) alpha = 0.65;
-
-          const glow =
-            isFocus || isInPath
-              ? 1.0
-              : isInBlast
-                ? 0.85
-                : isActiveFile
-                  ? 0.72
-                  : isDirtyGit
-                    ? 0.68
-                    : nodeFilter === 'cycles' && isInCycle
-                      ? 0.82
-                      : isDirect
-                        ? 0.58
-                        : isTwoHop
-                          ? 0.28
-                          : 0.12;
-
-          nodePosScratch[visCount * 2] = x;
-          nodePosScratch[visCount * 2 + 1] = y;
-          nodeSizeScratch[visCount] = n.radius * (isFocus || isInPath ? 1.35 : isInBlast || isDirect ? 1.14 : isActiveFile ? 1.16 : 1.0);
-          nodeGlowScratch[visCount] = glow;
-          nodePinScratch[visCount] = pinned.has(n.id) ? 1.0 : 0.0;
-          nodeColScratch[visCount * 4] = isInPath ? 0.13 : resolvedRgb[i * 3];
-          nodeColScratch[visCount * 4 + 1] = isInPath ? 0.83 : resolvedRgb[i * 3 + 1];
-          nodeColScratch[visCount * 4 + 2] = isInPath ? 0.93 : resolvedRgb[i * 3 + 2];
-          nodeColScratch[visCount * 4 + 3] = alpha;
-          visCount++;
-        }
-        uploadedNodeCount = visCount;
-        if (visCount > 0) {
-          glNodePosCap = uploadFloatBuffer(glRes.nodePosBuf, nodePosScratch.subarray(0, visCount * 2), glNodePosCap);
-          glNodeSizeCap = uploadFloatBuffer(glRes.nodeSizeBuf, nodeSizeScratch.subarray(0, visCount), glNodeSizeCap);
-          glNodeColCap = uploadFloatBuffer(glRes.nodeColBuf, nodeColScratch.subarray(0, visCount * 4), glNodeColCap);
-          glNodeGlowCap = uploadFloatBuffer(glRes.nodeGlowBuf, nodeGlowScratch.subarray(0, visCount), glNodeGlowCap);
-          glNodePinCap = uploadFloatBuffer(glRes.nodePinBuf, nodePinScratch.subarray(0, visCount), glNodePinCap);
-        }
-      }
-
       const pCount = flowOn ? buildPulses(sim, nowMs * 0.001) : 0;
       drawGlScene(w, h, dpr, sim, pCount);
     } else {
       for (let i = 0; i < count; i++) {
-        const x = sim.px[i];
-        const y = sim.py[i];
-        if (x < viewRect.minX || x > viewRect.maxX || y < viewRect.minY || y > viewRect.maxY) continue;
-        const n = g.nodes[i];
-        edgeCtx.fillStyle = n.color;
+        const sx = toScreenX(sim.px[i]);
+        const sy = toScreenY(sim.py[i]);
+        if (sx < -24 || sx > w + 24 || sy < -24 || sy > h + 24) continue;
+        edgeCtx.fillStyle = g.nodes[i].color;
         edgeCtx.beginPath();
-        edgeCtx.arc(toScreenX(x), toScreenY(y), Math.max(4, n.radius * sim.scale * 0.72), 0, Math.PI * 2);
+        edgeCtx.arc(sx, sy, Math.max(4, g.nodes[i].radius * sim.scale * 0.72), 0, Math.PI * 2);
         edgeCtx.fill();
       }
     }
 
-    // Pass 3: Collision-free retina labels + pill-backed hover/focus labels + relation micro-pills
+    // Pass 3: Crisp collision-free labels
     labelCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
     labelCtx.clearRect(0, 0, w, h);
     labelCtx.textAlign = 'center';
@@ -1079,15 +1283,14 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): () => void 
     const labelFontSize = Math.max(10, Math.min(12.5, 11 * Math.pow(Math.max(0.25, sim.scale), 0.25)));
     labelCtx.font = `500 ${labelFontSize.toFixed(1)}px "${fontFamilyRef.current}", monospace`;
 
-    // Direct edge relation micro-labels while hovering/selecting a node
     if (directRelationLabels.length > 0) {
       labelCtx.font = `500 9.5px "${fontFamilyRef.current}", system-ui, sans-serif`;
       for (const rl of directRelationLabels) {
         const tw = labelCtx.measureText(rl.text).width + 10;
-        labelCtx.fillStyle = hexWithAlpha(pal.sidebarBg, 0.9);
-        drawRoundedRectPath(labelCtx, rl.x - tw * 0.5, rl.y - 7.5, tw, 15, 5);
+        labelCtx.fillStyle = hexWithAlpha(pal.sidebarBg, 0.92);
+        drawRoundedRectPath(labelCtx, rl.x - tw * 0.5, rl.y - 7.5, tw, 15, 4);
         labelCtx.fill();
-        labelCtx.strokeStyle = hexWithAlpha(pal.border, 0.7);
+        labelCtx.strokeStyle = hexWithAlpha(pal.border, 0.65);
         labelCtx.lineWidth = 0.75;
         labelCtx.stroke();
         labelCtx.fillStyle = rl.color;
@@ -1097,7 +1300,7 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): () => void 
     }
 
     labelGrid.reset(w, h);
-    const maxLabels = sim.scale < 0.25 ? 28 : sim.scale < 0.5 ? 60 : 150;
+    const maxLabels = sim.scale < 0.25 ? 24 : sim.scale < 0.5 ? 56 : 130;
     let drawnLabels = 0;
 
     const tryDrawLabel = (i: number, forceImportant: boolean, withPill: boolean) => {
@@ -1116,19 +1319,20 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): () => void 
 
       if (!forceImportant && !isFocus && !isNeighbor && !isActiveFile && sim.scale < 0.4 && n.degree < 3 && !q) return;
 
-      const textW = withPill ? labelCtx.measureText(n.label).width : Math.min(180, Math.max(40, n.label.length * labelFontSize * 0.62));
+      const textW = withPill
+        ? labelCtx.measureText(n.label).width
+        : Math.min(180, Math.max(40, n.label.length * labelFontSize * 0.62));
       const padX = withPill ? 7 : 2;
       const boxW = textW + padX * 2;
       const boxH = labelFontSize + (withPill ? 7 : 4);
       const nodeScreenR = Math.max(7, n.radius * sim.scale * (isFocus ? 1.1 : 0.85));
-      // Draw the focused/hovered label cleanly ABOVE its node so it stands out immediately.
       const cyLabel = isFocus ? sy - nodeScreenR - boxH * 0.5 - 6 : sy + nodeScreenR + boxH * 0.5 + 5;
 
       if (!isFocus && !labelGrid.tryPlace(sx - boxW * 0.5, cyLabel - boxH * 0.5, sx + boxW * 0.5, cyLabel + boxH * 0.5)) {
         return;
       }
 
-      let alpha = 0.88;
+      let alpha = 0.86;
       if (!matchesSearch) alpha = 0.14;
       else if (focusIdx !== -1 && !isFocus && !isNeighbor) alpha = 0.14;
       else if (isFocus || isDirect || isActiveFile) alpha = 1;
@@ -1136,7 +1340,7 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): () => void 
       labelCtx.globalAlpha = alpha;
       if (withPill) {
         labelCtx.fillStyle = hexWithAlpha(pal.sidebarBg, isFocus ? 0.96 : 0.9);
-        drawRoundedRectPath(labelCtx, sx - boxW * 0.5, cyLabel - boxH * 0.5, boxW, boxH, 6);
+        drawRoundedRectPath(labelCtx, sx - boxW * 0.5, cyLabel - boxH * 0.5, boxW, boxH, 4);
         labelCtx.fill();
         labelCtx.strokeStyle = isFocus ? hexWithAlpha(n.color, 0.85) : hexWithAlpha(pal.border, 0.65);
         labelCtx.lineWidth = isFocus ? 1.2 : 0.8;
@@ -1153,17 +1357,16 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): () => void 
       const activeIdx = g.idxMap.get(activeFileIdRef.current);
       if (activeIdx !== undefined && activeIdx !== focusIdx) tryDrawLabel(activeIdx, true, focusIdx === -1);
     }
-    if (focusIdx !== -1 && directNeighbors && directNeighbors.size <= 16) {
+    if (!isMovingCamera && focusIdx !== -1 && directNeighbors && directNeighbors.size <= 14) {
       for (const nIdx of directNeighbors) {
         if (nIdx !== focusIdx) tryDrawLabel(nIdx, true, true);
       }
     }
 
-    const isMovingCamera = sim.isPanning || isZooming || sim.dragIdx !== -1;
-    if (!isMovingCamera || count <= 80) {
+    if (!isMovingCamera || count <= 60) {
       const order = sim.labelPriority;
       const orderLen = order.length === count ? count : 0;
-      const capLabels = isMovingCamera ? Math.min(maxLabels, 28) : maxLabels;
+      const capLabels = isMovingCamera ? Math.min(maxLabels, 24) : maxLabels;
       for (let k = 0; k < count && drawnLabels < capLabels; k++) {
         const idx = orderLen ? order[k] : k;
         if (idx === focusIdx) continue;
@@ -1171,7 +1374,8 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): () => void 
         tryDrawLabel(idx, false, false);
       }
     }
-    // Draw folded folder count badges (+N) and shortest-path step numbers (1, 2, 3...)
+
+    // Folded folder badges (+N)
     for (let i = 0; i < count; i++) {
       if (i >= sim.px.length) break;
       const n = g.nodes[i];
@@ -1183,7 +1387,7 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): () => void 
       labelCtx.font = `700 9px "${fontFamilyRef.current}", system-ui, sans-serif`;
       const bw = Math.max(18, labelCtx.measureText(badge).width + 8);
       labelCtx.fillStyle = '#0F172A';
-      drawRoundedRectPath(labelCtx, sx - bw * 0.5, sy - 7, bw, 14, 7);
+      drawRoundedRectPath(labelCtx, sx - bw * 0.5, sy - 7, bw, 14, 4);
       labelCtx.fill();
       labelCtx.strokeStyle = '#7DD3FC';
       labelCtx.lineWidth = 1;
@@ -1211,76 +1415,26 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): () => void 
       });
     }
 
-    labelCtx.font = `500 ${labelFontSize.toFixed(1)}px "${fontFamilyRef.current}", monospace`;
     labelCtx.globalAlpha = 1;
 
-    syncHoverCard(sim, w, h);
+    // Pass 4: Fast cached minimap (only draws if sidebar minimap is mounted)
+    drawMinimap(sim, g, pal, w, h, dpr, focusIdx, graphReplaced || positionsChanged);
 
-    // Pass 4: Cached interactive minimap
-    const mm = minimapCanvasRef.current;
-    const minimapSig = `${Math.round(sim.camX)}|${Math.round(sim.camY)}|${Math.round(sim.scale * 200)}|${focusIdx}|${pal.bg}`;
-    if (mm && count > 0 && (resized || graphReplaced || positionsChanged || minimapSig !== lastMinimapSig)) {
-      lastMinimapSig = minimapSig;
-      const mw = 136;
-      const mh = 88;
-      if (mm.width !== Math.floor(mw * dpr) || mm.height !== Math.floor(mh * dpr)) {
-        mm.width = Math.floor(mw * dpr);
-        mm.height = Math.floor(mh * dpr);
-      }
-      const mctx = mm.getContext('2d');
-      if (mctx) {
-        mctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        mctx.clearRect(0, 0, mw, mh);
-        const b = sim.worldBounds;
-        const spanX = Math.max(120, b.maxX - b.minX);
-        const spanY = Math.max(100, b.maxY - b.minY);
-        const mScale = Math.min((mw - 14) / spanX, (mh - 14) / spanY);
-        const ox = (mw - spanX * mScale) * 0.5;
-        const oy = (mh - spanY * mScale) * 0.5;
-        const mx = (wx: number) => ox + (wx - b.minX) * mScale;
-        const my = (wy: number) => oy + (wy - b.minY) * mScale;
-
-        const edgeStride = Math.max(1, Math.floor(g.edges.length / 800));
-        mctx.strokeStyle = hexWithAlpha(pal.border, 0.35);
-        mctx.lineWidth = 0.6;
-        mctx.beginPath();
-        for (let ei = 0; ei < g.edges.length; ei += edgeStride) {
-          const e = g.edges[ei];
-          if (e.fromIdx >= sim.px.length || e.toIdx >= sim.px.length) continue;
-          mctx.moveTo(mx(sim.px[e.fromIdx]), my(sim.py[e.fromIdx]));
-          mctx.lineTo(mx(sim.px[e.toIdx]), my(sim.py[e.toIdx]));
-        }
-        mctx.stroke();
-
-        const nodeStride = Math.max(1, Math.floor(count / 1200));
-        for (let i = 0; i < count; i += nodeStride) {
-          if (i >= sim.px.length) break;
-          mctx.fillStyle = i === focusIdx ? '#79C0FF' : g.nodes[i].color;
-          mctx.beginPath();
-          mctx.arc(mx(sim.px[i]), my(sim.py[i]), i === focusIdx ? 2.6 : 1.7, 0, Math.PI * 2);
-          mctx.fill();
-        }
-
-        const viewW = w / Math.max(0.015, sim.scale);
-        const viewH = h / Math.max(0.015, sim.scale);
-        mctx.strokeStyle = 'rgba(121, 192, 255, 0.85)';
-        mctx.fillStyle = 'rgba(121, 192, 255, 0.08)';
-        mctx.lineWidth = 1;
-        mctx.fillRect(mx(sim.camX - viewW * 0.5), my(sim.camY - viewH * 0.5), viewW * mScale, viewH * mScale);
-        mctx.strokeRect(mx(sim.camX - viewW * 0.5), my(sim.camY - viewH * 0.5), viewW * mScale, viewH * mScale);
-      }
+    // Keep animating ONLY while physics/camera are actively moving or flow pulses are enabled
+    if (sim.energy > 0.003 || camSettling || sim.isPanning || sim.dragIdx !== -1 || (flowOn && flowEdgeCache.length > 0)) {
+      scheduleNextFrame();
     }
-
-    if (!disposed) rafId = window.requestAnimationFrame(renderFrame);
   };
 
-  rafId = window.requestAnimationFrame(renderFrame);
-  return () => {
-    disposed = true;
-    window.cancelAnimationFrame(rafId);
-    if (idleTimerId !== null) window.clearTimeout(idleTimerId);
-    ro.disconnect();
-    window.removeEventListener('resize', onWinResizeOrScroll);
-    window.removeEventListener('scroll', onWinResizeOrScroll, true);
+  scheduleNextFrame();
+
+  return {
+    wake,
+    dispose: () => {
+      disposed = true;
+      if (rafId !== 0) window.cancelAnimationFrame(rafId);
+      ro.disconnect();
+      window.removeEventListener('resize', onWinResize);
+    },
   };
 }

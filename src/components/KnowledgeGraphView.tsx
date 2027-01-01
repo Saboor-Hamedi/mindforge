@@ -1,14 +1,12 @@
 /**
  * @file src/components/KnowledgeGraphView.tsx
- * @description Interactive WebGL + Canvas architecture graph orchestrator.
- * Delegates topology extraction & layout math to graphTopology.ts, cycle/path/
- * blast-radius/color/peek intelligence to graphAnalysis.ts, bounded workspace
- * persistence & PNG/SVG export to graphPersistence.ts, GPU shaders to
- * graphShaders.ts, triple-pass RAF rendering to graphRenderLoop.ts, hover
- * preview to GraphHoverCard.tsx, and HUD panes to GraphOverlays.tsx &
- * GraphInspectorPanel.tsx.
+ * @description Lean, high-performance WebGL + Canvas knowledge graph orchestrator.
+ * Features a pure full-bleed canvas with an on-demand GPU render loop (zero idle
+ * CPU/GPU, zero React re-renders on hover/pan/zoom) and a fully collapsible,
+ * strictly memoized right sidebar.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { PanelRightOpen, Route, X } from 'lucide-react';
 import { FileWithPath, ThemePalette, WorkspaceNode } from '../types';
 import { hexWithAlpha } from '../data/themes';
 import { buildNodePathMap, extractFileSymbols } from '../utils/workspace';
@@ -34,11 +32,9 @@ import {
   computeBlastRadius,
   computeDependencyMetrics,
   detectCycleMembers,
-  extractCodePeek,
   findShortestPath,
   GraphColorBy,
   GraphNodeFilter,
-  normalizeGitKey,
   resolveNodeColor,
 } from '../features/graph/graphAnalysis';
 import {
@@ -48,10 +44,12 @@ import {
   loadGraphPrefs,
   saveGraphPrefs,
 } from '../features/graph/graphPersistence';
-import { GraphSimState, startGraphRenderLoop } from '../features/graph/graphRenderLoop';
-import { GraphOverlays } from '../features/graph/GraphOverlays';
-import { GraphInspectorPanel } from '../features/graph/GraphInspectorPanel';
-import { GraphHoverCard, HoverRelationSummary } from '../features/graph/GraphHoverCard';
+import {
+  GraphRenderLoopHandle,
+  GraphSimState,
+  startGraphRenderLoop,
+} from '../features/graph/graphRenderLoop';
+import { GraphSidebar } from '../features/graph/GraphSidebar';
 
 interface KnowledgeGraphViewProps {
   isActive?: boolean;
@@ -118,14 +116,14 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
 }) => {
   const initialPrefs = useMemo(() => loadGraphPrefs(workspaceRootPath), [workspaceRootPath]);
 
+  const [sidebarOpen, setSidebarOpen] = useState<boolean>(() => initialPrefs?.sidebarOpen ?? false);
   const [search, setSearch] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [disabledLayers, setDisabledLayers] = useState<Set<GraphEdgeKind>>(new Set());
   const [layoutMode, setLayoutMode] = useState<GraphLayoutMode>(() => initialPrefs?.layoutMode ?? 'force');
   const [colorBy, setColorBy] = useState<GraphColorBy>(() => initialPrefs?.colorBy ?? 'language');
   const [nodeFilter, setNodeFilter] = useState<GraphNodeFilter>('all');
-  const [flowEnabled, setFlowEnabled] = useState(true);
+  const [flowEnabled, setFlowEnabled] = useState(false);
   const [showHulls, setShowHulls] = useState(true);
   const [hopDepth, setHopDepth] = useState<1 | 2>(1);
   const [pinnedIds, setPinnedIds] = useState<Set<string>>(() => new Set(initialPrefs?.pinnedIds ?? []));
@@ -143,11 +141,12 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
   const labelCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const minimapCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const zoomLabelRef = useRef<HTMLButtonElement | null>(null);
-  const hoverCardRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const loopHandleRef = useRef<GraphRenderLoopHandle | null>(null);
   const needsFitRef = useRef(false);
   const saveTimerRef = useRef<number | null>(null);
   const lastWsKeyRef = useRef<string>(graphWorkspaceKey(workspaceRootPath));
+
   const pendingSavedCamRef = useRef<{ camX: number; camY: number; scale: number } | null>(
     initialPrefs &&
       typeof initialPrefs.camX === 'number' &&
@@ -160,23 +159,17 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
     initialPrefs?.positions ?? null
   );
 
-  // Freeze workspace snapshot while graph tab is hidden so typing in the editor never re-parses topology in the background.
-  const frozenInputRef = useRef<{
-    nodes: WorkspaceNode[];
-    files: FileWithPath[];
-    excludePatterns: string[];
-    highlight: string;
-  }>({ nodes, files, excludePatterns, highlight: palette.highlight });
+  // Freeze workspace snapshot while graph tab is hidden so editor typing never re-parses topology.
+  const frozenInputRef = useRef({ nodes, files, excludePatterns });
   if (isActive) {
-    frozenInputRef.current = { nodes, files, excludePatterns, highlight: palette.highlight };
+    frozenInputRef.current = { nodes, files, excludePatterns };
   }
   const activeNodesInput = frozenInputRef.current.nodes;
   const activeFilesInput = frozenInputRef.current.files;
   const activeExcludeInput = frozenInputRef.current.excludePatterns;
   const initialHighlightRef = useRef(palette.highlight);
 
-  // Strictly exclude internal IDE files, user excludePatterns, and binary/image assets (matching AI scope)
-  const { visibleNodes, visibleFiles, fullTopology } = useMemo(() => {
+  const { visibleFiles, fullTopology } = useMemo(() => {
     const pathMap = buildNodePathMap(activeNodesInput);
     const userNodes = filterWorkspaceUserNodes(activeNodesInput, pathMap);
     const filteredNodes = filterVisibleNodes(userNodes, activeExcludeInput, pathMap);
@@ -185,7 +178,6 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
       (f) => !isBinaryOrDataUriFile(f.path, f.content)
     );
 
-    // Prune folders that hold zero visible files (directly or via descendants) to avoid ghost clutter.
     const keepIds = new Set<string>();
     const nodeById = new Map<string, WorkspaceNode>();
     for (const n of filteredNodes) nodeById.set(n.id, n);
@@ -204,11 +196,10 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
     }
     const prunedNodes = filteredNodes.filter((n) => n.kind !== 'folder' || keepIds.has(n.id));
     const topo = buildGraphTopology(prunedNodes, textVisibleFiles, activeNodesInput, initialHighlightRef.current, pathMap);
-    return { visibleNodes: prunedNodes, visibleFiles: textVisibleFiles, fullTopology: topo };
+    return { visibleFiles: textVisibleFiles, fullTopology: topo };
   }, [activeNodesInput, activeFilesInput, activeExcludeInput]);
 
   const projectProfile = useMemo(() => summarizeProjectProfile(visibleFiles), [visibleFiles]);
-
   const graph = useMemo(
     () => buildActiveGraph(fullTopology, disabledLayers, collapsedFolderIds),
     [fullTopology, disabledLayers, collapsedFolderIds]
@@ -223,10 +214,6 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
   const blastResult = useMemo(
     () => (blastMode && selectedId ? computeBlastRadius(graph, selectedId) : null),
     [graph, blastMode, selectedId]
-  );
-  const folderColorMap = useMemo(
-    () => (colorBy === 'folder' ? buildFolderColorMap(graph) : new Map()),
-    [graph, colorBy]
   );
 
   const simRef = useRef<GraphSimState>({ ...INITIAL_SIM_STATE });
@@ -259,6 +246,8 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
   pinnedIdsRef.current = pinnedIds;
   const collapsedFolderIdsRef = useRef<Set<string>>(collapsedFolderIds);
   collapsedFolderIdsRef.current = collapsedFolderIds;
+  const sidebarOpenRef = useRef<boolean>(sidebarOpen);
+  sidebarOpenRef.current = sidebarOpen;
   const colorByRef = useRef<GraphColorBy>(colorBy);
   colorByRef.current = colorBy;
   const nodeFilterRef = useRef<GraphNodeFilter>(nodeFilter);
@@ -291,8 +280,11 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
   workspaceRootPathRef.current = workspaceRootPath;
   const posByIdRef = useRef<Map<string, { x: number; y: number }>>(new Map());
   const prevGraphNodesRef = useRef<GraphNode[]>(graph.nodes);
-  const lastHoveredIdRef = useRef<string | null>(null);
   const prevLayoutModeRef = useRef<GraphLayoutMode>(layoutMode);
+
+  const wakeLoop = useCallback(() => {
+    loopHandleRef.current?.wake();
+  }, []);
 
   const schedulePersistPrefs = useCallback((immediate = false) => {
     const flush = () => {
@@ -313,6 +305,7 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
         scale: Math.round(sim.targetScale * 1000) / 1000,
         layoutMode: layoutModeRef.current,
         colorBy: colorByRef.current,
+        sidebarOpen: sidebarOpenRef.current,
         pinnedIds: Array.from(pinnedIdsRef.current),
         collapsedFolderIds: Array.from(collapsedFolderIdsRef.current),
         positions,
@@ -332,6 +325,31 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
     };
   }, []);
 
+  // Wake render loop whenever any visual React state changes
+  useEffect(() => {
+    wakeLoop();
+  }, [
+    isActive,
+    graph,
+    palette,
+    fontFamily,
+    search,
+    selectedId,
+    activeFileId,
+    layoutMode,
+    colorBy,
+    nodeFilter,
+    flowEnabled,
+    showHulls,
+    hopDepth,
+    pinnedIds,
+    blastMode,
+    pathResult,
+    gitStatusByPath,
+    sidebarOpen,
+    wakeLoop,
+  ]);
+
   // Sync saved preferences when switching workspace roots.
   useEffect(() => {
     const wsKey = graphWorkspaceKey(workspaceRootPath);
@@ -342,6 +360,7 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
     prevLayoutModeRef.current = nextLayout;
     setLayoutMode(nextLayout);
     setColorBy(saved?.colorBy ?? 'language');
+    setSidebarOpen(saved?.sidebarOpen ?? false);
     setPinnedIds(new Set(saved?.pinnedIds ?? []));
     setCollapsedFolderIds(new Set(saved?.collapsedFolderIds ?? []));
     setSelectedId(null);
@@ -359,13 +378,7 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
     pendingSavedPositionsRef.current = saved?.positions ?? null;
   }, [workspaceRootPath]);
 
-  const setHoveredIdFast = useCallback((nextId: string | null) => {
-    if (lastHoveredIdRef.current === nextId) return;
-    lastHoveredIdRef.current = nextId;
-    setHoveredId(nextId);
-  }, []);
-
-  const fitBounds = useCallback((xs: Float32Array, ys: Float32Array, instant: boolean, extraPad = 150) => {
+  const fitBounds = useCallback((xs: Float32Array, ys: Float32Array, instant: boolean, extraPad = 140) => {
     const count = xs.length;
     const container = containerRef.current;
     if (count === 0 || !container) {
@@ -401,9 +414,9 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
       sim.scale = fitScale;
     }
     needsFitRef.current = false;
-  }, []);
+    wakeLoop();
+  }, [wakeLoop]);
 
-  // Save current positions by node ID so layer filtering and folder collapsing preserve exact node coordinates.
   const snapshotPositions = useCallback(() => {
     const sim = simRef.current;
     const prevNodes = prevGraphNodesRef.current;
@@ -416,9 +429,10 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
 
   useEffect(() => {
     simRef.current.selectedIdx = selectedId ? (graph.idxMap.get(selectedId) ?? -1) : -1;
-  }, [selectedId, graph.idxMap]);
+    wakeLoop();
+  }, [selectedId, graph.idxMap, wakeLoop]);
 
-  // Initialize node positions and pre-warm Barnes-Hut layout ONLY when workspace topology or resetTick changes.
+  // Pre-warm layout ONLY when workspace topology or resetTick changes.
   useEffect(() => {
     const fullNodes = fullTopology.nodeList;
     const count = fullNodes.length;
@@ -456,7 +470,7 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
     for (let i = 0; i < count; i++) fullRadii[i] = fullNodes[i].radius;
 
     const bh = barnesHutRef.current!;
-    const preWarmSteps = count > 1000 ? 8 : count > 300 ? 12 : count > 100 ? 18 : 28;
+    const preWarmSteps = count > 1000 ? 8 : count > 300 ? 12 : count > 100 ? 18 : 26;
     const preTheta = count > 600 ? 0.92 : 0.78;
     const rawEdges = fullTopology.rawEdges;
     for (let step = 0; step < preWarmSteps; step++) {
@@ -535,10 +549,9 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
     sim.vy = new Float32Array(actCount);
     sim.radii = actRadii;
     sim.labelPriority = labelPriority;
-    sim.energy = layoutModeRef.current === 'force' && !savedPositions ? 0.12 : 0;
+    sim.energy = layoutModeRef.current === 'force' && !savedPositions ? 0.1 : 0;
     sim.hoveredIdx = -1;
     sim.dragIdx = -1;
-    setHoveredIdFast(null);
     spatialHashRef.current?.rebuild(actPx, actPy, actCount);
 
     const savedCam = resetTick === 0 ? pendingSavedCamRef.current : null;
@@ -560,19 +573,19 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
       sim.camY = sim.targetCamY = savedCam.camY;
       sim.scale = sim.targetScale = clampedScale;
       needsFitRef.current = false;
+      wakeLoop();
     } else {
       fitBounds(actPx, actPy, true, 120);
     }
-  }, [fullTopology, resetTick, fitBounds, setHoveredIdFast]);
+  }, [fullTopology, resetTick, fitBounds, wakeLoop]);
 
-  // Auto-fit on returning to the Graph tab if topology was updated while hidden.
   useEffect(() => {
     if (!isActive || !needsFitRef.current) return;
     const sim = simRef.current;
     if (sim.px.length > 0) fitBounds(sim.px, sim.py, true, 120);
   }, [isActive, fitBounds]);
 
-  // Project layer toggles & folder collapses onto existing coordinates with zero refresh, reset, or camera jump.
+  // Project layer toggles & folder collapses onto existing coordinates cleanly.
   useEffect(() => {
     const sim = simRef.current;
     const prevNodes = prevGraphNodesRef.current;
@@ -614,13 +627,11 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
     sim.labelPriority = labelPriority;
     sim.energy = 0;
     sim.dragIdx = -1;
-    const nextHoverIdx = prevHoveredId ? (graph.idxMap.get(prevHoveredId) ?? -1) : -1;
-    sim.hoveredIdx = nextHoverIdx;
-    if (nextHoverIdx === -1) setHoveredIdFast(null);
+    sim.hoveredIdx = prevHoveredId ? (graph.idxMap.get(prevHoveredId) ?? -1) : -1;
     spatialHashRef.current?.rebuild(px, py, count);
-  }, [graph, snapshotPositions, setHoveredIdFast]);
+    wakeLoop();
+  }, [graph, snapshotPositions, wakeLoop]);
 
-  // Smooth layout morphing when switching between Force / Radial / Layers.
   useEffect(() => {
     if (prevLayoutModeRef.current === layoutMode) return;
     prevLayoutModeRef.current = layoutMode;
@@ -628,7 +639,8 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
     if (layoutMode === 'force') {
       sim.radialRings = [];
       sim.layerBands = [];
-      sim.energy = 0.48;
+      sim.energy = 0.45;
+      wakeLoop();
       schedulePersistPrefs();
       return;
     }
@@ -637,12 +649,11 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
     sim.ty = structured.ty;
     sim.radialRings = structured.radialRings;
     sim.layerBands = structured.layerBands;
-    sim.energy = 0.9;
+    sim.energy = 0.85;
     fitBounds(structured.tx, structured.ty, false, layoutMode === 'hierarchy' ? 110 : 120);
     schedulePersistPrefs();
-  }, [layoutMode, fitBounds, schedulePersistPrefs]);
+  }, [layoutMode, fitBounds, schedulePersistPrefs, wakeLoop]);
 
-  // Persist preference changes (color mode, pins, collapsed folders).
   const isFirstPrefMountRef = useRef(true);
   useEffect(() => {
     if (isFirstPrefMountRef.current) {
@@ -650,8 +661,9 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
       return;
     }
     schedulePersistPrefs();
-  }, [colorBy, pinnedIds, collapsedFolderIds, schedulePersistPrefs]);
+  }, [colorBy, sidebarOpen, pinnedIds, collapsedFolderIds, schedulePersistPrefs]);
 
+  // Stable callbacks for memoized sidebar sections
   const fitCamera = useCallback(() => {
     const sim = simRef.current;
     fitBounds(sim.px, sim.py, false, layoutModeRef.current === 'hierarchy' ? 110 : 120);
@@ -666,7 +678,8 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
     sim.targetCamX = sim.px[idx];
     sim.targetCamY = sim.py[idx];
     sim.targetScale = Math.max(sim.targetScale, 1.25);
-  }, []);
+    wakeLoop();
+  }, [wakeLoop]);
 
   const togglePinNode = useCallback((id: string) => {
     setPinnedIds((prev) => {
@@ -686,9 +699,7 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
     });
   }, []);
 
-  const handleExpandAllFolders = useCallback(() => {
-    setCollapsedFolderIds(new Set());
-  }, []);
+  const handleExpandAllFolders = useCallback(() => setCollapsedFolderIds(new Set()), []);
 
   const toggleLayer = useCallback((kind: GraphEdgeKind) => {
     setDisabledLayers((prev) => {
@@ -702,6 +713,8 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
   const handleToggleFlow = useCallback(() => setFlowEnabled((v) => !v), []);
   const handleToggleHulls = useCallback(() => setShowHulls((v) => !v), []);
   const handleToggleBlastMode = useCallback(() => setBlastMode((v) => !v), []);
+  const handleOpenSidebar = useCallback(() => setSidebarOpen(true), []);
+  const handleCloseSidebar = useCallback(() => setSidebarOpen(false), []);
   const handleClearPath = useCallback(() => {
     setPathStartId(null);
     setPathEndId(null);
@@ -712,18 +725,20 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
     setPathStartId(selectedId);
     setPathEndId(null);
   }, [selectedId]);
-  const handleCloseInspector = useCallback(() => {
+  const handleClearSelection = useCallback(() => {
     setSelectedId(null);
     setBlastMode(false);
   }, []);
   const handleZoomIn = useCallback(() => {
     simRef.current.targetScale = Math.min(MAX_SCALE, simRef.current.targetScale * 1.26);
+    wakeLoop();
     schedulePersistPrefs();
-  }, [schedulePersistPrefs]);
+  }, [schedulePersistPrefs, wakeLoop]);
   const handleZoomOut = useCallback(() => {
     simRef.current.targetScale = Math.max(MIN_SCALE, simRef.current.targetScale * 0.76);
+    wakeLoop();
     schedulePersistPrefs();
-  }, [schedulePersistPrefs]);
+  }, [schedulePersistPrefs, wakeLoop]);
   const handleResetLayout = useCallback(() => {
     setPinnedIds(new Set());
     setCollapsedFolderIds(new Set());
@@ -769,9 +784,27 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
     );
     if (hit) focusNodeById(hit.id);
   }, [focusNodeById]);
+
   const handleFocusActiveFile = useCallback(() => {
     if (activeFileIdRef.current) focusNodeById(activeFileIdRef.current);
   }, [focusNodeById]);
+
+  const handleMinimapClick = useCallback((e: React.MouseEvent<HTMLCanvasElement>) => {
+    const mm = minimapCanvasRef.current;
+    if (!mm) return;
+    const rect = mm.getBoundingClientRect();
+    const sim = simRef.current;
+    const b = sim.worldBounds;
+    const spanX = Math.max(120, b.maxX - b.minX);
+    const spanY = Math.max(100, b.maxY - b.minY);
+    const mScale = Math.min((rect.width - 16) / spanX, (rect.height - 16) / spanY);
+    const ox = (rect.width - spanX * mScale) * 0.5;
+    const oy = (rect.height - spanY * mScale) * 0.5;
+    sim.targetCamX = (e.clientX - rect.left - ox) / mScale + b.minX;
+    sim.targetCamY = (e.clientY - rect.top - oy) / mScale + b.minY;
+    wakeLoop();
+    schedulePersistPrefs();
+  }, [schedulePersistPrefs, wakeLoop]);
 
   useEffect(() => {
     if (!isActive) return;
@@ -799,7 +832,8 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
       if (inInput) return;
       if (e.key === '/') {
         e.preventDefault();
-        searchInputRef.current?.focus();
+        setSidebarOpen(true);
+        window.requestAnimationFrame(() => searchInputRef.current?.focus());
       } else if (e.key.toLowerCase() === 'f') {
         e.preventDefault();
         fitCamera();
@@ -817,14 +851,13 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
     const glCanvas = glCanvasRef.current;
     const labelCanvas = labelCanvasRef.current;
     if (!container || !edgeCanvas || !glCanvas || !labelCanvas) return;
-    return startGraphRenderLoop({
+    const handle = startGraphRenderLoop({
       container,
       edgeCanvas,
       glCanvas,
       labelCanvas,
       minimapCanvasRef,
       zoomLabelRef,
-      hoverCardRef,
       simRef,
       barnesHutRef,
       spatialHashRef,
@@ -854,8 +887,14 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
       blastEdgeIdsRef,
       gitStatusByPathRef,
     });
+    loopHandleRef.current = handle;
+    return () => {
+      loopHandleRef.current = null;
+      handle.dispose();
+    };
   }, []);
 
+  // Zero-reflow pointer interaction (no React setState on hover or pan!)
   const cachedPointerRectRef = useRef<DOMRect | null>(null);
   const lastCursorRef = useRef<string>('');
   const setCursorFast = (el: HTMLDivElement, next: string) => {
@@ -863,6 +902,12 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
     lastCursorRef.current = next;
     el.style.cursor = next;
   };
+
+  // Invalidate cached pointer rect when sidebar toggles width
+  useEffect(() => {
+    cachedPointerRectRef.current = null;
+    wakeLoop();
+  }, [sidebarOpen, wakeLoop]);
 
   const getPointerRect = (): DOMRect | null => {
     const container = containerRef.current;
@@ -907,8 +952,9 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
       sim.panCamY = sim.camY;
       sim.targetCamX = sim.camX;
       sim.targetCamY = sim.camY;
-      setHoveredIdFast(null);
+      sim.hoveredIdx = -1;
     }
+    wakeLoop();
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -922,6 +968,7 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
       sim.camY = nextY;
       sim.targetCamX = nextX;
       sim.targetCamY = nextY;
+      wakeLoop();
       return;
     }
     const rect = getPointerRect();
@@ -936,20 +983,22 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
       }
       if (spatialHashRef.current) spatialHashRef.current.dirty = true;
       if (Math.hypot(e.clientX - sim.panStartX, e.clientY - sim.panStartY) > 5) sim.dragMoved = true;
+      wakeLoop();
       return;
     }
     const hit = pickNodeAt(e.clientX, e.clientY, rect);
-    sim.hoveredIdx = hit;
-    setCursorFast(container, hit !== -1 ? 'pointer' : 'grab');
-    const hoveredNode = hit !== -1 ? graphRef.current.nodes[hit] : null;
-    setHoveredIdFast(hoveredNode ? hoveredNode.id : null);
+    if (sim.hoveredIdx !== hit) {
+      sim.hoveredIdx = hit;
+      setCursorFast(container, hit !== -1 ? 'pointer' : 'grab');
+      wakeLoop();
+    }
   };
 
   const handlePointerLeave = () => {
     const sim = simRef.current;
-    if (sim.dragIdx === -1 && !sim.isPanning) {
+    if (sim.dragIdx === -1 && !sim.isPanning && sim.hoveredIdx !== -1) {
       sim.hoveredIdx = -1;
-      setHoveredIdFast(null);
+      wakeLoop();
     }
   };
 
@@ -960,12 +1009,12 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
       const moved = sim.dragMoved;
       sim.dragIdx = -1;
       snapshotPositions();
+      wakeLoop();
       if (moved) {
         schedulePersistPrefs();
       } else {
         const node = graphRef.current.nodes[idx];
         if (node) {
-          // Shift+Click or picking a target while Find Path is armed computes shortest dependency path.
           if (e.shiftKey || (pathStartId && !pathEndId && node.id !== pathStartId)) {
             setBlastMode(false);
             if (pathStartId && !pathEndId && node.id !== pathStartId) {
@@ -979,13 +1028,13 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
             }
             setSelectedId(node.id);
           } else if (node.kind === 'file' && node.file) {
+            // Open file immediately after Project Graph tab and stay in the graph!
             if (onOpenFileInBackground) {
               onOpenFileInBackground(node.file.id);
-              setSelectedId(node.id);
             } else {
               onOpenFile(node.file.id);
-              window.dispatchEvent(new CustomEvent('mindforge:reveal-node', { detail: { nodeId: node.file.id } }));
             }
+            setSelectedId(node.id);
           } else {
             setSelectedId((prev) => (prev === node.id ? null : node.id));
           }
@@ -995,8 +1044,10 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
     if (sim.isPanning) {
       const moved = Math.hypot(e.clientX - sim.panStartX, e.clientY - sim.panStartY) > 6;
       sim.isPanning = false;
-      if (moved) schedulePersistPrefs();
-      else {
+      wakeLoop();
+      if (moved) {
+        schedulePersistPrefs();
+      } else {
         setSelectedId(null);
         setBlastMode(false);
       }
@@ -1027,9 +1078,8 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
 
   const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
     e.preventDefault();
-    const container = containerRef.current;
-    if (!container) return;
-    const rect = container.getBoundingClientRect();
+    const rect = getPointerRect();
+    if (!rect) return;
     const sim = simRef.current;
     const zoomFactor = Math.exp(-Math.max(-240, Math.min(240, e.deltaY)) * 0.0016);
     const nextScale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, sim.targetScale * zoomFactor));
@@ -1040,76 +1090,32 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
     sim.targetScale = nextScale;
     sim.targetCamX = worldX - mx / nextScale;
     sim.targetCamY = worldY - my / nextScale;
+    wakeLoop();
     schedulePersistPrefs();
   };
-
-  const handleMinimapClick = useCallback((e: React.MouseEvent<HTMLCanvasElement>) => {
-    const mm = minimapCanvasRef.current;
-    if (!mm) return;
-    const rect = mm.getBoundingClientRect();
-    const sim = simRef.current;
-    const b = sim.worldBounds;
-    const spanX = Math.max(120, b.maxX - b.minX);
-    const spanY = Math.max(100, b.maxY - b.minY);
-    const mScale = Math.min((rect.width - 14) / spanX, (rect.height - 14) / spanY);
-    const ox = (rect.width - spanX * mScale) * 0.5;
-    const oy = (rect.height - spanY * mScale) * 0.5;
-    sim.targetCamX = (e.clientX - rect.left - ox) / mScale + b.minX;
-    sim.targetCamY = (e.clientY - rect.top - oy) / mScale + b.minY;
-    schedulePersistPrefs();
-  }, [schedulePersistPrefs]);
 
   const selectedNode = useMemo(
     () => (selectedId ? graph.nodes.find((n) => n.id === selectedId) ?? null : null),
     [selectedId, graph.nodes]
   );
 
-  const hoveredNode = useMemo(
-    () => (hoveredId ? graph.nodes.find((n) => n.id === hoveredId) ?? null : null),
-    [hoveredId, graph.nodes]
-  );
-
-  const hoveredDisplayColor = useMemo(
-    () => (hoveredNode ? resolveNodeColor(hoveredNode, colorBy, gitStatusByPath, folderColorMap).hex : palette.text),
-    [hoveredNode, colorBy, gitStatusByPath, folderColorMap, palette.text]
-  );
-
-  const hoveredGitStatus = useMemo(
-    () => (hoveredNode ? gitStatusByPath?.[normalizeGitKey(hoveredNode.path)] ?? null : null),
-    [hoveredNode, gitStatusByPath]
-  );
-
-  const hoveredCodePeek = useMemo(() => extractCodePeek(hoveredNode?.file), [hoveredNode?.file]);
-
-  const hoveredRelations = useMemo<HoverRelationSummary[]>(() => {
-    if (!hoveredNode) return [];
-    const list: HoverRelationSummary[] = [];
-    for (const e of graph.edges) {
-      if (e.kind === 'structure' && list.length >= 3) continue;
-      if (e.from === hoveredNode.id) {
-        list.push({ label: graph.nodes[e.toIdx].label, relation: e.relation, direction: 'out', kind: e.kind });
-      } else if (e.to === hoveredNode.id) {
-        list.push({ label: graph.nodes[e.fromIdx].label, relation: e.relation, direction: 'in', kind: e.kind });
-      }
-      if (list.length >= 4) break;
-    }
-    return list;
-  }, [hoveredNode, graph]);
-
   const selectedConnections = useMemo(() => {
     const outgoing: Array<{ node: GraphNode; relation: string; kind: GraphEdgeKind }> = [];
     const incoming: Array<{ node: GraphNode; relation: string; kind: GraphEdgeKind }> = [];
-    if (!selectedNode) return { outgoing, incoming };
+    if (!sidebarOpen || !selectedNode) return { outgoing, incoming };
     for (const e of graph.edges) {
       if (e.from === selectedNode.id) outgoing.push({ node: graph.nodes[e.toIdx], relation: e.relation, kind: e.kind });
       else if (e.to === selectedNode.id) incoming.push({ node: graph.nodes[e.fromIdx], relation: e.relation, kind: e.kind });
     }
     return { outgoing, incoming };
-  }, [selectedNode, graph]);
+  }, [sidebarOpen, selectedNode, graph]);
 
   const selectedSymbols = useMemo(
-    () => (selectedNode?.file ? extractFileSymbols(selectedNode.file.content, selectedNode.file.language).slice(0, 8) : []),
-    [selectedNode]
+    () =>
+      sidebarOpen && selectedNode?.file
+        ? extractFileSymbols(selectedNode.file.content, selectedNode.file.language).slice(0, 8)
+        : [],
+    [sidebarOpen, selectedNode]
   );
 
   const pathBanner = useMemo<{ text: string; active: boolean } | null>(() => {
@@ -1123,12 +1129,14 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
       return { text: `No path found between ${startLabel} and ${endLabel}`, active: false };
     }
     const hops = Math.max(0, pathResult.orderedNodeIds.length - 1);
-    const kind = pathResult.directed ? 'dependency path' : 'connected path';
-    return { text: `${startLabel} → ${endLabel} · ${hops} hop${hops === 1 ? '' : 's'} (${kind})`, active: true };
+    return { text: `${startLabel} → ${endLabel} · ${hops} hop${hops === 1 ? '' : 's'}`, active: true };
   }, [pathStartId, pathEndId, pathResult, graph.nodes]);
 
   const availableLayerOrder = useMemo<GraphEdgeKind[]>(
-    () => (['structure', 'import', 'symbol', 'wikilink', 'sql'] as GraphEdgeKind[]).filter((k) => fullTopology.availableKinds.has(k)),
+    () =>
+      (['structure', 'import', 'symbol', 'wikilink', 'sql'] as GraphEdgeKind[]).filter((k) =>
+        fullTopology.availableKinds.has(k)
+      ),
     [fullTopology.availableKinds]
   );
 
@@ -1140,111 +1148,137 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
         fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
       }}
     >
-      <div
-        ref={containerRef}
-        onPointerEnter={() => {
-          cachedPointerRectRef.current = containerRef.current?.getBoundingClientRect() ?? null;
-        }}
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerUp}
-        onPointerLeave={handlePointerLeave}
-        onContextMenu={handleContextMenu}
-        onDoubleClick={handleDoubleClick}
-        onWheel={handleWheel}
-        className="relative h-full w-full flex-1 cursor-grab active:cursor-grabbing"
-        style={{
-          backgroundImage: `radial-gradient(${hexWithAlpha(palette.border, 0.32)} 1px, transparent 1px)`,
-          backgroundSize: '28px 28px',
-        }}
-      >
-        <canvas ref={edgeCanvasRef} className="pointer-events-none absolute inset-0" />
-        <canvas ref={glCanvasRef} className="pointer-events-none absolute inset-0" />
-        <canvas ref={labelCanvasRef} className="pointer-events-none absolute inset-0" />
+      {/* Pure Uncluttered Graph Canvas */}
+      <div className="relative flex min-h-0 min-w-0 flex-1">
+        <div
+          ref={containerRef}
+          onPointerEnter={() => {
+            cachedPointerRectRef.current = containerRef.current?.getBoundingClientRect() ?? null;
+          }}
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+          onPointerLeave={handlePointerLeave}
+          onContextMenu={handleContextMenu}
+          onDoubleClick={handleDoubleClick}
+          onWheel={handleWheel}
+          className="relative h-full w-full flex-1 cursor-grab active:cursor-grabbing"
+          style={{
+            backgroundImage: `radial-gradient(${hexWithAlpha(palette.border, 0.28)} 1px, transparent 1px)`,
+            backgroundSize: '28px 28px',
+          }}
+        >
+          <canvas ref={edgeCanvasRef} className="pointer-events-none absolute inset-0" />
+          <canvas ref={glCanvasRef} className="pointer-events-none absolute inset-0" />
+          <canvas ref={labelCanvasRef} className="pointer-events-none absolute inset-0" />
+        </div>
+
+        {/* Active Shortest-Path Banner (shown only while path finder is armed) */}
+        {pathBanner && (
+          <div
+            className="pointer-events-auto absolute top-3 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2 rounded-[5px] px-3 py-1.5 text-[11px] font-medium"
+            style={{
+              backgroundColor: hexWithAlpha(palette.sidebarBg, 0.94),
+              border: `1px solid ${hexWithAlpha('#22D3EE', 0.45)}`,
+              color: '#67E8F9',
+            }}
+          >
+            <Route className="h-3.5 w-3.5 shrink-0" />
+            <span className="whitespace-nowrap">{pathBanner.text}</span>
+            <button
+              type="button"
+              onClick={handleClearPath}
+              aria-label="Clear path"
+              className="ml-1 cursor-pointer rounded p-0.5 opacity-80 hover:opacity-100"
+              style={{ color: palette.muted }}
+            >
+              <X className="h-3 w-3" />
+            </button>
+          </div>
+        )}
+
+        {/* Single Floating Toggle Button when Sidebar is Fully Closed */}
+        {!sidebarOpen && (
+          <button
+            type="button"
+            onClick={handleOpenSidebar}
+            data-tooltip="Open graph sidebar"
+            aria-label="Open graph sidebar"
+            className="absolute top-3 right-3 z-20 flex h-8 w-8 cursor-pointer items-center justify-center rounded-[5px] transition-colors hover:bg-[var(--mf-hover)]"
+            style={{
+              backgroundColor: hexWithAlpha(palette.sidebarBg, 0.94),
+              border: `1px solid ${hexWithAlpha(palette.border, 0.5)}`,
+              color: palette.text,
+            }}
+          >
+            <PanelRightOpen className="h-4 w-4" />
+          </button>
+        )}
       </div>
 
-      <GraphOverlays
-        projectProfile={projectProfile}
-        nodeCount={graph.nodes.length}
-        edgeCount={graph.edges.length}
-        cycleCount={cycleInfo.cycleCount}
-        hotspotCount={depMetrics.hotspotIds.size}
-        orphanCount={depMetrics.orphanIds.size}
-        collapsedCount={collapsedFolderIds.size}
-        search={search}
-        searchInputRef={searchInputRef}
-        minimapCanvasRef={minimapCanvasRef}
-        zoomLabelRef={zoomLabelRef}
-        layoutMode={layoutMode}
-        colorBy={colorBy}
-        nodeFilter={nodeFilter}
-        availableLayerOrder={availableLayerOrder}
-        disabledLayers={disabledLayers}
-        flowEnabled={flowEnabled}
-        showHulls={showHulls}
-        activeFileId={activeFileId}
-        hasActiveFileNode={Boolean(activeFileId && graph.idxMap.has(activeFileId))}
-        pathBanner={pathBanner}
-        palette={palette}
-        onClose={onClose}
-        onSearchChange={setSearch}
-        onSearchSubmit={handleSearchSubmit}
-        onSetLayoutMode={setLayoutMode}
-        onSetColorBy={setColorBy}
-        onSetNodeFilter={setNodeFilter}
-        onClearPath={handleClearPath}
-        onExpandAllFolders={handleExpandAllFolders}
-        onToggleLayer={toggleLayer}
-        onToggleFlow={handleToggleFlow}
-        onToggleHulls={handleToggleHulls}
-        onExportPng={handleExportPng}
-        onExportSvg={handleExportSvg}
-        onMinimapClick={handleMinimapClick}
-        onFocusActiveFile={handleFocusActiveFile}
-        onZoomIn={handleZoomIn}
-        onZoomOut={handleZoomOut}
-        onFitCamera={fitCamera}
-        onResetLayout={handleResetLayout}
-      />
-
-      {hoveredNode && hoveredNode.id !== selectedId && (
-        <GraphHoverCard
-          cardRef={hoverCardRef}
-          node={hoveredNode}
-          displayColor={hoveredDisplayColor}
-          isPinned={pinnedIds.has(hoveredNode.id)}
-          isInCycle={cycleInfo.nodeIds.has(hoveredNode.id)}
-          gitStatus={hoveredGitStatus}
-          codePeek={hoveredCodePeek}
-          relations={hoveredRelations}
-          palette={palette}
-          fontFamily={fontFamily}
-        />
-      )}
-
-      {selectedNode && (
-        <GraphInspectorPanel
+      {/* Collapsible Right Sidebar (completely unmounted when closed) */}
+      {sidebarOpen && (
+        <GraphSidebar
+          projectProfile={projectProfile}
+          nodeCount={graph.nodes.length}
+          edgeCount={graph.edges.length}
+          cycleCount={cycleInfo.cycleCount}
+          hotspotCount={depMetrics.hotspotIds.size}
+          orphanCount={depMetrics.orphanIds.size}
+          collapsedCount={collapsedFolderIds.size}
+          search={search}
+          searchInputRef={searchInputRef}
+          minimapCanvasRef={minimapCanvasRef}
+          zoomLabelRef={zoomLabelRef}
+          layoutMode={layoutMode}
+          colorBy={colorBy}
+          nodeFilter={nodeFilter}
+          availableLayerOrder={availableLayerOrder}
+          disabledLayers={disabledLayers}
+          flowEnabled={flowEnabled}
+          showHulls={showHulls}
+          hopDepth={hopDepth}
+          hasActiveFileNode={Boolean(activeFileId && graph.idxMap.has(activeFileId))}
           selectedNode={selectedNode}
-          isSelectedPinned={pinnedIds.has(selectedNode.id)}
-          isInCycle={cycleInfo.nodeIds.has(selectedNode.id)}
-          isFolderCollapsed={collapsedFolderIds.has(selectedNode.id)}
+          isSelectedPinned={Boolean(selectedNode && pinnedIds.has(selectedNode.id))}
+          isSelectedInCycle={Boolean(selectedNode && cycleInfo.nodeIds.has(selectedNode.id))}
+          isSelectedFolderCollapsed={Boolean(selectedNode && collapsedFolderIds.has(selectedNode.id))}
           blastMode={blastMode}
           blastCount={Math.max(0, (blastResult?.affectedNodeIds.size ?? 1) - 1)}
-          isPathStart={pathStartId === selectedNode.id && !pathEndId}
-          hopDepth={hopDepth}
+          isPathStart={Boolean(selectedNode && pathStartId === selectedNode.id && !pathEndId)}
           outgoing={selectedConnections.outgoing}
           incoming={selectedConnections.incoming}
           symbols={selectedSymbols}
           palette={palette}
           fontFamily={fontFamily}
+          onCloseSidebar={handleCloseSidebar}
+          onCloseGraph={onClose}
+          onSearchChange={setSearch}
+          onSearchSubmit={handleSearchSubmit}
+          onSetLayoutMode={setLayoutMode}
+          onSetColorBy={setColorBy}
+          onSetNodeFilter={setNodeFilter}
+          onExpandAllFolders={handleExpandAllFolders}
+          onToggleLayer={toggleLayer}
+          onToggleFlow={handleToggleFlow}
+          onToggleHulls={handleToggleHulls}
+          onSetHopDepth={setHopDepth}
+          onExportPng={handleExportPng}
+          onExportSvg={handleExportSvg}
+          onMinimapClick={handleMinimapClick}
+          onFocusActiveFile={handleFocusActiveFile}
+          onZoomIn={handleZoomIn}
+          onZoomOut={handleZoomOut}
+          onFitCamera={fitCamera}
+          onResetLayout={handleResetLayout}
           onTogglePin={togglePinNode}
           onToggleBlastMode={handleToggleBlastMode}
           onStartPathFromSelected={handleStartPathFromSelected}
           onToggleCollapseFolder={toggleCollapseFolder}
-          onClose={handleCloseInspector}
+          onClearSelection={handleClearSelection}
           onOpenFile={onOpenFile}
-          onSetHopDepth={setHopDepth}
           onFocusNode={focusNodeById}
+          onSidebarBodyChange={wakeLoop}
         />
       )}
     </div>

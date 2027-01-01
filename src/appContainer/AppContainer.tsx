@@ -466,11 +466,12 @@ export function AppContainer() {
           setTabs([...without.slice(0, nextGIdx), moved, ...without.slice(nextGIdx)]);
         }
       } else {
-        setTabs((prev) =>
-          prev.some((t) => t.fileId === fileId)
-            ? prev
-            : [...prev, { fileId, title: found.name, path: found.path, isDirty: false }]
-        );
+        const newTab: OpenTab = { fileId, title: found.name, path: found.path, isDirty: false };
+        setTabs((prev) => {
+          if (prev.some((t) => t.fileId === fileId)) return prev;
+          const insertAt = isGraphPinned ? Math.max(0, Math.min(graphTabIndexRef.current, prev.length)) : prev.length;
+          return [...prev.slice(0, insertAt), newTab, ...prev.slice(insertAt)];
+        });
       }
 
       if (switchToEditor) {
@@ -484,7 +485,11 @@ export function AppContainer() {
         setEditorFocusSignal((s) => s + 1);
       } else {
         setActiveFileId(fileId);
-        showToast(existingIdx !== -1 && (!isGraphPinned || existingIdx >= gIdx) ? `${found.name} is already open` : `Opened ${found.name} after Project Graph`);
+        showToast(
+          existingIdx !== -1 && (!isGraphPinned || existingIdx >= gIdx)
+            ? `${found.name} is already open`
+            : `Opened ${found.name} after Project Graph`
+        );
       }
     },
     [files, activeFileId, cursor, cursorByFileRef, setTabs, setActiveFileId, setAppMode, setCursor, setScrollPct, setVim, setEditorFocusSignal, showToast]
