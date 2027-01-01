@@ -133,13 +133,27 @@ export const ExplorerMenus: React.FC<ExplorerMenusProps> = ({
         const { name, parent } = formatProjectParts(projPath);
         const isCurrent =
           Boolean(workspaceRootPath) &&
-          workspaceRootPath!.replace(/[\\/]+$/, '').toLowerCase() ===
-            projPath.replace(/[\\/]+$/, '').toLowerCase();
+          workspaceRootPath!.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase() ===
+            projPath.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
         list.push({
           id: `recent_${projPath}`,
           label: name,
           hint: parent || undefined,
-          icon: <Folder className="h-3.5 w-3.5" />,
+          icon: isCurrent ? (
+            <span className="relative flex h-3.5 w-3.5 items-center justify-center">
+              <Folder className="h-3.5 w-3.5" style={{ color: palette.isLight ? '#059669' : '#22C55E' }} />
+              <span
+                aria-hidden="true"
+                className="absolute -right-0.5 -bottom-0.5 h-1.5 w-1.5 rounded-full"
+                style={{
+                  backgroundColor: palette.isLight ? '#059669' : '#22C55E',
+                  boxShadow: `0 0 0 1px ${palette.surface}`,
+                }}
+              />
+            </span>
+          ) : (
+            <Folder className="h-3.5 w-3.5" />
+          ),
           checked: isCurrent,
           onSelect: () => {
             if (onOpenRecentProject) {

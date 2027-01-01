@@ -389,12 +389,12 @@ export const ExplorerTree: React.FC<ExplorerTreeProps> = ({
                         style={{ color: gitBadgeColor }}
                         title={
                           gitBadge === 'M'
-                            ? 'Modified'
+                            ? 'Git: Modified since last commit'
                             : gitBadge === 'A'
-                              ? 'Added'
+                              ? 'Git: Added (staged new file)'
                               : gitBadge === 'D'
-                                ? 'Deleted'
-                                : 'Untracked'
+                                ? 'Git: Deleted'
+                                : 'Git: Untracked (new file)'
                         }
                       >
                         {gitBadge}
@@ -402,7 +402,8 @@ export const ExplorerTree: React.FC<ExplorerTreeProps> = ({
                     )}
                     {folderHasGitChanges && (
                       <span
-                        aria-label="Contains modified files"
+                        aria-label="Git: contains modified or new files"
+                        title="Git: contains modified or new files"
                         className="mr-1 h-1.5 w-1.5 shrink-0 rounded-full group-hover:hidden"
                         style={{ backgroundColor: palette.isLight ? '#D97706' : '#FBBF24' }}
                       />
@@ -463,19 +464,21 @@ export const ExplorerTree: React.FC<ExplorerTreeProps> = ({
                       >
                         <Edit3 className="h-3 w-3" />
                       </button>
-                      <button
-                        type="button"
-                        data-tooltip="Delete"
-                        data-tooltip-pos="top"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onRequestDeleteNode(node);
-                        }}
-                        className="cursor-pointer rounded p-0.5 opacity-60 transition-opacity hover:bg-[var(--mf-hover)] hover:opacity-100"
-                        style={{ color: palette.muted }}
-                      >
-                        <Trash2 className="h-3 w-3" />
-                      </button>
+                      {!isFolder && (
+                        <button
+                          type="button"
+                          data-tooltip="Delete"
+                          data-tooltip-pos="top"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onRequestDeleteNode(node);
+                          }}
+                          className="cursor-pointer rounded p-0.5 opacity-60 transition-opacity hover:bg-[var(--mf-hover)] hover:opacity-100"
+                          style={{ color: palette.muted }}
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      )}
                     </div>
                   </div>
                 )}

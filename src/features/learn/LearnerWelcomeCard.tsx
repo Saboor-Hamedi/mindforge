@@ -5,7 +5,7 @@
  * persistent Recent Projects for instant one-click switching, fully theme-aware for light & dark themes.
  */
 import React, { useState } from 'react';
-import { Database, FileCode2, FilePlus2, FolderOpen, X } from 'lucide-react';
+import { Check, Database, FileCode2, FilePlus2, FolderOpen, X } from 'lucide-react';
 import { ThemePalette } from '../../types';
 import { hexWithAlpha } from '../../data/themes';
 import { PracticeSnippet } from './practiceSnippets';
@@ -167,33 +167,60 @@ export const LearnerWelcomeCard: React.FC<LearnerWelcomeCardProps> = ({
                   const name = getWorkspaceFolderName(projPath);
                   const isCurrent = areWorkspaceRootsEqual(currentProjectPath, projPath);
                   const isOpening = isWorkspaceLoading && areWorkspaceRootsEqual(loadingProjectPath, projPath);
+                  const currentGreen = palette.isLight ? '#059669' : '#22C55E';
                   return (
                     <div
                       key={projPath}
                       onMouseEnter={() => setHoveredKey(key)}
                       onMouseLeave={() => setHoveredKey(null)}
-                      className="group flex min-w-0 items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 transition-colors"
+                      className="group flex min-w-0 items-center justify-between gap-2.5 rounded-lg px-2.5 py-2 transition-colors"
                       style={{
                         backgroundColor: isOpening
                           ? hexWithAlpha(palette.accent, 0.1)
                           : isHov
                             ? hoverBg
                             : isCurrent
-                              ? hexWithAlpha(palette.accent, 0.055)
+                              ? hexWithAlpha(currentGreen, palette.isLight ? 0.08 : 0.1)
                               : 'transparent',
+                        boxShadow: isCurrent
+                          ? `inset 0 0 0 1px ${hexWithAlpha(currentGreen, palette.isLight ? 0.25 : 0.28)}`
+                          : 'none',
                       }}
                     >
                       <button
                         type="button"
                         disabled={isWorkspaceLoading}
                         onClick={() => onOpenRecentProject?.(projPath)}
-                        title={isCurrent ? `${projPath} (currently open)` : projPath}
+                        title={isCurrent ? `${projPath} (current project)` : projPath}
                         className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 text-left disabled:cursor-wait"
                       >
-                        <FolderOpen
-                          className="h-3.5 w-3.5 shrink-0"
-                          style={{ color: palette.accent, opacity: isCurrent || isHov || isOpening ? 1 : 0.7 }}
-                        />
+                        <span className="relative flex h-6 w-6 shrink-0 items-center justify-center rounded-md"
+                          style={{
+                            backgroundColor: isCurrent
+                              ? hexWithAlpha(currentGreen, palette.isLight ? 0.14 : 0.16)
+                              : 'transparent',
+                          }}
+                        >
+                          <FolderOpen
+                            className="h-3.5 w-3.5 shrink-0"
+                            style={{
+                              color: isCurrent ? currentGreen : palette.accent,
+                              opacity: isCurrent || isHov || isOpening ? 1 : 0.72,
+                            }}
+                          />
+                          {isCurrent && (
+                            <span
+                              aria-hidden="true"
+                              className="absolute -right-0.5 -bottom-0.5 flex h-2.5 w-2.5 items-center justify-center rounded-full"
+                              style={{
+                                backgroundColor: currentGreen,
+                                boxShadow: `0 0 0 1.5px ${palette.bg}`,
+                              }}
+                            >
+                              <Check className="h-[6.5px] w-[6.5px] text-white" strokeWidth={3.5} />
+                            </span>
+                          )}
+                        </span>
                         <span className="min-w-0 flex-1">
                           <span className="flex min-w-0 items-center gap-2">
                             <span
@@ -202,21 +229,14 @@ export const LearnerWelcomeCard: React.FC<LearnerWelcomeCardProps> = ({
                             >
                               {name}
                             </span>
-                            {isOpening ? (
+                            {isOpening && (
                               <span
                                 className="shrink-0 text-[10px] font-medium"
                                 style={{ color: palette.accent }}
                               >
                                 Opening…
                               </span>
-                            ) : isCurrent ? (
-                              <span
-                                className="shrink-0 text-[10px] font-medium opacity-80"
-                                style={{ color: palette.accent }}
-                              >
-                                Current
-                              </span>
-                            ) : null}
+                            )}
                           </span>
                           <span
                             className="block truncate font-mono text-[10px] opacity-60"
@@ -226,7 +246,19 @@ export const LearnerWelcomeCard: React.FC<LearnerWelcomeCardProps> = ({
                           </span>
                         </span>
                       </button>
-                      {onRemoveRecentProject && !isOpening && (
+                      {isCurrent && !isOpening ? (
+                        <span
+                          aria-label="Current project"
+                          title="Current project"
+                          className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full"
+                          style={{
+                            backgroundColor: currentGreen,
+                            boxShadow: `0 0 0 2px ${hexWithAlpha(currentGreen, palette.isLight ? 0.18 : 0.22)}`,
+                          }}
+                        >
+                          <Check className="h-3 w-3 text-white" strokeWidth={3} />
+                        </span>
+                      ) : onRemoveRecentProject && !isOpening ? (
                         <button
                           type="button"
                           onClick={(e) => {
@@ -240,7 +272,7 @@ export const LearnerWelcomeCard: React.FC<LearnerWelcomeCardProps> = ({
                         >
                           <X className="h-3 w-3" />
                         </button>
-                      )}
+                      ) : null}
                     </div>
                   );
                 })}
