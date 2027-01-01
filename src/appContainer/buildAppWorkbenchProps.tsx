@@ -313,6 +313,9 @@ export function buildAppWorkbenchProps(a: BuildAppWorkbenchPropsArgs): AppWorkbe
       onDuplicateNodes: nodeOps.handleDuplicateNodes,
       onReplaceInFiles: nodeOps.handleReplaceInFiles,
       gitChangedCount: gitHook.gitStatuses.length,
+      gitStatusByPath: Object.fromEntries(
+        gitHook.gitStatuses.map((s) => [s.path.replace(/\\/g, '/').replace(/^\/+/, ''), s.status])
+      ) as Record<string, 'M' | 'A' | 'D' | 'U'>,
       testsFailedCount: testsHook.testsFailedCount,
       onOpenInitLua: a.handleOpenInitLua,
       onOpenExcludeSettings: nodeOps.handleOpenExcludeSettings,

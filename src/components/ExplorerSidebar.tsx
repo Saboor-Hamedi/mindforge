@@ -60,6 +60,7 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
   onReplaceInFiles,
   gitPanelNode,
   gitChangedCount = 0,
+  gitStatusByPath,
   dbPanelNode,
   testsPanelNode,
   testsFailedCount = 0,
@@ -261,6 +262,20 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
     for (const id of gitignored) merged.add(id);
     return merged;
   }, [nodes, files, nodePathMap, excludedIdSet]);
+  const gitDirtyFolders = useMemo(() => {
+    const folders = new Set<string>();
+    if (!gitStatusByPath) return folders;
+    for (const rawPath of Object.keys(gitStatusByPath)) {
+      const clean = rawPath.replace(/\\/g, '/').replace(/^\/+/, '');
+      let slash = clean.lastIndexOf('/');
+      while (slash > 0) {
+        const dir = clean.slice(0, slash);
+        folders.add(dir);
+        slash = dir.lastIndexOf('/');
+      }
+    }
+    return folders;
+  }, [gitStatusByPath]);
   const effectiveSidebarFontSize = Math.max(10, Math.min(20, Math.round(fontSize)));
   const sidebarLineHeight = Math.round(effectiveSidebarFontSize * 1.55);
   const sidebarIconSize = Math.max(13, Math.min(20, Math.round(effectiveSidebarFontSize * 1.2)));
@@ -792,6 +807,8 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
                 draggingIds={draggingIdSet}
                 nodePathMap={nodePathMap}
                 excludedIdSet={effectiveDimmedIdSet}
+                gitStatusByPath={gitStatusByPath}
+                gitDirtyFolders={gitDirtyFolders}
                 iconTheme={iconTheme}
                 palette={palette}
                 effectiveSidebarFontSize={effectiveSidebarFontSize}

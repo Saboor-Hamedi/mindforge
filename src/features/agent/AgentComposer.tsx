@@ -3,13 +3,15 @@
  * @description Isolated, ultra-lightweight composer input for the Engineering Mentor.
  * Owns its own `prompt` state so keystrokes NEVER re-render the chat transcript,
  * Markdown blocks, or parent `RightInspector`—even while the Mentor is actively streaming.
- * Includes a borderless context attach strip (Active file, Problems, Terminal output),
- * removable attached chips, an Explain/Edit mode toggle, and a quick model switcher.
+ * Includes a borderless context attach strip (Active file, Selection, Problems, Terminal),
+ * upward `/slash` command & `@file` mention pickers, an Explain/Edit mode toggle,
+ * and a compact model quick-switch dropdown.
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowUp,
+  Code2,
   FileCode2,
   Square,
   Terminal,
@@ -23,7 +25,13 @@ import { getDropdownSurfaceStyle } from '../../components/ui';
 import { countLinesFast } from './mentorMemory';
 import type { AgentConfigState, AgentProviderId } from './agentConfig';
 import type { AgentMode } from './directAgentTools';
+import type { EditorSelectionSnapshot } from './editorSelectionStore';
 import type { TerminalContextSnapshot } from './terminalContextStore';
+import {
+  matchSlashCommands,
+  parseLeadingSlashCommand,
+  type AgentSlashCommand,
+} from './slashCommands';
 import { AgentModelQuickSwitch } from './AgentModelQuickSwitch';
 
 export interface AgentComposerProps {
@@ -35,6 +43,9 @@ export interface AgentComposerProps {
   onRemovePinnedFile: (filePath: string) => void;
   contextScope: 'project' | 'active';
   onChangeContextScope: (scope: 'project' | 'active') => void;
+  includeSelection: boolean;
+  onToggleSelection: () => void;
+  selectionSnapshot: EditorSelectionSnapshot | null;
   includeProblems: boolean;
   onToggleProblems: () => void;
   problemsReport: WorkspaceProblemsReport | null;
@@ -46,6 +57,7 @@ export interface AgentComposerProps {
   agentConfig: AgentConfigState;
   onSelectModel: (providerId: AgentProviderId, model: string) => void;
   onOpenAgentSettings?: () => void;
+  onNewSession?: () => void;
   loading: boolean;
   open: boolean;
   activeTabIsAi: boolean;
@@ -83,6 +95,9 @@ export const AgentComposer: React.FC<AgentComposerProps> = React.memo(
     onRemovePinnedFile,
     contextScope: _contextScope,
     onChangeContextScope: _onChangeContextScope,
+    includeSelection,
+    onToggleSelection,
+    selectionSnapshot,
     includeProblems,
     onToggleProblems,
     problemsReport,
@@ -94,6 +109,7 @@ export const AgentComposer: React.FC<AgentComposerProps> = React.memo(
     agentConfig,
     onSelectModel,
     onOpenAgentSettings,
+    onNewSession,
     loading,
     open,
     activeTabIsAi,
@@ -103,6 +119,7 @@ export const AgentComposer: React.FC<AgentComposerProps> = React.memo(
     const [prompt, setPrompt] = useState('');
     const [mentionPickerOpen, setMentionPickerOpen] = useState(false);
     const [mentionFilter, setMentionFilter] = useState('');
+    const [slashSelectedIdx, setSlashSelectedIdx] = useState(0);
     const composerRef = useRef<HTMLTextAreaElement | null>(null);
     const resizeRafRef = useRef<number | null>(null);
 
@@ -111,6 +128,13 @@ export const AgentComposer: React.FC<AgentComposerProps> = React.memo(
     const hasErrors = (problemsReport?.errorCount ?? 0) > 0;
     const hasTerminalData = Boolean(terminalSnapshot.lastCommand || terminalSnapshot.outputTail);
     const terminalErrored = terminalSnapshot.hasError;
+
+    const slashMatches = useMemo(() => matchSlashCommands(prompt), [prompt]);
+    const showSlashMenu = slashMatches.length > 0 && !mentionPickerOpen;
+
+    useEffect(() => {
+      setSlashSelectedIdx(0);
+    }, [slashMatches.length]);
 
     // Focus composer immediately when opening the Agent tab (with rAF fallback if DOM is still transitioning)
     useEffect(() => {
@@ -167,9 +191,45 @@ export const AgentComposer: React.FC<AgentComposerProps> = React.memo(
         .slice(0, 8);
     }, [mentionPickerOpen, accessibleFiles, pinnedPaths, mentionFilter]);
 
+    const applySlashCommand = (cmd: AgentSlashCommand) => {
+      if (cmd.id === 'clear') {
+        setPrompt('');
+        onNewSession?.();
+        return;
+      }
+      if (cmd.preferredMode) onChangeAgentMode(cmd.preferredMode);
+      const built = cmd.buildPrompt('', activeFileAccessible?.path ?? null);
+      setPrompt('');
+      onSubmitPrompt(built);
+      window.requestAnimationFrame(() => {
+        if (composerRef.current) composerRef.current.style.height = '44px';
+      });
+    };
+
     const handleSubmit = () => {
       const trimmed = prompt.trim();
       if (!trimmed || loading) return;
+
+      const parsedSlash = parseLeadingSlashCommand(trimmed, activeFileAccessible?.path ?? null);
+      if (parsedSlash) {
+        if (parsedSlash.command.id === 'clear') {
+          setPrompt('');
+          onNewSession?.();
+          return;
+        }
+        if (parsedSlash.command.preferredMode) {
+          onChangeAgentMode(parsedSlash.command.preferredMode);
+        }
+        setPrompt('');
+        setMentionPickerOpen(false);
+        setMentionFilter('');
+        onSubmitPrompt(parsedSlash.prompt);
+        window.requestAnimationFrame(() => {
+          if (composerRef.current) composerRef.current.style.height = '44px';
+        });
+        return;
+      }
+
       setPrompt('');
       setMentionPickerOpen(false);
       setMentionFilter('');
@@ -204,10 +264,51 @@ export const AgentComposer: React.FC<AgentComposerProps> = React.memo(
       });
     };
 
-    const hasAttachedExtra = pinnedPaths.length > 0 || includeProblems || includeTerminal;
+    const hasAttachedExtra = pinnedPaths.length > 0 || includeProblems || includeTerminal || includeSelection;
+    const selectionLabel = selectionSnapshot
+      ? selectionSnapshot.startLine === selectionSnapshot.endLine
+        ? `L${selectionSnapshot.startLine}`
+        : `L${selectionSnapshot.startLine}–${selectionSnapshot.endLine}`
+      : null;
 
     return (
       <div className="relative shrink-0 p-3 pt-1.5">
+        {showSlashMenu && (
+          <div
+            className="mf-popover-up absolute right-3 bottom-full left-3 z-30 mb-1.5 overflow-hidden rounded-[10px] p-1.5"
+            style={getDropdownSurfaceStyle(palette)}
+          >
+            {slashMatches.map((cmd, idx) => {
+              const active = idx === slashSelectedIdx;
+              return (
+                <button
+                  key={cmd.id}
+                  type="button"
+                  onClick={() => applySlashCommand(cmd)}
+                  onMouseEnter={() => setSlashSelectedIdx(idx)}
+                  className="mf-menu-row flex min-h-[30px] w-full cursor-pointer items-center justify-between gap-2 rounded-[6px] px-2.5 py-1 text-left"
+                  style={{
+                    backgroundColor: active ? hexWithAlpha(palette.accent, 0.14) : undefined,
+                    color: palette.text,
+                  }}
+                >
+                  <span className="flex min-w-0 items-center gap-2">
+                    <span
+                      className="shrink-0 font-mono text-[11px] font-semibold"
+                      style={{ color: active ? palette.accent : hexWithAlpha(palette.accent, 0.85) }}
+                    >
+                      {cmd.trigger}
+                    </span>
+                    <span className="truncate text-[11.5px] opacity-75" style={{ color: palette.muted }}>
+                      {cmd.description}
+                    </span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
         {mentionPickerOpen && (
           <div
             className="mf-popover-up absolute right-3 bottom-full left-3 z-30 mb-1.5 overflow-hidden rounded-[10px]"
@@ -280,7 +381,7 @@ export const AgentComposer: React.FC<AgentComposerProps> = React.memo(
               onClick={() => onTogglePinFile(activeFileAccessible.path)}
               data-tooltip={activeFilePinned ? 'Detach active file' : `Attach ${activeFileAccessible.path}`}
               data-tooltip-pos="top"
-              className="inline-flex h-6 max-w-[145px] cursor-pointer items-center gap-1 rounded-[6px] px-1.5 text-[10.5px] font-medium transition-colors hover:bg-[var(--mf-hover-strong)]"
+              className="inline-flex h-6 max-w-[140px] cursor-pointer items-center gap-1 rounded-[6px] px-1.5 text-[10.5px] font-medium transition-colors hover:bg-[var(--mf-hover-strong)]"
               style={{
                 backgroundColor: activeFilePinned ? hexWithAlpha(palette.accent, 0.14) : 'transparent',
                 color: activeFilePinned ? palette.accent : palette.muted,
@@ -288,6 +389,27 @@ export const AgentComposer: React.FC<AgentComposerProps> = React.memo(
             >
               <FileCode2 className="h-3 w-3 shrink-0" />
               <span className="truncate">{activeFileAccessible.name}</span>
+            </button>
+          )}
+
+          {selectionSnapshot && selectionLabel && (
+            <button
+              type="button"
+              onClick={onToggleSelection}
+              data-tooltip={
+                includeSelection
+                  ? `Detach selection (${selectionSnapshot.filePath}:${selectionLabel})`
+                  : `Attach selection (${selectionSnapshot.filePath}:${selectionLabel})`
+              }
+              data-tooltip-pos="top"
+              className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-[6px] px-1.5 text-[10.5px] font-medium transition-colors hover:bg-[var(--mf-hover-strong)]"
+              style={{
+                backgroundColor: includeSelection ? hexWithAlpha(palette.accent, 0.16) : hexWithAlpha(palette.border, 0.18),
+                color: includeSelection ? palette.accent : palette.text,
+              }}
+            >
+              <Code2 className="h-3 w-3 shrink-0" />
+              <span className="tabular-nums">{selectionLabel}</span>
             </button>
           )}
 
@@ -400,7 +522,6 @@ export const AgentComposer: React.FC<AgentComposerProps> = React.memo(
         >
           <div className="flex items-end gap-2">
             <div className="relative min-w-0 flex-1 px-1.5 py-1">
-              {/* Inline highlight mirror behind transparent textarea */}
               <div
                 aria-hidden="true"
                 className="pointer-events-none absolute inset-x-1.5 inset-y-1 max-h-36 overflow-hidden whitespace-pre-wrap break-words text-[13px] leading-[1.55]"
@@ -423,6 +544,29 @@ export const AgentComposer: React.FC<AgentComposerProps> = React.memo(
                   }
                 }}
                 onKeyDown={(e) => {
+                  if (showSlashMenu) {
+                    if (e.key === 'ArrowDown') {
+                      e.preventDefault();
+                      setSlashSelectedIdx((i) => (i + 1) % slashMatches.length);
+                      return;
+                    }
+                    if (e.key === 'ArrowUp') {
+                      e.preventDefault();
+                      setSlashSelectedIdx((i) => (i - 1 + slashMatches.length) % slashMatches.length);
+                      return;
+                    }
+                    if (e.key === 'Escape') {
+                      e.preventDefault();
+                      setPrompt('');
+                      return;
+                    }
+                    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                      e.preventDefault();
+                      const picked = slashMatches[slashSelectedIdx] ?? slashMatches[0];
+                      if (picked) applySlashCommand(picked);
+                      return;
+                    }
+                  }
                   if (e.key === 'Enter' && !e.shiftKey) {
                     if (e.nativeEvent.isComposing || loading) return;
                     e.preventDefault();
@@ -431,8 +575,8 @@ export const AgentComposer: React.FC<AgentComposerProps> = React.memo(
                 }}
                 placeholder={
                   agentMode === 'edit'
-                    ? 'Describe the change to patch… Type @ to mention a file'
-                    : 'Ask anything… Type @ to mention a file'
+                    ? 'Describe a patch… Type / for commands or @ for files'
+                    : 'Ask anything… Type / for commands or @ for files'
                 }
                 className="relative max-h-36 w-full resize-none bg-transparent text-[13px] leading-[1.55] outline-none placeholder:opacity-50"
                 style={{

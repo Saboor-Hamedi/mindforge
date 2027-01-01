@@ -22,7 +22,7 @@ MindForge provides an extensive suite of intuitive, ergonomic keyboard shortcuts
 - **Ctrl + J**: Toggle persistent integrated xterm.js Terminal drawer (`Alt + M` cycles sessions; `Alt + Shift + M` is unbound by default)
 - **Ctrl + \\**: Toggle side-by-side editor split
 - **Ctrl + Shift + F**: Global Search & Replace across project files (with regex, whole word, case sensitivity, include/exclude globs)
-- **Ctrl + Shift + B**: Toggle AI Mentor / Agent right pane
+- **Ctrl + Shift + B**: Toggle AI Mentor / Agent right pane (supports `/fix`, `/explain`, `/test`, `/review`, `/diff`, `/clear`, `@file` mentions, Explain/Edit modes, and inline diff Apply/Undo)
 - **Ctrl + Shift + P**: Open centered Command Palette (`Tasks: Run Task`, `Go to Symbol in Workspace`, `View: Problems`, themes)
 - **Ctrl + Shift + X**: Open Extensions & Open VSX Marketplace tab
 - **Ctrl + Shift + M**: Toggle Editor Minimap ON/OFF (`:minimap`, `:minimap on`, `:minimap off`)

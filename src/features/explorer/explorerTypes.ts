@@ -59,6 +59,7 @@ export interface ExplorerSidebarProps {
   onReplaceInFiles?: (updates: Array<{ fileId: string; nextContent: string; count: number }>) => void;
   gitPanelNode?: React.ReactNode;
   gitChangedCount?: number;
+  gitStatusByPath?: Record<string, 'M' | 'A' | 'D' | 'U'>;
   dbPanelNode?: React.ReactNode;
   testsPanelNode?: React.ReactNode;
   testsFailedCount?: number;

@@ -18,6 +18,11 @@ import type { AgentToolEvent } from './AgentToolActivity';
 import type { AgentMode } from './directAgentTools';
 import { buildAttachedContextBlock } from './contextAttachment';
 import {
+  getEditorSelectionSnapshot,
+  subscribeEditorSelection,
+  type EditorSelectionSnapshot,
+} from './editorSelectionStore';
+import {
   getTerminalContextSnapshot,
   subscribeTerminalContext,
   type TerminalContextSnapshot,
@@ -85,11 +90,15 @@ export function useAgentChatController({
   const [pinnedPaths, setPinnedPaths] = useState<string[]>([]);
   const [includeProblems, setIncludeProblems] = useState(false);
   const [includeTerminal, setIncludeTerminal] = useState(false);
+  const [includeSelection, setIncludeSelection] = useState(false);
   const [agentMode, setAgentModeState] = useState<AgentMode>(() =>
     getAppConfig<string>(AGENT_MODE_STORAGE_KEY, 'explain') === 'edit' ? 'edit' : 'explain'
   );
   const [terminalSnapshot, setTerminalSnapshot] = useState<TerminalContextSnapshot>(() =>
     getTerminalContextSnapshot()
+  );
+  const [selectionSnapshot, setSelectionSnapshot] = useState<EditorSelectionSnapshot | null>(() =>
+    getEditorSelectionSnapshot()
   );
   const [agentConfig, setAgentConfig] = useState<AgentConfigState>(() => loadCachedAgentConfig());
 
@@ -118,13 +127,23 @@ export function useAgentChatController({
     };
   }, [open, activeTab]);
 
-  // Subscribe to recent terminal output/exit status only while the Agent tab is open.
+  // Subscribe to recent terminal output/exit status and editor selection only while Agent tab is open.
   useEffect(() => {
     if (!open || activeTab !== 'ai') return;
     setTerminalSnapshot(getTerminalContextSnapshot());
-    return subscribeTerminalContext(() => {
+    setSelectionSnapshot(getEditorSelectionSnapshot());
+    const unsubTerm = subscribeTerminalContext(() => {
       setTerminalSnapshot(getTerminalContextSnapshot());
     });
+    const unsubSel = subscribeEditorSelection(() => {
+      const snap = getEditorSelectionSnapshot();
+      setSelectionSnapshot(snap);
+      if (!snap) setIncludeSelection(false);
+    });
+    return () => {
+      unsubTerm();
+      unsubSel();
+    };
   }, [open, activeTab]);
 
   // Compute live workspace problems lazily when the Agent tab is active.
@@ -305,6 +324,8 @@ export function useAgentChatController({
     const activeModel = activeProviderEntry?.model || activeProviderMeta.defaultModel;
     const activeBaseUrl = activeProviderEntry?.baseUrl || activeProviderMeta.defaultBaseUrl;
     const attachedContext = buildAttachedContextBlock({
+      includeSelection,
+      selectionSnapshot,
       includeProblems,
       problemsReport,
       includeTerminal,
@@ -568,7 +589,8 @@ export function useAgentChatController({
     loading, aiMessages, onAiMessagesChange, activeSessionId, agentConfig, activeProviderEntry,
     activeProviderMeta, sessionSearchQuery, pinnedPaths, excludePatterns, accessibleFiles,
     activeFileAccessible, activeCursorLine, sqlDialect, contextScope, appDataIndex,
-    agentMode, includeProblems, problemsReport, includeTerminal, terminalSnapshot,
+    agentMode, includeSelection, selectionSnapshot, includeProblems, problemsReport,
+    includeTerminal, terminalSnapshot,
   ]);
 
   const retryLastPrompt = useCallback(() => {
@@ -577,6 +599,57 @@ export function useAgentChatController({
     if (last?.role !== 'user') return;
     void sendAiPrompt(last.content, aiMessages.slice(0, -1));
   }, [loading, aiMessages, sendAiPrompt]);
+
+  const handleEditAndResend = useCallback(
+    (index: number, nextText: string) => {
+      if (loading) return;
+      const base = aiMessages.slice(0, Math.max(0, index));
+      void sendAiPrompt(nextText, base);
+    },
+    [loading, aiMessages, sendAiPrompt]
+  );
+
+  const handleRegenerateTurn = useCallback(
+    (assistantIndex: number) => {
+      if (loading) return;
+      let userIdx = assistantIndex - 1;
+      while (userIdx >= 0 && aiMessages[userIdx]?.role !== 'user') userIdx--;
+      if (userIdx < 0) return;
+      const userPrompt = aiMessages[userIdx].content;
+      void sendAiPrompt(userPrompt, aiMessages.slice(0, userIdx));
+    },
+    [loading, aiMessages, sendAiPrompt]
+  );
+
+  const handleForkFromTurn = useCallback(
+    async (index: number) => {
+      if (loading) return;
+      const sliced = aiMessages.slice(0, index + 1);
+      if (sliced.length === 0) return;
+      const titleSource = sliced.find((m) => m.role === 'user')?.content ?? 'Forked session';
+      const created = await createAgentSessionApi({
+        title: `Fork: ${titleSource.replace(/\s+/g, ' ').slice(0, 56)}`,
+        provider: agentConfig.activeProvider,
+        model: activeProviderEntry?.model || activeProviderMeta.defaultModel,
+      }).catch(() => null);
+      if (created) {
+        setActiveSessionId(created.id);
+        for (const m of sliced) {
+          await saveAgentMessageApi(created.id, {
+            id: `${m.id}_f${Date.now().toString(36)}`,
+            role: m.role,
+            content: m.content,
+            createdAt: m.timestamp,
+          });
+        }
+        void fetchAgentSessions(sessionSearchQuery).then(setSessions);
+      } else {
+        setActiveSessionId(null);
+      }
+      onAiMessagesChange(sliced);
+    },
+    [loading, aiMessages, agentConfig.activeProvider, activeProviderEntry, activeProviderMeta, sessionSearchQuery, onAiMessagesChange]
+  );
 
   // Ref wrapper keeps AgentComposer memoized while always invoking the latest sendAiPrompt.
   const sendAiPromptRef = useRef(sendAiPrompt);
@@ -597,12 +670,14 @@ export function useAgentChatController({
   return {
     loading, streamingContent, activeTools, toolEvents, error, contextScope, setContextScope,
     pinnedPaths, togglePinFile, removePinnedFile, includeProblems, setIncludeProblems,
-    includeTerminal, setIncludeTerminal, problemsReport, terminalSnapshot,
+    includeTerminal, setIncludeTerminal, includeSelection, setIncludeSelection,
+    problemsReport, terminalSnapshot, selectionSnapshot,
     agentMode, setAgentMode, agentConfig, switchProviderAndModel,
     sessions, activeSessionId, activeSessionMeta,
     sessionDropdownOpen, setSessionDropdownOpen, sessionSearchQuery, setSessionSearchQuery,
     sessionsLoading, activeProviderMeta, hasAgentKey,
     handleSelectSession, handleNewSession, handleTogglePinSession, handleDeleteSession,
+    handleEditAndResend, handleRegenerateTurn, handleForkFromTurn,
     sendAiPrompt, retryLastPrompt, handleComposerSubmit, stopStreaming,
   };
 }

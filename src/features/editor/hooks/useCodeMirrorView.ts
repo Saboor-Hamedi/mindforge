@@ -74,6 +74,7 @@ import {
 import { LspHoverCardState } from './useEditorIntelligence';
 import { reportAppError } from '../../errors/GlobalErrorBell';
 import { useEditorStore } from '../../../stores/useEditorStore';
+import { setEditorSelectionSnapshot } from '../../agent/editorSelectionStore';
 
 interface UseCodeMirrorViewArgs {
   file: FileWithPath;
@@ -180,6 +181,8 @@ export function useCodeMirrorView({
   setMatchStats,
   scheduleHidePopover,
 }: UseCodeMirrorViewArgs) {
+  const activeFilePathRef = useRef(file.path);
+  activeFilePathRef.current = file.path;
   // Dynamic CM6 Compartments (reconfigure in place without rebuilding EditorView)
   const themeComp = useRef(new Compartment()).current;
   const langComp = useRef(new Compartment()).current;
@@ -432,14 +435,39 @@ export function useCodeMirrorView({
             }
           }
           if (update.docChanged) {
-            const nextCur = update.state.selection.main.head;
+            const main = update.state.selection.main;
+            const nextCur = main.head;
             cursorRef.current = nextCur;
             lastReportedCursorRef.current = nextCur;
             scheduleCursorMetrics();
             scheduleContentSync(nextCur);
+            if (main.from !== main.to) {
+              const sLine = update.state.doc.lineAt(main.from).number;
+              const eLine = update.state.doc.lineAt(main.to).number;
+              setEditorSelectionSnapshot({
+                filePath: activeFilePathRef.current,
+                startLine: sLine,
+                endLine: eLine,
+                text: update.state.sliceDoc(main.from, main.to),
+              });
+            } else {
+              setEditorSelectionSnapshot(null);
+            }
           } else if (update.selectionSet) {
             const main = update.state.selection.main;
             const nextCur = main.head;
+            if (main.from !== main.to) {
+              const sLine = update.state.doc.lineAt(main.from).number;
+              const eLine = update.state.doc.lineAt(main.to).number;
+              setEditorSelectionSnapshot({
+                filePath: activeFilePathRef.current,
+                startLine: sLine,
+                endLine: eLine,
+                text: update.state.sliceDoc(main.from, main.to),
+              });
+            } else {
+              setEditorSelectionSnapshot(null);
+            }
             if (nextCur !== cursorRef.current) {
               if (main.from !== main.to) {
                 cursorRef.current = nextCur;

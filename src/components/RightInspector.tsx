@@ -37,6 +37,15 @@ import {
   findSuggestionTargetFile,
   line1ToCharOffset,
 } from '../features/agent/applySuggestion';
+import {
+  getCheckpointsSnapshot,
+  getSuggestionCheckpoint,
+  recordSuggestionCheckpoint,
+  removeSuggestionCheckpoint,
+  type SuggestionDiagnosticDelta,
+} from '../features/agent/suggestionCheckpointStore';
+import { verifySuggestionPatch } from '../features/agent/verifySuggestionPatch';
+import { SuggestionDiffModal } from '../features/agent/SuggestionDiffModal';
 import { extractInlineToolCalls } from '../features/agent/inlineToolCalls';
 import { useAgentChatController } from '../features/agent/useAgentChatController';
 import { SplitFileViewer } from '../features/inspector/SplitFileViewer';
@@ -136,8 +145,25 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
 }) => {
   const deferredFiles = useDeferredValue(files);
   const deferredActiveCursorLine = useDeferredValue(activeCursorLine);
-  const suggestionUndoMapRef = useRef<Map<string, { fileId: string; prevContent: string }>>(new Map());
-  const [appliedSuggestionKeys, setAppliedSuggestionKeys] = useState<Set<string>>(() => new Set());
+  const [appliedSuggestionKeys, setAppliedSuggestionKeys] = useState<Set<string>>(
+    () => new Set(getCheckpointsSnapshot().keys())
+  );
+  const [diagnosticDeltas, setDiagnosticDeltas] = useState<Map<string, SuggestionDiagnosticDelta>>(() => {
+    const map = new Map<string, SuggestionDiagnosticDelta>();
+    for (const [k, cp] of getCheckpointsSnapshot()) {
+      if (cp.diagDelta) map.set(k, cp.diagDelta);
+    }
+    return map;
+  });
+  const [diffPreview, setDiffPreview] = useState<{
+    key: string;
+    suggestion: SuggestEditPayload;
+    fileId: string;
+    filePath: string;
+    currentContent: string;
+    proposedContent: string;
+    startLine?: number;
+  } | null>(null);
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
   const scrollRafRef = useRef<number | null>(null);
   const savedAgentScrollTopRef = useRef<number>(0);
@@ -189,6 +215,10 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
     agent.setIncludeTerminal((prev) => !prev);
   }, [agent.setIncludeTerminal]);
 
+  const onToggleSelection = useCallback(() => {
+    agent.setIncludeSelection((prev) => !prev);
+  }, [agent.setIncludeSelection]);
+
   const accessibleFilesRef = useRef(accessibleFiles);
   accessibleFilesRef.current = accessibleFiles;
   const activeFileAccessibleRef = useRef(activeFileAccessible);
@@ -197,76 +227,139 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
   onApplyFileContentRef.current = onApplyFileContent;
   const onOpenFileByIdRef = useRef(onOpenFileById);
   onOpenFileByIdRef.current = onOpenFileById;
+  const sqlDialectRef = useRef(sqlDialect);
+  sqlDialectRef.current = sqlDialect;
+
+  const applySuggestionDirect = useCallback((suggestion: SuggestEditPayload, key: string) => {
+    const applyFn = onApplyFileContentRef.current;
+    if (!applyFn) return { ok: false, reason: 'Direct editing is unavailable in this view.' };
+    const target = findSuggestionTargetFile(
+      accessibleFilesRef.current,
+      suggestion.file,
+      activeFileAccessibleRef.current
+    );
+    if (!target) {
+      return {
+        ok: false,
+        reason: suggestion.file
+          ? `Could not find "${suggestion.file}" in the current workspace.`
+          : 'Open a target file first to apply this patch.',
+      };
+    }
+    const res = applySuggestionToContent(target.content, suggestion);
+    if (!res.applied) return { ok: false, reason: res.reason };
+
+    const diagDelta = verifySuggestionPatch({
+      file: target,
+      prevContent: target.content,
+      nextContent: res.nextContent,
+      allFiles: accessibleFilesRef.current,
+      sqlDialect: sqlDialectRef.current,
+    });
+
+    recordSuggestionCheckpoint({
+      key,
+      fileId: target.id,
+      filePath: target.path,
+      title: suggestion.title || 'Suggested change',
+      prevContent: target.content,
+      nextContent: res.nextContent,
+      appliedAt: Date.now(),
+      diagDelta,
+    });
+
+    applyFn(target.id, res.nextContent);
+    const jumpOffset =
+      res.startLine && res.startLine >= 1
+        ? line1ToCharOffset(res.nextContent, res.startLine)
+        : undefined;
+    onOpenFileByIdRef.current(target.id, jumpOffset);
+    setAppliedSuggestionKeys((prev) => {
+      const next = new Set(prev);
+      next.add(key);
+      return next;
+    });
+    setDiagnosticDeltas((prev) => {
+      const next = new Map(prev);
+      next.set(key, diagDelta);
+      return next;
+    });
+    return { ok: true, diagDelta };
+  }, []);
+
+  const undoSuggestionDirect = useCallback((_suggestion: SuggestEditPayload, key: string) => {
+    const applyFn = onApplyFileContentRef.current;
+    const cp = getSuggestionCheckpoint(key);
+    if (!applyFn || !cp) return false;
+    applyFn(cp.fileId, cp.prevContent);
+    removeSuggestionCheckpoint(key);
+    setAppliedSuggestionKeys((prev) => {
+      if (!prev.has(key)) return prev;
+      const next = new Set(prev);
+      next.delete(key);
+      return next;
+    });
+    setDiagnosticDeltas((prev) => {
+      if (!prev.has(key)) return prev;
+      const next = new Map(prev);
+      next.delete(key);
+      return next;
+    });
+    return true;
+  }, []);
 
   const suggestionHandlers = useMemo<SuggestionCardHandlers>(
     () => ({
       appliedKeys: appliedSuggestionKeys,
+      diagnosticDeltas,
       canApply: (suggestion: SuggestEditPayload) =>
         Boolean(
           onApplyFileContentRef.current &&
             findSuggestionTargetFile(accessibleFilesRef.current, suggestion.file, activeFileAccessibleRef.current)
         ),
-      onPreview: (suggestion: SuggestEditPayload) => {
+      onPreview: (suggestion: SuggestEditPayload, key: string) => {
         const target = findSuggestionTargetFile(
           accessibleFilesRef.current,
           suggestion.file,
           activeFileAccessibleRef.current
         );
         if (!target) return;
-        const jumpOffset =
-          suggestion.startLine && suggestion.startLine >= 1
-            ? line1ToCharOffset(target.content, suggestion.startLine)
-            : undefined;
-        onOpenFileByIdRef.current(target.id, jumpOffset);
-      },
-      onApply: (suggestion: SuggestEditPayload, key: string) => {
-        const applyFn = onApplyFileContentRef.current;
-        if (!applyFn) return { ok: false, reason: 'Direct editing is unavailable in this view.' };
-        const target = findSuggestionTargetFile(
-          accessibleFilesRef.current,
-          suggestion.file,
-          activeFileAccessibleRef.current
-        );
-        if (!target) {
-          return {
-            ok: false,
-            reason: suggestion.file
-              ? `Could not find "${suggestion.file}" in the current workspace.`
-              : 'Open a target file first to apply this patch.',
-          };
+        const existingCp = getSuggestionCheckpoint(key);
+        if (existingCp) {
+          setDiffPreview({
+            key,
+            suggestion,
+            fileId: target.id,
+            filePath: target.path,
+            currentContent: existingCp.prevContent,
+            proposedContent: existingCp.nextContent,
+            startLine: suggestion.startLine,
+          });
+          return;
         }
         const res = applySuggestionToContent(target.content, suggestion);
-        if (!res.applied) return { ok: false, reason: res.reason };
-        suggestionUndoMapRef.current.set(key, { fileId: target.id, prevContent: target.content });
-        applyFn(target.id, res.nextContent);
-        const jumpOffset =
-          res.startLine && res.startLine >= 1
-            ? line1ToCharOffset(res.nextContent, res.startLine)
-            : undefined;
-        onOpenFileByIdRef.current(target.id, jumpOffset);
-        setAppliedSuggestionKeys((prev) => {
-          const next = new Set(prev);
-          next.add(key);
-          return next;
-        });
-        return { ok: true };
+        if (res.applied) {
+          setDiffPreview({
+            key,
+            suggestion,
+            fileId: target.id,
+            filePath: target.path,
+            currentContent: target.content,
+            proposedContent: res.nextContent,
+            startLine: res.startLine,
+          });
+        } else {
+          const jumpOffset =
+            suggestion.startLine && suggestion.startLine >= 1
+              ? line1ToCharOffset(target.content, suggestion.startLine)
+              : undefined;
+          onOpenFileByIdRef.current(target.id, jumpOffset);
+        }
       },
-      onUndo: (_suggestion: SuggestEditPayload, key: string) => {
-        const applyFn = onApplyFileContentRef.current;
-        const snapshot = suggestionUndoMapRef.current.get(key);
-        if (!applyFn || !snapshot) return false;
-        applyFn(snapshot.fileId, snapshot.prevContent);
-        suggestionUndoMapRef.current.delete(key);
-        setAppliedSuggestionKeys((prev) => {
-          if (!prev.has(key)) return prev;
-          const next = new Set(prev);
-          next.delete(key);
-          return next;
-        });
-        return true;
-      },
+      onApply: applySuggestionDirect,
+      onUndo: undoSuggestionDirect,
     }),
-    [appliedSuggestionKeys]
+    [appliedSuggestionKeys, diagnosticDeltas, applySuggestionDirect, undoSuggestionDirect]
   );
 
   // Preserve exact scroll position in Agent chat transcript with rAF-throttled auto-scroll.
@@ -453,11 +546,15 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
               <div className="space-y-7 pb-2">
                 <AgentMessageList
                   messages={aiMessages}
+                  loading={agent.loading}
                   palette={palette}
                   files={accessibleFiles}
                   onOpenWikilink={onOpenWikilink}
                   onAskFollowUp={(p) => void agent.sendAiPrompt(p)}
                   suggestionHandlers={suggestionHandlers}
+                  onEditAndResend={agent.handleEditAndResend}
+                  onRegenerate={agent.handleRegenerateTurn}
+                  onForkFrom={(idx) => void agent.handleForkFromTurn(idx)}
                 />
 
                 {agent.toolEvents.length > 0 && (
@@ -593,6 +690,9 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
             onRemovePinnedFile={agent.removePinnedFile}
             contextScope={agent.contextScope}
             onChangeContextScope={agent.setContextScope}
+            includeSelection={agent.includeSelection}
+            onToggleSelection={onToggleSelection}
+            selectionSnapshot={agent.selectionSnapshot}
             includeProblems={agent.includeProblems}
             onToggleProblems={onToggleProblems}
             problemsReport={agent.problemsReport}
@@ -604,12 +704,38 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
             agentConfig={agent.agentConfig}
             onSelectModel={agent.switchProviderAndModel}
             onOpenAgentSettings={onOpenAgentSettings}
+            onNewSession={agent.handleNewSession}
             loading={agent.loading}
             open={open}
             activeTabIsAi={activeTab === 'ai'}
             onSubmitPrompt={agent.handleComposerSubmit}
             onStopStreaming={agent.stopStreaming}
           />
+          {diffPreview && (
+            <SuggestionDiffModal
+              suggestion={diffPreview.suggestion}
+              filePath={diffPreview.filePath}
+              currentContent={diffPreview.currentContent}
+              proposedContent={diffPreview.proposedContent}
+              isApplied={appliedSuggestionKeys.has(diffPreview.key)}
+              palette={palette}
+              fontFamily={fontFamily}
+              onClose={() => setDiffPreview(null)}
+              onOpenFile={() => {
+                const jumpOffset =
+                  diffPreview.startLine && diffPreview.startLine >= 1
+                    ? line1ToCharOffset(diffPreview.currentContent, diffPreview.startLine)
+                    : undefined;
+                onOpenFileById(diffPreview.fileId, jumpOffset);
+              }}
+              onApply={() => {
+                applySuggestionDirect(diffPreview.suggestion, diffPreview.key);
+              }}
+              onUndo={() => {
+                undoSuggestionDirect(diffPreview.suggestion, diffPreview.key);
+              }}
+            />
+          )}
         </div>
       )}
     </aside>

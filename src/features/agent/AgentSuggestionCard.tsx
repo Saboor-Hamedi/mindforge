@@ -1,23 +1,28 @@
 /**
  * @file src/features/agent/AgentSuggestionCard.tsx
  * @description Renders structured `suggest-edit` diff cards emitted by the Engineering Mentor
- * with compact unified diff preview, line stats, Preview-in-Editor, one-click Apply,
- * exact Undo rollback, Insert-at-cursor, Copy, and Follow-up actions.
+ * with compact unified diff preview, line stats, full Diff Modal preview, one-click Apply,
+ * durable Undo rollback, post-apply diagnostic verification badge, Insert-at-cursor, Copy,
+ * and Follow-up actions.
  */
 import React, { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   Check,
   Copy,
   CornerDownLeft,
-  Eye,
   FileCode2,
+  FileDiff,
   MessageSquareText,
   RotateCcw,
+  ShieldCheck,
   Sparkles,
 } from 'lucide-react';
 import type { ThemePalette } from '../../types';
 import { hexWithAlpha } from '../../data/themes';
 import { computeSuggestionDiffLines, computeSuggestionKey } from './applySuggestion';
+import type { SuggestionDiagnosticDelta } from './suggestionCheckpointStore';
+import { formatDiagnosticDeltaLabel } from './verifySuggestionPatch';
 
 export interface SuggestEditPayload {
   file?: string;
@@ -31,11 +36,15 @@ export interface SuggestEditPayload {
 }
 
 export interface SuggestionCardHandlers {
-  onApply?: (suggestion: SuggestEditPayload, key: string) => { ok: boolean; reason?: string };
-  onPreview?: (suggestion: SuggestEditPayload) => void;
+  onApply?: (
+    suggestion: SuggestEditPayload,
+    key: string
+  ) => { ok: boolean; reason?: string; diagDelta?: SuggestionDiagnosticDelta };
+  onPreview?: (suggestion: SuggestEditPayload, key: string) => void;
   onUndo?: (suggestion: SuggestEditPayload, key: string) => boolean;
   canApply?: (suggestion: SuggestEditPayload) => boolean;
   appliedKeys?: ReadonlySet<string>;
+  diagnosticDeltas?: ReadonlyMap<string, SuggestionDiagnosticDelta>;
 }
 
 export function parseSuggestEditBlock(raw: string): SuggestEditPayload | null {
@@ -75,6 +84,8 @@ export const AgentSuggestionCard: React.FC<AgentSuggestionCardProps> = React.mem
     const suggestionKey = useMemo(() => computeSuggestionKey(suggestion), [suggestion]);
     const isApplied = handlers?.appliedKeys ? handlers.appliedKeys.has(suggestionKey) : localApplied;
     const canApply = handlers?.onApply ? (handlers.canApply ? handlers.canApply(suggestion) : true) : false;
+    const diagDelta = isApplied ? handlers?.diagnosticDeltas?.get(suggestionKey) ?? null : null;
+    const diagLabel = diagDelta ? formatDiagnosticDeltaLabel(diagDelta) : null;
 
     const lineRange =
       suggestion.startLine && suggestion.endLine
@@ -92,6 +103,8 @@ export const AgentSuggestionCard: React.FC<AgentSuggestionCardProps> = React.mem
     const delBg = palette.isLight ? 'rgba(244, 63, 94, 0.08)' : hexWithAlpha('#F43F5E', 0.1);
     const addColor = palette.isLight ? '#047857' : '#A7F3D0';
     const addBg = palette.isLight ? 'rgba(16, 185, 129, 0.09)' : hexWithAlpha('#10B981', 0.1);
+    const warnColor = palette.isLight ? '#B45309' : '#FCD34D';
+    const warnBg = palette.isLight ? 'rgba(245, 158, 11, 0.1)' : hexWithAlpha('#F59E0B', 0.12);
 
     const handleApplyClick = () => {
       if (!handlers?.onApply) return;
@@ -114,7 +127,7 @@ export const AgentSuggestionCard: React.FC<AgentSuggestionCardProps> = React.mem
 
     const handlePreviewClick = () => {
       if (handlers?.onPreview) {
-        handlers.onPreview(suggestion);
+        handlers.onPreview(suggestion, suggestionKey);
       } else if (suggestion.file) {
         onOpenWikilink?.(suggestion.file);
       }
@@ -133,7 +146,7 @@ export const AgentSuggestionCard: React.FC<AgentSuggestionCardProps> = React.mem
           style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.36)}` }}
         >
           <div className="min-w-0 flex-1 space-y-0.5">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
               <span className="truncate text-[12.5px] font-semibold leading-snug" style={{ color: palette.text }}>
                 {suggestion.title || 'Suggested change'}
               </span>
@@ -144,6 +157,36 @@ export const AgentSuggestionCard: React.FC<AgentSuggestionCardProps> = React.mem
                 >
                   <Check className="h-2.5 w-2.5" />
                   Applied
+                </span>
+              )}
+              {diagLabel && (
+                <span
+                  className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-px text-[10px] font-medium tabular-nums"
+                  style={{
+                    backgroundColor:
+                      diagLabel.tone === 'good'
+                        ? addBg
+                        : diagLabel.tone === 'bad'
+                          ? delBg
+                          : diagLabel.tone === 'warn'
+                            ? warnBg
+                            : hexWithAlpha(palette.border, 0.25),
+                    color:
+                      diagLabel.tone === 'good'
+                        ? addColor
+                        : diagLabel.tone === 'bad'
+                          ? delColor
+                          : diagLabel.tone === 'warn'
+                            ? warnColor
+                            : palette.muted,
+                  }}
+                >
+                  {diagLabel.tone === 'bad' || diagLabel.tone === 'warn' ? (
+                    <AlertTriangle className="h-2.5 w-2.5" />
+                  ) : (
+                    <ShieldCheck className="h-2.5 w-2.5" />
+                  )}
+                  {diagLabel.text}
                 </span>
               )}
             </div>
@@ -216,6 +259,38 @@ export const AgentSuggestionCard: React.FC<AgentSuggestionCardProps> = React.mem
           })}
         </div>
 
+        {diagDelta && diagDelta.topNewIssues.length > 0 && (
+          <div
+            className="flex items-center justify-between gap-2 px-3.5 py-1.5 text-[11px]"
+            style={{
+              backgroundColor: delBg,
+              color: delColor,
+              borderBottom: `1px solid ${hexWithAlpha('#F43F5E', 0.22)}`,
+            }}
+          >
+            <span className="truncate">
+              L{diagDelta.topNewIssues[0].line}: {diagDelta.topNewIssues[0].message}
+            </span>
+            {onAskFollowUp && (
+              <button
+                type="button"
+                onClick={() => {
+                  const list = diagDelta.topNewIssues
+                    .map((iss) => `- L${iss.line}:${iss.col} [${iss.severity}] ${iss.message}`)
+                    .join('\n');
+                  onAskFollowUp(
+                    `After applying "${suggestion.title || 'the patch'}"${suggestion.file ? ` to ${suggestion.file}` : ''}, these new diagnostics appeared:\n${list}\nPlease propose a minimal fix using suggest_code_change.`
+                  );
+                }}
+                className="shrink-0 cursor-pointer rounded px-2 py-0.5 text-[10.5px] font-semibold underline-offset-2 hover:underline"
+                style={{ color: delColor }}
+              >
+                Fix with Mentor
+              </button>
+            )}
+          </div>
+        )}
+
         {applyError && (
           <div
             className="px-3.5 py-1.5 text-[11px] leading-snug"
@@ -252,10 +327,10 @@ export const AgentSuggestionCard: React.FC<AgentSuggestionCardProps> = React.mem
                 onClick={handlePreviewClick}
                 className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors hover:bg-[var(--mf-hover-strong)]"
                 style={{ color: palette.muted }}
-                title="Open file and jump to target line"
+                title="Open line-numbered diff preview"
               >
-                <Eye className="h-3 w-3" />
-                <span>Preview</span>
+                <FileDiff className="h-3 w-3" />
+                <span>Diff</span>
               </button>
             )}
           </div>
@@ -318,7 +393,7 @@ export const AgentSuggestionCard: React.FC<AgentSuggestionCardProps> = React.mem
                   backgroundColor: hexWithAlpha(palette.accent, 0.16),
                   color: palette.accent,
                 }}
-                title="Apply patch directly to target file"
+                title="Apply patch directly to target file and verify diagnostics"
               >
                 <Sparkles className="h-3 w-3" />
                 <span>Apply</span>

@@ -49,6 +49,8 @@ export interface ExplorerTreeProps {
   draggingIds: Set<string>;
   nodePathMap: Map<string, string>;
   excludedIdSet: Set<string>;
+  gitStatusByPath?: Record<string, 'M' | 'A' | 'D' | 'U'>;
+  gitDirtyFolders?: Set<string>;
   iconTheme: FileIconThemeId;
   palette: ThemePalette;
   effectiveSidebarFontSize: number;
@@ -90,6 +92,8 @@ export const ExplorerTree: React.FC<ExplorerTreeProps> = ({
   draggingIds,
   nodePathMap,
   excludedIdSet,
+  gitStatusByPath,
+  gitDirtyFolders,
   iconTheme,
   palette,
   effectiveSidebarFontSize,
@@ -184,6 +188,17 @@ export const ExplorerTree: React.FC<ExplorerTreeProps> = ({
           const nodePath = nodePathMap.get(node.id) ?? node.name;
           const fileLineCount = !isFolder ? countLinesFast(node.content) : 0;
           const isExcludedNode = excludedIdSet.has(node.id);
+          const normNodePath = nodePath.replace(/\\/g, '/').replace(/^\/+/, '');
+          const gitBadge = !isFolder ? gitStatusByPath?.[normNodePath] ?? null : null;
+          const folderHasGitChanges = isFolder ? Boolean(gitDirtyFolders?.has(normNodePath)) : false;
+          const gitBadgeColor =
+            gitBadge === 'A' || gitBadge === 'U'
+              ? palette.isLight ? '#059669' : '#34D399'
+              : gitBadge === 'D'
+                ? palette.isLight ? '#E11D48' : '#FB7185'
+                : gitBadge === 'M'
+                  ? palette.isLight ? '#D97706' : '#FBBF24'
+                  : undefined;
           const isKeyboardFocus = lastClickedId === node.id && !isActive && !isSelected;
           const dropId = isFolder ? node.id : node.parentId ?? '__root__';
 
@@ -366,6 +381,30 @@ export const ExplorerTree: React.FC<ExplorerTreeProps> = ({
                       <EyeOff
                         className="mr-0.5 h-3 w-3 shrink-0 opacity-75 group-hover:hidden"
                         style={{ color: palette.muted }}
+                      />
+                    )}
+                    {gitBadge && (
+                      <span
+                        className="mr-1 font-mono text-[10px] font-semibold group-hover:hidden"
+                        style={{ color: gitBadgeColor }}
+                        title={
+                          gitBadge === 'M'
+                            ? 'Modified'
+                            : gitBadge === 'A'
+                              ? 'Added'
+                              : gitBadge === 'D'
+                                ? 'Deleted'
+                                : 'Untracked'
+                        }
+                      >
+                        {gitBadge}
+                      </span>
+                    )}
+                    {folderHasGitChanges && (
+                      <span
+                        aria-label="Contains modified files"
+                        className="mr-1 h-1.5 w-1.5 shrink-0 rounded-full group-hover:hidden"
+                        style={{ backgroundColor: palette.isLight ? '#D97706' : '#FBBF24' }}
                       />
                     )}
                     {isFolder && !isOpen && childCount > 0 && (

@@ -43,7 +43,7 @@ Press **`Ctrl + .`** on any diagnostic line to open the Quick Fix popover:
 
 - **Global Search & Replace (`Ctrl + Shift + F`)**: Match case (`Aa`), whole word (`ab`), regex (`.*`) with `$1` capture group replacement, **Include** and **Exclude** globs (e.g. `*.ts, src/**` and `*.test.ts, dist/**`), grouped file results, single-file replace, and Replace All.
 - **Command Palette (`Ctrl + P` / `Ctrl + Shift + P`)**: Fuzzy file search, commands, **Tasks: Run Task** (detects npm, Cargo, Python, Go, Make, and `.mindforge/tasks.json` scripts), **Go to Symbol in Workspace**, **Go to Symbol in File (`Ctrl+Shift+O`)**, **View: Problems**, **Color Theme**, and **File Icon Theme**.
-- **Explorer Polish**: `.gitignore` entries are automatically dimmed alongside manual exclude patterns. Right-click files/folders for inline create, rename, duplicate, move, exclude, or delete.
+- **Explorer Polish**: `.gitignore` entries are automatically dimmed alongside manual exclude patterns. Changed files display subtle tonal Git status letters (`M`, `A`, `D`, `U`) with a propagated dirty indicator dot on parent folders. Right-click files/folders for inline create, rename, duplicate, move, exclude, or delete.
 - **Welcome Screen**: Clean, centered actions in order: **New File**, **Open Project**, **New Query**, **Connect Database**.
 
 ---
@@ -59,7 +59,12 @@ Open **Settings (`Ctrl + ,`) → Shortcuts (`Ctrl + ?`)** to rebind any IDE comm
 
 ## AI Engineering Mentor, SQL & Extensions
 
-- **AI Mentor (`Ctrl + Shift + B`)**: Context-aware coding assistant with clean single-placeholder composer, live markdown rendering during and after streaming, and SQLite FTS5 indexing over `/brain/*.md`.
+- **AI Mentor (`Ctrl + Shift + B`)**: Context-aware coding assistant with SQLite FTS5 indexing over `/brain/*.md`, live markdown rendering during and after streaming, and zero skill-level clutter in the header.
+- **Explain / Edit Modes & Model Quick-Switch**: Toggle between **Explain** (concise teaching/walkthroughs) and **Edit** (ready-to-apply `suggest-edit` diff patches) and swap providers/models directly from the bottom of the composer.
+- **Inline Diff Cards, Diff Preview Modal & Durable Checkpoints**: Every `suggest-edit` card shows unified `+ / −` diff stats, **Diff** (opens a full-width line-numbered diff preview modal), **Apply**, and durable **Undo** checkpoints that survive reloads. Multi-patch responses include an **Apply all / Revert turn** bar.
+- **Automatic Post-Apply Verification**: Applying a patch immediately re-runs live diagnostics on the file to show resolved errors (`N errors fixed`), `Verified clean`, or newly introduced issues with one-click **Fix with Mentor**.
+- **Active Context Attach Bar**: Toggle attaching the **Active file**, highlighted editor **Selection** (`Lx–Ly`), workspace **Problems** diagnostics count, and ANSI-stripped **Terminal** output (with exit code highlighting) directly from the composer, plus `@file` mentions.
+- **`/slash` Commands & Turn Actions**: Type `/fix`, `/explain`, `/test`, `/review`, `/diff`, or `/clear` in the composer. Hover past turns to **Edit & Resend**, **Retry / Regenerate**, **Fork** into a new session, or **Copy**.
 - **SQL & Multi-Database Support**: Query PostgreSQL, MySQL, MariaDB, and SQLite with dialect switching in the footer.
 - **Extensions & Open VSX Marketplace (`Ctrl + Shift + X`)**: Browse, filter, install, enable/disable, and uninstall themes, icon themes, LSP servers, and plugins.
 - **Integrated Terminal (`Ctrl + J`)**: Persistent inline xterm.js sessions (native Rust PTY on desktop, xterm.js in web mode), anchored profile dropdown (`+ ▾`), split panes, in-terminal find (`Ctrl+F`), and clickable `file:line` links.

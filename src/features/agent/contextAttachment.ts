@@ -1,10 +1,11 @@
 /**
  * @file src/features/agent/contextAttachment.ts
  * @description Pure helpers for summarizing live workspace Problems diagnostics and
- * formatting optional Agent context attachments (Problems + Terminal output) cleanly
- * without bloating the visible user chat bubble.
+ * formatting optional Agent context attachments (Active Selection + Problems + Terminal output)
+ * cleanly without bloating the visible user chat bubble.
  */
 import type { WorkspaceProblemsReport } from '../diagnostics/workspaceDiagnostics';
+import type { EditorSelectionSnapshot } from './editorSelectionStore';
 import { formatTerminalContextSnippet, type TerminalContextSnapshot } from './terminalContextStore';
 
 /** Produces a concise, token-efficient summary of the workspace Problems report. */
@@ -27,6 +28,8 @@ export function summarizeWorkspaceProblems(
 }
 
 export interface AttachedContextBuildArgs {
+  includeSelection?: boolean;
+  selectionSnapshot?: EditorSelectionSnapshot | null;
   includeProblems: boolean;
   problemsReport: WorkspaceProblemsReport | null;
   includeTerminal: boolean;
@@ -36,6 +39,16 @@ export interface AttachedContextBuildArgs {
 /** Combines toggled context attachments into a single compact markdown block for the Mentor payload. */
 export function buildAttachedContextBlock(args: AttachedContextBuildArgs): string {
   const sections: string[] = [];
+
+  if (args.includeSelection && args.selectionSnapshot && args.selectionSnapshot.text.trim()) {
+    const sel = args.selectionSnapshot;
+    const range =
+      sel.startLine === sel.endLine ? `L${sel.startLine}` : `L${sel.startLine}–L${sel.endLine}`;
+    const ext = sel.filePath.split('.').pop()?.toLowerCase() ?? '';
+    sections.push(
+      `### Attached Editor Selection (${sel.filePath}:${range})\n\`\`\`${ext}\n${sel.text}\n\`\`\``
+    );
+  }
 
   if (args.includeProblems && args.problemsReport && args.problemsReport.problems.length > 0) {
     const summary = summarizeWorkspaceProblems(args.problemsReport, 12);
