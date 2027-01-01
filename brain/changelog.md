@@ -1,5 +1,24 @@
 # MF IDE Release Notes
 
+## v1.5.1 (2027-01-01)
+
+### Highlights
+- This is version 1.5.0, we have covered huge features in this update.
+- refactor(workbench): streamline tab bar layout and graph view rendering
+- refactor: enhance file exclusion paths and graph tab management
+- refactor(graph): optimize rendering pipeline and modularize sidebar
+- feat(graph): add index management and background opening for graph tab
+- perf(graph): optimize rendering and topology computation
+- feat(ui): add persistent Project Graph tab to editor bar
+- feat(git): add remote branches support to git panel and workflow
+- refactor(explorer): remove unused multi-select feature and clean up graph view analysis modules
+- feat(graph): enhance knowledge graph renderer and topology
+- feat(graph): optimize knowledge graph performance and rendering
+- fix: prevent state and search index leakage on workspace switch
+- feat(terminal): persist terminal open state per workspace
+- feat(ui): improve UI indicators for active projects and git status
+- feat(image-viewer): improve image loading and binary file writing
+
 ## v1.4.8 (2026-12-31)
 
 ### Highlights
