@@ -9,10 +9,14 @@ import { Database, FileCode2, FilePlus2, FolderOpen, X } from 'lucide-react';
 import { ThemePalette } from '../../types';
 import { hexWithAlpha } from '../../data/themes';
 import { PracticeSnippet } from './practiceSnippets';
+import { areWorkspaceRootsEqual, getWorkspaceFolderName } from '../../utils/workspacePath';
 
 interface LearnerWelcomeCardProps {
   palette: ThemePalette;
   recentProjects?: string[];
+  currentProjectPath?: string | null;
+  loadingProjectPath?: string | null;
+  isWorkspaceLoading?: boolean;
   onOpenFolder?: () => void;
   onOpenRecentProject?: (rootPath: string) => void;
   onRemoveRecentProject?: (rootPath: string) => void;
@@ -22,14 +26,12 @@ interface LearnerWelcomeCardProps {
   onOpenSnippet: (snippet: PracticeSnippet) => void;
 }
 
-function getFolderDisplayName(fullPath: string): string {
-  const parts = fullPath.replace(/\\/g, '/').replace(/\/+$/, '').split('/');
-  return parts[parts.length - 1] || fullPath;
-}
-
 export const LearnerWelcomeCard: React.FC<LearnerWelcomeCardProps> = ({
   palette,
   recentProjects = [],
+  currentProjectPath = null,
+  loadingProjectPath = null,
+  isWorkspaceLoading = false,
   onOpenFolder,
   onOpenRecentProject,
   onRemoveRecentProject,
@@ -162,31 +164,59 @@ export const LearnerWelcomeCard: React.FC<LearnerWelcomeCardProps> = ({
                 {recentProjects.slice(0, 8).map((projPath) => {
                   const key = `rec:${projPath}`;
                   const isHov = hoveredKey === key;
-                  const name = getFolderDisplayName(projPath);
+                  const name = getWorkspaceFolderName(projPath);
+                  const isCurrent = areWorkspaceRootsEqual(currentProjectPath, projPath);
+                  const isOpening = isWorkspaceLoading && areWorkspaceRootsEqual(loadingProjectPath, projPath);
                   return (
                     <div
                       key={projPath}
                       onMouseEnter={() => setHoveredKey(key)}
                       onMouseLeave={() => setHoveredKey(null)}
                       className="group flex min-w-0 items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 transition-colors"
-                      style={{ backgroundColor: isHov ? hoverBg : 'transparent' }}
+                      style={{
+                        backgroundColor: isOpening
+                          ? hexWithAlpha(palette.accent, 0.1)
+                          : isHov
+                            ? hoverBg
+                            : isCurrent
+                              ? hexWithAlpha(palette.accent, 0.055)
+                              : 'transparent',
+                      }}
                     >
                       <button
                         type="button"
+                        disabled={isWorkspaceLoading}
                         onClick={() => onOpenRecentProject?.(projPath)}
-                        title={projPath}
-                        className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 text-left"
+                        title={isCurrent ? `${projPath} (currently open)` : projPath}
+                        className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 text-left disabled:cursor-wait"
                       >
                         <FolderOpen
                           className="h-3.5 w-3.5 shrink-0"
-                          style={{ color: palette.accent, opacity: isHov ? 1 : 0.7 }}
+                          style={{ color: palette.accent, opacity: isCurrent || isHov || isOpening ? 1 : 0.7 }}
                         />
                         <span className="min-w-0 flex-1">
-                          <span
-                            className="block truncate text-xs font-medium"
-                            style={{ color: hexWithAlpha(palette.text, isHov ? 0.98 : 0.85) }}
-                          >
-                            {name}
+                          <span className="flex min-w-0 items-center gap-2">
+                            <span
+                              className="truncate text-xs font-medium"
+                              style={{ color: hexWithAlpha(palette.text, isCurrent || isHov ? 0.98 : 0.85) }}
+                            >
+                              {name}
+                            </span>
+                            {isOpening ? (
+                              <span
+                                className="shrink-0 text-[10px] font-medium"
+                                style={{ color: palette.accent }}
+                              >
+                                Opening…
+                              </span>
+                            ) : isCurrent ? (
+                              <span
+                                className="shrink-0 text-[10px] font-medium opacity-80"
+                                style={{ color: palette.accent }}
+                              >
+                                Current
+                              </span>
+                            ) : null}
                           </span>
                           <span
                             className="block truncate font-mono text-[10px] opacity-60"
@@ -196,7 +226,7 @@ export const LearnerWelcomeCard: React.FC<LearnerWelcomeCardProps> = ({
                           </span>
                         </span>
                       </button>
-                      {onRemoveRecentProject && (
+                      {onRemoveRecentProject && !isOpening && (
                         <button
                           type="button"
                           onClick={(e) => {

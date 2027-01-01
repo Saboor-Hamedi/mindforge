@@ -61,6 +61,7 @@ export interface AppEditorPaneProps {
   visibleFiles: FileWithPath[];
   workspaceRootPath?: string | null;
   isWorkspaceLoading?: boolean;
+  loadingProjectPath?: string | null;
   settings: AppSettings;
   activePlugins: Set<string>;
   palette: ThemePalette;

@@ -11,6 +11,7 @@ import { WorkspaceNode } from '../types';
 import { hexWithAlpha } from '../data/themes';
 import { filterVisibleFiles, filterWorkspaceUserFiles } from '../utils/excludeFilter';
 import { MINDFORGE_DRAG_MIME } from '../utils/dragBus';
+import { getWorkspaceFolderName } from '../utils/workspacePath';
 import { FileIconThemeId, getActiveIconTheme } from '../features/explorer/iconThemeStore';
 import {
   computeExplorerTreeCache,
@@ -75,6 +76,7 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
   onRefreshFromDisk,
   onOpenTerminal,
   isWorkspaceLoading = false,
+  loadingProjectPath = null,
   onStatusToast,
 }) => {
   const [sortOrder, setSortOrder] = useState<ExplorerSortOrder>(() => {
@@ -132,6 +134,25 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
 
   const { pointerDrag, dropTargetId, suppressNextClickRef, handleRowPointerDown } =
     useExplorerPointerDrag({ nodes, expanded, setExpanded, selectedIds, renamingId, onMoveNodes });
+
+  // Reset transient Explorer state whenever the active workspace root changes
+  const prevRootRef = useRef<string | null | undefined>(workspaceRootPath);
+  useEffect(() => {
+    if (prevRootRef.current === workspaceRootPath) return;
+    prevRootRef.current = workspaceRootPath;
+    setFocusedFolderId(null);
+    setTreeFilter('');
+    setShowFilter(false);
+    setSelectMode(false);
+    setSelectedIds(new Set());
+    setLastClickedId(null);
+    setInlineCreate(null);
+    setCreateDraft('');
+    setRenamingId(null);
+    setRenameDraft('');
+    setContextMenu(null);
+    setBodyContextMenu(null);
+  }, [workspaceRootPath]);
 
   useEffect(() => {
     setExpanded((prev) => {
@@ -653,6 +674,18 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
       <ExplorerSubHeader
         view={view}
         focusedFolderName={focusedFolderName}
+        workspaceLabel={
+          isWorkspaceLoading
+            ? loadingProjectPath
+              ? getWorkspaceFolderName(loadingProjectPath)
+              : workspaceRootPath
+                ? getWorkspaceFolderName(workspaceRootPath)
+                : null
+            : workspaceRootPath
+              ? getWorkspaceFolderName(workspaceRootPath)
+              : null
+        }
+        isWorkspaceLoading={isWorkspaceLoading}
         showFilter={showFilter}
         moreActionsOpen={moreActionsOpen}
         moreActionsBtnRef={moreActionsBtnRef}

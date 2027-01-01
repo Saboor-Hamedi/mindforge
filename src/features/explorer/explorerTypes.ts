@@ -74,6 +74,7 @@ export interface ExplorerSidebarProps {
   onRefreshFromDisk?: () => void;
   onOpenTerminal?: () => void;
   isWorkspaceLoading?: boolean;
+  loadingProjectPath?: string | null;
   onStatusToast: (msg: string) => void;
 }
 

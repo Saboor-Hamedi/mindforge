@@ -90,6 +90,8 @@ ExplorerViewSwitcher.displayName = 'ExplorerViewSwitcher';
 interface ExplorerSubHeaderProps {
   view: SidebarView;
   focusedFolderName: string | null;
+  workspaceLabel?: string | null;
+  isWorkspaceLoading?: boolean;
   showFilter: boolean;
   moreActionsOpen: boolean;
   moreActionsBtnRef: React.RefObject<HTMLButtonElement | null>;
@@ -105,6 +107,8 @@ export const ExplorerSubHeader: React.FC<ExplorerSubHeaderProps> = React.memo(
   ({
     view,
     focusedFolderName,
+    workspaceLabel,
+    isWorkspaceLoading = false,
     showFilter,
     moreActionsOpen,
     moreActionsBtnRef,
@@ -136,7 +140,20 @@ export const ExplorerSubHeader: React.FC<ExplorerSubHeaderProps> = React.memo(
         style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.22)}` }}
       >
         <div className="flex min-w-0 items-center gap-1.5">
-          {focusedFolderName ? (
+          {isWorkspaceLoading ? (
+            <>
+              <span
+                className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full"
+                style={{ backgroundColor: palette.accent }}
+              />
+              <span
+                className="truncate text-[10.5px] font-medium tracking-wide"
+                style={{ color: hexWithAlpha(palette.text, 0.82) }}
+              >
+                {workspaceLabel ? `Opening ${workspaceLabel}…` : 'Opening…'}
+              </span>
+            </>
+          ) : focusedFolderName ? (
             <button
               type="button"
               onClick={onResetFocusedFolder}
@@ -147,8 +164,12 @@ export const ExplorerSubHeader: React.FC<ExplorerSubHeaderProps> = React.memo(
               /{focusedFolderName}
             </button>
           ) : (
-            <span className="truncate text-[10.5px] font-medium tracking-wide" style={{ color: hexWithAlpha(palette.muted, 0.85) }}>
-              Workspace
+            <span
+              className="truncate text-[10.5px] font-medium tracking-wide"
+              style={{ color: workspaceLabel ? hexWithAlpha(palette.text, 0.82) : hexWithAlpha(palette.muted, 0.85) }}
+              title={workspaceLabel ?? undefined}
+            >
+              {workspaceLabel || 'Workspace'}
             </span>
           )}
         </div>

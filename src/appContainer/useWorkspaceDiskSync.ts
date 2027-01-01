@@ -5,10 +5,15 @@
  * or files inside Tauri v2 desktop builds.
  * @calledBy src/appContainer/AppContainer.tsx
  */
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AppMode, OpenTab, WorkspaceNode } from '../types';
 import { SEED_WORKSPACE } from '../data/seedWorkspace';
 import { buildNodePathMap, inferLanguageFromName } from '../utils/workspace';
+import {
+  areWorkspaceRootsEqual,
+  getWorkspaceFolderName,
+  normalizeRelWorkspacePath,
+} from '../utils/workspacePath';
 import {
   loadRecentProjects,
   loadWorkspaceSessionTabs,
@@ -42,7 +47,14 @@ export interface UseWorkspaceDiskSyncArgs {
   setRecentProjects: React.Dispatch<React.SetStateAction<string[]>>;
   setIsWorkspaceLoading: React.Dispatch<React.SetStateAction<boolean>>;
   setDraggingFiles: React.Dispatch<React.SetStateAction<boolean>>;
+  onCrossProjectSwitch?: (nextRootPath: string) => void;
   showToast: (msg: string) => void;
+}
+
+export interface LoadDiskWorkspaceOptions {
+  restoreSession?: boolean;
+  /** When `noop`, selecting the already-open project informs the user instead of flashing a reload. */
+  ifAlreadyOpen?: 'reload' | 'noop';
 }
 
 /**
@@ -74,23 +86,64 @@ export function useWorkspaceDiskSync({
   setRecentProjects,
   setIsWorkspaceLoading,
   setDraggingFiles,
+  onCrossProjectSwitch,
   showToast,
 }: UseWorkspaceDiskSyncArgs) {
+  const [loadingProjectPath, setLoadingProjectPath] = useState<string | null>(null);
+  const loadSeqRef = useRef<number>(0);
+
   /** Reads a project directory from disk, merges `.mindforge` config nodes, and restores session tabs. */
   const loadDiskWorkspaceFromRoot = useCallback(
-    async (rootPath: string, opts?: { restoreSession?: boolean }): Promise<WorkspaceNode[]> => {
+    async (rootPath: string, opts?: LoadDiskWorkspaceOptions): Promise<WorkspaceNode[]> => {
+      const isSameRoot = areWorkspaceRootsEqual(workspaceRootPath, rootPath);
+
+      if (isSameRoot && opts?.ifAlreadyOpen === 'noop') {
+        showToast(`${getWorkspaceFolderName(rootPath)} is already open`);
+        return nodes;
+      }
+
+      // Immediately flush the outgoing project's open tabs, active/split tab, and cursors
+      // BEFORE flipping `isWorkspaceLoading`, so switching A -> B -> A always restores A.
+      if (
+        !isSameRoot &&
+        workspaceRootPath &&
+        !isWorkspaceLoading &&
+        hydratedRootRef.current === workspaceRootPath
+      ) {
+        const openTabPaths: string[] = [];
+        const cursors: Record<string, number> = {};
+        for (const t of tabs) {
+          const rel = nodePathMap.get(t.fileId);
+          if (!rel) continue;
+          const normRel = normalizeRelWorkspacePath(rel);
+          openTabPaths.push(normRel);
+          const savedOffset =
+            t.fileId === activeFileId ? cursorRef.current : cursorByFileRef.current[t.fileId];
+          if (typeof savedOffset === 'number' && Number.isFinite(savedOffset) && savedOffset > 0) {
+            cursors[normRel] = Math.round(savedOffset);
+          }
+        }
+        const activeTabPath = activeFileId ? nodePathMap.get(activeFileId) ?? null : null;
+        const splitTabPath = splitFileId ? nodePathMap.get(splitFileId) ?? null : null;
+        saveWorkspaceSessionTabs(workspaceRootPath, {
+          openTabPaths,
+          activeTabPath: activeTabPath ? normalizeRelWorkspacePath(activeTabPath) : null,
+          splitTabPath: splitTabPath ? normalizeRelWorkspacePath(splitTabPath) : null,
+          cursors,
+        });
+      }
+
+      const seq = ++loadSeqRef.current;
+      setLoadingProjectPath(rootPath);
       setIsWorkspaceLoading(true);
       try {
         const entries = await fsReadWorkspaceDir(rootPath);
+        // Ignore superseded requests when the user rapidly switches between recent projects
+        if (loadSeqRef.current !== seq) return nodes;
         const now = new Date().toISOString();
 
         // If reloading the same workspace (e.g. manual Explorer Refresh), preserve
         // unsaved in-memory edits so clicking Refresh never discards dirty buffers.
-        const isSameRoot = Boolean(
-          workspaceRootPath &&
-            rootPath.replace(/[\\/]+$/, '').toLowerCase() ===
-              workspaceRootPath.replace(/[\\/]+$/, '').toLowerCase()
-        );
         const dirtyContentById = new Map<string, string>();
         if (isSameRoot) {
           for (const existing of nodes) {
@@ -194,6 +247,7 @@ export function useWorkspaceDiskSync({
         }
 
         const pathToFile = new Map<string, WorkspaceNode>();
+        const lowerPathToFile = new Map<string, WorkspaceNode>();
         for (const n of merged) {
           if (n.kind !== 'file') continue;
           const segs: string[] = [n.name];
@@ -206,8 +260,14 @@ export function useWorkspaceDiskSync({
             p = parent.parentId;
           }
           segs.reverse();
-          pathToFile.set(segs.join('/'), n);
+          const normRel = normalizeRelWorkspacePath(segs.join('/'));
+          pathToFile.set(normRel, n);
+          lowerPathToFile.set(normRel.toLowerCase(), n);
         }
+        const findFileByRelPath = (relPath: string): WorkspaceNode | undefined => {
+          const norm = normalizeRelWorkspacePath(relPath);
+          return pathToFile.get(norm) ?? lowerPathToFile.get(norm.toLowerCase());
+        };
 
         const restoredTabs: OpenTab[] = [];
         let restoredActiveId: string | null = null;
@@ -238,32 +298,37 @@ export function useWorkspaceDiskSync({
             restoredSplitCursor = cursorByFileRef.current[splitFileId] ?? 0;
           }
         } else if (opts?.restoreSession !== false) {
+          if (!isSameRoot) {
+            cursorByFileRef.current = {};
+          }
           const session = loadWorkspaceSessionTabs(rootPath);
           if (session) {
             const seen = new Set<string>();
             for (const relPath of session.openTabPaths) {
-              const target = pathToFile.get(relPath);
+              const target = findFileByRelPath(relPath);
+              const normRel = normalizeRelWorkspacePath(relPath);
               if (target && !seen.has(target.id)) {
                 seen.add(target.id);
-                restoredTabs.push({ fileId: target.id, title: target.name, path: relPath, isDirty: false });
+                restoredTabs.push({ fileId: target.id, title: target.name, path: normRel, isDirty: false });
               }
             }
             for (const [relPath, offset] of Object.entries(session.cursors)) {
-              const target = pathToFile.get(relPath);
+              const target = findFileByRelPath(relPath);
               if (target) {
                 const maxLen = (target.content ?? '').length;
                 cursorByFileRef.current[target.id] = Math.max(0, Math.min(Math.round(offset), maxLen));
               }
             }
             if (session.activeTabPath) {
-              const activeTarget = pathToFile.get(session.activeTabPath);
+              const activeTarget = findFileByRelPath(session.activeTabPath);
+              const normActive = normalizeRelWorkspacePath(session.activeTabPath);
               if (activeTarget) {
                 restoredActiveId = activeTarget.id;
                 if (!seen.has(activeTarget.id)) {
                   restoredTabs.push({
                     fileId: activeTarget.id,
                     title: activeTarget.name,
-                    path: session.activeTabPath,
+                    path: normActive,
                     isDirty: false,
                   });
                 }
@@ -275,13 +340,22 @@ export function useWorkspaceDiskSync({
               restoredActiveCursor = cursorByFileRef.current[restoredActiveId] ?? 0;
             }
             if (session.splitTabPath) {
-              const splitTarget = pathToFile.get(session.splitTabPath);
+              const splitTarget = findFileByRelPath(session.splitTabPath);
               if (splitTarget) {
                 restoredSplitId = splitTarget.id;
                 restoredSplitCursor = cursorByFileRef.current[splitTarget.id] ?? 0;
               }
             }
           }
+        } else if (!isSameRoot) {
+          cursorByFileRef.current = {};
+        }
+
+        // Guard one last time before committing state
+        if (loadSeqRef.current !== seq) return nodes;
+
+        if (!isSameRoot) {
+          onCrossProjectSwitch?.(rootPath);
         }
 
         hydratedRootRef.current = rootPath;
@@ -297,7 +371,10 @@ export function useWorkspaceDiskSync({
         setRecentProjects(loadRecentProjects());
         return merged;
       } finally {
-        setIsWorkspaceLoading(false);
+        if (loadSeqRef.current === seq) {
+          setIsWorkspaceLoading(false);
+          setLoadingProjectPath(null);
+        }
       }
     },
     [
@@ -305,7 +382,9 @@ export function useWorkspaceDiskSync({
       tabs,
       activeFileId,
       splitFileId,
+      nodePathMap,
       workspaceRootPath,
+      isWorkspaceLoading,
       savedBaselines,
       cursorRef,
       cursorByFileRef,
@@ -320,6 +399,8 @@ export function useWorkspaceDiskSync({
       setWorkspaceRootPath,
       setRecentProjects,
       setIsWorkspaceLoading,
+      onCrossProjectSwitch,
+      showToast,
     ]
   );
 
@@ -352,19 +433,20 @@ export function useWorkspaceDiskSync({
     for (const t of tabs) {
       const rel = nodePathMap.get(t.fileId);
       if (!rel) continue;
-      openTabPaths.push(rel);
+      const normRel = normalizeRelWorkspacePath(rel);
+      openTabPaths.push(normRel);
       const savedOffset =
         t.fileId === activeFileId ? cursorRef.current : cursorByFileRef.current[t.fileId];
       if (typeof savedOffset === 'number' && Number.isFinite(savedOffset) && savedOffset > 0) {
-        cursors[rel] = Math.round(savedOffset);
+        cursors[normRel] = Math.round(savedOffset);
       }
     }
     const activeTabPath = activeFileId ? nodePathMap.get(activeFileId) ?? null : null;
     const splitTabPath = splitFileId ? nodePathMap.get(splitFileId) ?? null : null;
     saveWorkspaceSessionTabs(workspaceRootPath, {
       openTabPaths,
-      activeTabPath,
-      splitTabPath,
+      activeTabPath: activeTabPath ? normalizeRelWorkspacePath(activeTabPath) : null,
+      splitTabPath: splitTabPath ? normalizeRelWorkspacePath(splitTabPath) : null,
       cursors,
     });
   }, [workspaceRootPath, isWorkspaceLoading, tabs, activeFileId, splitFileId, nodePathMap, hydratedRootRef, cursorRef, cursorByFileRef]);
@@ -637,5 +719,5 @@ export function useWorkspaceDiskSync({
     };
   }, [workspaceRootPath, isWorkspaceLoading, setNodes, setSavedBaselines]);
 
-  return { loadDiskWorkspaceFromRoot, saveSessionNow };
+  return { loadDiskWorkspaceFromRoot, saveSessionNow, loadingProjectPath };
 }

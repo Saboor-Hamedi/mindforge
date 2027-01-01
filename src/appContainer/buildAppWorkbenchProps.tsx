@@ -9,7 +9,9 @@
 import React from 'react';
 import { removeAppConfig, setAppConfig } from '../utils/appConfigStore';
 import { removeRecentProject } from '../utils/storage';
+import { areWorkspaceRootsEqual, getWorkspaceFolderName } from '../utils/workspacePath';
 import { fsPickFolder, isTauriRuntime } from '../utils/tauriBridge';
+import type { LoadDiskWorkspaceOptions } from './useWorkspaceDiskSync';
 import { EditorTabBar } from '../components/EditorTabBar';
 import type { AppWorkbenchLayoutProps } from './AppWorkbenchLayout';
 import type {
@@ -66,6 +68,7 @@ export interface BuildAppWorkbenchPropsArgs {
   docsInitialPageId: string | undefined;
   workspaceRootPath: string | null;
   isWorkspaceLoading: boolean;
+  loadingProjectPath: string | null;
   recentProjects: string[];
   pythonEnvPickerOpen: boolean;
   createRequest: { kind: 'file' | 'folder'; parentId: string | null; parentPath: string } | null;
@@ -151,7 +154,7 @@ export interface BuildAppWorkbenchPropsArgs {
   testsHook: ReturnType<typeof useTestRunner>;
   terminalHook: ReturnType<typeof useTerminalRunner>;
   symbolNav: ReturnType<typeof useSymbolNavigation>;
-  loadDiskWorkspaceFromRoot: (rootPath: string, opts?: { restoreSession?: boolean }) => Promise<WorkspaceNode[]>;
+  loadDiskWorkspaceFromRoot: (rootPath: string, opts?: LoadDiskWorkspaceOptions) => Promise<WorkspaceNode[]>;
   executeCommand: (raw: string) => void;
   handleOpenInitLua: () => void;
   handleToggleMaximizeWindow: () => Promise<void>;
@@ -322,12 +325,12 @@ export function buildAppWorkbenchProps(a: BuildAppWorkbenchPropsArgs): AppWorkbe
       onToggleExcludePath: bufferActions.handleToggleExcludePath,
       recentProjects: a.recentProjects,
       onOpenRecentProject: (projectPath: string) => {
+        if (areWorkspaceRootsEqual(a.workspaceRootPath, projectPath)) {
+          a.showToast(`${getWorkspaceFolderName(projectPath)} is already open`);
+          return;
+        }
         void a
-          .loadDiskWorkspaceFromRoot(projectPath)
-          .then(() => {
-            const name = projectPath.split(/[\\/]/).filter(Boolean).pop() ?? projectPath;
-            a.showToast(`Opened ${name}`);
-          })
+          .loadDiskWorkspaceFromRoot(projectPath, { restoreSession: true, ifAlreadyOpen: 'noop' })
           .catch((err) => a.showToast(err instanceof Error ? err.message : 'Failed to open project'));
       },
       onSeeMoreRecent: () => {
@@ -337,11 +340,12 @@ export function buildAppWorkbenchProps(a: BuildAppWorkbenchPropsArgs): AppWorkbe
       onRefreshFromDisk: () => {
         if (!a.workspaceRootPath) return;
         void a.loadDiskWorkspaceFromRoot(a.workspaceRootPath)
-          .then((loaded) => a.showToast(`Refreshed ${loaded.length - 3} items from ${a.workspaceRootPath}`))
+          .then((loaded) => a.showToast(`Refreshed ${Math.max(0, loaded.length - 3)} items from ${getWorkspaceFolderName(a.workspaceRootPath)}`))
           .catch((err) => a.showToast(err instanceof Error ? err.message : 'Refresh failed'));
       },
       onOpenTerminal: () => terminalHook.setTerminalOpen(true),
       isWorkspaceLoading: a.isWorkspaceLoading,
+      loadingProjectPath: a.loadingProjectPath,
       onStatusToast: a.showToast,
     },
 
@@ -508,6 +512,7 @@ export function buildAppWorkbenchProps(a: BuildAppWorkbenchPropsArgs): AppWorkbe
       visibleFiles: a.visibleFiles,
       workspaceRootPath: a.workspaceRootPath,
       isWorkspaceLoading: a.isWorkspaceLoading,
+      loadingProjectPath: a.loadingProjectPath,
       settings: a.settings,
       activePlugins: a.activePlugins,
       palette: a.palette,
@@ -572,14 +577,20 @@ export function buildAppWorkbenchProps(a: BuildAppWorkbenchPropsArgs): AppWorkbe
       onOpenFolder: () => {
         void fsPickFolder().then((picked) => {
           if (!picked) return;
-          void a.loadDiskWorkspaceFromRoot(picked, { restoreSession: true })
-            .then((loaded) => a.showToast(`Opened ${loaded.length} items`))
+          if (areWorkspaceRootsEqual(a.workspaceRootPath, picked)) {
+            a.showToast(`${getWorkspaceFolderName(picked)} is already open`);
+            return;
+          }
+          void a.loadDiskWorkspaceFromRoot(picked, { restoreSession: true, ifAlreadyOpen: 'noop' })
             .catch((err) => a.showToast(err instanceof Error ? err.message : 'Failed to open folder'));
         });
       },
       onOpenRecentProject: (rootPath: string) => {
-        void a.loadDiskWorkspaceFromRoot(rootPath, { restoreSession: true })
-          .then((loaded) => a.showToast(`Opened ${loaded.length} items`))
+        if (areWorkspaceRootsEqual(a.workspaceRootPath, rootPath)) {
+          a.showToast(`${getWorkspaceFolderName(rootPath)} is already open`);
+          return;
+        }
+        void a.loadDiskWorkspaceFromRoot(rootPath, { restoreSession: true, ifAlreadyOpen: 'noop' })
           .catch((err) => a.showToast(err instanceof Error ? err.message : 'Project folder not found'));
       },
       onRemoveRecentProject: (rootPath: string) => {
@@ -597,8 +608,11 @@ export function buildAppWorkbenchProps(a: BuildAppWorkbenchPropsArgs): AppWorkbe
       onExecuteCommand: (cmd) => void terminalHook.handleTerminalCommand(cmd),
       onJumpToFileLine: bufferActions.handleJumpToFileLine,
       onOpenWorkspacePath: async (absPath) => {
-        const loaded = await a.loadDiskWorkspaceFromRoot(absPath);
-        a.showToast(`Opened ${Math.max(0, loaded.length - 3)} items from ${absPath}`);
+        if (areWorkspaceRootsEqual(a.workspaceRootPath, absPath)) {
+          a.showToast(`${getWorkspaceFolderName(absPath)} is already open`);
+          return;
+        }
+        await a.loadDiskWorkspaceFromRoot(absPath, { restoreSession: true, ifAlreadyOpen: 'noop' });
       },
       onAskMentorAboutError: (errorText) =>
         bufferActions.triggerMentorPrompt(

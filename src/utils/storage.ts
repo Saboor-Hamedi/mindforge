@@ -14,6 +14,7 @@ import { DEFAULT_KEYBINDINGS } from './vscodeImport';
 import { DEFAULT_EXCLUDE_PATTERNS, isInternalIdePath } from './excludeFilter';
 import { getAppConfig, getAppConfigString, persistAppConfigNow, removeAppConfig, setAppConfig } from './appConfigStore';
 import { writeStandaloneInitLua, writeWorkspaceStorage } from './workspaceStorage';
+import { normalizeRelWorkspacePath, normalizeWorkspaceRootKey } from './workspacePath';
 
 export function getCurrentWindowId(): string | null {
   if (typeof window === 'undefined') return null;
@@ -292,7 +293,7 @@ export interface WorkspaceSessionTabs {
 }
 
 function sessionKeyForRoot(rootPath: string): string {
-  const norm = rootPath.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+  const norm = normalizeWorkspaceRootKey(rootPath);
   return scopedKey(`mindforge_session_tabs_v1:${norm}`);
 }
 
@@ -303,14 +304,26 @@ export function loadWorkspaceSessionTabs(rootPath: string): WorkspaceSessionTabs
     const parsed = JSON.parse(raw) as Partial<WorkspaceSessionTabs>;
     if (!Array.isArray(parsed.openTabPaths)) return null;
     return {
-      openTabPaths: parsed.openTabPaths.filter((p): p is string => typeof p === 'string').slice(0, 60),
-      activeTabPath: typeof parsed.activeTabPath === 'string' ? parsed.activeTabPath : null,
-      splitTabPath: typeof parsed.splitTabPath === 'string' ? parsed.splitTabPath : null,
+      openTabPaths: parsed.openTabPaths
+        .filter((p): p is string => typeof p === 'string')
+        .map((p) => normalizeRelWorkspacePath(p))
+        .filter(Boolean)
+        .slice(0, 60),
+      activeTabPath:
+        typeof parsed.activeTabPath === 'string'
+          ? normalizeRelWorkspacePath(parsed.activeTabPath) || null
+          : null,
+      splitTabPath:
+        typeof parsed.splitTabPath === 'string'
+          ? normalizeRelWorkspacePath(parsed.splitTabPath) || null
+          : null,
       cursors:
         parsed.cursors && typeof parsed.cursors === 'object'
           ? Object.fromEntries(
               Object.entries(parsed.cursors)
                 .filter((entry): entry is [string, number] => typeof entry[1] === 'number' && Number.isFinite(entry[1]))
+                .map(([k, v]) => [normalizeRelWorkspacePath(k), v] as const)
+                .filter(([k]) => Boolean(k))
                 .slice(0, 60)
             )
           : {},
@@ -323,9 +336,28 @@ export function loadWorkspaceSessionTabs(rootPath: string): WorkspaceSessionTabs
 export function saveWorkspaceSessionTabs(rootPath: string, session: WorkspaceSessionTabs): void {
   if (!rootPath) return;
   try {
+    const normalizedSession: WorkspaceSessionTabs = {
+      openTabPaths: session.openTabPaths
+        .map((p) => normalizeRelWorkspacePath(p))
+        .filter(Boolean)
+        .slice(0, 60),
+      activeTabPath: session.activeTabPath
+        ? normalizeRelWorkspacePath(session.activeTabPath) || null
+        : null,
+      splitTabPath: session.splitTabPath
+        ? normalizeRelWorkspacePath(session.splitTabPath) || null
+        : null,
+      cursors: Object.fromEntries(
+        Object.entries(session.cursors)
+          .filter((entry): entry is [string, number] => typeof entry[1] === 'number' && Number.isFinite(entry[1]))
+          .map(([k, v]) => [normalizeRelWorkspacePath(k), v] as const)
+          .filter(([k]) => Boolean(k))
+          .slice(0, 60)
+      ),
+    };
     // Mirror to isolated `~/.mindforge/workspaceStorage/<hash>/state.json` in Tauri desktop
-    void writeWorkspaceStorage(rootPath, { rootPath, ...session });
-    setAppConfig(sessionKeyForRoot(rootPath), JSON.stringify(session));
+    void writeWorkspaceStorage(rootPath, { rootPath, ...normalizedSession });
+    setAppConfig(sessionKeyForRoot(rootPath), JSON.stringify(normalizedSession));
   } catch {
     // ignore quota errors
   }

@@ -23,7 +23,7 @@ import { getLanguageBadge } from '../utils/workspace';
 import { CodeEditor } from '../components/CodeEditor';
 import { ImageViewer, isImageFileName } from '../components/ImageViewer';
 import { LearnerWelcomeCard } from '../features/learn/LearnerWelcomeCard';
-import { ScreenLoader } from '../features/screenloader';
+import { WorkspaceSkeleton } from '../components/WorkspaceSkeleton';
 import {
   AppEditorPaneProps,
   DropZone,
@@ -43,6 +43,7 @@ export const AppEditorPane: React.FC<AppEditorPaneProps> = ({
   visibleFiles,
   workspaceRootPath,
   isWorkspaceLoading = false,
+  loadingProjectPath = null,
   settings,
   activePlugins,
   palette,
@@ -120,13 +121,18 @@ export const AppEditorPane: React.FC<AppEditorPaneProps> = ({
   const isVerticalSplit = splitLayout === 'column' || splitLayout === 'column-reverse';
   const isReversedSplit = splitLayout === 'row-reverse' || splitLayout === 'column-reverse';
 
-  // Clear extra split instances whenever primary split closes (e.g. Close All Tabs)
+  // Clear extra split instances whenever primary split closes or the project switches
   useEffect(() => {
     if (!splitFile) {
       setExtraSplits([]);
       setFocusedExtraId(null);
     }
   }, [splitFile]);
+
+  useEffect(() => {
+    setExtraSplits([]);
+    setFocusedExtraId(null);
+  }, [workspaceRootPath]);
 
   const addExtraSplitInstance = useCallback((fileId: string) => {
     const newId = `extra_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
@@ -184,6 +190,19 @@ export const AppEditorPane: React.FC<AppEditorPaneProps> = ({
     />
   );
 
+  // Full-editor switching skeleton: covers BOTH the Welcome page AND any open tabs/split panes
+  // so switching projects unmistakably replaces the whole editor just like VS Code.
+  if (isWorkspaceLoading) {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+        <WorkspaceSkeleton
+          palette={palette}
+          projectPath={loadingProjectPath ?? workspaceRootPath}
+        />
+      </div>
+    );
+  }
+
   if (!activeFile) {
     return (
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -195,12 +214,12 @@ export const AppEditorPane: React.FC<AppEditorPaneProps> = ({
           onDragLeave={handlePaneDragLeave}
           onDrop={handlePaneDrop}
         >
-        {isWorkspaceLoading ? (
-          <ScreenLoader palette={palette} className="h-full w-full" />
-        ) : (
         <LearnerWelcomeCard
           palette={palette}
           recentProjects={recentProjects}
+          currentProjectPath={workspaceRootPath}
+          loadingProjectPath={loadingProjectPath}
+          isWorkspaceLoading={isWorkspaceLoading}
           onOpenFolder={onOpenFolder}
           onOpenRecentProject={onOpenRecentProject}
           onRemoveRecentProject={onRemoveRecentProject}
@@ -225,7 +244,6 @@ export const AppEditorPane: React.FC<AppEditorPaneProps> = ({
             showToast(`Opened practice snippet: ${snippet.title}`);
           }}
         />
-        )}
         {dropZone && renderDropOverlay(dropZone, true)}
         </div>
       </div>

@@ -40,6 +40,7 @@ import { countExcludedNodes, filterVisibleFiles } from '../utils/excludeFilter';
 import { FileSnapshot, loadFileHistory } from '../utils/fileHistory';
 import { formatKeyComboDisplay } from '../utils/vscodeImport';
 import { createInitialVimState, VimState } from '../utils/vimEngine';
+import { setEditorSelectionSnapshot } from '../features/agent/editorSelectionStore';
 import {
   loadActiveFileId,
   loadActivity,
@@ -311,7 +312,21 @@ export function AppContainer() {
     showToast,
   });
 
-  const { loadDiskWorkspaceFromRoot } = useWorkspaceDiskSync({
+  const handleCrossProjectSwitch = useCallback((nextRootPath: string) => {
+    setClosedTabsHistory([]);
+    setReferencesPeek(null);
+    navHistoryRef.current = [];
+    setActivePane('primary');
+    setAppMode('normal');
+    setEditorSelectionSnapshot(null);
+    setSettings((prev) => (prev.sidebarOpen ? prev : { ...prev, sidebarOpen: true }));
+    setSidebarView('explorer');
+    const parts = nextRootPath.replace(/\\/g, '/').replace(/\/+$/, '').split('/').filter(Boolean);
+    const folderName = parts[parts.length - 1] || nextRootPath;
+    showToast(`Switched to ${folderName}`);
+  }, [showToast]);
+
+  const { loadDiskWorkspaceFromRoot, loadingProjectPath } = useWorkspaceDiskSync({
     nodes,
     tabs,
     activeFileId,
@@ -336,6 +351,7 @@ export function AppContainer() {
     setRecentProjects,
     setIsWorkspaceLoading,
     setDraggingFiles,
+    onCrossProjectSwitch: handleCrossProjectSwitch,
     showToast,
   });
 
@@ -702,7 +718,7 @@ export function AppContainer() {
     nodes, deferredNodes, files, deferredFiles, visibleFiles, activeFile, activeFileId, splitFile, initLuaFile,
     tabs, closedTabsHistory, settings, palette, activePlugins, activeDatabase, excludedInfo, savedBaselines,
     appMode, profileTabOpen, sidebarView, rightPaneOpen, rightPaneTab, studioMenuOpen, isWindowMaximized, commandDockOpen,
-    paletteModal, settingsInitialSection, docsInitialPageId, workspaceRootPath, isWorkspaceLoading, recentProjects,
+    paletteModal, settingsInitialSection, docsInitialPageId, workspaceRootPath, isWorkspaceLoading, loadingProjectPath, recentProjects,
     pythonEnvPickerOpen, createRequest, renameTarget, deleteTargets, draggingFiles, schemaDiagramConn,
     activePane, splitContainerRef, splitRatio, cursor, splitCursor, scrollPct, vim, splitVim, customKeymaps,
     luaDiagnostics, fileHistory, editorFocusSignal, splitFocusSignal, referencesPeek, externalMentorPrompt,
