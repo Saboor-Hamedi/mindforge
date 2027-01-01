@@ -1,5 +1,18 @@
 # Changelog
 
+## v1.5.3 (2027-01-01)
+
+### Highlights
+- package.json is the sourece of truth for our version.
+- This version 1.5.2
+- docs(brain): trim and condense brain documentation files
+- feat(editor): enhance JS/TS diagnostics and graph view options
+- feat(editor): enhance workspace diagnostics and LSP hover interactions
+- refactor(scripts): update dev script to use tsx
+- refactor(graph): compact sidebar layout and improve minimap interaction
+- feat: update documentation and enhance filesystem workspace endpoints
+- This is after the publication.
+
 ## v1.5.1 (2027-01-01)
 
 ### Highlights
