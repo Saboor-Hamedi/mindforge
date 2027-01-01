@@ -21,6 +21,7 @@ import {
   isPathGitignored,
   parseGitignorePatterns,
 } from '../src/features/explorer/explorerPolish';
+import { shouldOpenCmdlineOnColon } from '../src/features/nvim/cmdlineTrigger';
 
 function makeFile(id: string, filePath: string, language: FileWithPath['language'], content: string): FileWithPath {
   const name = filePath.split('/').pop() ?? filePath;
@@ -190,11 +191,49 @@ describe('/brain knowledge base integrity', () => {
     }
 
     const welcome = fs.readFileSync(path.join(brainDir, 'welcome.md'), 'utf8');
+    const basics = fs.readFileSync(path.join(brainDir, 'basics.md'), 'utf8');
     const features = fs.readFileSync(path.join(brainDir, 'features.md'), 'utf8');
     const terminal = fs.readFileSync(path.join(brainDir, 'terminal.md'), 'utf8');
     assert.doesNotMatch(welcome, /Ctrl \+ \.[^\n]*Zen/i);
+    assert.doesNotMatch(basics, /Ctrl \+ \.[^\n]*Zen/i);
     assert.doesNotMatch(features, /Ctrl \+ \.[^\n]*Zen/i);
     assert.doesNotMatch(terminal, /open a SQL Console/i);
     assert.ok(terminal.includes('Alt + M'));
+  });
+});
+
+describe('Neovim colon (:) command line trigger across panels', () => {
+  const colonEvent = { key: ':', ctrlKey: false, metaKey: false, altKey: false };
+
+  it('opens from Agent panel, Sidebar, and non-editable surfaces', () => {
+    assert.equal(shouldOpenCmdlineOnColon(colonEvent, { tagName: 'ASIDE', closest: () => null }), true);
+    assert.equal(shouldOpenCmdlineOnColon(colonEvent, { tagName: 'DIV', closest: () => null }), true);
+    assert.equal(shouldOpenCmdlineOnColon(colonEvent, { tagName: 'BUTTON', closest: () => null }), true);
+    assert.equal(shouldOpenCmdlineOnColon(colonEvent, null), true);
+  });
+
+  it('does not hijack colon inside Agent composer, inputs, terminal, or CodeMirror editor', () => {
+    assert.equal(shouldOpenCmdlineOnColon(colonEvent, { tagName: 'TEXTAREA', closest: () => null }), false);
+    assert.equal(shouldOpenCmdlineOnColon(colonEvent, { tagName: 'INPUT', closest: () => null }), false);
+    assert.equal(shouldOpenCmdlineOnColon(colonEvent, { tagName: 'SELECT', closest: () => null }), false);
+    assert.equal(shouldOpenCmdlineOnColon(colonEvent, { tagName: 'DIV', isContentEditable: true }), false);
+    assert.equal(
+      shouldOpenCmdlineOnColon(colonEvent, {
+        tagName: 'DIV',
+        closest: (sel) => (sel.includes('.cm-editor') ? {} : null),
+      }),
+      false
+    );
+    assert.equal(
+      shouldOpenCmdlineOnColon(colonEvent, {
+        tagName: 'DIV',
+        closest: (sel) => (sel.includes('.xterm') ? {} : null),
+      }),
+      false
+    );
+    assert.equal(
+      shouldOpenCmdlineOnColon({ key: ':', ctrlKey: true, metaKey: false, altKey: false }, { tagName: 'DIV' }),
+      false
+    );
   });
 });

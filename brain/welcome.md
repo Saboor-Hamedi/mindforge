@@ -1,38 +1,32 @@
 # Welcome to MindForge IDE
 
-MindForge IDE is a fast, keyboard-first code editor and development workspace combining **CodeMirror 6**, modal **Vim/Neovim** editing, live diagnostics, an integrated **xterm.js** terminal, **Git**, multi-database **SQL**, and an embedded **AI Mentor**.
+MindForge IDE is a fast, local-first, keyboard-driven code editor built with **Tauri v2 (Rust)**, **CodeMirror 6**, modal **Neovim** ergonomics, native **LSP/Mason**, **xterm.js** terminal, **Git**, **SQL**, **Knowledge Graph**, and an embedded **AI Mentor**.
 
----
+## Quick Start
 
-## Welcome Screen Actions
-
-When no file is open, the centered Welcome dashboard provides four quick actions:
-- **New File**: Create a new file of any language.
-- **Open Project**: Open a folder or workspace from disk.
-- **New Query**: Start a SQL query.
-- **Connect Database**: Configure PostgreSQL, MySQL, MariaDB, or SQLite connections.
-
----
+From the empty canvas, pick an action or press a shortcut:
+- **New File (`Ctrl+N`)** — Create a file in any language.
+- **Open Project** — Open a local folder or repository.
+- **New Query** / **Connect Database** — Query PostgreSQL, MySQL, MariaDB, or SQLite.
 
 ## Essential Shortcuts
 
-- **Ctrl + P**: Quick open files across the workspace.
-- **Ctrl + Shift + P**: Open the Command Palette (`Tasks: Run Task`, `Go to Symbol in Workspace`, `View: Problems`, themes).
-- **Ctrl + Shift + F**: Global Search & Replace across files (case, whole word, regex, include/exclude globs).
-- **Ctrl + .**: Quick Fix menu on lines with diagnostics (Python, JSON/`package.json`, Lua/`init.lua`, JS/TS, CSS).
-- **Ctrl + J**: Toggle persistent integrated terminal (`Alt + M` cycles sessions).
-- **Ctrl + Shift + B**: Toggle the AI Mentor panel.
-- **Ctrl + Shift + X**: Open Extensions & Open VSX Marketplace.
-- **Ctrl + Shift + Z**: Toggle distraction-free Zen Mode.
-- **Ctrl + ,**: Open Settings (or **Ctrl + ?** for Keyboard Shortcuts & VS Code keymap import).
-- **Ctrl + S**: Manual save (applies `.editorconfig` hygiene and safe JSON formatting).
+| Shortcut | Action |
+| :--- | :--- |
+| `Ctrl+P` / `Ctrl+Shift+P` | Quick Open file / Command Palette |
+| `:` or `Ctrl+Shift+;` | Open Neovim command line (works from Editor, Agent panel, and Sidebar) |
+| `Ctrl+Shift+F` | Global Search & Replace across workspace |
+| `Ctrl+.` | Quick Fixes & code actions on diagnostics |
+| `Ctrl+J` / `Alt+M` | Toggle terminal / cycle terminal sessions |
+| `Ctrl+Shift+B` | Toggle AI Engineering Mentor panel |
+| `Ctrl+Alt+G` | Open interactive Knowledge Graph |
+| `Ctrl+Shift+Z` | Toggle distraction-free Zen Mode |
+| `Ctrl+,` / `Ctrl+?` | Settings / Keyboard Shortcuts (with VS Code keymap import) |
+| `Ctrl+S` | Save active file (`.editorconfig` hygiene + safe JSON formatting) |
 
----
+## Guides in `/brain`
 
-## Built-in Guides (`/brain`)
-
-- **Features**: Diagnostics, Problems panel, Quick Fixes, Git diff gutter, Sticky Scroll, Bracket Colorizer, Search & Replace, and `.editorconfig`.
-- **Shortcuts**: Full keyboard shortcut reference and `init.lua` configuration.
-- **Terminal**: Persistent xterm.js terminal, anchored profile dropdown, split panes, and multi-language Run support.
-- **Vim & Motions**: Modal editing, counts, text objects, and code folding.
-- **IDE Architecture & Guide**: High-level design and module overview.
+- **Basics & Guide**: `basics.md`, `ide-guide.md`, `features.md`
+- **Vim & Shortcuts**: `shortcuts.md`, `vim.md`, `motions.md`
+- **Configuration & Tooling**: `init-lua-guide.md`, `lsp-mason.md`, `terminal.md`, `scan.md`
+- **Architecture & Releases**: `purpose.md`, `ide-architecture.md`, `scale.md`, `changelog.md`

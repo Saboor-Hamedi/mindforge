@@ -151,6 +151,7 @@ export const NvimCmdlinePopup: React.FC<NvimCmdlinePopupProps> = React.memo(({
   return (
     <div
       ref={rootRef}
+      data-command-dock="true"
       data-no-drag="true"
       data-dropdown="true"
       className="fixed bottom-9 left-1/2 z-[999] flex w-[90%] max-w-md -translate-x-1/2 flex-col gap-1.5 sm:max-w-lg"

@@ -60,11 +60,8 @@ function renderInlineCodeProse(text: string, palette: ThemePalette): React.React
       return (
         <code
           key={idx}
-          className="rounded-[3px] px-1 py-[0.5px] font-mono text-[10.5px]"
-          style={{
-            backgroundColor: hexWithAlpha(palette.text, palette.isLight ? 0.08 : 0.1),
-            color: palette.highlight,
-          }}
+          className="font-mono text-[10.5px] font-medium"
+          style={{ color: palette.highlight }}
         >
           {part.slice(1, -1)}
         </code>

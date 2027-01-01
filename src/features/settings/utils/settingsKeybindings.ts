@@ -245,7 +245,7 @@ export function eventToKeyCombo(e: KeyboardEvent): string | null {
     normalizedKey = '?';
   } else if ((e.altKey || e.ctrlKey || e.metaKey) && CODE_KEY_MAP[e.code] && !(e.shiftKey && e.code === 'Semicolon')) {
     normalizedKey = CODE_KEY_MAP[e.code];
-  } else if (e.shiftKey && e.code === 'Semicolon' && (e.ctrlKey || e.metaKey || e.altKey)) {
+  } else if (e.shiftKey && (e.code === 'Semicolon' || k === ':' || k === ';') && (e.ctrlKey || e.metaKey || e.altKey)) {
     normalizedKey = ';';
   }
   if (normalizedKey === ' ') normalizedKey = 'space';

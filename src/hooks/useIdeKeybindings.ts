@@ -19,6 +19,7 @@ import { extractStatementAtCursor, isDestructiveSql } from '../features/sql/sqlS
 import { requestConfirmDialog } from '../utils/confirmDialog';
 import { resolveEditorConfigForPath } from '../features/config/editorConfig';
 import { applySaveHygiene } from '../features/config/saveHygiene';
+import { shouldOpenCmdlineOnColon } from '../features/nvim/cmdlineTrigger';
 
 interface UseIdeKeybindingsOptions {
   nodes: WorkspaceNode[];
@@ -104,7 +105,15 @@ export function useIdeKeybindings(options: UseIdeKeybindingsOptions) {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       // Ultra-fast O(1) bailout for normal unmodified typing keys before any DOM query or destructuring
-      if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.length === 1 && !plainSingleKeysRef.current.has(e.key.toLowerCase())) {
+      // Allow ':' (Shift+;) through so Neovim command line opens from Agent panel, Sidebar, and non-editable surfaces.
+      if (
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        e.key.length === 1 &&
+        e.key !== ':' &&
+        !plainSingleKeysRef.current.has(e.key.toLowerCase())
+      ) {
         return;
       }
 
@@ -953,18 +962,10 @@ export function useIdeKeybindings(options: UseIdeKeybindingsOptions) {
         }
         return;
       }
-      if (e.key === ':' && !mod && !e.altKey) {
-        const target = e.target as HTMLElement | null;
-        if (
-          !target ||
-          (target.tagName !== 'INPUT' &&
-            target.tagName !== 'TEXTAREA' &&
-            !target.isContentEditable &&
-            !target.closest('.cm-editor'))
-        ) {
-          e.preventDefault();
-          setCommandDockOpen(true);
-        }
+      if (shouldOpenCmdlineOnColon(e, e.target as HTMLElement | null)) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!e.repeat) setCommandDockOpen(true);
       }
     };
     const onEscapeZenFallback = (e: KeyboardEvent) => {

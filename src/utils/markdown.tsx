@@ -99,12 +99,8 @@ export function renderInlineTokens(
       nodes.push(
         <code
           key={`c_${keyIdx++}`}
-          className="rounded-[4px] px-1.5 py-[1px] font-mono text-[0.86em]"
-          style={{
-            color: palette.highlight,
-            backgroundColor: hexWithAlpha(palette.surface, 0.85),
-            border: `1px solid ${hexWithAlpha(palette.border, 0.45)}`,
-          }}
+          className="font-mono text-[0.9em] font-medium"
+          style={{ color: palette.highlight }}
         >
           {token.slice(1, -1)}
         </code>

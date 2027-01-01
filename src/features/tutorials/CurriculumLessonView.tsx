@@ -42,11 +42,8 @@ const InlineText: React.FC<{ text: string; palette: ThemePalette }> = ({ text, p
           return (
             <code
               key={idx}
-              className="rounded px-1.5 py-0.5 font-mono text-[11.5px]"
-              style={{
-                backgroundColor: hexWithAlpha(palette.accent, 0.12),
-                color: palette.accent,
-              }}
+              className="font-mono text-[11.5px] font-medium"
+              style={{ color: palette.highlight }}
             >
               {part.slice(1, -1)}
             </code>

@@ -54,24 +54,37 @@ interface AgentMessageRowProps {
   onForkFrom?: (index: number) => void;
 }
 
-const USER_MENTION_RE = /(@[A-Za-z0-9_./-]+\.[A-Za-z0-9]+|@[A-Za-z0-9_./-]+)/g;
+const USER_INLINE_RE = /(`[^`\n]+`|@[A-Za-z0-9_./-]+\.[A-Za-z0-9]+|@[A-Za-z0-9_./-]+)/g;
 
-function renderUserTextWithMentions(text: string, accent: string, accentBg: string): React.ReactNode {
-  if (!text.includes('@')) return text;
-  const parts = text.split(USER_MENTION_RE);
-  return parts.map((part, idx) =>
-    idx % 2 === 1 ? (
-      <span
-        key={idx}
-        className="rounded-[4px] px-1 py-px font-medium"
-        style={{ backgroundColor: accentBg, color: accent }}
-      >
-        {part}
-      </span>
-    ) : (
-      <React.Fragment key={idx}>{part}</React.Fragment>
-    )
-  );
+function renderUserTextWithMentions(
+  text: string,
+  accent: string,
+  accentBg: string,
+  codeColor: string
+): React.ReactNode {
+  if (!text.includes('@') && !text.includes('`')) return text;
+  const parts = text.split(USER_INLINE_RE);
+  return parts.map((part, idx) => {
+    if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
+      return (
+        <code key={idx} className="font-mono text-[0.9em] font-medium" style={{ color: codeColor }}>
+          {part.slice(1, -1)}
+        </code>
+      );
+    }
+    if (part.startsWith('@') && idx % 2 === 1) {
+      return (
+        <span
+          key={idx}
+          className="rounded-[4px] px-1 py-px font-medium"
+          style={{ backgroundColor: accentBg, color: accent }}
+        >
+          {part}
+        </span>
+      );
+    }
+    return <React.Fragment key={idx}>{part}</React.Fragment>;
+  });
 }
 
 const AgentMessageRow: React.FC<AgentMessageRowProps> = React.memo(
@@ -186,7 +199,12 @@ const AgentMessageRow: React.FC<AgentMessageRowProps> = React.memo(
               color: palette.text,
             }}
           >
-            {renderUserTextWithMentions(msg.content, palette.accent, hexWithAlpha(palette.accent, 0.16))}
+            {renderUserTextWithMentions(
+              msg.content,
+              palette.accent,
+              hexWithAlpha(palette.accent, 0.16),
+              palette.highlight
+            )}
           </div>
           {onEditAndResend && !loading && (
             <button

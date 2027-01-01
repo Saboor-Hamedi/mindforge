@@ -1,74 +1,30 @@
 # MindForge Basics
 
-Working with your notes in MindForge is straightforward, fast, and completely reliable.
+Core everyday workflows for working with projects and files in MindForge IDE.
 
----
+## Files, Projects & Saving
 
-## Creating & Writing Notes
+- **Open Project**: Open any folder from the Welcome screen, title bar project picker, or `mind .` in the terminal.
+- **Create Files & Folders**: Press `Ctrl+N` (file) or `Ctrl+Shift+N` (folder) in the active Explorer folder, or right-click any folder.
+- **Manual Save (`Ctrl+S` / `:w`)**: Writes to disk, updates saved baselines, and applies `.editorconfig` rules and safe JSON formatting.
+- **Auto-Save**: Optionally enabled via `mindforge.editor({ auto_save = true })` or the `vscode.auto-save` plugin without moving your cursor.
 
-Press **Ctrl + N** anywhere in the app to create a new note. MindForge immediately opens a blank canvas ready for typing.
+## Tabs & Split Panes
 
-### Automatic Saving
-You never have to worry about losing your work. MindForge automatically saves your writing to the local SQLite database after 1.2 seconds of typing idle time.
-- Press **Ctrl + S** anytime for an instant manual save confirmation.
-- The status dock at the bottom confirms when your note is safely stored.
-- An asterisk indicator appears next to the title whenever unsaved changes exist.
+- **Switch Tabs**: `Ctrl+Tab` / `Ctrl+Shift+Tab`, `Ctrl+1..9`, or drag tabs to reorder (file tabs and view tabs like Graph or Settings share one strip).
+- **Split Editor**: Press `Ctrl+Alt+\` (or drag a tab/file onto any editor edge).
+- **Move Between Splits**: `Alt+W` cycles panes; `Ctrl+Alt+ArrowLeft/Right` jumps directly.
+- **Close (`Ctrl+W`)**: Closes only the currently focused pane or tab; reopen with `Ctrl+Shift+T`.
 
----
+## Navigation & Search
 
-## Task Checklists & Organization
+- **Quick Open (`Ctrl+P`)**: Fuzzy-jump to any workspace file.
+- **Command Palette (`Ctrl+Shift+P`)**: Run commands, workspace tasks, symbol search, and theme pickers.
+- **Go to Line (`Ctrl+G`)** / **Go to Symbol (`Ctrl+Shift+O`)**: Jump cleanly inside the current file.
+- **Global Search & Replace (`Ctrl+Shift+F`)**: Case, whole-word, regex (`$1` capture groups), and include/exclude globs.
 
-Create and manage interactive task lists directly in your notes:
-- Type `- [ ] Task item` to create a checklist row.
-- Press **Ctrl+Shift+X** to flip `- [ ]` to `- [x]` (or vice versa).
-- In **Visual Mode**, select multiple rows and press **Ctrl+Shift+X** to toggle all selected tasks simultaneously.
-- Checklists automatically persist to the database upon toggle.
+## Neovim Command Line (`:`) & Zen Mode
 
----
-
-## Inline Live Markdown (`Ctrl + E`)
-
-Switch effortlessly between two viewing experiences:
-- **Inline Live Markdown Mode**: Headings, blockquotes, code blocks, tables, and task checkboxes render in real time right where you write.
-- **Raw Monospace Mode**: Clean, distraction-free plaintext editing for exact syntax precision.
-
----
-
-## Distraction-Free Zen Mode (`Ctrl + .`)
-
-Press **Ctrl + .** (or type `:zen`) to clear away window chrome (titlebar, tabs, sidebar, preview) and enter pure distraction-free focus:
-- Only your active editor canvas and the bottom status dock remain visible.
-- If you need the sidebar or AI assistant while in Zen mode, press **Ctrl + B** or **Ctrl + Shift + I** to reveal them instantly without leaving Zen mode.
-- Use command bar controls (`:titlebar`, `:sidebar`, `:tabs`, `:ai`, `:preview`) to customize exactly which surfaces you want to see.
-
----
-
-## Managing Your Notes Library
-
-The sidebar provides instant access to your notes:
-- **Toggle Sidebar**: Press **Ctrl + B** or click the sidebar toggle icon.
-- **Load a Note**: Click any note in the list to load it immediately into the editor.
-- **Rename Note**: Press **Ctrl + R** to open the quick rename dialog. Type your new title and press Enter.
-- **Delete Note**: Press **Ctrl + Shift + D** (or type `:d` / `:delete` in command mode) to open the confirmation modal. Confirm with Enter or dismiss with Esc.
-
----
-
-## Fast Fuzzy Note Search
-
-Press **Ctrl + P** to open the lightning-fast fuzzy search overlay:
-- Start typing any word or phrase from a note title or body content.
-- Use **Up** and **Down** arrow keys to navigate the filtered results.
-- Press **Enter** to open the selected note immediately.
-- Press **Esc** to close search and return to your note.
-
----
-
-## Built-in Terminal Dock (`Ctrl + J`)
-
-Press **Ctrl + J** to toggle the integrated terminal at the bottom of the screen to run terminal commands, compile code, or inspect git repositories without leaving MindForge.
-
----
-
-## Pure Neovim Modal Editing
-
-MindForge is a pure Neovim-first modal editor (`NORMAL`, `INSERT`, `VISUAL`, `V-LINE`, `:COMMAND`). Configure all editor options, themes, and custom keymaps inside `.mindforge/init.lua` and save (`:w` or `Ctrl + S`) to hot-reload.
+- **Command Line (`:` or `Ctrl+Shift+;`)**: Opens the bottom Neovim command bar from the **Editor** (Normal mode), **Agent panel** (outside the composer input), or **Sidebar** (outside search/rename inputs).
+- **Zen Mode (`Ctrl+Shift+Z` or `:zen`)**: Hides sidebars, terminal, and extra chrome for pure focus. Press `Esc` (outside modals/inputs) or `Ctrl+Shift+Z` to exit.
+- **Live Markdown (`Ctrl+E`)**: Toggle between inline rendered Markdown and raw monospace editing.

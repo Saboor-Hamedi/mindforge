@@ -249,8 +249,9 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
   return (
     <aside
       data-right-inspector="true"
+      tabIndex={-1}
       aria-hidden={!open}
-      className={open ? 'flex h-full w-full min-w-0 flex-col' : 'hidden'}
+      className={open ? 'flex h-full w-full min-w-0 flex-col outline-none' : 'hidden'}
       style={{
         backgroundColor: palette.sidebarBg,
         borderLeft: `1px solid ${hexWithAlpha(palette.border, 0.78)}`,
