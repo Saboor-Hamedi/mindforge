@@ -81,7 +81,7 @@ export interface ActiveGraph {
   edges: GraphEdge[];
   idxMap: Map<string, number>;
   neighborSets: Set<number>[];
-  twoHopSets: Set<number>[];
+  getTwoHopSet: (idx: number) => Set<number>;
   clusters: GraphCluster[];
 }
 
@@ -423,7 +423,8 @@ export function buildGraphTopology(
   visibleNodes: WorkspaceNode[],
   visibleFiles: FileWithPath[],
   allNodes: WorkspaceNode[],
-  highlightColor: string
+  highlightColor: string,
+  precomputedPathMap?: Map<string, string>
 ): GraphTopology {
   const nodeList: GraphNode[] = [];
   const nodeIndex = new Map<string, number>();
@@ -453,7 +454,7 @@ export function buildGraphTopology(
       id: n.id,
       kind: 'folder',
       label: n.name,
-      path: buildNodePath(n.id, allNodes),
+      path: precomputedPathMap?.get(n.id) ?? buildNodePath(n.id, allNodes),
       color: folderStyle.hex,
       rgb: folderStyle.rgb,
       radius: 13,
@@ -494,14 +495,14 @@ export function buildGraphTopology(
 
   const symbolOwner = new Map<string, FileWithPath>();
   for (const f of visibleFiles) {
-    if (f.content.length > 250_000) continue;
+    if (f.content.length > 160_000) continue;
     for (const sym of extractExportedSymbolNames(f)) {
       if (!symbolOwner.has(sym)) symbolOwner.set(sym, f);
     }
   }
 
   const sqlRgb: [number, number, number] = [0.20, 0.82, 0.74];
-  const symbolOwnerEntries = Array.from(symbolOwner.entries());
+  const hasSymbols = symbolOwner.size > 0;
   const identTokenRx = /\b[A-Za-z_]\w*\b/g;
 
   for (const f of visibleFiles) {
@@ -518,22 +519,24 @@ export function buildGraphTopology(
     }
 
     if (
+      hasSymbols &&
       (f.language === 'python' || f.language === 'typescript' || f.language === 'javascript') &&
-      f.content.length <= 250_000 &&
-      symbolOwnerEntries.length > 0
+      f.content.length <= 160_000
     ) {
-      const fileTokens = new Set<string>();
-      const matches = f.content.match(identTokenRx);
-      if (matches) {
-        for (let m = 0; m < matches.length; m++) fileTokens.add(matches[m]);
-      }
+      // O(uniqueTokens) hash lookup instead of O(allSymbolsInRepo) scan per file.
       const usedTargets = new Set<string>();
-      for (let s = 0; s < symbolOwnerEntries.length; s++) {
-        const [sym, owner] = symbolOwnerEntries[s];
-        if (owner.id === f.id || importedIds.has(owner.id) || usedTargets.has(owner.id)) continue;
-        if (fileTokens.has(sym) && nodeIndex.has(owner.id)) {
+      const seenTokens = new Set<string>();
+      let tok: RegExpExecArray | null;
+      identTokenRx.lastIndex = 0;
+      while ((tok = identTokenRx.exec(f.content)) !== null) {
+        const name = tok[0];
+        if (name.length < 4 || seenTokens.has(name)) continue;
+        seenTokens.add(name);
+        const owner = symbolOwner.get(name);
+        if (!owner || owner.id === f.id || importedIds.has(owner.id) || usedTargets.has(owner.id)) continue;
+        if (nodeIndex.has(owner.id)) {
           usedTargets.add(owner.id);
-          addEdge(f.id, owner.id, 'symbol', `uses ${sym}`);
+          addEdge(f.id, owner.id, 'symbol', `uses ${name}`);
         }
       }
     }
@@ -681,19 +684,31 @@ export function buildActiveGraph(
   }
 
   const neighborSets = activeNodes.map(() => new Set<number>());
-  const twoHopSets = activeNodes.map(() => new Set<number>());
   for (const e of activeEdges) {
     neighborSets[e.fromIdx].add(e.toIdx);
     neighborSets[e.toIdx].add(e.fromIdx);
   }
-  for (let i = 0; i < activeNodes.length; i++) {
-    for (const n1 of neighborSets[i]) {
-      twoHopSets[i].add(n1);
-      for (const n2 of neighborSets[n1]) {
-        if (n2 !== i) twoHopSets[i].add(n2);
+  const twoHopCache = new Map<number, Set<number>>();
+  const getTwoHopSet = (idx: number): Set<number> => {
+    const cached = twoHopCache.get(idx);
+    if (cached) return cached;
+    const set = new Set<number>();
+    const direct = neighborSets[idx];
+    if (direct) {
+      for (const n1 of direct) {
+        set.add(n1);
+        const hop2 = neighborSets[n1];
+        if (hop2) {
+          for (const n2 of hop2) {
+            if (n2 !== idx) set.add(n2);
+          }
+        }
       }
     }
-  }
+    if (twoHopCache.size > 64) twoHopCache.clear();
+    twoHopCache.set(idx, set);
+    return set;
+  };
 
   // Group direct children by parentId in O(N) instead of O(F*N), and assign distinct calm hues.
   const childrenByParent = new Map<string, number[]>();
@@ -729,7 +744,7 @@ export function buildActiveGraph(
     edges: activeEdges,
     idxMap,
     neighborSets,
-    twoHopSets,
+    getTwoHopSet,
     clusters,
   };
 }

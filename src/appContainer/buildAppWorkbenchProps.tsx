@@ -59,6 +59,7 @@ export interface BuildAppWorkbenchPropsArgs {
   appMode: AppMode;
   profileTabOpen: boolean;
   graphTabOpen: boolean;
+  graphTabIndex: number;
   sidebarView: SidebarView;
   rightPaneOpen: boolean;
   rightPaneTab: RightPaneTab;
@@ -116,6 +117,8 @@ export interface BuildAppWorkbenchPropsArgs {
   setAppMode: React.Dispatch<React.SetStateAction<AppMode>>;
   setProfileTabOpen: React.Dispatch<React.SetStateAction<boolean>>;
   setGraphTabOpen: React.Dispatch<React.SetStateAction<boolean>>;
+  setGraphTabIndex: React.Dispatch<React.SetStateAction<number>>;
+  openFileAfterGraphTab: (fileId: string, opts?: { switchToEditor?: boolean }) => void;
   setSidebarView: (view: SidebarView) => void;
   setRightPaneOpen: React.Dispatch<React.SetStateAction<boolean>>;
   setRightPaneTab: React.Dispatch<React.SetStateAction<RightPaneTab>>;
@@ -483,7 +486,8 @@ export function buildAppWorkbenchProps(a: BuildAppWorkbenchPropsArgs): AppWorkbe
       handleInstallPlugin: configSync.handleInstallPlugin as (p: PluginManifest) => void,
       handleUninstallPlugin: configSync.handleUninstallPlugin,
       handleTogglePluginEnabled: configSync.handleTogglePluginEnabled,
-      openFileById: nodeActions.openFileById,
+      openFileById: (fileId: string) => a.openFileAfterGraphTab(fileId, { switchToEditor: true }),
+      onOpenFileInBackground: (fileId: string) => a.openFileAfterGraphTab(fileId, { switchToEditor: false }),
       executeCommand: a.executeCommand,
       runWebScan: bufferActions.runWebScan,
       showToast: a.showToast,
@@ -499,6 +503,7 @@ export function buildAppWorkbenchProps(a: BuildAppWorkbenchPropsArgs): AppWorkbe
           if (a.appMode === 'stats') a.setAppMode('normal');
         }}
         graphTabOpen={a.graphTabOpen}
+        graphTabIndex={a.graphTabIndex}
         onSelectGraphTab={() => a.setAppMode('graph')}
         onCloseGraphTab={() => {
           a.setGraphTabOpen(false);
@@ -507,7 +512,14 @@ export function buildAppWorkbenchProps(a: BuildAppWorkbenchPropsArgs): AppWorkbe
         showTabs={a.settings.showTabs} savedBaselines={a.savedBaselines}
         closedTabsCount={a.closedTabsHistory.length} palette={a.palette}
         fontFamily={a.settings.fontFamily} newFileShortcut={a.getShortcutLabel('newFile') ?? 'Ctrl+N'}
-        onSelectTab={nodeActions.openFileById} onCloseTab={tabsHook.closeTab}
+        onSelectTab={nodeActions.openFileById}
+        onCloseTab={(fileId: string) => {
+          const closedIdx = a.tabs.findIndex((t) => t.fileId === fileId);
+          if (a.graphTabOpen && closedIdx !== -1 && closedIdx < a.graphTabIndex) {
+            a.setGraphTabIndex((prev) => Math.max(0, prev - 1));
+          }
+          tabsHook.closeTab(fileId);
+        }}
         onCloseOtherTabs={tabsHook.closeOtherTabs} onCloseTabsToRight={tabsHook.closeTabsToRight}
         onCloseSavedTabs={tabsHook.closeSavedTabs} onCloseAllTabs={tabsHook.closeAllTabs}
         onReopenClosedTab={tabsHook.reopenClosedTab} onReorderTabs={tabsHook.reorderTabs}

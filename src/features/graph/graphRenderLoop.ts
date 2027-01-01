@@ -726,7 +726,7 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): () => void 
 
     const focusNeighbors =
       focusIdx !== -1
-        ? hopDepthRef.current === 2 ? g.twoHopSets[focusIdx] : g.neighborSets[focusIdx]
+        ? hopDepthRef.current === 2 ? g.getTwoHopSet(focusIdx) : g.neighborSets[focusIdx]
         : null;
     const directNeighbors = focusIdx !== -1 ? g.neighborSets[focusIdx] : null;
     // Aggressively batch non-focused edges on GPU during pan/zoom or medium+ graphs for silky 60fps interaction.
@@ -1159,13 +1159,17 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): () => void 
       }
     }
 
-    const order = sim.labelPriority;
-    const orderLen = order.length === count ? count : 0;
-    for (let k = 0; k < count && drawnLabels < maxLabels; k++) {
-      const idx = orderLen ? order[k] : k;
-      if (idx === focusIdx) continue;
-      if (focusIdx !== -1 && directNeighbors?.has(idx)) continue;
-      tryDrawLabel(idx, false, false);
+    const isMovingCamera = sim.isPanning || isZooming || sim.dragIdx !== -1;
+    if (!isMovingCamera || count <= 80) {
+      const order = sim.labelPriority;
+      const orderLen = order.length === count ? count : 0;
+      const capLabels = isMovingCamera ? Math.min(maxLabels, 28) : maxLabels;
+      for (let k = 0; k < count && drawnLabels < capLabels; k++) {
+        const idx = orderLen ? order[k] : k;
+        if (idx === focusIdx) continue;
+        if (focusIdx !== -1 && directNeighbors?.has(idx)) continue;
+        tryDrawLabel(idx, false, false);
+      }
     }
     // Draw folded folder count badges (+N) and shortest-path step numbers (1, 2, 3...)
     for (let i = 0; i < count; i++) {

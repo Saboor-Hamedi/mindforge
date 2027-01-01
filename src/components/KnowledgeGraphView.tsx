@@ -11,8 +11,14 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FileWithPath, ThemePalette, WorkspaceNode } from '../types';
 import { hexWithAlpha } from '../data/themes';
-import { extractFileSymbols } from '../utils/workspace';
-import { filterVisibleFiles, filterVisibleNodes } from '../utils/excludeFilter';
+import { buildNodePathMap, extractFileSymbols } from '../utils/workspace';
+import {
+  filterVisibleFiles,
+  filterVisibleNodes,
+  filterWorkspaceUserFiles,
+  filterWorkspaceUserNodes,
+} from '../utils/excludeFilter';
+import { isBinaryOrDataUriFile } from '../features/agent/mentorMemory';
 import { BarnesHutEngine, LabelOccupancyGrid, SpatialHashGrid } from '../utils/graphSpatial';
 import {
   buildActiveGraph,
@@ -58,6 +64,7 @@ interface KnowledgeGraphViewProps {
   palette: ThemePalette;
   fontFamily: string;
   onOpenFile: (id: string) => void;
+  onOpenFileInBackground?: (id: string) => void;
   onOpenFolder?: (folderId: string) => void;
   onClose: () => void;
 }
@@ -106,6 +113,7 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
   palette,
   fontFamily,
   onOpenFile,
+  onOpenFileInBackground,
   onClose,
 }) => {
   const initialPrefs = useMemo(() => loadGraphPrefs(workspaceRootPath), [workspaceRootPath]);
@@ -167,20 +175,39 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
   const activeExcludeInput = frozenInputRef.current.excludePatterns;
   const initialHighlightRef = useRef(palette.highlight);
 
-  const visibleNodes = useMemo(
-    () => filterVisibleNodes(activeNodesInput, activeExcludeInput),
-    [activeNodesInput, activeExcludeInput]
-  );
-  const visibleFiles = useMemo(
-    () => filterVisibleFiles(activeFilesInput, activeExcludeInput),
-    [activeFilesInput, activeExcludeInput]
-  );
-  const projectProfile = useMemo(() => summarizeProjectProfile(visibleFiles), [visibleFiles]);
+  // Strictly exclude internal IDE files, user excludePatterns, and binary/image assets (matching AI scope)
+  const { visibleNodes, visibleFiles, fullTopology } = useMemo(() => {
+    const pathMap = buildNodePathMap(activeNodesInput);
+    const userNodes = filterWorkspaceUserNodes(activeNodesInput, pathMap);
+    const filteredNodes = filterVisibleNodes(userNodes, activeExcludeInput, pathMap);
+    const userFiles = filterWorkspaceUserFiles(activeFilesInput);
+    const textVisibleFiles = filterVisibleFiles(userFiles, activeExcludeInput).filter(
+      (f) => !isBinaryOrDataUriFile(f.path, f.content)
+    );
 
-  const fullTopology = useMemo(
-    () => buildGraphTopology(visibleNodes, visibleFiles, activeNodesInput, initialHighlightRef.current),
-    [visibleNodes, visibleFiles, activeNodesInput]
-  );
+    // Prune folders that hold zero visible files (directly or via descendants) to avoid ghost clutter.
+    const keepIds = new Set<string>();
+    const nodeById = new Map<string, WorkspaceNode>();
+    for (const n of filteredNodes) nodeById.set(n.id, n);
+    for (const f of textVisibleFiles) {
+      keepIds.add(f.id);
+      let pid = f.parentId ?? null;
+      let guard = 0;
+      while (pid && guard < 64) {
+        if (keepIds.has(pid)) break;
+        const parent = nodeById.get(pid);
+        if (!parent) break;
+        keepIds.add(pid);
+        pid = parent.parentId ?? null;
+        guard++;
+      }
+    }
+    const prunedNodes = filteredNodes.filter((n) => n.kind !== 'folder' || keepIds.has(n.id));
+    const topo = buildGraphTopology(prunedNodes, textVisibleFiles, activeNodesInput, initialHighlightRef.current, pathMap);
+    return { visibleNodes: prunedNodes, visibleFiles: textVisibleFiles, fullTopology: topo };
+  }, [activeNodesInput, activeFilesInput, activeExcludeInput]);
+
+  const projectProfile = useMemo(() => summarizeProjectProfile(visibleFiles), [visibleFiles]);
 
   const graph = useMemo(
     () => buildActiveGraph(fullTopology, disabledLayers, collapsedFolderIds),
@@ -429,8 +456,8 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
     for (let i = 0; i < count; i++) fullRadii[i] = fullNodes[i].radius;
 
     const bh = barnesHutRef.current!;
-    const preWarmSteps = count > 2000 ? 16 : count > 500 ? 28 : 54;
-    const preTheta = count > 900 ? 0.9 : 0.72;
+    const preWarmSteps = count > 1000 ? 8 : count > 300 ? 12 : count > 100 ? 18 : 28;
+    const preTheta = count > 600 ? 0.92 : 0.78;
     const rawEdges = fullTopology.rawEdges;
     for (let step = 0; step < preWarmSteps; step++) {
       bh.applyRepulsion(px, py, vx, vy, fullRadii, count, 2800, 62, preTheta, 1.0);
@@ -952,8 +979,13 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
             }
             setSelectedId(node.id);
           } else if (node.kind === 'file' && node.file) {
-            onOpenFile(node.file.id);
-            window.dispatchEvent(new CustomEvent('mindforge:reveal-node', { detail: { nodeId: node.file.id } }));
+            if (onOpenFileInBackground) {
+              onOpenFileInBackground(node.file.id);
+              setSelectedId(node.id);
+            } else {
+              onOpenFile(node.file.id);
+              window.dispatchEvent(new CustomEvent('mindforge:reveal-node', { detail: { nodeId: node.file.id } }));
+            }
           } else {
             setSelectedId((prev) => (prev === node.id ? null : node.id));
           }

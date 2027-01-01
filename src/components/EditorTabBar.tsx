@@ -38,6 +38,7 @@ interface EditorTabBarProps {
   onSelectProfileTab?: () => void;
   onCloseProfileTab?: () => void;
   graphTabOpen?: boolean;
+  graphTabIndex?: number;
   onSelectGraphTab?: () => void;
   onCloseGraphTab?: () => void;
   showTabs: boolean;
@@ -71,6 +72,7 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = React.memo(({
   onSelectProfileTab,
   onCloseProfileTab,
   graphTabOpen = false,
+  graphTabIndex,
   onSelectGraphTab,
   onCloseGraphTab,
   showTabs,
@@ -580,15 +582,78 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = React.memo(({
         )}
 
         <div ref={scrollRailRef} onScroll={updateScrollFlags} className="mf-no-scrollbar flex h-full min-w-0 flex-1 items-center gap-1 overflow-x-auto px-1">
-          {showTabs &&
-            tabs.map((tab, index) => {
+          {(() => {
+            const clampedGraphIdx = Math.max(0, Math.min(graphTabIndex ?? tabs.length, tabs.length));
+            const graphTabEl = graphTabOpen ? (
+              <div
+                key="__mindforge_graph_tab__"
+                ref={appMode === 'graph' ? viewTabElRef : undefined}
+                role="tab"
+                aria-selected={appMode === 'graph'}
+                data-tab-item="true"
+                data-no-drag="true"
+                onClick={() => onSelectGraphTab?.()}
+                onMouseDown={(e) => {
+                  e.stopPropagation();
+                  if (e.button === 1) e.preventDefault();
+                }}
+                onAuxClick={(e) => {
+                  if (e.button === 1) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    onCloseGraphTab?.();
+                  }
+                }}
+                data-tooltip="Project Graph"
+                data-tooltip-sub="Click to return to graph · Middle-click or × to close"
+                className="group relative flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-[11.5px] font-medium transition-colors hover:bg-[var(--mf-hover)]"
+                style={{
+                  color: appMode === 'graph' ? palette.text : palette.muted,
+                  backgroundColor: appMode === 'graph' ? hexWithAlpha(palette.bg, 0.82) : 'transparent',
+                  fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
+                }}
+              >
+                <Network
+                  className="h-3 w-3 shrink-0"
+                  style={{ color: appMode === 'graph' ? palette.accent : palette.muted }}
+                />
+                <span className="whitespace-nowrap">Project Graph</span>
+                <button
+                  type="button"
+                  aria-label="Close Project Graph"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onCloseGraphTab?.();
+                  }}
+                  className={`flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded transition-opacity hover:opacity-100 ${
+                    appMode === 'graph' ? 'opacity-70' : 'opacity-0 group-hover:opacity-70'
+                  }`}
+                  style={{ color: appMode === 'graph' ? palette.text : palette.muted }}
+                >
+                  <X className="h-3 w-3" />
+                </button>
+                {appMode === 'graph' && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute right-2 bottom-0 left-2 h-[1.5px] rounded-full"
+                    style={{ backgroundColor: palette.accent }}
+                  />
+                )}
+              </div>
+            ) : null;
+
+            if (!showTabs) return graphTabEl;
+
+            const items: React.ReactNode[] = [];
+            tabs.forEach((tab, index) => {
+              if (graphTabEl && index === clampedGraphIdx) items.push(graphTabEl);
               const tabFile = fileMap.get(tab.fileId);
               const isDirty =
                 tabFile !== undefined &&
                 savedBaselines[tab.fileId] !== undefined &&
                 savedBaselines[tab.fileId] !== tabFile.content;
               const isBeingDragged = draggingFileId === tab.fileId;
-              return (
+              items.push(
                 <React.Fragment key={tab.fileId}>
                   {fileDropOver && dropInsertIdx === index && renderGhostTabPlaceholder(`ghost-${index}`)}
                   <TabBarItem
@@ -609,7 +674,10 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = React.memo(({
                   />
                 </React.Fragment>
               );
-            })}
+            });
+            if (graphTabEl && clampedGraphIdx >= tabs.length) items.push(graphTabEl);
+            return items;
+          })()}
 
           {profileTabOpen && (
             <div
@@ -658,62 +726,6 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = React.memo(({
                 <X className="h-3 w-3" />
               </button>
               {appMode === 'stats' && (
-                <span
-                  aria-hidden="true"
-                  className="absolute right-2 bottom-0 left-2 h-[1.5px] rounded-full"
-                  style={{ backgroundColor: palette.accent }}
-                />
-              )}
-            </div>
-          )}
-
-          {graphTabOpen && (
-            <div
-              role="tab"
-              aria-selected={appMode === 'graph'}
-              data-tab-item="true"
-              data-no-drag="true"
-              onClick={() => onSelectGraphTab?.()}
-              onMouseDown={(e) => {
-                e.stopPropagation();
-                if (e.button === 1) e.preventDefault();
-              }}
-              onAuxClick={(e) => {
-                if (e.button === 1) {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  onCloseGraphTab?.();
-                }
-              }}
-              data-tooltip="Project Graph"
-              data-tooltip-sub="Click to return to graph · Middle-click or × to close"
-              className="group relative flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-[11.5px] font-medium transition-colors hover:bg-[var(--mf-hover)]"
-              style={{
-                color: appMode === 'graph' ? palette.text : palette.muted,
-                backgroundColor: appMode === 'graph' ? hexWithAlpha(palette.bg, 0.82) : 'transparent',
-                fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
-              }}
-            >
-              <Network
-                className="h-3 w-3 shrink-0"
-                style={{ color: appMode === 'graph' ? palette.accent : palette.muted }}
-              />
-              <span className="whitespace-nowrap">Project Graph</span>
-              <button
-                type="button"
-                aria-label="Close Project Graph"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onCloseGraphTab?.();
-                }}
-                className={`flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded transition-opacity hover:opacity-100 ${
-                  appMode === 'graph' ? 'opacity-70' : 'opacity-0 group-hover:opacity-70'
-                }`}
-                style={{ color: appMode === 'graph' ? palette.text : palette.muted }}
-              >
-                <X className="h-3 w-3" />
-              </button>
-              {appMode === 'graph' && (
                 <span
                   aria-hidden="true"
                   className="absolute right-2 bottom-0 left-2 h-[1.5px] rounded-full"

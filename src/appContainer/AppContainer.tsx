@@ -115,6 +115,7 @@ export function AppContainer() {
   const [appMode, setAppMode] = useState<AppMode>('normal');
   const [profileTabOpen, setProfileTabOpen] = useState(false);
   const [graphTabOpen, setGraphTabOpen] = useState(false);
+  const [graphTabIndex, setGraphTabIndex] = useState(0);
   const [sidebarView, setSidebarView] = useState<SidebarView>('explorer');
   const [rightPaneOpen, setRightPaneOpen] = useState(false);
   const [rightPaneTab, setRightPaneTab] = useState<RightPaneTab>('ai');
@@ -184,12 +185,25 @@ export function AppContainer() {
     }
   }, [appMode, profileTabOpen]);
 
-  // Keep Project Graph tab pinned open once opened so clicking a node opens a file tab without closing the graph
+  // Keep Project Graph tab pinned open at the position where it was opened until explicitly closed with ×
+  const tabsLenRef = useRef(tabs.length);
+  tabsLenRef.current = tabs.length;
+  const graphTabIndexRef = useRef(graphTabIndex);
+  graphTabIndexRef.current = graphTabIndex;
+
   React.useEffect(() => {
     if (appMode === 'graph' && !graphTabOpen) {
+      setGraphTabIndex(tabsLenRef.current);
       setGraphTabOpen(true);
     }
   }, [appMode, graphTabOpen]);
+
+  // Keep graphTabIndex clamped if tabs are closed or cleared
+  React.useEffect(() => {
+    if (graphTabOpen && graphTabIndex > tabs.length) {
+      setGraphTabIndex(tabs.length);
+    }
+  }, [graphTabOpen, graphTabIndex, tabs.length]);
 
   // --- Shared mutable refs for zero-lag callbacks ---
   const toastTimerRef = useRef<number | null>(null);
@@ -426,6 +440,55 @@ export function AppContainer() {
     handleInstallPlugin: configSync.handleInstallPlugin,
     showToast,
   });
+
+  // Open a file tab strictly AFTER the Project Graph tab; optionally stay inside the graph tab.
+  const tabsRefForGraph = useRef(tabs);
+  tabsRefForGraph.current = tabs;
+  const graphTabOpenRef = useRef(graphTabOpen);
+  graphTabOpenRef.current = graphTabOpen;
+
+  const openFileAfterGraphTab = useCallback(
+    (fileId: string, opts?: { switchToEditor?: boolean }) => {
+      const found = files.find((f) => f.id === fileId);
+      if (!found) return;
+      const switchToEditor = opts?.switchToEditor ?? false;
+      const prevTabs = tabsRefForGraph.current;
+      const isGraphPinned = graphTabOpenRef.current;
+      const gIdx = Math.max(0, Math.min(graphTabIndexRef.current, prevTabs.length));
+      const existingIdx = prevTabs.findIndex((t) => t.fileId === fileId);
+
+      if (existingIdx !== -1) {
+        if (isGraphPinned && existingIdx < gIdx) {
+          const moved = prevTabs[existingIdx];
+          const without = [...prevTabs.slice(0, existingIdx), ...prevTabs.slice(existingIdx + 1)];
+          const nextGIdx = Math.max(0, gIdx - 1);
+          setGraphTabIndex(nextGIdx);
+          setTabs([...without.slice(0, nextGIdx), moved, ...without.slice(nextGIdx)]);
+        }
+      } else {
+        setTabs((prev) =>
+          prev.some((t) => t.fileId === fileId)
+            ? prev
+            : [...prev, { fileId, title: found.name, path: found.path, isDirty: false }]
+        );
+      }
+
+      if (switchToEditor) {
+        if (activeFileId) cursorByFileRef.current[activeFileId] = cursor;
+        setActiveFileId(fileId);
+        setAppMode('normal');
+        const restoredOffset = Math.max(0, Math.min(cursorByFileRef.current[fileId] ?? 0, found.content.length));
+        setCursor(restoredOffset);
+        setScrollPct(0);
+        setVim((v) => ({ ...createInitialVimState(), register: v.register, registerLinewise: v.registerLinewise }));
+        setEditorFocusSignal((s) => s + 1);
+      } else {
+        setActiveFileId(fileId);
+        showToast(existingIdx !== -1 && (!isGraphPinned || existingIdx >= gIdx) ? `${found.name} is already open` : `Opened ${found.name} after Project Graph`);
+      }
+    },
+    [files, activeFileId, cursor, cursorByFileRef, setTabs, setActiveFileId, setAppMode, setCursor, setScrollPct, setVim, setEditorFocusSignal, showToast]
+  );
 
   const { handleToggleMaximizeWindow } = useAppFocusAndWindow({
     appMode,
@@ -778,14 +841,15 @@ export function AppContainer() {
   const layoutProps = buildAppWorkbenchProps({
     nodes, deferredNodes, files, deferredFiles, visibleFiles, activeFile, activeFileId, splitFile, initLuaFile,
     tabs, closedTabsHistory, settings, palette, activePlugins, activeDatabase, excludedInfo, savedBaselines,
-    appMode, profileTabOpen, graphTabOpen, sidebarView, rightPaneOpen, rightPaneTab, studioMenuOpen, isWindowMaximized, commandDockOpen,
+    appMode, profileTabOpen, graphTabOpen, graphTabIndex, sidebarView, rightPaneOpen, rightPaneTab, studioMenuOpen, isWindowMaximized, commandDockOpen,
     paletteModal, settingsInitialSection, docsInitialPageId, workspaceRootPath, isWorkspaceLoading, loadingProjectPath, recentProjects,
     pythonEnvPickerOpen, createRequest, renameTarget, deleteTargets, draggingFiles, schemaDiagramConn,
     activePane, splitContainerRef, splitRatio, cursor, splitCursor, scrollPct, vim, splitVim, customKeymaps,
     luaDiagnostics, fileHistory, editorFocusSignal, splitFocusSignal, referencesPeek, externalMentorPrompt,
     cmdHistory, aiMessages, activity, scans, activeScan, scanning, scanError, appDataIndex, statusToast,
     testResultsById, row, col, wordCount, charCount, rightInspectorProps,
-    setNodes, setTabs, setActiveFileId, setSplitFileId, setAppMode, setProfileTabOpen, setGraphTabOpen, setSidebarView, setRightPaneOpen, setRightPaneTab,
+    setNodes, setTabs, setActiveFileId, setSplitFileId, setAppMode, setProfileTabOpen, setGraphTabOpen, setGraphTabIndex, setSidebarView, setRightPaneOpen, setRightPaneTab,
+    openFileAfterGraphTab,
     setStudioMenuOpen, setCommandDockOpen, setPaletteModal, setSettingsInitialSection, setDocsInitialPageId,
     setRecentProjects, setPythonEnvPickerOpen, setCreateRequest, setRenameTarget,
     setDeleteTargets, setDraggingFiles, setSchemaDiagramConn, setActivePane, setCursor, setSplitCursor,

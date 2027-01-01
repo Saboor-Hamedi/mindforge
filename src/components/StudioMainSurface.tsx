@@ -86,6 +86,7 @@ interface StudioMainSurfaceProps {
   handleUninstallPlugin: (plugin: PluginManifest) => void;
   handleTogglePluginEnabled: (plugin: PluginManifest) => void;
   openFileById: (fileId: string) => void;
+  onOpenFileInBackground?: (fileId: string) => void;
   executeCommand: (cmd: string) => void;
   runWebScan: (url: string, opts: { full: boolean; probeForms: boolean; note: string }) => Promise<void>;
   showToast: (msg: string) => void;
@@ -136,6 +137,7 @@ export const StudioMainSurface: React.FC<StudioMainSurfaceProps> = ({
   handleUninstallPlugin,
   handleTogglePluginEnabled,
   openFileById,
+  onOpenFileInBackground,
   executeCommand,
   runWebScan,
   showToast,
@@ -268,6 +270,7 @@ export const StudioMainSurface: React.FC<StudioMainSurfaceProps> = ({
                 window.dispatchEvent(new CustomEvent('mindforge:reveal-node', { detail: { nodeId: id } }));
               }, 40);
             }}
+            onOpenFileInBackground={onOpenFileInBackground}
             onOpenFolder={(folderId) => {
               setAppMode('normal');
               updateSettings({ sidebarOpen: true });
