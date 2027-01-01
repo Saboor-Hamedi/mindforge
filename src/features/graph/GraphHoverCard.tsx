@@ -1,8 +1,8 @@
 /**
  * @file src/features/graph/GraphHoverCard.tsx
- * @description Lightweight floating hover preview card for KnowledgeGraphView.
- * Positioned directly via DOM ref in the render loop to keep hover silky smooth
- * with zero per-frame React re-renders.
+ * @description Floating hover preview card for KnowledgeGraphView with live code
+ * peek, git status badge, circular dependency alert, folded folder count,
+ * in/out counts, top connections, and quick interaction hints.
  */
 import React from 'react';
 import { ThemePalette } from '../../types';
@@ -20,7 +20,11 @@ export interface HoverRelationSummary {
 interface GraphHoverCardProps {
   cardRef: React.RefObject<HTMLDivElement | null>;
   node: GraphNode;
+  displayColor: string;
   isPinned: boolean;
+  isInCycle: boolean;
+  gitStatus?: 'M' | 'A' | 'D' | 'U' | null;
+  codePeek: string[];
   relations: HoverRelationSummary[];
   palette: ThemePalette;
   fontFamily: string;
@@ -29,36 +33,52 @@ interface GraphHoverCardProps {
 export const GraphHoverCard: React.FC<GraphHoverCardProps> = React.memo(({
   cardRef,
   node,
+  displayColor,
   isPinned,
+  isInCycle,
+  gitStatus,
+  codePeek,
   relations,
   palette,
   fontFamily,
 }) => {
   const badge = node.language ? getLanguageBadge(node.language) : null;
-  const kindLabel = node.kind === 'folder' ? 'Folder' : node.kind === 'table' ? 'SQL Table' : badge?.short ?? 'File';
+  const kindLabel =
+    node.kind === 'folder'
+      ? node.collapsedChildCount
+        ? `Folded · ${node.collapsedChildCount}`
+        : 'Folder'
+      : node.kind === 'table'
+        ? 'SQL Table'
+        : badge?.short ?? 'File';
+
+  const gitColor =
+    gitStatus === 'M' ? '#FBBF24' : gitStatus === 'A' || gitStatus === 'U' ? '#34D399' : '#FB7185';
+  const gitLabel =
+    gitStatus === 'M' ? 'Modified' : gitStatus === 'A' ? 'Staged' : gitStatus === 'U' ? 'Untracked' : gitStatus === 'D' ? 'Deleted' : '';
 
   return (
     <div
       ref={cardRef}
-      className="pointer-events-none fixed top-0 left-0 z-30 w-64 rounded-xl px-3.5 py-2.5 backdrop-blur-md transition-opacity duration-100"
+      className="pointer-events-none fixed top-0 left-0 z-30 w-72 rounded-xl px-3.5 py-2.5 backdrop-blur-md transition-opacity duration-100"
       style={{
-        backgroundColor: hexWithAlpha(palette.sidebarBg, 0.95),
-        border: `1px solid ${hexWithAlpha(node.color, 0.42)}`,
-        boxShadow: `0 16px 36px -10px ${hexWithAlpha('#000000', 0.6)}`,
+        backgroundColor: hexWithAlpha(palette.sidebarBg, 0.96),
+        border: `1px solid ${hexWithAlpha(isInCycle ? '#F59E0B' : displayColor, 0.45)}`,
+        boxShadow: `0 16px 36px -10px ${hexWithAlpha('#000000', 0.65)}`,
         opacity: 0,
         willChange: 'transform',
       }}
     >
       <div className="flex items-center gap-2">
-        <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: node.color }} />
+        <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: displayColor }} />
         <span className="min-w-0 flex-1 truncate text-[12.5px] font-semibold" style={{ color: palette.text }}>
           {node.label}
         </span>
         <span
           className="shrink-0 rounded px-1.5 py-0.5 text-[9.5px] font-semibold uppercase tracking-wide"
           style={{
-            backgroundColor: hexWithAlpha(node.color, 0.16),
-            color: node.color,
+            backgroundColor: hexWithAlpha(displayColor, 0.16),
+            color: displayColor,
           }}
         >
           {kindLabel}
@@ -73,7 +93,7 @@ export const GraphHoverCard: React.FC<GraphHoverCardProps> = React.memo(({
       </div>
 
       <div
-        className="mt-2 flex items-center gap-2.5 text-[10.5px] tabular-nums"
+        className="mt-2 flex flex-wrap items-center gap-2 text-[10.5px] tabular-nums"
         style={{ color: palette.muted }}
       >
         <span>
@@ -87,12 +107,42 @@ export const GraphHoverCard: React.FC<GraphHoverCardProps> = React.memo(({
             <strong style={{ color: palette.text }}>{node.lineCount}</strong> lines
           </span>
         )}
+        {gitStatus && (
+          <span
+            className="rounded px-1.5 py-0.5 text-[9.5px] font-semibold"
+            style={{ backgroundColor: hexWithAlpha(gitColor, 0.16), color: gitColor }}
+          >
+            {gitLabel}
+          </span>
+        )}
+        {isInCycle && (
+          <span
+            className="rounded px-1.5 py-0.5 text-[9.5px] font-semibold"
+            style={{ backgroundColor: hexWithAlpha('#F59E0B', 0.16), color: '#FBBF24' }}
+          >
+            Cycle
+          </span>
+        )}
         {isPinned && (
-          <span className="ml-auto font-medium" style={{ color: palette.accent }}>
+          <span className="ml-auto font-medium" style={{ color: '#79C0FF' }}>
             Pinned
           </span>
         )}
       </div>
+
+      {codePeek.length > 0 && (
+        <pre
+          className="mt-2 overflow-hidden rounded-lg px-2 py-1.5 text-[9.5px] leading-[1.45]"
+          style={{
+            backgroundColor: hexWithAlpha(palette.bg, 0.78),
+            border: `1px solid ${hexWithAlpha(palette.border, 0.4)}`,
+            color: hexWithAlpha(palette.text, 0.88),
+            fontFamily: `"${fontFamily}", monospace`,
+          }}
+        >
+          {codePeek.join('\n')}
+        </pre>
+      )}
 
       {relations.length > 0 && (
         <div
@@ -121,7 +171,9 @@ export const GraphHoverCard: React.FC<GraphHoverCardProps> = React.memo(({
       )}
 
       <div className="mt-2 text-[9.5px]" style={{ color: hexWithAlpha(palette.muted, 0.85) }}>
-        {node.kind === 'file' ? 'Click to open · Drag to move · Right-click to pin' : 'Click to inspect · Drag to move'}
+        {node.kind === 'folder'
+          ? 'Double-click to fold/expand · Drag to move'
+          : 'Click to open · Shift+Click for path · Right-click to pin'}
       </div>
     </div>
   );

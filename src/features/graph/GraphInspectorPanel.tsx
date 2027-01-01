@@ -1,11 +1,22 @@
 /**
  * @file src/features/graph/GraphInspectorPanel.tsx
  * @description Floating node inspector card for KnowledgeGraphView showing
- * file metadata, pin toggle, 1-hop / 2-hop impact radius switcher, outgoing
- * and incoming relations, and top symbols.
+ * file metadata, Blast Radius impact toggle, shortest-path finder trigger,
+ * folder collapse/expand button, cycle alert, pin toggle, 1-hop / 2-hop
+ * switcher, outgoing/incoming relations, and top symbols.
  */
 import React from 'react';
-import { ArrowUpRight, Pin, PinOff, X } from 'lucide-react';
+import {
+  AlertTriangle,
+  ArrowUpRight,
+  FolderClosed,
+  FolderOpen,
+  Pin,
+  PinOff,
+  Radar,
+  Route,
+  X,
+} from 'lucide-react';
 import { ThemePalette } from '../../types';
 import { hexWithAlpha } from '../../data/themes';
 import { GraphEdgeKind, GraphNode } from './graphTopology';
@@ -19,6 +30,11 @@ interface ConnectionItem {
 interface GraphInspectorPanelProps {
   selectedNode: GraphNode;
   isSelectedPinned: boolean;
+  isInCycle: boolean;
+  isFolderCollapsed: boolean;
+  blastMode: boolean;
+  blastCount: number;
+  isPathStart: boolean;
   hopDepth: 1 | 2;
   outgoing: ConnectionItem[];
   incoming: ConnectionItem[];
@@ -26,6 +42,9 @@ interface GraphInspectorPanelProps {
   palette: ThemePalette;
   fontFamily: string;
   onTogglePin: (id: string) => void;
+  onToggleBlastMode: () => void;
+  onStartPathFromSelected: () => void;
+  onToggleCollapseFolder: (folderId: string) => void;
   onClose: () => void;
   onOpenFile: (id: string) => void;
   onSetHopDepth: (depth: 1 | 2) => void;
@@ -35,6 +54,11 @@ interface GraphInspectorPanelProps {
 export const GraphInspectorPanel: React.FC<GraphInspectorPanelProps> = React.memo(({
   selectedNode,
   isSelectedPinned,
+  isInCycle,
+  isFolderCollapsed,
+  blastMode,
+  blastCount,
+  isPathStart,
   hopDepth,
   outgoing,
   incoming,
@@ -42,15 +66,18 @@ export const GraphInspectorPanel: React.FC<GraphInspectorPanelProps> = React.mem
   palette,
   fontFamily,
   onTogglePin,
+  onToggleBlastMode,
+  onStartPathFromSelected,
+  onToggleCollapseFolder,
   onClose,
   onOpenFile,
   onSetHopDepth,
   onFocusNode,
 }) => (
   <aside
-    className="mf-tooltip-pop absolute top-4 right-4 z-25 flex max-h-[calc(100%-9.5rem)] w-72 flex-col overflow-hidden rounded-xl backdrop-blur-md"
+    className="mf-tooltip-pop absolute top-16 right-4 z-25 flex max-h-[calc(100%-13.5rem)] w-72 flex-col overflow-hidden rounded-xl backdrop-blur-md"
     style={{
-      backgroundColor: hexWithAlpha(palette.sidebarBg, 0.92),
+      backgroundColor: hexWithAlpha(palette.sidebarBg, 0.94),
       border: `1px solid ${hexWithAlpha(palette.border, 0.55)}`,
       boxShadow: `0 20px 44px -12px ${hexWithAlpha('#000000', 0.55)}`,
     }}
@@ -79,7 +106,7 @@ export const GraphInspectorPanel: React.FC<GraphInspectorPanelProps> = React.mem
           onClick={() => onTogglePin(selectedNode.id)}
           data-tooltip={isSelectedPinned ? 'Unpin node' : 'Pin node position (Right-click)'}
           className="cursor-pointer rounded p-1 transition-colors hover:bg-[var(--mf-hover)]"
-          style={{ color: isSelectedPinned ? palette.accent : palette.muted }}
+          style={{ color: isSelectedPinned ? '#79C0FF' : palette.muted }}
         >
           {isSelectedPinned ? <PinOff className="h-3.5 w-3.5" /> : <Pin className="h-3.5 w-3.5" />}
         </button>
@@ -94,18 +121,79 @@ export const GraphInspectorPanel: React.FC<GraphInspectorPanelProps> = React.mem
       </div>
     </div>
 
-    <div className="mf-no-scrollbar flex-1 space-y-4 overflow-y-auto px-4 py-3 text-xs">
+    <div className="mf-no-scrollbar flex-1 space-y-3.5 overflow-y-auto px-4 py-3 text-xs">
+      {isInCycle && (
+        <div
+          className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-[11px]"
+          style={{
+            backgroundColor: hexWithAlpha('#F59E0B', 0.12),
+            border: `1px solid ${hexWithAlpha('#F59E0B', 0.35)}`,
+            color: '#FBBF24',
+          }}
+        >
+          <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+          <span>Part of a circular dependency</span>
+        </div>
+      )}
+
       {selectedNode.file && (
         <button
           type="button"
           onClick={() => onOpenFile(selectedNode.file!.id)}
           className="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg py-2 text-[11.5px] font-semibold transition-opacity hover:opacity-90"
-          style={{ backgroundColor: palette.accent, color: palette.bg }}
+          style={{ backgroundColor: '#58A6FF', color: '#0D1117' }}
         >
           Open in Editor
           <ArrowUpRight className="h-3.5 w-3.5" />
         </button>
       )}
+
+      {selectedNode.kind === 'folder' && (
+        <button
+          type="button"
+          onClick={() => onToggleCollapseFolder(selectedNode.id)}
+          className="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg py-1.5 text-[11.5px] font-medium transition-colors hover:bg-[var(--mf-hover)]"
+          style={{
+            backgroundColor: hexWithAlpha(palette.surface, 0.85),
+            border: `1px solid ${hexWithAlpha(palette.border, 0.5)}`,
+            color: palette.text,
+          }}
+        >
+          {isFolderCollapsed ? <FolderOpen className="h-3.5 w-3.5" /> : <FolderClosed className="h-3.5 w-3.5" />}
+          {isFolderCollapsed
+            ? `Expand folder (${selectedNode.collapsedChildCount ?? 0} hidden)`
+            : 'Collapse folder'}
+        </button>
+      )}
+
+      <div className="grid grid-cols-2 gap-1.5">
+        <button
+          type="button"
+          onClick={onToggleBlastMode}
+          className="flex cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-[10.5px] font-medium transition-colors"
+          style={{
+            backgroundColor: blastMode ? hexWithAlpha('#F59E0B', 0.18) : hexWithAlpha(palette.bg, 0.6),
+            border: `1px solid ${hexWithAlpha(blastMode ? '#F59E0B' : palette.border, 0.45)}`,
+            color: blastMode ? '#FBBF24' : palette.text,
+          }}
+        >
+          <Radar className="h-3 w-3 shrink-0" />
+          <span className="truncate">{blastMode ? `Impact (${blastCount})` : 'Blast radius'}</span>
+        </button>
+        <button
+          type="button"
+          onClick={onStartPathFromSelected}
+          className="flex cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-[10.5px] font-medium transition-colors"
+          style={{
+            backgroundColor: isPathStart ? hexWithAlpha('#22D3EE', 0.18) : hexWithAlpha(palette.bg, 0.6),
+            border: `1px solid ${hexWithAlpha(isPathStart ? '#22D3EE' : palette.border, 0.45)}`,
+            color: isPathStart ? '#67E8F9' : palette.text,
+          }}
+        >
+          <Route className="h-3 w-3 shrink-0" />
+          <span className="truncate">{isPathStart ? 'Pick target…' : 'Find path'}</span>
+        </button>
+      </div>
 
       <div className="flex items-center justify-between gap-2 text-[11px] tabular-nums" style={{ color: palette.muted }}>
         <span>
@@ -123,8 +211,8 @@ export const GraphInspectorPanel: React.FC<GraphInspectorPanelProps> = React.mem
               onClick={() => onSetHopDepth(d)}
               className="cursor-pointer rounded px-1.5 py-0.5 font-medium transition-colors"
               style={{
-                backgroundColor: hopDepth === d ? hexWithAlpha(palette.accent, 0.2) : 'transparent',
-                color: hopDepth === d ? palette.accent : palette.muted,
+                backgroundColor: hopDepth === d ? hexWithAlpha('#58A6FF', 0.2) : 'transparent',
+                color: hopDepth === d ? '#79C0FF' : palette.muted,
               }}
             >
               {d}-hop

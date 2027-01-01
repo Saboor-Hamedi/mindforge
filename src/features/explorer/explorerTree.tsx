@@ -7,14 +7,12 @@
  */
 import React from 'react';
 import {
-  CheckSquare,
   Edit3,
   EyeOff,
   FilePlus2,
   FolderPlus,
   Minus,
   Plus,
-  Square,
   Trash2,
 } from 'lucide-react';
 import { ThemePalette, WorkspaceNode } from '../../types';
@@ -30,8 +28,6 @@ export interface ExplorerTreeProps {
   expanded: Record<string, boolean>;
   activeFileId: string | null;
   focusedFolderId: string | null;
-  selectedIds: Set<string>;
-  showCheckboxes: boolean;
   lastClickedId: string | null;
   renamingId: string | null;
   renameDraft: string;
@@ -61,7 +57,6 @@ export interface ExplorerTreeProps {
   onRowClick: (e: React.MouseEvent, node: WorkspaceNode) => void;
   onRowPointerDown: (e: React.PointerEvent, node: WorkspaceNode) => void;
   onRowContextMenu: (e: React.MouseEvent, node: WorkspaceNode) => void;
-  onToggleSelected: (id: string) => void;
   onStartInlineCreate: (kind: 'file' | 'folder', parentId: string | null) => void;
   onStartInlineRename: (node: WorkspaceNode) => void;
   onRequestDeleteNode: (node: WorkspaceNode) => void;
@@ -73,8 +68,6 @@ export const ExplorerTree: React.FC<ExplorerTreeProps> = ({
   expanded,
   activeFileId,
   focusedFolderId,
-  selectedIds,
-  showCheckboxes,
   lastClickedId,
   renamingId,
   renameDraft,
@@ -104,7 +97,6 @@ export const ExplorerTree: React.FC<ExplorerTreeProps> = ({
   onRowClick,
   onRowPointerDown,
   onRowContextMenu,
-  onToggleSelected,
   onStartInlineCreate,
   onStartInlineRename,
   onRequestDeleteNode,
@@ -179,7 +171,6 @@ export const ExplorerTree: React.FC<ExplorerTreeProps> = ({
           const isOpen = visibleByFilter ? true : (expanded[node.id] ?? true);
           const isActive = !isFolder && node.id === activeFileId;
           const isFocusedFolder = isFolder && focusedFolderId === node.id;
-          const isSelected = selectedIds.has(node.id);
           const isRenaming = renamingId === node.id;
           const isDropHere = isFolder && dropTargetId === node.id;
           const isBeingDragged = draggingIds.has(node.id);
@@ -199,7 +190,7 @@ export const ExplorerTree: React.FC<ExplorerTreeProps> = ({
                 : gitBadge === 'M'
                   ? palette.isLight ? '#D97706' : '#FBBF24'
                   : undefined;
-          const isKeyboardFocus = lastClickedId === node.id && !isActive && !isSelected;
+          const isKeyboardFocus = lastClickedId === node.id && !isActive;
           const dropId = isFolder ? node.id : node.parentId ?? '__root__';
 
           return (
@@ -234,25 +225,22 @@ export const ExplorerTree: React.FC<ExplorerTreeProps> = ({
                   opacity: isBeingDragged ? 0.42 : isExcludedNode ? 0.44 : 1,
                   backgroundColor: isDropHere
                     ? hexWithAlpha(palette.accent, 0.18)
-                    : isSelected
-                      ? hexWithAlpha(palette.accent, 0.12)
-                      : isActive
-                        ? hexWithAlpha(palette.text, 0.065)
-                        : isKeyboardFocus
-                          ? hexWithAlpha(palette.text, 0.035)
-                          : isFocusedFolder
-                            ? hexWithAlpha(palette.text, 0.025)
-                            : 'transparent',
+                    : isActive
+                      ? hexWithAlpha(palette.text, 0.065)
+                      : isKeyboardFocus
+                        ? hexWithAlpha(palette.text, 0.035)
+                        : isFocusedFolder
+                          ? hexWithAlpha(palette.text, 0.025)
+                          : 'transparent',
                   boxShadow: isDropHere
                     ? `inset 2px 0 0 ${palette.accent}, inset 0 0 0 1px ${hexWithAlpha(palette.accent, 0.55)}`
                     : 'none',
                   outline: 'none',
-                  color:
-                    isSelected || isActive
-                      ? palette.text
-                      : isFolder
-                        ? hexWithAlpha(palette.text, 0.88)
-                        : hexWithAlpha(palette.text, 0.76),
+                  color: isActive
+                    ? palette.text
+                    : isFolder
+                      ? hexWithAlpha(palette.text, 0.88)
+                      : hexWithAlpha(palette.text, 0.76),
                 }}
               >
                 {/* Quiet thin active indicator */}
@@ -293,23 +281,6 @@ export const ExplorerTree: React.FC<ExplorerTreeProps> = ({
                 )}
 
                 <div className="flex min-w-0 flex-1 items-center gap-[5px]">
-                  {showCheckboxes && (
-                    <button
-                      type="button"
-                      data-tooltip={isSelected ? 'Deselect item' : 'Select for bulk action'}
-                      data-tooltip-pos="right"
-                      onPointerDown={(e) => e.stopPropagation()}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onToggleSelected(node.id);
-                      }}
-                      className="shrink-0 cursor-pointer"
-                      style={{ color: isSelected ? palette.accent : palette.muted }}
-                    >
-                      {isSelected ? <CheckSquare className="h-3 w-3" /> : <Square className="h-3 w-3" />}
-                    </button>
-                  )}
-
                   {isFolder ? (
                     <>
                       <span

@@ -190,11 +190,10 @@ export function useExplorerPointerDrag(args: {
   nodes: WorkspaceNode[];
   expanded: Record<string, boolean>;
   setExpanded: React.Dispatch<React.SetStateAction<Record<string, boolean>>>;
-  selectedIds: Set<string>;
   renamingId: string | null;
   onMoveNodes: (dragIds: string[], targetParentId: string | null) => void;
 }) {
-  const { nodes, expanded, setExpanded, selectedIds, renamingId, onMoveNodes } = args;
+  const { nodes, expanded, setExpanded, renamingId, onMoveNodes } = args;
   const [pointerDrag, setPointerDrag] = useState<PointerDragState | null>(null);
   const [dropTargetId, setDropTargetId] = useState<string | '__root__' | null>(null);
   const pointerDragRef = useRef<PointerDragState | null>(null);
@@ -212,11 +211,9 @@ export function useExplorerPointerDrag(args: {
 
   const handleRowPointerDown = (e: React.PointerEvent, node: WorkspaceNode) => {
     if (e.button !== 0 || renamingId === node.id) return;
-    const batch = selectedIds.has(node.id) ? Array.from(selectedIds) : [node.id];
-    const label = batch.length > 1 ? `${node.name} (+${batch.length - 1})` : node.name;
     pointerDragRef.current = {
-      ids: batch,
-      label,
+      ids: [node.id],
+      label: node.name,
       startX: e.clientX,
       startY: e.clientY,
       x: e.clientX,

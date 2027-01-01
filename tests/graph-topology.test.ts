@@ -7,6 +7,15 @@ import {
   EDGE_COLORS,
   hexToRgb01,
 } from '../src/features/graph/graphTopology';
+import {
+  buildFolderColorMap as buildFolderColors,
+  computeBlastRadius,
+  computeDependencyMetrics,
+  detectCycleMembers,
+  extractCodePeek,
+  findShortestPath,
+  resolveNodeColor,
+} from '../src/features/graph/graphAnalysis';
 import { SpatialHashGrid } from '../src/utils/graphSpatial';
 import { FileWithPath, WorkspaceNode } from '../src/types';
 
@@ -120,4 +129,95 @@ test('SpatialHashGrid.pickNearest accurately picks nodes at extreme zoom-out (0.
   // At scale 0.03, 10px away in screen space is ~333 world units
   const hit = grid.pickNearest(120, 0, px, py, radii, 0.03);
   assert.equal(hit, 0);
+});
+
+function makeDependencyTestGraph() {
+  const now = new Date().toISOString();
+  const nodes: WorkspaceNode[] = [
+    { id: 'd_src', name: 'src', kind: 'folder', parentId: null, createdAt: now, updatedAt: now },
+    { id: 'd_lib', name: 'lib', kind: 'folder', parentId: null, createdAt: now, updatedAt: now },
+    { id: 'f_a', name: 'a.ts', kind: 'file', language: 'typescript', parentId: 'd_src', content: "import { b } from './b';\nexport const a = 1;\n", createdAt: now, updatedAt: now },
+    { id: 'f_b', name: 'b.ts', kind: 'file', language: 'typescript', parentId: 'd_src', content: "import { a } from './a';\nimport { c } from '../lib/c';\nexport const b = 2;\n", createdAt: now, updatedAt: now },
+    { id: 'f_c', name: 'c.ts', kind: 'file', language: 'typescript', parentId: 'd_lib', content: 'export function c() { return 3; }\n', createdAt: now, updatedAt: now },
+    { id: 'f_d', name: 'd.ts', kind: 'file', language: 'typescript', parentId: 'd_lib', content: "import { c } from './c';\nexport const d = () => c();\n", createdAt: now, updatedAt: now },
+    { id: 'f_orphan', name: 'orphan.ts', kind: 'file', language: 'typescript', parentId: null, content: 'const standalone = true;\n', createdAt: now, updatedAt: now },
+  ];
+  const files: FileWithPath[] = [
+    { ...nodes[2], path: 'src/a.ts', content: nodes[2].content! } as FileWithPath,
+    { ...nodes[3], path: 'src/b.ts', content: nodes[3].content! } as FileWithPath,
+    { ...nodes[4], path: 'lib/c.ts', content: nodes[4].content! } as FileWithPath,
+    { ...nodes[5], path: 'lib/d.ts', content: nodes[5].content! } as FileWithPath,
+    { ...nodes[6], path: 'orphan.ts', content: nodes[6].content! } as FileWithPath,
+  ];
+  const topo = buildGraphTopology(nodes, files, nodes, '#7AA2F7');
+  return { topo, active: buildActiveGraph(topo, new Set()), files };
+}
+
+test('detectCycleMembers finds A<->B cycle and excludes acyclic nodes', () => {
+  const { active } = makeDependencyTestGraph();
+  const cycles = detectCycleMembers(active);
+  assert.equal(cycles.cycleCount, 1);
+  assert.ok(cycles.nodeIds.has('f_a'));
+  assert.ok(cycles.nodeIds.has('f_b'));
+  assert.ok(!cycles.nodeIds.has('f_c'));
+  assert.ok(!cycles.nodeIds.has('f_orphan'));
+});
+
+test('findShortestPath finds directed dependency path and undirected fallback', () => {
+  const { active } = makeDependencyTestGraph();
+  const directed = findShortestPath(active, 'f_a', 'f_c');
+  assert.ok(directed !== null);
+  assert.equal(directed.directed, true);
+  assert.deepEqual(directed.orderedNodeIds, ['f_a', 'f_b', 'f_c']);
+
+  const undirected = findShortestPath(active, 'f_c', 'f_d');
+  assert.ok(undirected !== null);
+  assert.equal(undirected.directed, false);
+  assert.deepEqual(undirected.orderedNodeIds, ['f_c', 'f_d']);
+});
+
+test('computeBlastRadius returns reverse transitive dependents', () => {
+  const { active } = makeDependencyTestGraph();
+  const blast = computeBlastRadius(active, 'f_c');
+  assert.ok(blast.affectedNodeIds.has('f_c'));
+  assert.ok(blast.affectedNodeIds.has('f_b'));
+  assert.ok(blast.affectedNodeIds.has('f_a'));
+  assert.ok(blast.affectedNodeIds.has('f_d'));
+  assert.ok(!blast.affectedNodeIds.has('f_orphan'));
+  assert.ok(blast.directDependentIds.has('f_b'));
+  assert.ok(blast.directDependentIds.has('f_d'));
+});
+
+test('computeDependencyMetrics flags orphans and hotspots accurately', () => {
+  const { active } = makeDependencyTestGraph();
+  const metrics = computeDependencyMetrics(active);
+  assert.ok(metrics.orphanIds.has('f_orphan'));
+  assert.ok(!metrics.orphanIds.has('f_b'));
+  assert.ok(metrics.hotspotIds.has('f_b'));
+});
+
+test('buildActiveGraph folds descendants and reroutes edges when folders are collapsed', () => {
+  const { topo } = makeDependencyTestGraph();
+  const collapsed = buildActiveGraph(topo, new Set(), new Set(['d_src']));
+  const srcFolder = collapsed.nodes.find((n) => n.id === 'd_src');
+  assert.ok(srcFolder);
+  assert.equal(srcFolder.collapsedChildCount, 2);
+  assert.ok(!collapsed.idxMap.has('f_a'));
+  assert.ok(!collapsed.idxMap.has('f_b'));
+  assert.ok(collapsed.edges.some((e) => e.from === 'd_src' && e.to === 'f_c' && e.kind === 'import'));
+});
+
+test('resolveNodeColor supports size, git, and folder modes; extractCodePeek returns exports', () => {
+  const { active, files } = makeDependencyTestGraph();
+  const folderMap = buildFolderColors(active);
+  const nodeB = active.nodes.find((n) => n.id === 'f_b')!;
+  assert.equal(resolveNodeColor(nodeB, 'git', { 'src/b.ts': 'M' }, folderMap).hex, '#FBBF24');
+  assert.equal(resolveNodeColor(nodeB, 'size', undefined, folderMap).hex, '#64748B');
+  assert.ok(resolveNodeColor(nodeB, 'folder', undefined, folderMap).hex.startsWith('#'));
+
+  const peek = extractCodePeek(files.find((f) => f.id === 'f_c'));
+  assert.deepEqual(peek, ['export function c() { return 3; }']);
+
+  const binaryPeek = extractCodePeek({ ...files[0], content: 'data:image/png;base64,iVBORw0KGgo=' });
+  assert.deepEqual(binaryPeek, ['[Binary / image asset]']);
 });

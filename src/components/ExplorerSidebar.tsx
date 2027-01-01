@@ -29,7 +29,6 @@ import { ExplorerSearchPane } from '../features/explorer/explorerSearch';
 import { buildGitignoredIdSet } from '../features/explorer/explorerPolish';
 import {
   ExplorerMetadataFooter,
-  ExplorerSelectionBar,
   ExplorerSubHeader,
   ExplorerViewSwitcher,
 } from '../features/explorer/ExplorerChrome';
@@ -115,8 +114,6 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
   const [treeFilter, setTreeFilter] = useState('');
   const [showFilter, setShowFilter] = useState(false);
   const [moreActionsOpen, setMoreActionsOpen] = useState(false);
-  const [selectMode, setSelectMode] = useState(false);
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [lastClickedId, setLastClickedId] = useState<string | null>(null);
   const [inlineCreate, setInlineCreate] = useState<InlineCreateState | null>(null);
   const [createDraft, setCreateDraft] = useState('');
@@ -133,7 +130,7 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
   const treeCacheRef = useRef<ExplorerTreeCache | null>(null);
 
   const { pointerDrag, dropTargetId, suppressNextClickRef, handleRowPointerDown } =
-    useExplorerPointerDrag({ nodes, expanded, setExpanded, selectedIds, renamingId, onMoveNodes });
+    useExplorerPointerDrag({ nodes, expanded, setExpanded, renamingId, onMoveNodes });
 
   // Reset transient Explorer state whenever the active workspace root changes
   const prevRootRef = useRef<string | null | undefined>(workspaceRootPath);
@@ -143,8 +140,6 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
     setFocusedFolderId(null);
     setTreeFilter('');
     setShowFilter(false);
-    setSelectMode(false);
-    setSelectedIds(new Set());
     setLastClickedId(null);
     setInlineCreate(null);
     setCreateDraft('');
@@ -192,7 +187,7 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
           return next;
         });
       }
-      setSelectedIds(new Set([target.id]));
+      setLastClickedId(target.id);
       window.setTimeout(() => {
         rowElMapRef.current.get(target.id)?.scrollIntoView({ block: 'center', behavior: 'smooth' });
       }, 60);
@@ -204,15 +199,6 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
   useEffect(() => {
     const idSet = new Set(nodes.map((n) => n.id));
     if (focusedFolderId && !idSet.has(focusedFolderId)) setFocusedFolderId(null);
-    setSelectedIds((prev) => {
-      let changed = false;
-      const next = new Set<string>();
-      for (const id of prev) {
-        if (idSet.has(id)) next.add(id);
-        else changed = true;
-      }
-      return changed ? next : prev;
-    });
   }, [nodes, focusedFolderId]);
 
   useEffect(() => {
@@ -372,11 +358,6 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
     });
   }, [anyFolderExpanded, visibleNodes]);
 
-  const handleBulkDelete = useCallback(() => {
-    const targets = nodes.filter((n) => selectedIds.has(n.id));
-    if (targets.length > 0) onRequestDeleteNodes(targets);
-  }, [nodes, selectedIds, onRequestDeleteNodes]);
-
   const handleExplorerPaste = useCallback(
     (e: React.ClipboardEvent<HTMLElement>) => {
       const target = e.target as HTMLElement | null;
@@ -524,40 +505,9 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
     setRenamingId(null);
   };
 
-  const toggleNodeSelected = (id: string) => {
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-    setLastClickedId(id);
-  };
-
-  const handleRowClick = (e: React.MouseEvent, node: WorkspaceNode) => {
+  const handleRowClick = (_e: React.MouseEvent, node: WorkspaceNode) => {
     if (suppressNextClickRef.current || renamingId === node.id) return;
-    if (e.shiftKey && lastClickedId) {
-      e.preventDefault();
-      const idxA = visibleFlatNodes.findIndex((n) => n.id === lastClickedId);
-      const idxB = visibleFlatNodes.findIndex((n) => n.id === node.id);
-      if (idxA !== -1 && idxB !== -1) {
-        const [lo, hi] = idxA < idxB ? [idxA, idxB] : [idxB, idxA];
-        const rangeIds = visibleFlatNodes.slice(lo, hi + 1).map((n) => n.id);
-        setSelectedIds((prev) => {
-          const next = new Set(prev);
-          rangeIds.forEach((id) => next.add(id));
-          return next;
-        });
-        return;
-      }
-    }
-    if (e.ctrlKey || e.metaKey || selectMode) {
-      e.preventDefault();
-      toggleNodeSelected(node.id);
-      return;
-    }
     setLastClickedId(node.id);
-    if (selectedIds.size > 0) setSelectedIds(new Set());
     if (node.kind === 'folder') {
       setFocusedFolderId(node.id);
       toggleFolder(node.id);
@@ -643,13 +593,7 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
             return;
           }
         }
-        if ((e.key === 'Delete' || e.key === 'Backspace') && selectedIds.size > 0) {
-          e.preventDefault();
-          handleBulkDelete();
-        } else if (e.key === 'Escape' && selectedIds.size > 0) {
-          setSelectedIds(new Set());
-          setSelectMode(false);
-        } else if (e.key === 'F2' && lastClickedId) {
+        if (e.key === 'F2' && lastClickedId) {
           const n = nodesById.get(lastClickedId);
           if (n) {
             e.preventDefault();
@@ -732,24 +676,6 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
             </div>
           )}
 
-          <ExplorerSelectionBar
-            selectedCount={selectedIds.size}
-            palette={palette}
-            onMoveToRoot={() => {
-              onMoveNodes(Array.from(selectedIds), null);
-              setSelectedIds(new Set());
-            }}
-            onDuplicate={() => {
-              onDuplicateNodes(Array.from(selectedIds));
-              setSelectedIds(new Set());
-            }}
-            onBulkDelete={handleBulkDelete}
-            onClear={() => {
-              setSelectedIds(new Set());
-              setSelectMode(false);
-            }}
-          />
-
           <div
             data-explorer-drop-id="__root__"
             className="group/tree mf-no-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto px-1 pt-1 pb-2 transition-colors"
@@ -821,8 +747,6 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
                 expanded={expanded}
                 activeFileId={activeFileId}
                 focusedFolderId={focusedFolderId}
-                selectedIds={selectedIds}
-                showCheckboxes={selectMode || selectedIds.size > 0}
                 lastClickedId={lastClickedId}
                 renamingId={renamingId}
                 renameDraft={renameDraft}
@@ -860,7 +784,6 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
                   setBodyContextMenu(null);
                   setContextMenu({ node, x: e.clientX, y: e.clientY });
                 }}
-                onToggleSelected={toggleNodeSelected}
                 onStartInlineCreate={startInlineCreate}
                 onStartInlineRename={startInlineRename}
                 onRequestDeleteNode={(node) => onRequestDeleteNodes([node])}
@@ -910,7 +833,6 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
             nodePathMap={nodePathMap}
             excludePatterns={excludePatterns}
             activeFileId={activeFileId}
-            selectedIds={selectedIds}
             anyFolderExpanded={anyFolderExpanded}
             sortOrder={sortOrder}
             setSortOrder={setSortOrder}

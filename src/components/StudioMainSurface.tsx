@@ -55,6 +55,8 @@ interface StudioMainSurfaceProps {
   nodes: WorkspaceNode[];
   files: FileWithPath[];
   activeFileId: string | null;
+  workspaceRootPath?: string | null;
+  gitStatusByPath?: Record<string, 'M' | 'A' | 'D' | 'U'>;
   initLuaFile: FileWithPath | null;
   customKeymaps: CustomKeymap[];
   activity: DailyActivity[];
@@ -103,6 +105,8 @@ export const StudioMainSurface: React.FC<StudioMainSurfaceProps> = ({
   nodes,
   files,
   activeFileId,
+  workspaceRootPath,
+  gitStatusByPath,
   initLuaFile,
   customKeymaps,
   activity,
@@ -252,6 +256,8 @@ export const StudioMainSurface: React.FC<StudioMainSurfaceProps> = ({
             nodes={nodes}
             files={files}
             activeFileId={activeFileId}
+            workspaceRootPath={workspaceRootPath}
+            gitStatusByPath={gitStatusByPath}
             excludePatterns={settings.excludePatterns}
             palette={palette}
             fontFamily={settings.fontFamily}

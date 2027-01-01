@@ -48,7 +48,6 @@ export interface ExplorerMenusProps {
   nodePathMap: Map<string, string>;
   excludePatterns: string[];
   activeFileId: string | null;
-  selectedIds: Set<string>;
   anyFolderExpanded: boolean;
   sortOrder: ExplorerSortOrder;
   setSortOrder: (order: ExplorerSortOrder) => void;
@@ -83,7 +82,6 @@ export const ExplorerMenus: React.FC<ExplorerMenusProps> = ({
   nodePathMap,
   excludePatterns,
   activeFileId,
-  selectedIds,
   anyFolderExpanded,
   sortOrder,
   setSortOrder,
@@ -388,11 +386,7 @@ export const ExplorerMenus: React.FC<ExplorerMenusProps> = ({
         const node = contextMenu.node;
         const isFolder = node.kind === 'folder';
         const targetParentId = isFolder ? node.id : node.parentId;
-        const multiCount = selectedIds.has(node.id) ? selectedIds.size : 1;
-        const list: MenuEntry[] =
-          multiCount > 1
-            ? [{ kind: 'label', id: 'node_lbl', label: `${multiCount} selected items` }]
-            : [];
+        const list: MenuEntry[] = [];
         if (!isFolder && /\.html?$/i.test(node.name)) {
           list.push(
             {
@@ -518,16 +512,11 @@ export const ExplorerMenus: React.FC<ExplorerMenusProps> = ({
         list.push({ kind: 'separator', id: 'node_sep_2' });
         list.push({
           id: 'node_delete',
-          label: multiCount > 1 ? `Delete (${multiCount})` : 'Delete',
+          label: 'Delete',
           shortcut: 'Del',
           icon: <Trash2 className="h-3.5 w-3.5" />,
           danger: true,
-          onSelect: () => {
-            const targets = selectedIds.has(node.id)
-              ? nodes.filter((n) => selectedIds.has(n.id))
-              : [node];
-            onRequestDeleteNodes(targets);
-          },
+          onSelect: () => onRequestDeleteNodes([node]),
         });
         return list;
       })()

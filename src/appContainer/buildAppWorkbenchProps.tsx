@@ -183,6 +183,10 @@ export function buildAppWorkbenchProps(a: BuildAppWorkbenchPropsArgs): AppWorkbe
     symbolNav,
   } = a;
 
+  const gitStatusByPath = Object.fromEntries(
+    gitHook.gitStatuses.map((s) => [s.path.replace(/\\/g, '/').replace(/^\/+/, ''), s.status])
+  ) as Record<string, 'M' | 'A' | 'D' | 'U'>;
+
   const debugPaneProps = debuggerHook.debugSession
     ? (() => {
         const sess = debuggerHook.debugSession!;
@@ -317,9 +321,7 @@ export function buildAppWorkbenchProps(a: BuildAppWorkbenchPropsArgs): AppWorkbe
       onDuplicateNodes: nodeOps.handleDuplicateNodes,
       onReplaceInFiles: nodeOps.handleReplaceInFiles,
       gitChangedCount: gitHook.gitStatuses.length,
-      gitStatusByPath: Object.fromEntries(
-        gitHook.gitStatuses.map((s) => [s.path.replace(/\\/g, '/').replace(/^\/+/, ''), s.status])
-      ) as Record<string, 'M' | 'A' | 'D' | 'U'>,
+      gitStatusByPath,
       testsFailedCount: testsHook.testsFailedCount,
       onOpenInitLua: a.handleOpenInitLua,
       onOpenExcludeSettings: nodeOps.handleOpenExcludeSettings,
@@ -449,6 +451,8 @@ export function buildAppWorkbenchProps(a: BuildAppWorkbenchPropsArgs): AppWorkbe
       nodes: a.nodes,
       files: a.files,
       activeFileId: a.activeFileId,
+      workspaceRootPath: a.workspaceRootPath,
+      gitStatusByPath,
       initLuaFile: a.initLuaFile,
       customKeymaps: a.customKeymaps,
       activity: a.activity,

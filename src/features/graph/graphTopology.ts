@@ -31,6 +31,7 @@ export interface GraphNode {
   degree: number;
   inDegree: number;
   outDegree: number;
+  collapsedChildCount?: number;
 }
 
 export interface GraphEdge {
@@ -565,32 +566,75 @@ export function buildGraphTopology(
   return { nodeList, nodeIndex, rawEdges, availableKinds };
 }
 
-/** Project topology through disabled layer toggles and compute neighbor maps and hulls. */
+/** Project topology through disabled layer toggles and collapsed folders, rerouting edges cleanly. */
 export function buildActiveGraph(
   fullTopology: GraphTopology,
-  disabledLayers: Set<GraphEdgeKind>
+  disabledLayers: Set<GraphEdgeKind>,
+  collapsedFolderIds?: Set<string>
 ): ActiveGraph {
   const showFolders = !disabledLayers.has('structure');
   const showSql = !disabledLayers.has('sql');
+  const hasCollapsed = Boolean(showFolders && collapsedFolderIds && collapsedFolderIds.size > 0);
+
+  // Build parent map for fast ancestor lookup when folding folders.
+  const parentById = new Map<string, string | null>();
+  for (const n of fullTopology.nodeList) parentById.set(n.id, n.parentId ?? null);
+
+  const foldedTo = new Map<string, string>();
+  const collapsedCounts = new Map<string, number>();
+
+  if (hasCollapsed && collapsedFolderIds) {
+    for (const n of fullTopology.nodeList) {
+      let cur = n.parentId ?? null;
+      let highestCollapsed: string | null = null;
+      const seen = new Set<string>();
+      while (cur && !seen.has(cur)) {
+        seen.add(cur);
+        if (collapsedFolderIds.has(cur)) highestCollapsed = cur;
+        cur = parentById.get(cur) ?? null;
+      }
+      if (highestCollapsed) {
+        foldedTo.set(n.id, highestCollapsed);
+        if (n.kind === 'file') {
+          collapsedCounts.set(highestCollapsed, (collapsedCounts.get(highestCollapsed) ?? 0) + 1);
+        }
+      }
+    }
+  }
 
   const activeNodes = fullTopology.nodeList
     .filter((n) => {
       if (n.kind === 'folder' && !showFolders) return false;
       if (n.kind === 'table' && !showSql) return false;
+      if (hasCollapsed && foldedTo.has(n.id)) return false;
       return true;
     })
-    .map((n) => ({ ...n, degree: 0, inDegree: 0, outDegree: 0 }));
+    .map((n) => ({
+      ...n,
+      degree: 0,
+      inDegree: 0,
+      outDegree: 0,
+      collapsedChildCount: collapsedCounts.get(n.id),
+    }));
 
   const idxMap = new Map<string, number>();
   activeNodes.forEach((n, i) => idxMap.set(n.id, i));
 
   const pairCounts = new Map<string, number>();
+  const edgeDedupe = new Set<string>();
   const activeEdges: GraphEdge[] = [];
   for (const e of fullTopology.rawEdges) {
     if (disabledLayers.has(e.kind)) continue;
-    const fi = idxMap.get(e.from);
-    const ti = idxMap.get(e.to);
+    const fromId = hasCollapsed ? (foldedTo.get(e.from) ?? e.from) : e.from;
+    const toId = hasCollapsed ? (foldedTo.get(e.to) ?? e.to) : e.to;
+    if (fromId === toId) continue;
+    const fi = idxMap.get(fromId);
+    const ti = idxMap.get(toId);
     if (fi === undefined || ti === undefined) continue;
+    const edgeId = `${fromId}->${toId}:${e.kind}`;
+    if (edgeDedupe.has(edgeId)) continue;
+    edgeDedupe.add(edgeId);
+
     const pairKey = fi < ti ? `${fi}:${ti}` : `${ti}:${fi}`;
     const seen = pairCounts.get(pairKey) ?? 0;
     pairCounts.set(pairKey, seen + 1);
@@ -604,9 +648,9 @@ export function buildActiveGraph(
           : (seen % 2 === 1 ? -1 : 1) * (1.05 + seen * 0.3);
 
     activeEdges.push({
-      id: `${e.from}->${e.to}:${e.kind}`,
-      from: e.from,
-      to: e.to,
+      id: edgeId,
+      from: fromId,
+      to: toId,
       fromIdx: fi,
       toIdx: ti,
       kind: e.kind,
@@ -623,7 +667,8 @@ export function buildActiveGraph(
     if (n.kind === 'file') {
       n.radius = Math.min(18, 8.8 + Math.min(5.2, n.degree * 1.15) + Math.min(4, (n.lineCount ?? 0) / 100));
     } else if (n.kind === 'folder') {
-      n.radius = Math.min(19, 11.8 + Math.min(6, n.degree * 0.85));
+      const foldedBoost = n.collapsedChildCount ? Math.min(6, Math.sqrt(n.collapsedChildCount) * 1.6) : 0;
+      n.radius = Math.min(24, 11.8 + Math.min(6, n.degree * 0.85) + foldedBoost);
     }
   }
 

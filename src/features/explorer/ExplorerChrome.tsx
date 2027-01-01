@@ -5,7 +5,6 @@
  */
 import React from 'react';
 import {
-  Copy,
   Database,
   EyeOff,
   FileCode2,
@@ -14,14 +13,11 @@ import {
   FlaskConical,
   Folder,
   FolderPlus,
-  FolderUp,
   GitBranch,
   HardDrive,
   MoreHorizontal,
   RefreshCw,
   Search,
-  Trash2,
-  X,
 } from 'lucide-react';
 import { ThemePalette } from '../../types';
 import { hexWithAlpha } from '../../data/themes';
@@ -242,48 +238,6 @@ export const ExplorerSubHeader: React.FC<ExplorerSubHeaderProps> = React.memo(
 );
 
 ExplorerSubHeader.displayName = 'ExplorerSubHeader';
-
-interface ExplorerSelectionBarProps {
-  selectedCount: number;
-  palette: ThemePalette;
-  onMoveToRoot: () => void;
-  onDuplicate: () => void;
-  onBulkDelete: () => void;
-  onClear: () => void;
-}
-
-export const ExplorerSelectionBar: React.FC<ExplorerSelectionBarProps> = React.memo(
-  ({ selectedCount, palette, onMoveToRoot, onDuplicate, onBulkDelete, onClear }) => {
-    if (selectedCount <= 0) return null;
-    return (
-      <div
-        className="flex items-center justify-between gap-1 px-2.5 py-1.5 text-[11px]"
-        style={{ backgroundColor: hexWithAlpha(palette.accent, 0.12), borderBottom: `1px solid ${hexWithAlpha(palette.accent, 0.35)}` }}
-      >
-        <span className="font-semibold tabular-nums" style={{ color: palette.accent }}>
-          {selectedCount} selected
-        </span>
-        <div className="flex items-center gap-1">
-          <button type="button" data-tooltip="Move selected items to root" onClick={onMoveToRoot} className="cursor-pointer rounded p-1 hover:opacity-100" style={{ color: palette.text }}>
-            <FolderUp className="h-3.5 w-3.5" />
-          </button>
-          <button type="button" data-tooltip="Duplicate selected items" onClick={onDuplicate} className="cursor-pointer rounded p-1 hover:opacity-100" style={{ color: palette.text }}>
-            <Copy className="h-3.5 w-3.5" />
-          </button>
-          <button type="button" data-tooltip="Delete selected items" data-shortcut="Del" onClick={onBulkDelete} className="flex cursor-pointer items-center gap-1 rounded px-2 py-0.5 text-[10.5px] font-semibold text-white whitespace-nowrap" style={{ backgroundColor: '#E11D48' }}>
-            <Trash2 className="h-3 w-3" />
-            Delete
-          </button>
-          <button type="button" data-tooltip="Clear selection" data-shortcut="Esc" onClick={onClear} className="cursor-pointer rounded p-0.5 opacity-75 hover:opacity-100" style={{ color: palette.muted }}>
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      </div>
-    );
-  }
-);
-
-ExplorerSelectionBar.displayName = 'ExplorerSelectionBar';
 
 interface ExplorerMetadataFooterProps {
   workspaceRootPath?: string;
