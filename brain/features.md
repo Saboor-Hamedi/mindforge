@@ -1,165 +1,65 @@
-# Customization & Features
+# Features & Capabilities (`features.md`)
 
-MindForge provides deep personalization settings and built-in power features to match your exact workspace preferences.
-
----
-
-## Dynamic Keybindings Manager
-
-MindForge features a comprehensive, VSCode-style keyboard shortcut manager in Settings (`Ctrl + ,`):
-- **Live Keystroke Recorder**: Click any key slot to rebind. The centered recorder modal listens to your real keystroke combination with zero interference.
-- **Multiple Keys Per Command**: Bind multiple alternative keys to a single action (e.g. `k` and `ArrowUp` for Move Up) using the `[+]` button.
-- **Conflict Detection**: Real-time warnings alert you if a key combination is already bound to another command, with seamless reassignment on Enter.
-- **Fast Continuous Editing**: Click any key slot or `[+]` button while the recorder is open to switch immediately without closing and reopening.
-- **Factory Reset**: Revert any single command with its `[↺]` button, or restore all default shortcuts with **`↺ Reset All Defaults`**.
-- **JSON Configuration**: All bindings are read from and automatically saved to `keymap.json` in your configuration directory.
+This document describes the real, implemented features of MindForge IDE as of the current codebase.
 
 ---
 
-## Inline Live Markdown vs Raw Monospace Mode
+## Live Universal Diagnostics & Problems Panel
 
-Press **`Ctrl + E`** to toggle between two distinct writing modes:
-- **Inline Live Markdown Mode**: Renders headings, bold, italic, code spans, blockquotes, and tables in-place while you type.
-- **Checklist Checkmarks**: Task items (`- [ ]` and `- [x]`) render as beautiful interactive checkboxes with green completed marks.
-- **Raw Monospace Mode**: Pure plaintext monospace editor for distraction-free code and markdown editing.
-
----
-
-## Zen Mode & Modular Interface Control
-
-Press **`Ctrl + .`** or type **`:zen`** to enter distraction-free Zen mode:
-- **Maximized Canvas**: Strictly hides the titlebar, tabs, sidebar, and right panes so only your active editor and bottom statusbar remain.
-- **Persistent State**: Zen mode is saved directly to your local SQLite database and faithfully remembered across app restarts.
-- **Independent Surface Commands**: Hide or show any individual surface at any time using `:titlebar`, `:sidebar`, `:tabs`, `:ai`, `:preview`, or `:settings`.
+MindForge provides instant, zero-dependency, VS Code-style wavy underlines (`textDecorationThickness: 1.5px`) while typing across languages:
+- **JSON & `package.json`**: Missing commas, trailing commas, missing colons, unquoted keys, duplicate keys, invalid strings, typoed fields (e.g. `"dependecies"`, `"script"`), and non-string script/dependency values.
+- **JSONC**: Allows comments in `tsconfig.json`, `jsconfig.json`, `.vscode/*.json`, and `*.jsonc`.
+- **Lua & `init.lua`**: Unclosed blocks (`function`/`if`/`for`/`while`/`repeat`), mismatched delimiters, `===`/`!=` errors, namespace typos (`vim.op`, `minforge`, `vm`), unknown `mindforge.*` methods, and live config validation.
+- **JS / TS / JSX / TSX**: Unbalanced delimiters, unterminated strings/template literals, keyword typos (`funtion`, `retrun`, `cosnt`, `improt`, `exprot`), `console.lg`, `documnet`, and uninitialized `const`.
+- **CSS / SCSS, HTML, YAML, TOML, Python, SQL**: Balanced delimiters/tags, missing CSS semicolons, YAML tabs/missing space after `:`, TOML headers, always-on Python static analysis, and SQL dialect validation.
+- **Workspace Problems Panel**: Open via Command Palette (`View: Problems`) or the **Problems** button in the footer (`LunaLine`). Aggregates diagnostics across project files with **All / Errors / Warnings** filters, live search, and one-click jump to `file:line:col`.
 
 ---
 
-## Neovim-Style Welcome Dashboard
+## One-Click Quick Fixes (`Ctrl + .`)
 
-Type **`:dashboard`** or **`:welcome`** (or launch MindForge with no open documents) to display the minimalist welcome page:
-- **ASCII Banner**: Centered MindForge typography header with document count and version statistics.
-- **Single-Key Hotkeys**: Press `[n]` for New Note, `[f]` for Find Note, `[t]` for Terminal, `[a]` for AI Assistant, `[d]` for Docs, `[s]` for Preferences, `[z]` for Zen Mode, or `[q]` to Quit.
-- **Recent Notes**: Directly launch any of your 5 most recent documents with `[1]` through `[5]`.
-
----
-
-## Editor Typography & Font Customization
-
-Open Settings (`Ctrl + ,`) and select the **Fonts & Type** tab (or access it directly from the Carets panel):
-- **Curated Developer Typefaces**: Switch in real-time between `JetBrains Mono` (embedded default), `Iosevka`, `Victor Mono`, `Fira Code`, `Caskaydia Cove Nerd Font`, and `Berkeley Mono`.
-- **Zero-Install Fallback**: Embedded JetBrains Mono ensures a flawless coding experience out-of-the-box with zero operating system dependencies.
-- **System Detection**: Automatically detects and loads installed typefaces from `C:\Windows\Fonts` and local user font directories.
-- **Interactive Font Size Slider**: Granular font size adjustment from 12px to 28px with immediate live text updates.
+Press **`Ctrl + .`** on any diagnostic line to open the Quick Fix popover:
+- **Python**: Auto-import missing stdlib/workspace symbols (`F821`), remove unused imports (`F401`), replace `== None` / `!= None` (`E711`), fix bare `except:` (`E722`), or remove all unused imports at once.
+- **JSON / `package.json`**: Insert missing comma, remove trailing comma, quote unquoted key, insert missing colon, or rename typoed fields (`dependecies` → `dependencies`, `script` → `scripts`).
+- **Lua / `init.lua`**: Fix `vim.op` → `vim.opt`, `minforge` → `mindforge`, `vm` → `vim`, `===` → `==`, `!=` → `~=`.
+- **JS / TS**: Fix misspelled keywords (`funtion`, `retrun`, `cosnt`, etc.), `console.lg` → `console.log`, `documnet` → `document`.
+- **CSS**: Insert missing trailing semicolon (`;`).
 
 ---
 
-## Window Backdrop Blur & Dragging Control
+## CodeMirror 6 Editor Polish
 
-- **Windows DWM Backdrop Blur**: Support for native hardware-accelerated Acrylic and Mica frosted-glass blur (`:blur`, `:acrylic`, `:mica`, `:noblur`).
-- **Adjustable Opacity**: Dial in your preferred window transparency with `:opacity <val>` (e.g. `:opacity 85` or `:set opacity 0.88`).
-- **Alt + Left-Click Drag Anywhere**: Move the borderless window instantly from any position on the canvas or background without hunting for a titlebar.
-- **Top 7px Edge Strip & Statusbar Drag**: Move the window even in borderless Zen mode.
-
----
-
-## DeepSeek Pro AI Assistant
-
-Toggle with **`Ctrl + Shift + B`**, click the **`AI Agent`** badge in the statusbar, or type **`:ai`**:
-- **Smart Focus Handoff**: Opening with **`Ctrl + Shift + B`** immediately focuses the composer input; closing restores focus to your exact previous element or editor caret position.
-- **Context-Aware Pair Programming & Writing**: Chat with local and cloud models with active note context.
-- **Starter Prompt Suggestions**: Quick-start buttons to immediately analyze your notes without intrusive borders or heavy highlights.
-- **Unified Text Color**: Markdown headings, lists, code blocks, and tables in the AI pane use the same theme text color as your editor and preview.
-- **Quick Copy**: Click the copy icon on any response to copy markdown directly to your clipboard, confirmed with a clean green checkmark.
-- **Seamless Split**: Resizable side-by-side layout with a tactile divider knob enforcing a minimum 150px safety width.
+- **Inline Git / Baseline Diff Gutter**: Crisp green (added), amber (modified), and rose (deleted) gutter bars compare the live buffer against the saved baseline.
+- **Bracket Pair Colorization**: Viewport-only colorization for nested `()`, `{}`, and `[]`, skipping strings and comments.
+- **Sticky Scroll**: Displays up to 3 enclosing function/class/block headers pinned at the top while scrolling; click any row to jump directly to its line.
+- **Merge Conflict CodeLens**: Detects Git conflict markers (standard & diff3) with inline **`Accept Current | Accept Incoming | Accept Both`** actions and `1/N` conflict count badge.
+- **Large-File Performance Guard**: Automatically disables heavy markup/indent/dim decorators on large files (>5k lines / 300KB) and pauses live diagnostics/conflict lenses on huge files (>25k lines / 2MB).
+- **`.editorconfig` & Manual-Save Hygiene**: Reads `.editorconfig` and `.vscode/settings.json` for per-file indentation. Trimming trailing whitespace, adding final newlines, and safe JSON formatting run **strictly on manual save (`Ctrl+S`)** — never during background auto-save — so the caret never jumps while typing.
+- **Code Folding & Twilight**: Gutter chevrons, `Ctrl+Shift+[` / `]`, `Ctrl+Alt+[` / `]`, Vim `za`/`zc`/`zo`/`zM`/`zR`, and `Alt+T` Twilight inactive-line dimming.
 
 ---
 
-## Integrated Streaming Bash Terminal & `mind .` CLI
+## Search, Navigation & Project Tasks
 
-Press **`Ctrl + J`** (or ``Ctrl + ` ``) to toggle the built-in persistent Bash terminal dock at the bottom of the screen:
-- Loads your real shell profile (`~/.bash_profile`, `~/.bashrc`) and streams output in real time with low latency.
-- Customize **session name** and **session color** per session (persisted across restarts).
-- Run **`mind .`** or **`mind <path>`** directly inside the terminal (or from OS Bash via `scripts/mind.sh` / `scripts/mind.cmd`) to open that folder as your active workspace.
-
----
-
-## Modular Settings, Minimap, Exclusions & Image Viewer
-
-Open Settings with **`Ctrl + ,`** (renders instantaneously with zero blank flash; leaving Settings or Extensions returns focus straight to the active editor):
-- **Structured Settings Architecture**: Left `SettingTabs` rail paired with the high-contrast right `SettingPanel` and dedicated `Setting*` tabs (Appearance, Editor, Shortcuts, Exclusions, Databases, Agent, Sync).
-- **Code Minimap Toggle (No `settings.json` needed)**: Toggle the canvas-rendered minimap directly in **Settings (`Ctrl + ,`) → Editor → Code minimap** (synced with the built-in `wfxr.minimap` plugin in Extensions). `settings.json` is not used for general UI toggles.
-- **Uniform Sidebar Font Size**: Scale both file and folder names uniformly from `10px` to `20px` in Settings → Editor.
-- **Hide / Show Exclusions Parity**: Right-click any file or folder in **Explorer** or **Settings → Exclusions** (or use the searchable project list in Settings) to dim and exclude it from Search, Graph, and AI context.
-- **Built-in Image Viewer**: Click PNG, JPG, GIF, SVG, WebP, BMP, or ICO files in Explorer to preview them directly in an editor tab.
+- **Global Search & Replace (`Ctrl + Shift + F`)**: Match case (`Aa`), whole word (`ab`), regex (`.*`) with `$1` capture group replacement, **Include** and **Exclude** globs (e.g. `*.ts, src/**` and `*.test.ts, dist/**`), grouped file results, single-file replace, and Replace All.
+- **Command Palette (`Ctrl + P` / `Ctrl + Shift + P`)**: Fuzzy file search, commands, **Tasks: Run Task** (detects npm, Cargo, Python, Go, Make, and `.mindforge/tasks.json` scripts), **Go to Symbol in Workspace**, **Go to Symbol in File (`Ctrl+Shift+O`)**, **View: Problems**, **Color Theme**, and **File Icon Theme**.
+- **Explorer Polish**: `.gitignore` entries are automatically dimmed alongside manual exclude patterns. Right-click files/folders for inline create, rename, duplicate, move, exclude, or delete.
+- **Welcome Screen**: Clean, centered actions in order: **New File**, **Open Project**, **New Query**, **Connect Database**.
 
 ---
 
-## CodeMirror 6 Editor, Folding, LSP & Large-File Performance
+## Dynamic Keybindings & VS Code Import
 
-- **CodeMirror 6 Engine**: Virtualized editing with zero-shift viewport-only **indent guides**, inline `{...}` fold badges with **folded line counts** (e.g. `12 lines`), and O(n) **minimal diff-hunk edits** so Vim motions, auto-imports, and Quick Fixes preserve granular undo history even on huge files.
-- **Native Rust LSP & Cross-File Navigation**: `F12` / `gd` / `Ctrl+Click` Go-to-Definition now falls back to reading unloaded workspace files from disk, and **`F2`** (or **`:rn`** / **`:renamesymbol`**) opens an inline **Rename Symbol** popover backed by native LSP workspace edits (with smart word-boundary fallback in web preview).
-- **100% Dynamic Keymaps**: Rebind `F2` Rename Symbol, `F12` Go-to-Definition, `Ctrl+.` Quick Fix, `Ctrl+F`/`Ctrl+H`, and `Ctrl+=/- /0` zoom in **Settings (`Ctrl + ,`) → Shortcuts** (`Ctrl + ?`) or map commands in `init.lua` — updates apply live inside the editor.
-- **Code Folding**: Collapse/expand functions, classes, blocks, and multi-line comments via gutter hover chevrons, gutter double-click, **`Ctrl+Shift+[`** / **`Ctrl+Shift+]`** (block), **`Ctrl+Alt+[`** / **`Ctrl+Alt+]`** (all top-level), or Vim Normal-mode **`za`** / **`zc`** / **`zo`** / **`zM`** / **`zR`**.
-- **Lightweight Session Tab Restore**: Open tabs, active tab, split tab, and cursor offsets are saved per workspace root (paths & offsets only—never duplicating file contents) and restored cleanly after startup with a smooth workspace loading indicator.
-
----
-
-## Extensions & Open VSX Marketplace
-
-Press **`Ctrl + Shift + X`** for a fast, lightweight split-pane Marketplace:
-- Browse live Open VSX extensions & themes (50/page infinite scroll), Mason LSP servers, and built-in plugins.
-- Filter instantly with **`All`**, **`LSP`**, **`Themes`**, **`Plugins`**, and **`Disabled`** chips, and sort Open VSX results by **Popular**, **Top Rated**, or **Recent**.
-- Hover any installed plugin to **Enable/Disable** or **Uninstall** quickly, view Installed summary counts with 1-click **Enable all**, and navigate rows with `ArrowUp` / `ArrowDown`.
+Open **Settings (`Ctrl + ,`) → Shortcuts (`Ctrl + ?`)** to rebind any IDE command with conflict detection, single-action reset, full reset, or **import your VS Code `keybindings.json`**. Keymaps and options can also be configured in `.mindforge/init.lua` and `.mindforge/settings.json`.
+- **`Alt + M`** cycles between terminal sessions (`Alt + Shift + M` is unbound by default).
+- **`Ctrl + .`** triggers Quick Fixes.
+- **`Ctrl + Shift + Z`** (or **`:zen`**) toggles Zen Mode.
 
 ---
 
-## Twilight Focus & Syntax-Highlighted Code History
+## AI Engineering Mentor, SQL & Extensions
 
-- **`Alt + T`** toggles Twilight focus dimming so surrounding inactive lines softly fade while you code (works across macOS Option-key layouts).
-- **`Alt + H` / `Alt + J` / `Alt + K`** opens Code History & Diff with full syntax highlighting preserved across Code, Diff, and Split views (including multi-line Lua comments).
-
----
-
-## Themes & Visual Design
-
-Open Settings with `Ctrl + ,` to customize your visual palette:
-- **Color Themes**: Amber, Emerald, Indigo, Rose, Teal, Cyan, Violet, and Monochrome.
-- **Accent Colors**: Select from a rich palette of accent colors with real-time UI previews.
-- **Code Ligatures**: High-performance vector drawing for arrows (`->`, `=>`), comparisons (`!=`, `<=`, `>=`), and programming symbols.
-
----
-
-## Caret Styles & Effects
-
-Choose from over 12 distinct caret styles with smooth physics and particle animations:
-- **Classic**: Block, Beam, and Underline.
-- **Elemental**: Fire, Water, Ice, Electric, and Comet.
-- **Futuristic**: Neon, Matrix, Glitch, and Rainbow.
-- **Caret Width & Glow**: Fully customizable sliders in the Carets tab.
-
----
-
-## Mechanical Keyboard Audio
-
-MindForge features synthesized mechanical switch audio feedback:
-- **Sound Profiles**: Blue, Brown, Red, and Black switch acoustics.
-- **Volume & Mute**: Adjust audio volume or mute completely.
-- **Zero Lag**: Audio is synthesized in real-time with zero external latency.
-
----
-
-## Atomic Database Backups
-
-Your data is stored in an ACID-compliant local SQLite database:
-- Press "Create Backup Now" in Settings to create a timestamped snapshot of your entire notes library.
-- Configure custom backup directory destinations.
-- Database integrity checks and WAL journaling ensure zero data corruption.
-
----
-
-## Writing Statistics & Tracking
-
-Switch to the Stats view from the sidebar (or type `:stats`) to monitor your writing habits:
-- Track today's word count, keystrokes, and active editing duration.
-- View 30-day activity histories and lifetime totals.
-- All statistics are computed and saved locally without third-party tracking.
+- **AI Mentor (`Ctrl + Shift + B`)**: Context-aware coding assistant with clean single-placeholder composer, live markdown rendering during and after streaming, and SQLite FTS5 indexing over `/brain/*.md`.
+- **SQL & Multi-Database Support**: Query PostgreSQL, MySQL, MariaDB, and SQLite with dialect switching in the footer.
+- **Extensions & Open VSX Marketplace (`Ctrl + Shift + X`)**: Browse, filter, install, enable/disable, and uninstall themes, icon themes, LSP servers, and plugins.
+- **Integrated Terminal (`Ctrl + J`)**: Persistent inline xterm.js sessions (native Rust PTY on desktop, xterm.js in web mode), anchored profile dropdown (`+ ▾`), split panes, in-terminal find (`Ctrl+F`), and clickable `file:line` links.

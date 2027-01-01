@@ -64,6 +64,7 @@ import { getAppConfig } from '../utils/appConfigStore';
 import { hexWithAlpha } from '../data/themes';
 import { useEditorLiveAndVim } from '../features/editor/hooks/useEditorLiveAndVim';
 import { resolveEditorConfigForPath } from '../features/config/editorConfig';
+import { getEnclosingScopesAtLine, StickyScope } from '../features/editor/cm6/stickyScrollExtension';
 import { CursorEchoEntry, DocEchoEntry } from '../features/editor/cm6/editorEchoGuard';
 
 interface CodeEditorProps {
@@ -123,7 +124,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = React.memo(({
   vim,
   customKeymaps,
   luaDiagnostics,
-  savedContentBaseline: _savedContentBaseline,
+  savedContentBaseline,
   onChangeContent,
   onCursorChange,
   onVimChange,
@@ -489,6 +490,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = React.memo(({
     effectiveFontSize,
     resolvedTabSize: editorConfigRules.indentSize ?? editorConfigRules.tabWidth,
     resolvedIndentStyle: editorConfigRules.indentStyle,
+    savedContentBaseline,
     cursor,
     vim,
     highlightTodos,
@@ -533,6 +535,40 @@ export const CodeEditor: React.FC<CodeEditorProps> = React.memo(({
     setMatchStats,
     scheduleHidePopover,
   });
+
+  // Sticky Scroll: track top visible line while scrolling inside large blocks/functions
+  const [stickyScopes, setStickyScopes] = useState<StickyScope[]>([]);
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    const scroller = view.scrollDOM;
+    let rafId: number | null = null;
+    const updateSticky = () => {
+      rafId = null;
+      const liveView = viewRef.current;
+      if (!liveView || liveView.scrollDOM.scrollTop < 28) {
+        setStickyScopes((prev) => (prev.length === 0 ? prev : []));
+        return;
+      }
+      const topPos = liveView.lineBlockAtHeight(liveView.scrollDOM.scrollTop + 4).from;
+      const topLine = liveView.state.doc.lineAt(topPos).number;
+      const next = getEnclosingScopesAtLine(liveView.state.doc.toString(), topLine, 3);
+      setStickyScopes((prev) =>
+        prev.length === next.length && prev.every((s, i) => s.line === next[i].line && s.text === next[i].text)
+          ? prev
+          : next
+      );
+    };
+    const onScroll = () => {
+      if (rafId === null) rafId = window.requestAnimationFrame(updateSticky);
+    };
+    scroller.addEventListener('scroll', onScroll, { passive: true });
+    updateSticky();
+    return () => {
+      scroller.removeEventListener('scroll', onScroll);
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+    };
+  }, [file.id, viewRef]);
 
   // Wire global keybinding events (Ctrl+F, Ctrl+H, F3, Shift+F3, Esc) dispatched by useIdeKeybindings
   // so Find & Replace always opens, steps, and closes reliably even though window capture intercepts first.
@@ -818,6 +854,36 @@ export const CodeEditor: React.FC<CodeEditorProps> = React.memo(({
                 </>
               )}
             </button>
+          )}
+          {stickyScopes.length > 0 && (
+            <div
+              data-sticky-scroll="true"
+              className="z-10 shrink-0 select-none"
+              style={{
+                backgroundColor: hexWithAlpha(palette.bg, palette.isLight ? 0.94 : 0.92),
+                backdropFilter: 'blur(8px)',
+                borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.2)}`,
+              }}
+            >
+              {stickyScopes.map((scope) => (
+                <button
+                  key={scope.line}
+                  type="button"
+                  onClick={() => jumpToLine(scope.line - 1)}
+                  className="flex w-full cursor-pointer items-center gap-2 bg-transparent px-4 py-[1.5px] text-left font-mono text-[11px] leading-[16px] transition-colors hover:bg-[var(--mf-hover)]"
+                  style={{ color: hexWithAlpha(palette.text, 0.72) }}
+                  title={`Jump to line ${scope.line}`}
+                >
+                  <span
+                    className="w-6 shrink-0 text-right text-[10px] tabular-nums opacity-45"
+                    style={{ color: palette.muted }}
+                  >
+                    {scope.line}
+                  </span>
+                  <span className="truncate">{scope.text}</span>
+                </button>
+              ))}
+            </div>
           )}
           <div
             ref={cmHostRef}

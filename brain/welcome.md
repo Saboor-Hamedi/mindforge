@@ -1,46 +1,38 @@
-# Welcome to MindForge
+# Welcome to MindForge IDE
 
-MindForge is a lightweight, distraction-free notebook engineered for capturing your thoughts, code, and ideas with fluid responsiveness and zero friction.
-
-Everything is stored locally and securely on your computer in an embedded SQLite database—your notes and thoughts always remain completely yours.
+MindForge IDE is a fast, keyboard-first code editor and development workspace combining **CodeMirror 6**, modal **Vim/Neovim** editing, live diagnostics, an integrated **xterm.js** terminal, **Git**, multi-database **SQL**, and an embedded **AI Mentor**.
 
 ---
 
-## Core Principles
+## Welcome Screen Actions
 
-MindForge is designed to stay out of your way so you can focus entirely on thinking and writing.
-
-- **Instant & Offline**: No loading spinners, zero cloud sync lag, and no accounts required.
-- **Private by Default**: All your notes, settings, and daily activity logs live exclusively on your device.
-- **Silky Smooth Graphics**: High refresh-rate rendering (120Hz/144Hz) with custom monospace font ligature support.
-- **Pure Keyboard Ergonomics**: Navigate, search, edit, and manage your entire knowledge base without touching a mouse.
-- **Fully Customizable**: Dynamic shortcut remapping, personalized themes, carets, and mechanical key sounds.
+When no file is open, the centered Welcome dashboard provides four quick actions:
+- **New File**: Create a new file of any language.
+- **Open Project**: Open a folder or workspace from disk.
+- **New Query**: Start a SQL query.
+- **Connect Database**: Configure PostgreSQL, MySQL, MariaDB, or SQLite connections.
 
 ---
 
-## Quick Start Guide
+## Essential Shortcuts
 
-To begin writing right away:
-- Press **Ctrl + N** to instantly create a new note.
-- Start typing: MindForge automatically saves your work as you write.
-- Press **Ctrl + Shift + X** to toggle task checklists (`- [ ]` <-> `- [x]`).
-- Press **Ctrl + E** to switch between Inline Live Markdown rendering and Raw Monospace mode.
-- Press **Ctrl + J** to open the integrated interactive terminal dock.
-- Press **Ctrl + Shift + I** to open the DeepSeek AI Assistant right pane.
-- Press **Ctrl + .** to enter distraction-free Zen mode.
-- Press **Ctrl + B** to toggle the notes sidebar and explore your library.
-- Press **Ctrl + P** to quickly search across all your notes by title or content.
-- Press **Ctrl + ,** to configure themes, caret effects, mechanical keyboard audio, and keybindings.
+- **Ctrl + P**: Quick open files across the workspace.
+- **Ctrl + Shift + P**: Open the Command Palette (`Tasks: Run Task`, `Go to Symbol in Workspace`, `View: Problems`, themes).
+- **Ctrl + Shift + F**: Global Search & Replace across files (case, whole word, regex, include/exclude globs).
+- **Ctrl + .**: Quick Fix menu on lines with diagnostics (Python, JSON/`package.json`, Lua/`init.lua`, JS/TS, CSS).
+- **Ctrl + J**: Toggle persistent integrated terminal (`Alt + M` cycles sessions).
+- **Ctrl + Shift + B**: Toggle the AI Mentor panel.
+- **Ctrl + Shift + X**: Open Extensions & Open VSX Marketplace.
+- **Ctrl + Shift + Z**: Toggle distraction-free Zen Mode.
+- **Ctrl + ,**: Open Settings (or **Ctrl + ?** for Keyboard Shortcuts & VS Code keymap import).
+- **Ctrl + S**: Manual save (applies `.editorconfig` hygiene and safe JSON formatting).
 
 ---
 
-## Explore the Built-in Guides
+## Built-in Guides (`/brain`)
 
-Browse the topics in the left navigation sidebar to master MindForge:
-- **Basics**: Managing notes, checklists, auto-saving, renaming, and searching.
-- **Shortcuts**: Complete cheat-sheet for fast navigation, tables, and line manipulation.
-- **Vim**: Modal editing, text motions, search jumps, showcmd HUD, and command mode.
-- **Motions**: Precision text object editing (`ci"`, `da(`, `vi[`).
-- **Features**: Themes, dynamic keybindings manager, animated carets, switch sounds, and statistics.
-- **Terminal**: Integrated interactive shell, processes, and terminal shortcuts.
-- **WebScan**: Network and web security scanning tools built right into MindForge.
+- **Features**: Diagnostics, Problems panel, Quick Fixes, Git diff gutter, Sticky Scroll, Bracket Colorizer, Search & Replace, and `.editorconfig`.
+- **Shortcuts**: Full keyboard shortcut reference and `init.lua` configuration.
+- **Terminal**: Persistent xterm.js terminal, anchored profile dropdown, split panes, and multi-language Run support.
+- **Vim & Motions**: Modal editing, counts, text objects, and code folding.
+- **IDE Architecture & Guide**: High-level design and module overview.

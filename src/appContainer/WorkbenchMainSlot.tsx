@@ -13,6 +13,7 @@ import { PaneErrorBoundary } from '../features/errors/GlobalErrorBell';
 import { hexWithAlpha } from '../data/themes';
 import { isTauriRuntime } from '../utils/tauriBridge';
 import { AppEditorPane, AppEditorPaneProps } from './AppEditorPane';
+import { ProblemsPanel } from '../features/diagnostics/ProblemsPanel';
 
 export interface WorkbenchMainSlotProps {
   studioSurfaceProps: Omit<React.ComponentProps<typeof StudioMainSurface>, 'children'>;
@@ -38,7 +39,17 @@ export const WorkbenchMainSlot: React.FC<WorkbenchMainSlotProps> = ({
   // Lazily mount the terminal on first open, OR pre-warm silently ~1.2s after boot in Tauri desktop mode
   // so the very first Ctrl+J opens instantaneously with the shell prompt already ready.
   const [hasOpenedTerminal, setHasOpenedTerminal] = useState<boolean>(terminalOpen);
+  const [problemsOpen, setProblemsOpen] = useState<boolean>(false);
   const killedExplicitlyRef = useRef(false);
+
+  useEffect(() => {
+    const onToggleProblems = (ev: Event) => {
+      const explicit = (ev as CustomEvent<{ open?: boolean }>).detail?.open;
+      setProblemsOpen((prev) => (typeof explicit === 'boolean' ? explicit : !prev));
+    };
+    window.addEventListener('mindforge:toggle-problems', onToggleProblems);
+    return () => window.removeEventListener('mindforge:toggle-problems', onToggleProblems);
+  }, []);
 
   useEffect(() => {
     if (terminalOpen && !hasOpenedTerminal) {
@@ -79,6 +90,22 @@ export const WorkbenchMainSlot: React.FC<WorkbenchMainSlotProps> = ({
           </StudioMainSurface>
         </PaneErrorBoundary>
       </div>
+
+      {/* Workspace-wide Problems Panel */}
+      <ProblemsPanel
+        open={problemsOpen}
+        files={editorPaneProps.visibleFiles}
+        palette={editorPaneProps.palette}
+        enableRuff={true}
+        sqlDialect={editorPaneProps.settings.sqlDialect}
+        onJumpToProblem={(fileId, offset) => {
+          editorPaneProps.openFileById(fileId);
+          window.requestAnimationFrame(() => {
+            editorPaneProps.setCursor(offset);
+          });
+        }}
+        onClose={() => setProblemsOpen(false)}
+      />
 
       {/* Persistent Native PTY Terminal Drawer — stays visible and alive across Settings, Extensions, and all tabs */}
       {hasOpenedTerminal && (

@@ -25,6 +25,7 @@ import {
 import { ExplorerEmptyState, ExplorerTree } from '../features/explorer/explorerTree';
 import { ExplorerMenus } from '../features/explorer/explorerMenus';
 import { ExplorerSearchPane } from '../features/explorer/explorerSearch';
+import { buildGitignoredIdSet } from '../features/explorer/explorerPolish';
 import {
   ExplorerMetadataFooter,
   ExplorerSelectionBar,
@@ -253,6 +254,13 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
   }, [nodes, excludePatterns, excludeKey]);
 
   const { pathMap: nodePathMap, visibleNodes, excludedSummary, excludedIdSet, nodesById } = treeCache;
+  const effectiveDimmedIdSet = useMemo(() => {
+    const gitignored = buildGitignoredIdSet(nodes, files, nodePathMap);
+    if (gitignored.size === 0) return excludedIdSet;
+    const merged = new Set(excludedIdSet);
+    for (const id of gitignored) merged.add(id);
+    return merged;
+  }, [nodes, files, nodePathMap, excludedIdSet]);
   const effectiveSidebarFontSize = Math.max(10, Math.min(20, Math.round(fontSize)));
   const sidebarLineHeight = Math.round(effectiveSidebarFontSize * 1.55);
   const sidebarIconSize = Math.max(13, Math.min(20, Math.round(effectiveSidebarFontSize * 1.2)));
@@ -783,7 +791,7 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
                 dropTargetId={dropTargetId}
                 draggingIds={draggingIdSet}
                 nodePathMap={nodePathMap}
-                excludedIdSet={excludedIdSet}
+                excludedIdSet={effectiveDimmedIdSet}
                 iconTheme={iconTheme}
                 palette={palette}
                 effectiveSidebarFontSize={effectiveSidebarFontSize}

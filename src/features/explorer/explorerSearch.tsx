@@ -11,6 +11,10 @@ import { FileWithPath, ThemePalette } from '../../types';
 import { hexWithAlpha } from '../../data/themes';
 import { FileIconThemeId } from './iconThemeStore';
 import { FileTypeIcon } from './FileTypeIcon';
+import {
+  buildWorkspaceReplaceUpdates,
+  runWorkspaceSearch,
+} from '../search/workspaceSearch';
 
 export interface ExplorerSearchPaneProps {
   visibleFiles: FileWithPath[];
@@ -20,15 +24,6 @@ export interface ExplorerSearchPaneProps {
   onSelectFile: (fileId: string, jumpOffset?: number) => void;
   onReplaceInFiles?: (updates: Array<{ fileId: string; nextContent: string; count: number }>) => void;
   onOpenExcludeSettings?: () => void;
-}
-
-interface SearchHit {
-  file: FileWithPath;
-  lineNumber: number;
-  text: string;
-  offset: number;
-  matchStart: number;
-  matchEnd: number;
 }
 
 export const ExplorerSearchPane: React.FC<ExplorerSearchPaneProps> = ({
@@ -44,6 +39,7 @@ export const ExplorerSearchPane: React.FC<ExplorerSearchPaneProps> = ({
   const [replaceQuery, setReplaceQuery] = useState('');
   const [showReplace, setShowReplace] = useState(false);
   const [searchInclude, setSearchInclude] = useState('');
+  const [searchExclude, setSearchExclude] = useState('');
   const [showSearchFilter, setShowSearchFilter] = useState(false);
   const [searchCase, setSearchCase] = useState(false);
   const [searchWholeWord, setSearchWholeWord] = useState(false);
@@ -52,91 +48,31 @@ export const ExplorerSearchPane: React.FC<ExplorerSearchPaneProps> = ({
 
   const deferredQuery = useDeferredValue(searchQuery);
   const deferredInclude = useDeferredValue(searchInclude);
+  const deferredExclude = useDeferredValue(searchExclude);
 
-  const searchData = useMemo(() => {
-    const raw = deferredQuery.trim();
-    if (!raw) {
-      return { hits: [] as SearchHit[], invalidRegex: false, compiledRegex: null as RegExp | null };
-    }
-
-    const escapeRx = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const patternBody = searchRegex ? raw : escapeRx(raw);
-    const wrapped = searchWholeWord ? `\\b(?:${patternBody})\\b` : patternBody;
-    let rx: RegExp;
-    try {
-      rx = new RegExp(wrapped, searchCase ? 'g' : 'gi');
-    } catch {
-      return { hits: [] as SearchHit[], invalidRegex: true, compiledRegex: null };
-    }
-
-    const includeTokens = deferredInclude
-      .split(',')
-      .map((t) => t.trim().toLowerCase())
-      .filter(Boolean);
-    const matchesInclude = (filePath: string) => {
-      if (includeTokens.length === 0) return true;
-      const lp = filePath.toLowerCase();
-      return includeTokens.some((tok) => (tok.startsWith('*.') ? lp.endsWith(tok.slice(1)) : lp.includes(tok)));
-    };
-
-    const results: SearchHit[] = [];
-    for (const file of visibleFiles) {
-      if (!matchesInclude(file.path)) continue;
-      const lines = file.content.split('\n');
-      let offset = 0;
-      for (let i = 0; i < lines.length; i++) {
-        const line = lines[i];
-        const trimmedStart = line.length - line.trimStart().length;
-        const trimmedLine = line.trim();
-        rx.lastIndex = 0;
-        const m = rx.exec(trimmedLine);
-        if (m && m[0].length > 0) {
-          const matchIdx = m.index;
-          const matchLen = m[0].length;
-          results.push({
-            file,
-            lineNumber: i + 1,
-            text: trimmedLine.slice(0, 112),
-            offset: offset + trimmedStart + matchIdx,
-            matchStart: matchIdx,
-            matchEnd: Math.min(112, matchIdx + matchLen),
-          });
-          if (results.length >= 250) {
-            return { hits: results, invalidRegex: false, compiledRegex: rx };
-          }
-        }
-        offset += line.length + 1;
-      }
-    }
-    return { hits: results, invalidRegex: false, compiledRegex: rx };
-  }, [deferredQuery, searchCase, searchWholeWord, searchRegex, deferredInclude, visibleFiles]);
+  const searchData = useMemo(
+    () =>
+      runWorkspaceSearch(visibleFiles, {
+        query: deferredQuery,
+        caseSensitive: searchCase,
+        wholeWord: searchWholeWord,
+        regex: searchRegex,
+        include: deferredInclude,
+        exclude: deferredExclude,
+        maxHits: 300,
+      }),
+    [deferredQuery, searchCase, searchWholeWord, searchRegex, deferredInclude, deferredExclude, visibleFiles]
+  );
 
   const searchHits = searchData.hits;
-  const searchGroups = useMemo(() => {
-    const map = new Map<string, { file: FileWithPath; hits: SearchHit[] }>();
-    for (const h of searchHits) {
-      const g = map.get(h.file.id);
-      if (g) g.hits.push(h);
-      else map.set(h.file.id, { file: h.file, hits: [h] });
-    }
-    return Array.from(map.values());
-  }, [searchHits]);
+  const searchGroups = searchData.groups;
 
   const executeWorkspaceReplace = (targetFileIds?: Set<string>) => {
     if (!onReplaceInFiles || !searchData.compiledRegex || searchGroups.length === 0) return;
-    const rx = new RegExp(searchData.compiledRegex.source, searchData.compiledRegex.flags);
-    const updates: Array<{ fileId: string; nextContent: string; count: number }> = [];
-    for (const group of searchGroups) {
-      if (targetFileIds && !targetFileIds.has(group.file.id)) continue;
-      let count = 0;
-      const nextContent = group.file.content.replace(rx, () => {
-        count++;
-        return replaceQuery;
-      });
-      if (count > 0 && nextContent !== group.file.content) {
-        updates.push({ fileId: group.file.id, nextContent, count });
-      }
-    }
+    const updates = buildWorkspaceReplaceUpdates(searchGroups, searchData.compiledRegex, replaceQuery, {
+      useRegexGroups: searchRegex,
+      targetFileIds,
+    });
     if (updates.length > 0) onReplaceInFiles(updates);
   };
 
@@ -251,33 +187,61 @@ export const ExplorerSearchPane: React.FC<ExplorerSearchPaneProps> = ({
           </div>
         )}
 
-        {/* Optional Include Path / Extension Scope */}
+        {/* Optional Include / Exclude Glob Scope */}
         {showSearchFilter && (
-          <div
-            className="flex items-center gap-1.5 rounded-md px-2 py-1"
-            style={{
-              backgroundColor: hexWithAlpha(palette.bg, 0.45),
-              border: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
-            }}
-          >
-            <Filter className="h-3 w-3 shrink-0 opacity-55" style={{ color: palette.muted }} />
-            <input
-              value={searchInclude}
-              onChange={(e) => setSearchInclude(e.target.value)}
-              placeholder="Files to include (e.g. *.py, src/)"
-              className="min-w-0 flex-1 bg-transparent text-[11px] outline-none"
-              style={{ color: palette.text }}
-            />
-            {searchInclude && (
-              <button
-                type="button"
-                onClick={() => setSearchInclude('')}
-                className="cursor-pointer opacity-60 hover:opacity-100"
-                style={{ color: palette.muted }}
-              >
-                <X className="h-3 w-3" />
-              </button>
-            )}
+          <div className="space-y-1">
+            <div
+              className="flex items-center gap-1.5 rounded-md px-2 py-1"
+              style={{
+                backgroundColor: hexWithAlpha(palette.bg, 0.45),
+                border: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
+              }}
+            >
+              <Filter className="h-3 w-3 shrink-0 opacity-55" style={{ color: palette.muted }} />
+              <input
+                value={searchInclude}
+                onChange={(e) => setSearchInclude(e.target.value)}
+                placeholder="Include (e.g. *.ts, src/**)"
+                className="min-w-0 flex-1 bg-transparent text-[11px] outline-none"
+                style={{ color: palette.text }}
+              />
+              {searchInclude && (
+                <button
+                  type="button"
+                  onClick={() => setSearchInclude('')}
+                  className="cursor-pointer opacity-60 hover:opacity-100"
+                  style={{ color: palette.muted }}
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              )}
+            </div>
+            <div
+              className="flex items-center gap-1.5 rounded-md px-2 py-1"
+              style={{
+                backgroundColor: hexWithAlpha(palette.bg, 0.45),
+                border: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
+              }}
+            >
+              <X className="h-3 w-3 shrink-0 opacity-45" style={{ color: palette.muted }} />
+              <input
+                value={searchExclude}
+                onChange={(e) => setSearchExclude(e.target.value)}
+                placeholder="Exclude (e.g. *.test.ts, dist/**)"
+                className="min-w-0 flex-1 bg-transparent text-[11px] outline-none"
+                style={{ color: palette.text }}
+              />
+              {searchExclude && (
+                <button
+                  type="button"
+                  onClick={() => setSearchExclude('')}
+                  className="cursor-pointer opacity-60 hover:opacity-100"
+                  style={{ color: palette.muted }}
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              )}
+            </div>
           </div>
         )}
 
@@ -287,7 +251,7 @@ export const ExplorerSearchPane: React.FC<ExplorerSearchPaneProps> = ({
             <span style={{ color: searchData.invalidRegex ? '#FB7185' : palette.muted }}>
               {searchData.invalidRegex
                 ? 'Invalid regex'
-                : `${searchHits.length} hit${searchHits.length === 1 ? '' : 's'} · ${searchGroups.length} file${searchGroups.length === 1 ? '' : 's'}`}
+                : `${searchData.totalMatches} match${searchData.totalMatches === 1 ? '' : 'es'} · ${searchGroups.length} file${searchGroups.length === 1 ? '' : 's'}`}
             </span>
           ) : (
             <span>{visibleFiles.length} searchable files</span>
@@ -297,7 +261,7 @@ export const ExplorerSearchPane: React.FC<ExplorerSearchPaneProps> = ({
               type="button"
               onClick={() => setShowSearchFilter((v) => !v)}
               className="cursor-pointer transition-opacity hover:opacity-100"
-              style={{ color: showSearchFilter || searchInclude ? palette.accent : palette.muted }}
+              style={{ color: showSearchFilter || searchInclude || searchExclude ? palette.accent : palette.muted }}
             >
               Scope
             </button>

@@ -611,6 +611,205 @@ function removeUnusedPythonImportOnLine(source: string, line1Based: number, symb
   return source;
 }
 
+const JSON_PKG_TYPO_MAP: Record<string, string> = {
+  nmae: 'name', naem: 'name', verison: 'version', vesion: 'version',
+  script: 'scripts', scritps: 'scripts', scirpts: 'scripts',
+  dependecies: 'dependencies', dependancies: 'dependencies', dependencis: 'dependencies', depndencies: 'dependencies',
+  devdependecies: 'devDependencies', devdependancies: 'devDependencies', devdepndencies: 'devDependencies', devdependency: 'devDependencies',
+  peerdependecies: 'peerDependencies', autor: 'author', licnese: 'license',
+  respository: 'repository', homepge: 'homepage', descripiton: 'description',
+  mian: 'main', keywrds: 'keywords',
+};
+
+const JS_TS_TYPO_MAP: Record<string, string> = {
+  funtion: 'function', funciton: 'function', retrun: 'return', reutrn: 'return',
+  improt: 'import', ipmort: 'import', exprot: 'export', cosnt: 'const', cnst: 'const',
+  asycn: 'async', awiat: 'await', defualt: 'default', documnet: 'document',
+};
+
+const LUA_NS_TYPO_MAP: Record<string, string> = {
+  minforge: 'mindforge', mindforg: 'mindforge', midnforge: 'mindforge', mndforge: 'mindforge',
+  vm: 'vim', vmi: 'vim', vimn: 'vim',
+  op: 'opt', ot: 'opt', otp: 'opt', optt: 'opt',
+};
+
+function replaceLineAt(source: string, line1Based: number, transform: (line: string) => string): string {
+  const lines = source.split('\n');
+  const idx = line1Based - 1;
+  if (idx < 0 || idx >= lines.length) return source;
+  lines[idx] = transform(lines[idx]);
+  return lines.join('\n');
+}
+
+function getUniversalQuickFixes(
+  source: string,
+  cursor: number,
+  line1Based: number,
+  language: CodeLanguage,
+  lineDiags: CodeDiagnostic[]
+): QuickFixAction[] {
+  const actions: QuickFixAction[] = [];
+
+  for (const diag of lineDiags) {
+    // JSON & package.json fixes
+    if (language === 'json' || diag.source === 'json') {
+      if (diag.code === 'JSON-TRAILING-COMMA') {
+        actions.push({
+          id: `fix_json_trail_${diag.line}`,
+          title: 'Remove trailing comma',
+          detail: `JSON · Line ${diag.line}`,
+          apply: () => {
+            const nextText = replaceLineAt(source, diag.line, (ln) => ln.replace(/,(\s*)$/, '$1').replace(/,(\s*[\]}])/, '$1'));
+            return { nextText, nextCursor: Math.max(0, Math.min(nextText.length, cursor)), toast: 'Removed trailing comma' };
+          },
+        });
+      }
+      if (diag.code === 'JSON-COMMA') {
+        const targetLine = diag.line > 1 ? diag.line - 1 : diag.line;
+        actions.push({
+          id: `fix_json_comma_${diag.line}`,
+          title: `Insert missing comma at end of line ${targetLine}`,
+          detail: `JSON · Line ${targetLine}`,
+          apply: () => {
+            const lines = source.split('\n');
+            let idx = targetLine - 1;
+            while (idx > 0 && !lines[idx].trim()) idx--;
+            if (lines[idx] !== undefined && !lines[idx].trimEnd().endsWith(',') && !lines[idx].trimEnd().endsWith('{') && !lines[idx].trimEnd().endsWith('[')) {
+              lines[idx] = lines[idx].replace(/\s*$/, '') + ',';
+            }
+            const nextText = lines.join('\n');
+            return { nextText, nextCursor: Math.max(0, Math.min(nextText.length, cursor + 1)), toast: 'Inserted missing comma' };
+          },
+        });
+      }
+      if (diag.code === 'JSON-KEY-QUOTE' && diag.symbol) {
+        const key = diag.symbol;
+        actions.push({
+          id: `fix_json_quote_${diag.line}_${key}`,
+          title: `Quote JSON key "${key}"`,
+          detail: `JSON · Line ${diag.line}`,
+          apply: () => {
+            const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            const nextText = replaceLineAt(source, diag.line, (ln) => ln.replace(new RegExp(`(?<!")\\b${escaped}\\b(?!")`), `"${key}"`));
+            return { nextText, nextCursor: Math.max(0, Math.min(nextText.length, cursor + 2)), toast: `Quoted key "${key}"` };
+          },
+        });
+      }
+      if (diag.code === 'JSON-COLON') {
+        actions.push({
+          id: `fix_json_colon_${diag.line}`,
+          title: 'Insert missing colon (:)',
+          detail: `JSON · Line ${diag.line}`,
+          apply: () => {
+            const nextText = replaceLineAt(source, diag.line, (ln) => ln.replace(/^(\s*"[^"]+"\s*)(.+)$/, '$1: $2'));
+            return { nextText, nextCursor: Math.max(0, Math.min(nextText.length, cursor + 2)), toast: 'Inserted missing colon' };
+          },
+        });
+      }
+      if (diag.code === 'PKG-TYPO' && diag.symbol) {
+        const fixed = JSON_PKG_TYPO_MAP[diag.symbol.toLowerCase()];
+        if (fixed) {
+          actions.push({
+            id: `fix_pkg_typo_${diag.line}_${diag.symbol}`,
+            title: `Rename "${diag.symbol}" to "${fixed}"`,
+            detail: `package.json · Line ${diag.line}`,
+            apply: () => {
+              const nextText = replaceLineAt(source, diag.line, (ln) => ln.replace(`"${diag.symbol}"`, `"${fixed}"`));
+              return { nextText, nextCursor: Math.max(0, Math.min(nextText.length, cursor)), toast: `Renamed to "${fixed}"` };
+            },
+          });
+        }
+      }
+    }
+
+    // Lua / init.lua fixes
+    if (language === 'lua' || diag.source === 'lua') {
+      if (diag.message.includes('"==="')) {
+        actions.push({
+          id: `fix_lua_eq_${diag.line}`,
+          title: 'Replace "===" with "=="',
+          detail: `Lua · Line ${diag.line}`,
+          apply: () => {
+            const nextText = replaceLineAt(source, diag.line, (ln) => ln.replace('===', '=='));
+            return { nextText, nextCursor: Math.max(0, Math.min(nextText.length, cursor)), toast: 'Replaced === with ==' };
+          },
+        });
+      }
+      if (diag.message.includes('"!="')) {
+        actions.push({
+          id: `fix_lua_neq_${diag.line}`,
+          title: 'Replace "!=" with "~="',
+          detail: `Lua · Line ${diag.line}`,
+          apply: () => {
+            const nextText = replaceLineAt(source, diag.line, (ln) => ln.replace('!=', '~='));
+            return { nextText, nextCursor: Math.max(0, Math.min(nextText.length, cursor)), toast: 'Replaced != with ~=' };
+          },
+        });
+      }
+      if (diag.symbol) {
+        const fixedNs = LUA_NS_TYPO_MAP[diag.symbol.toLowerCase()];
+        if (fixedNs) {
+          const isOpt = diag.symbol.toLowerCase() === 'op' || diag.symbol.toLowerCase() === 'ot' || diag.symbol.toLowerCase() === 'otp' || diag.symbol.toLowerCase() === 'optt';
+          actions.push({
+            id: `fix_lua_ns_${diag.line}_${diag.symbol}`,
+            title: isOpt ? `Change "vim.${diag.symbol}" to "vim.opt"` : `Change "${diag.symbol}" to "${fixedNs}"`,
+            detail: `Lua · Line ${diag.line}`,
+            apply: () => {
+              const nextText = replaceLineAt(source, diag.line, (ln) =>
+                isOpt
+                  ? ln.replace(new RegExp(`vim\\.${diag.symbol}\\.`), 'vim.opt.')
+                  : ln.replace(new RegExp(`\\b${diag.symbol}\\b`), fixedNs)
+              );
+              return { nextText, nextCursor: Math.max(0, Math.min(nextText.length, cursor)), toast: `Fixed to ${isOpt ? 'vim.opt' : fixedNs}` };
+            },
+          });
+        }
+      }
+    }
+
+    // JS / TS fixes
+    if (language === 'javascript' || language === 'typescript' || diag.source === 'js' || diag.source === 'ts') {
+      if (diag.symbol === 'console.lg') {
+        actions.push({
+          id: `fix_jsts_log_${diag.line}`,
+          title: 'Change "console.lg" to "console.log"',
+          detail: `Line ${diag.line}`,
+          apply: () => {
+            const nextText = replaceLineAt(source, diag.line, (ln) => ln.replace(/\bconsole\.lg\b/, 'console.log'));
+            return { nextText, nextCursor: Math.max(0, Math.min(nextText.length, cursor + 1)), toast: 'Fixed console.log' };
+          },
+        });
+      } else if (diag.symbol && JS_TS_TYPO_MAP[diag.symbol]) {
+        const fixed = JS_TS_TYPO_MAP[diag.symbol];
+        actions.push({
+          id: `fix_jsts_typo_${diag.line}_${diag.symbol}`,
+          title: `Change "${diag.symbol}" to "${fixed}"`,
+          detail: `Line ${diag.line}`,
+          apply: () => {
+            const nextText = replaceLineAt(source, diag.line, (ln) => ln.replace(new RegExp(`\\b${diag.symbol}\\b`), fixed));
+            return { nextText, nextCursor: Math.max(0, Math.min(nextText.length, cursor)), toast: `Changed to "${fixed}"` };
+          },
+        });
+      }
+    }
+
+    // CSS missing semicolon
+    if ((language === 'css' || diag.source === 'css') && diag.message.toLowerCase().includes('missing semicolon')) {
+      actions.push({
+        id: `fix_css_semi_${diag.line}`,
+        title: 'Add missing semicolon (;)',
+        detail: `CSS · Line ${diag.line}`,
+        apply: () => {
+          const nextText = replaceLineAt(source, diag.line, (ln) => (ln.trimEnd().endsWith(';') ? ln : `${ln.trimEnd()};`));
+          return { nextText, nextCursor: Math.max(0, Math.min(nextText.length, cursor + 1)), toast: 'Added semicolon' };
+        },
+      });
+    }
+  }
+
+  return actions;
+}
+
 export function getQuickFixesAtLine(
   source: string,
   cursor: number,
@@ -619,10 +818,12 @@ export function getQuickFixesAtLine(
   diagnostics: CodeDiagnostic[],
   files: FileWithPath[]
 ): QuickFixAction[] {
-  if (language !== 'python') return [];
+  const lineDiags = diagnostics.filter((d) => d.line === line1Based);
+  if (language !== 'python') {
+    return getUniversalQuickFixes(source, cursor, line1Based, language, lineDiags);
+  }
 
   const actions: QuickFixAction[] = [];
-  const lineDiags = diagnostics.filter((d) => d.line === line1Based);
 
   for (const diag of lineDiags) {
     if (diag.code === 'F821' && diag.symbol) {

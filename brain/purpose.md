@@ -9,17 +9,18 @@ MindForge IDE (**MF IDE**) is a fast, local-first, Pure-Neovim desktop IDE built
 Modern IDEs often suffer from sluggish startup, heavy Electron overhead, sprawling menus, or fragmented tooling. MF IDE delivers the opposite:
 
 - **Native Speed & Responsiveness**: Tauri v2 Rust backend + CodeMirror 6 editor with O(1) single-step Normal-mode motions (`j`/`k`/`h`/`l`), modular code architecture, and isolated pane error boundaries.
-- **Pure Neovim Configuration (`init.lua`)**: All editor behavior, keymaps (`vim.keymap.set`), and options (`vim.opt.*`) are driven cleanly by `.mindforge/init.lua` — no `settings.json` bloat and no `localStorage` clutter.
-- **Local-First Disk Storage**: Your project files stay strictly on disk at your workspace path (`workspaceRootPath`). App preferences live in `~/.mindforge/appData/app_config.json`, file history snapshots live in `~/.mindforge/appData/history/snapshots.json`, and AI sessions + `/brain` search run on local SQLite + FTS5.
-- **Full-Stack Ready**: Built-in support for Python, TypeScript/JavaScript, HTML/CSS/Emmet, Rust, Lua, SQL (PostgreSQL, MySQL, MariaDB, SQLite), Git, and live browser preview for web files.
+- **Flexible Configuration (`init.lua` + VS Code Compatibility)**: Configure editor options and keymaps in `.mindforge/init.lua`, `.mindforge/settings.json`, or **Settings (`Ctrl+,`)** — including importing VS Code `keybindings.json` and per-file `.editorconfig` indentation.
+- **Local-First Storage**: Your project files live on disk at `workspaceRootPath` (with browser fallback in web mode). AI sessions and `/brain` search run on local SQLite + FTS5.
+- **Full-Stack Ready**: Built-in support for Python, TypeScript/JavaScript, JSON/`package.json`, HTML/CSS/Emmet, YAML, TOML, Rust, Lua, SQL (PostgreSQL, MySQL, MariaDB, SQLite), Git, and live web preview.
 
 ---
 
 ## 2. Core Architecture & Capabilities
 
 ### Modal Neovim + CodeMirror 6 Editor
-- Full modal editing (`NORMAL`, `INSERT`, `VISUAL`, `VISUAL LINE`, `:COMMAND`) with counts (`3j`, `2dd`, `10G`), WORD motions (`W`/`B`/`E`), text objects (`ci"`, `da(`), marks, macros, and uniform full-width Visual Line highlights.
-- Native CodeMirror 6 syntax highlighting, code folding, bracket matching, auto-closing pairs, dynamic slim gutter, Twilight dim inactive lines (`Alt+T` / `:twilight`), and toggleable Minimap (`Ctrl+Shift+M` / `:minimap`).
+- Full modal editing (`NORMAL`, `INSERT`, `VISUAL`, `VISUAL LINE`, `:COMMAND`) with counts (`3j`, `2dd`, `10G`), text objects (`ci"`, `da(`), marks, macros, and uniform full-width Visual Line highlights.
+- Native CodeMirror 6 syntax highlighting, **universal live diagnostics** (`JSON`/`package.json`, `Lua`/`init.lua`, `JS/TS`, `CSS`, `HTML`, `YAML`, `TOML`, `Python`, `SQL`), **Problems Panel**, **Quick Fixes (`Ctrl+.`)**, **inline Git/baseline diff gutter**, **Bracket Pair Colorization**, **Sticky Scroll**, **Merge Conflict CodeLens**, large-file performance guards, Twilight dimming (`Alt+T`), and Minimap (`Ctrl+Shift+M`).
+- Manual-save-only hygiene (`Ctrl+S` applies `.editorconfig` rules and safe JSON formatting without ever jumping the caret during background auto-save).
 - Multi-instance horizontal and vertical split screens with clean active-pane focus switching (`Alt+W`, `Ctrl+Alt+H/J/K/L`).
 
 ### Native Rust LSP, Mason & Web Intelligence

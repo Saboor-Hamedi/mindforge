@@ -61,6 +61,8 @@ import {
 import { computeMinimalChange } from '../cm6/editorDiff';
 import { getEditorPerfProfile } from '../cm6/largeFileGuard';
 import { createMergeConflictExtension } from '../cm6/mergeConflictExtension';
+import { createGitDiffGutter, setGitBaselineEffect } from '../cm6/gitGutterExtension';
+import { createBracketPairColorizer } from '../cm6/bracketColorizerExtension';
 import {
   consumeMatchingCursorEcho,
   consumeMatchingDocEcho,
@@ -80,6 +82,7 @@ interface UseCodeMirrorViewArgs {
   effectiveFontSize: number;
   resolvedTabSize?: number;
   resolvedIndentStyle?: 'space' | 'tab';
+  savedContentBaseline?: string;
   cursor: number;
   vim: VimState;
   highlightTodos: boolean;
@@ -132,6 +135,7 @@ export function useCodeMirrorView({
   effectiveFontSize,
   resolvedTabSize,
   resolvedIndentStyle,
+  savedContentBaseline,
   cursor,
   vim,
   highlightTodos,
@@ -187,6 +191,8 @@ export function useCodeMirrorView({
   const markupComp = useRef(new Compartment()).current;
   const indentComp = useRef(new Compartment()).current;
   const mergeConflictComp = useRef(new Compartment()).current;
+  const gitGutterComp = useRef(new Compartment()).current;
+  const bracketColorComp = useRef(new Compartment()).current;
   const scheduleCursorSyncRef = useRef<((pos: number) => void) | null>(null);
   const contentSyncTimerRef = useRef<number | null>(null);
   const metricsRafRef = useRef<number | null>(null);
@@ -361,6 +367,13 @@ export function useCodeMirrorView({
           getEditorPerfProfile(file.content).enableMergeConflictLens
             ? createMergeConflictExtension()
             : []
+        ),
+        gitGutterComp.of(createGitDiffGutter(getEditorPerfProfile(file.content).enableLiveDiagnostics)),
+        bracketColorComp.of(
+          createBracketPairColorizer(
+            getEditorPerfProfile(file.content).enableIndentGuides,
+            Boolean(palette.isLight)
+          )
         ),
         langComp.of(getCmLanguageExtension(file.language, file.name, settingsRef.current.sqlDialect)),
         themeComp.of(
@@ -661,10 +674,25 @@ export function useCodeMirrorView({
         ]),
         indentComp.reconfigure(createIndentGuides(effectiveTabSize, perf.enableIndentGuides)),
         mergeConflictComp.reconfigure(perf.enableMergeConflictLens ? createMergeConflictExtension() : []),
+        gitGutterComp.reconfigure(createGitDiffGutter(perf.enableLiveDiagnostics)),
+        bracketColorComp.reconfigure(
+          createBracketPairColorizer(perf.enableIndentGuides, Boolean(palette.isLight))
+        ),
       ],
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [effectiveTabSize, effectiveIndentStr, perfTier, file.id, tabSizeComp, indentComp, mergeConflictComp, viewRef]);
+  }, [effectiveTabSize, effectiveIndentStr, perfTier, palette.isLight, file.id, tabSizeComp, indentComp, mergeConflictComp, gitGutterComp, bracketColorComp, viewRef]);
+
+  // Keep inline Git/baseline diff gutter synced with saved baseline
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    if (getEditorPerfProfile(file.content).enableLiveDiagnostics) {
+      view.dispatch({
+        effects: setGitBaselineEffect.of(savedContentBaseline ?? ''),
+      });
+    }
+  }, [savedContentBaseline, file.id, file.content.length, viewRef]);
 
   useEffect(() => {
     const view = viewRef.current;

@@ -97,17 +97,10 @@ export const TerminalHeaderBar: React.FC<TerminalHeaderBarProps> = ({
   onClose,
 }) => {
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
-  const [menuAnchorRect, setMenuAnchorRect] = useState<DOMRect | null>(null);
   const chevronBtnRef = useRef<HTMLButtonElement | null>(null);
 
   const toggleProfileMenu = () => {
-    if (profileMenuOpen) {
-      setProfileMenuOpen(false);
-      return;
-    }
-    const rect = chevronBtnRef.current?.getBoundingClientRect() ?? null;
-    setMenuAnchorRect(rect);
-    setProfileMenuOpen(true);
+    setProfileMenuOpen((prev) => !prev);
   };
 
   return (
@@ -276,7 +269,7 @@ export const TerminalHeaderBar: React.FC<TerminalHeaderBarProps> = ({
 
       <TerminalProfileMenu
         open={profileMenuOpen}
-        anchorRect={menuAnchorRect}
+        anchorRef={chevronBtnRef}
         palette={palette}
         profiles={profiles}
         defaultProfileId={defaultProfile?.id ?? null}

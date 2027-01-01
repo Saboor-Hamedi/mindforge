@@ -19,45 +19,40 @@ MindForge provides an extensive suite of intuitive, ergonomic keyboard shortcuts
 - **Ctrl + P**: Open fast fuzzy search across all notes
 - **Ctrl + R**: Quick rename active note (outside editor)
 - **Ctrl + E**: Toggle Inline Live Markdown Mode vs Raw Monospace Editor
-- **Ctrl + J**: Toggle integrated interactive Terminal dock (when autocomplete/hover inactive)
-- **Ctrl + \\**: Toggle side-by-side Live Markdown Preview split
-- **Ctrl + Shift + B**: Toggle AI Engineering Mentor / Agent right pane (immediately focuses the composer on open, and restores exact prior focus and editor position on close)
-- **Ctrl + Shift + P**: Open centered Command Palette (with immediate typing focus)
-- **Ctrl + Shift + X**: Open Extensions & Open VSX Marketplace tab (`ArrowUp`/`ArrowDown` to navigate)
+- **Ctrl + J**: Toggle persistent integrated xterm.js Terminal drawer (`Alt + M` cycles sessions; `Alt + Shift + M` is unbound by default)
+- **Ctrl + \\**: Toggle side-by-side editor split
+- **Ctrl + Shift + F**: Global Search & Replace across project files (with regex, whole word, case sensitivity, include/exclude globs)
+- **Ctrl + Shift + B**: Toggle AI Mentor / Agent right pane
+- **Ctrl + Shift + P**: Open centered Command Palette (`Tasks: Run Task`, `Go to Symbol in Workspace`, `View: Problems`, themes)
+- **Ctrl + Shift + X**: Open Extensions & Open VSX Marketplace tab
 - **Ctrl + Shift + M**: Toggle Editor Minimap ON/OFF (`:minimap`, `:minimap on`, `:minimap off`)
 - **Ctrl + Shift + Z**: Toggle Zen Mode (`:zen`)
-- **Ctrl + ,**: Open Settings & Preferences instantly (`SettingTabs` + `SettingPanel`)
-- **Ctrl + ?**: Open Keyboard Shortcuts settings directly (`Settings → Shortcuts`)
+- **Ctrl + ,**: Open Settings & Preferences
+- **Ctrl + ?**: Open Keyboard Shortcuts settings directly (**Settings → Shortcuts**, includes **VS Code keymap import**)
+- **Alt + M**: Cycle between terminal sessions (`Alt + Shift + M` unbound by default)
 - **Alt + T**: Toggle Twilight focus dimming (dims inactive lines; `:twilight`)
 - **Alt + W** / **Ctrl + Alt + H/J/K/L**: Switch focus between split editor panes
-- **F12** / **`gd`** / **Ctrl + Click**: Go to Definition (via native Rust LSP + cross-file disk fallback + workspace symbol search)
+- **F12** / **`gd`** / **Ctrl + Click**: Go to Definition
 - **Shift + F12**: Find All References
-- **F2** (inside editor) / **`:rn`** / **`:renamesymbol`**: Rename Symbol via native Rust LSP (or smart in-file word-boundary rename in web preview); **F2** outside the editor renames the active file
+- **F2** (inside editor) / **`:rn`** / **`:renamesymbol`**: Rename Symbol
 - **Alt + Left**: Navigate back after Go to Definition
 - **`K`** (Normal mode): Show LSP Hover documentation card
-- **Ctrl + .**: Open Quick Fix code actions menu
 - **Ctrl + Alt + N** / `:newwin`: Open a fresh New Window
 - **Alt + H / Alt + J / Alt + K**: Open syntax-highlighted Code History & Diff switcher
-- **Ctrl + J / Ctrl + `**: Toggle persistent streaming Bash Terminal dock (supports `mind .`)
-- **Ctrl + Shift + D**: Safely delete active note (with confirmation modal)
-- **[[**: Open Wikilink Autocomplete popup in Insert mode
-- **Ctrl + J / Ctrl + K** (in Autocomplete / Lists): Navigate suggestions down / up (does not conflict with Terminal)
-- **Enter / Tab** (in Autocomplete): Insert clean wikilink without duplicate brackets
-- **Enter on `[[link]]`**: When cursor is placed on or inside any wikilink in Normal mode, pressing `Enter` follows/opens the target note (hovering strictly displays preview, never opens a tab)
 - **Esc**: Dismiss autocomplete, close hover preview, close modal, or return to Normal mode
 
 ---
 
 ## Zen Mode & Modular Interface Commands
 
-MindForge gives you full control over every single piece of the interface. Hide or show any element on demand, and Zen mode is faithfully persisted across sessions:
-- **Ctrl + .** or `:zen`: Toggle Zen mode (strictly hides titlebar, tabs, sidebar, preview, and terminal for an uninterrupted focus canvas; preserved in SQLite)
+MindForge gives you full control over every piece of the interface:
+- **Ctrl + Shift + Z** or **`:zen`**: Toggle Zen mode (note: **`Ctrl + .`** is Quick Fix, not Zen Mode)
 - `:titlebar` (or `:tb`, `:set titlebar` / `:set notitlebar`): Toggle the top window titlebar
-- `:sidebar` (or `:sb`, `:set sidebar` / `:set nosidebar`): Toggle notes sidebar
+- `:sidebar` (or `:sb`, `:set sidebar` / `:set nosidebar`): Toggle Explorer sidebar
 - `:tabs` (or `:tabbar`, `:set tabs` / `:set notabs`): Toggle document tabs strip
-- `:ai` (or `:agent`, `:set ai` / `:set noai`): Toggle AI Assistant pane
-- `:backlinks` (or `:bl`, `:links`, `:set backlinks`): Toggle Backlinks panel in right pane (Ctrl+I)
-- `:outline` (or `:ol`, `:headings`, `:set outline`): Toggle Document Outline in right pane (Ctrl+Shift+O)
+- `:ai` (or `:agent`, `:set ai` / `:set noai`): Toggle AI Mentor pane
+- `:backlinks` (or `:bl`, `:links`, `:set backlinks`): Toggle Backlinks panel in right pane (`Ctrl+I`)
+- `:outline` (or `:ol`, `:headings`, `:set outline`): Toggle Document Outline in right pane (`Ctrl+Shift+O`)
 - `:preview` (or `:set preview` / `:set nopreview`): Toggle live Markdown preview
 - `:dashboard` (or `:welcome`): Toggle the Neovim-style ASCII dashboard
 - `:blur` (or `:acrylic`, `:mica`, `:noblur`): Toggle Windows DWM Acrylic/Mica backdrop blur

@@ -395,21 +395,23 @@ export async function syncBrainFolderToFts(brainDir: string): Promise<{ indexed:
   }
 
   let indexed = 0;
+  const activeSlugs = new Set<string>();
   for (const name of entries) {
     const fullPath = path.join(brainDir, name);
     try {
       const stat = await fs.stat(fullPath);
       const slug = name.replace(/\.(md|txt)$/i, '');
+      activeSlugs.add(slug);
+      const content = await fs.readFile(fullPath, 'utf8');
       const existing = db
-        .prepare(`SELECT mtime_ms FROM brain_docs WHERE slug = ?`)
-        .get(slug) as { mtime_ms: number } | undefined;
+        .prepare(`SELECT mtime_ms, content FROM brain_docs WHERE slug = ?`)
+        .get(slug) as { mtime_ms: number; content: string } | undefined;
 
-      if (existing && Math.abs(existing.mtime_ms - stat.mtimeMs) < 1) {
+      if (existing && existing.content === content && Math.abs(existing.mtime_ms - stat.mtimeMs) < 1) {
         indexed++;
         continue;
       }
 
-      const content = await fs.readFile(fullPath, 'utf8');
       const headingMatch = content.match(/^#\s+(.+)$/m);
       const title = headingMatch ? headingMatch[1].trim() : slug;
       const relPath = `brain/${name}`;
@@ -428,6 +430,15 @@ export async function syncBrainFolderToFts(brainDir: string): Promise<{ indexed:
       indexed++;
     } catch {
       // skip unreadable file
+    }
+  }
+
+  // Prune stale docs removed from /brain so the agent never retrieves deleted facts
+  const existingRows = db.prepare(`SELECT slug FROM brain_docs`).all() as Array<{ slug: string }>;
+  for (const row of existingRows) {
+    if (!activeSlugs.has(row.slug)) {
+      db.prepare(`DELETE FROM brain_docs WHERE slug = ?`).run(row.slug);
+      db.prepare(`DELETE FROM brain_docs_fts WHERE slug = ?`).run(row.slug);
     }
   }
 

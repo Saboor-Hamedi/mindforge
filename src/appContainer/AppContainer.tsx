@@ -601,6 +601,8 @@ export function AppContainer() {
 
   useIdeKeybindings({
     nodes,
+    files,
+    onApplyFileContent: (fileId, nextContent) => bufferActions.handleChangeFileContent(fileId, nextContent),
     settings,
     appMode,
     activeFile,

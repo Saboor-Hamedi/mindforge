@@ -17,9 +17,13 @@ import { fsWriteTextFile, joinDiskPath } from '../utils/tauriBridge';
 import { PythonDebugSession } from './usePythonDebugger';
 import { extractStatementAtCursor, isDestructiveSql } from '../features/sql/sqlStatement';
 import { requestConfirmDialog } from '../utils/confirmDialog';
+import { resolveEditorConfigForPath } from '../features/config/editorConfig';
+import { applySaveHygiene } from '../features/config/saveHygiene';
 
 interface UseIdeKeybindingsOptions {
   nodes: WorkspaceNode[];
+  files?: FileWithPath[];
+  onApplyFileContent?: (fileId: string, nextContent: string) => void;
   settings: AppSettings;
   appMode: AppMode;
   activeFile: FileWithPath | null;
@@ -302,37 +306,49 @@ export function useIdeKeybindings(options: UseIdeKeybindingsOptions) {
           case 'globalSearch':
             toggleSidebarView('search');
             return;
-          case 'saveFile':
+          case 'saveFile': {
             saveWorkspace(nodes);
+            const saveWithHygiene = (f: FileWithPath): { content: string; notes: string[] } => {
+              const ec = resolveEditorConfigForPath(f.path, latestRef.current.files ?? [f]);
+              const res = applySaveHygiene(f.content, f.path, ec, { formatJson: true });
+              const finalContent = res.changed ? res.content : f.content;
+              if (res.changed) {
+                latestRef.current.onApplyFileContent?.(f.id, finalContent);
+              }
+              setSavedBaselines((prev) => ({ ...prev, [f.id]: finalContent }));
+              recordFileSnapshot(f.id, finalContent, 'Saved');
+              if (workspaceRootPath && !f.path.startsWith('.mindforge/')) {
+                void fsWriteTextFile(joinDiskPath(workspaceRootPath, f.path), finalContent);
+              }
+              return { content: finalContent, notes: res.applied };
+            };
+            let activeHygieneNotes: string[] = [];
+            let savedActiveContent = activeFile?.content ?? '';
             if (activeFile) {
-              setSavedBaselines((prev) => ({ ...prev, [activeFile.id]: activeFile.content }));
-              recordFileSnapshot(activeFile.id, activeFile.content, 'Saved');
-              if (workspaceRootPath && !activeFile.path.startsWith('.mindforge/')) {
-                void fsWriteTextFile(joinDiskPath(workspaceRootPath, activeFile.path), activeFile.content);
-              }
+              const out = saveWithHygiene(activeFile);
+              savedActiveContent = out.content;
+              activeHygieneNotes = out.notes;
             }
+            let savedSplitContent = splitFile?.content ?? '';
             if (splitFile && splitFile.id !== activeFile?.id) {
-              setSavedBaselines((prev) => ({ ...prev, [splitFile.id]: splitFile.content }));
-              recordFileSnapshot(splitFile.id, splitFile.content, 'Saved');
-              if (workspaceRootPath && !splitFile.path.startsWith('.mindforge/')) {
-                void fsWriteTextFile(joinDiskPath(workspaceRootPath, splitFile.path), splitFile.content);
-              }
+              const out = saveWithHygiene(splitFile);
+              savedSplitContent = out.content;
             }
             let appliedConfig = false;
-            const checkAndApply = (f: typeof activeFile) => {
+            const checkAndApply = (f: typeof activeFile, content: string) => {
               if (!f) return;
               const lower = f.path.toLowerCase();
               if (lower.endsWith('init.lua')) {
-                applyLuaConfig(f.content);
+                applyLuaConfig(content);
                 appliedConfig = true;
               } else if (
                 lower.endsWith('.lua') &&
-                /\b(?:mindforge|vim)\./.test(f.content)
+                /\b(?:mindforge|vim)\./.test(content)
               ) {
-                applyLuaConfig(f.content, false, true);
+                applyLuaConfig(content, false, true);
                 appliedConfig = true;
               } else if (lower.endsWith('settings.json')) {
-                const res = importVsCodeSettingsJson(f.content, settings);
+                const res = importVsCodeSettingsJson(content, settings);
                 if (res.ok) {
                   if (Object.keys(res.patch).length > 0) {
                     updateSettings(res.patch);
@@ -348,16 +364,18 @@ export function useIdeKeybindings(options: UseIdeKeybindingsOptions) {
                 appliedConfig = true;
               }
             };
-            checkAndApply(activeFile);
-            if (splitFile && splitFile.id !== activeFile?.id) checkAndApply(splitFile);
+            checkAndApply(activeFile, savedActiveContent);
+            if (splitFile && splitFile.id !== activeFile?.id) checkAndApply(splitFile, savedSplitContent);
             if (!appliedConfig) {
+              const suffix = activeHygieneNotes.length > 0 ? ` (${activeHygieneNotes.join(', ')})` : '';
               showToast(
                 activeFile && workspaceRootPath && !activeFile.path.startsWith('.mindforge/')
-                  ? `Saved to disk: ${joinDiskPath(workspaceRootPath, activeFile.path)}`
-                  : `Saved ${activeFile?.path ?? 'workspace'}`
+                  ? `Saved to disk: ${joinDiskPath(workspaceRootPath, activeFile.path)}${suffix}`
+                  : `Saved ${activeFile?.path ?? 'workspace'}${suffix}`
               );
             }
             return;
+          }
           case 'newFile':
             setAppMode('normal');
             setSidebarView('explorer');

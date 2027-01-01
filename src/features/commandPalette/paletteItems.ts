@@ -163,6 +163,13 @@ const EXTRA_COMMANDS: Array<{
     keywords: 'workspace symbol go to jump function class interface struct table',
   },
   {
+    cmd: 'problems',
+    usage: 'View: Problems',
+    description: 'Toggle workspace-wide errors and warnings panel across all files',
+    category: 'View',
+    keywords: 'problems diagnostics errors warnings lint json lua python sql',
+  },
+  {
     cmd: 'reload',
     usage: 'Window: Reload Window',
     description: 'Refresh the IDE safely',
@@ -444,6 +451,8 @@ export function buildPaletteItems({
             onOpenTasksPicker();
           } else if (e.cmd === 'wsym' && onOpenWorkspaceSymbols) {
             onOpenWorkspaceSymbols();
+          } else if (e.cmd === 'problems') {
+            window.dispatchEvent(new CustomEvent('mindforge:toggle-problems'));
           } else {
             onRunCommand(`:${e.cmd}`);
           }
