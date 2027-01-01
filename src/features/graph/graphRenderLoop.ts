@@ -202,6 +202,97 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): () => void 
   let edgePosScratch = new Float32Array(edgeCap * 4);
   let edgeColScratch = new Float32Array(edgeCap * 8);
 
+  // Track allocated GPU buffer byte capacities so we reuse buffers with bufferSubData instead of reallocating.
+  let glEdgePosCap = 0;
+  let glEdgeColCap = 0;
+  let glNodePosCap = 0;
+  let glNodeSizeCap = 0;
+  let glNodeColCap = 0;
+  let glNodeGlowCap = 0;
+  let glNodePinCap = 0;
+  let glPulsePosCap = 0;
+  let glPulseSizeCap = 0;
+  let glPulseColCap = 0;
+
+  const uploadFloatBuffer = (buf: WebGLBuffer, data: Float32Array, currentCap: number): number => {
+    if (!gl) return currentCap;
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    const needed = data.byteLength;
+    if (needed > currentCap) {
+      const nextCap = Math.max(needed, currentCap * 2, 1024);
+      gl.bufferData(gl.ARRAY_BUFFER, nextCap, gl.DYNAMIC_DRAW);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, data);
+      return nextCap;
+    }
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, data);
+    return currentCap;
+  };
+
+  // Cached per-graph / per-colorBy / per-search typed tables to avoid per-frame regex/Map/toLowerCase work.
+  let metaGraphRef: ActiveGraph | null = null;
+  let lowerLabels: string[] = [];
+  let lowerPaths: string[] = [];
+  let gitKeys: string[] = [];
+  let colorCacheSig = '';
+  let prevGitMapRef: Record<string, 'M' | 'A' | 'D' | 'U'> | undefined = undefined;
+  let resolvedRgb = new Float32Array(0);
+  let dirtyGitMask = new Uint8Array(0);
+  let searchCacheKey = '';
+  let searchMatchMask = new Uint8Array(0);
+
+  const ensureGraphMeta = (g: ActiveGraph) => {
+    if (metaGraphRef === g) return;
+    metaGraphRef = g;
+    const n = g.nodes.length;
+    lowerLabels = new Array(n);
+    lowerPaths = new Array(n);
+    gitKeys = new Array(n);
+    for (let i = 0; i < n; i++) {
+      lowerLabels[i] = g.nodes[i].label.toLowerCase();
+      lowerPaths[i] = g.nodes[i].path.toLowerCase();
+      gitKeys[i] = normalizeGitKey(g.nodes[i].path);
+    }
+    if (resolvedRgb.length < n * 3) resolvedRgb = new Float32Array(n * 3);
+    if (dirtyGitMask.length < n) dirtyGitMask = new Uint8Array(n);
+    if (searchMatchMask.length < n) searchMatchMask = new Uint8Array(n);
+    colorCacheSig = '';
+    searchCacheKey = '';
+  };
+
+  const ensureColorCache = (
+    g: ActiveGraph,
+    colorBy: GraphColorBy,
+    gitMap: Record<string, 'M' | 'A' | 'D' | 'U'> | undefined,
+    gitCount: number
+  ) => {
+    const sig = `${colorBy}|${gitCount}`;
+    if (colorCacheSig === sig && prevGitMapRef === gitMap) return;
+    colorCacheSig = sig;
+    prevGitMapRef = gitMap;
+    const folderColorMap = colorBy === 'folder' ? buildFolderColorMap(g) : new Map();
+    const n = g.nodes.length;
+    for (let i = 0; i < n; i++) {
+      const col = resolveNodeColor(g.nodes[i], colorBy, gitMap, folderColorMap);
+      resolvedRgb[i * 3] = col.rgb[0];
+      resolvedRgb[i * 3 + 1] = col.rgb[1];
+      resolvedRgb[i * 3 + 2] = col.rgb[2];
+      dirtyGitMask[i] = gitMap && gitMap[gitKeys[i]] ? 1 : 0;
+    }
+  };
+
+  const ensureSearchMask = (g: ActiveGraph, q: string) => {
+    if (searchCacheKey === q) return;
+    searchCacheKey = q;
+    const n = g.nodes.length;
+    if (!q) {
+      searchMatchMask.fill(1, 0, n);
+      return;
+    }
+    for (let i = 0; i < n; i++) {
+      searchMatchMask[i] = lowerLabels[i].includes(q) || lowerPaths[i].includes(q) ? 1 : 0;
+    }
+  };
+
   const ensureNodeScratch = (n: number) => {
     if (n <= nodeCap) return;
     nodeCap = Math.max(n, nodeCap * 2);
@@ -219,6 +310,36 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): () => void 
     edgeColScratch = new Float32Array(edgeCap * 8);
   };
 
+  // Track container size & position via ResizeObserver to avoid forced layout reads inside renderFrame.
+  let cachedW = Math.max(1, container.clientWidth);
+  let cachedH = Math.max(1, container.clientHeight);
+  let cachedRectLeft = 0;
+  let cachedRectTop = 0;
+  let rectDirty = true;
+  const syncContainerRect = () => {
+    const r = container.getBoundingClientRect();
+    if (r.width > 0 && r.height > 0) {
+      cachedW = Math.max(1, Math.floor(r.width));
+      cachedH = Math.max(1, Math.floor(r.height));
+      cachedRectLeft = r.left;
+      cachedRectTop = r.top;
+    }
+    rectDirty = false;
+  };
+  const ro = new ResizeObserver(() => {
+    rectDirty = true;
+  });
+  ro.observe(container);
+  const onWinResizeOrScroll = () => {
+    rectDirty = true;
+  };
+  window.addEventListener('resize', onWinResizeOrScroll, { passive: true });
+  window.addEventListener('scroll', onWinResizeOrScroll, { passive: true, capture: true });
+
+  // Cache hover card height per hovered node index so moving/panning never triggers forced reflow.
+  let lastCardHoveredIdx = -1;
+  let cachedCardH = 176;
+
   // Remember how many vertices are currently uploaded to GPU buffers so pulse-only frames skip re-upload.
   let uploadedEdgeCount = 0;
   let uploadedNodeCount = 0;
@@ -231,6 +352,7 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): () => void 
   let lastZoomPct = -1;
   let lastPulseDrawMs = 0;
   let lastActiveMs = 0;
+  let lastFrameMs = performance.now();
   let prevCamX = simRef.current.camX;
   let prevCamY = simRef.current.camY;
   let prevScale = simRef.current.scale;
@@ -272,16 +394,13 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): () => void 
       gl.uniform1f(glRes.uPulseScale, sim.scale);
       gl.uniform1f(glRes.uPulseDpr, dpr);
       setActiveAttribs(0);
-      gl.bindBuffer(gl.ARRAY_BUFFER, glRes.pulsePosBuf);
-      gl.bufferData(gl.ARRAY_BUFFER, pulsePosScratch.subarray(0, pulseCount * 2), gl.DYNAMIC_DRAW);
+      glPulsePosCap = uploadFloatBuffer(glRes.pulsePosBuf, pulsePosScratch.subarray(0, pulseCount * 2), glPulsePosCap);
       gl.enableVertexAttribArray(glRes.aPulsePos);
       gl.vertexAttribPointer(glRes.aPulsePos, 2, gl.FLOAT, false, 0, 0);
-      gl.bindBuffer(gl.ARRAY_BUFFER, glRes.pulseSizeBuf);
-      gl.bufferData(gl.ARRAY_BUFFER, pulseSizeScratch.subarray(0, pulseCount), gl.DYNAMIC_DRAW);
+      glPulseSizeCap = uploadFloatBuffer(glRes.pulseSizeBuf, pulseSizeScratch.subarray(0, pulseCount), glPulseSizeCap);
       gl.enableVertexAttribArray(glRes.aPulseSize);
       gl.vertexAttribPointer(glRes.aPulseSize, 1, gl.FLOAT, false, 0, 0);
-      gl.bindBuffer(gl.ARRAY_BUFFER, glRes.pulseColBuf);
-      gl.bufferData(gl.ARRAY_BUFFER, pulseColScratch.subarray(0, pulseCount * 4), gl.DYNAMIC_DRAW);
+      glPulseColCap = uploadFloatBuffer(glRes.pulseColBuf, pulseColScratch.subarray(0, pulseCount * 4), glPulseColCap);
       gl.enableVertexAttribArray(glRes.aPulseCol);
       gl.vertexAttribPointer(glRes.aPulseCol, 4, gl.FLOAT, false, 0, 0);
       gl.drawArrays(gl.POINTS, 0, pulseCount);
@@ -343,17 +462,22 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): () => void 
     return n;
   };
 
-  const syncHoverCard = (rect: DOMRect, sim: GraphSimState, w: number, h: number) => {
+  const syncHoverCard = (sim: GraphSimState, w: number, h: number) => {
     const card = hoverCardRef?.current;
     if (!card) return;
     if (sim.hoveredIdx < 0 || sim.hoveredIdx >= sim.px.length || sim.dragIdx !== -1 || sim.isPanning) {
       card.style.opacity = '0';
+      lastCardHoveredIdx = -1;
       return;
     }
-    const sx = rect.left + (sim.px[sim.hoveredIdx] - sim.camX) * sim.scale + w * 0.5;
-    const sy = rect.top + (sim.py[sim.hoveredIdx] - sim.camY) * sim.scale + h * 0.5;
+    if (lastCardHoveredIdx !== sim.hoveredIdx) {
+      lastCardHoveredIdx = sim.hoveredIdx;
+      cachedCardH = card.offsetHeight || 176;
+    }
+    const sx = cachedRectLeft + (sim.px[sim.hoveredIdx] - sim.camX) * sim.scale + w * 0.5;
+    const sy = cachedRectTop + (sim.py[sim.hoveredIdx] - sim.camY) * sim.scale + h * 0.5;
     const cardW = 288;
-    const cardH = card.offsetHeight || 176;
+    const cardH = cachedCardH;
     let tx = sx + 18;
     let ty = sy - 18;
     if (tx + cardW > window.innerWidth - 12) tx = sx - cardW - 18;
@@ -365,25 +489,30 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): () => void 
   };
 
   const renderFrame = (nowMs: number) => {
+    const dt = Math.min(0.05, Math.max(0.001, (nowMs - lastFrameMs) * 0.001));
+    lastFrameMs = nowMs;
+
     if (isActiveRef && !isActiveRef.current) {
       if (hoverCardRef?.current) hoverCardRef.current.style.opacity = '0';
       idleTimerId = window.setTimeout(() => {
         idleTimerId = null;
         if (!disposed) rafId = window.requestAnimationFrame(renderFrame);
-      }, 120);
+      }, 250);
       return;
     }
 
-    const rect = container.getBoundingClientRect();
-    const w = Math.max(1, Math.floor(rect.width));
-    const h = Math.max(1, Math.floor(rect.height));
+    if (rectDirty) syncContainerRect();
+    const w = cachedW;
+    const h = cachedH;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
 
     let resized = false;
+    const targetCW = Math.floor(w * dpr);
+    const targetCH = Math.floor(h * dpr);
     for (const c of [edgeCanvas, glCanvas, labelCanvas]) {
-      if (c.width !== Math.floor(w * dpr) || c.height !== Math.floor(h * dpr)) {
-        c.width = Math.floor(w * dpr);
-        c.height = Math.floor(h * dpr);
+      if (c.width !== targetCW || c.height !== targetCH) {
+        c.width = targetCW;
+        c.height = targetCH;
         c.style.width = `${w}px`;
         c.style.height = `${h}px`;
         resized = true;
@@ -401,12 +530,20 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): () => void 
     const spatialHash = spatialHashRef.current!;
     const labelGrid = labelGridRef.current!;
 
-    const dCamX = sim.targetCamX - sim.camX;
-    const dCamY = sim.targetCamY - sim.camY;
+    if (sim.isPanning) {
+      // Zero-lag 1:1 mouse tracking while dragging the canvas.
+      sim.camX = sim.targetCamX;
+      sim.camY = sim.targetCamY;
+    } else {
+      const kCam = 1 - Math.exp(-22 * dt);
+      const dCamX = sim.targetCamX - sim.camX;
+      const dCamY = sim.targetCamY - sim.camY;
+      sim.camX = Math.abs(dCamX) > 0.08 ? sim.camX + dCamX * kCam : sim.targetCamX;
+      sim.camY = Math.abs(dCamY) > 0.08 ? sim.camY + dCamY * kCam : sim.targetCamY;
+    }
+    const kZoom = 1 - Math.exp(-24 * dt);
     const dScale = sim.targetScale - sim.scale;
-    sim.camX = Math.abs(dCamX) > 0.05 ? sim.camX + dCamX * 0.2 : sim.targetCamX;
-    sim.camY = Math.abs(dCamY) > 0.05 ? sim.camY + dCamY * 0.2 : sim.targetCamY;
-    sim.scale = Math.abs(dScale) > 0.0003 ? sim.scale + dScale * 0.2 : sim.targetScale;
+    sim.scale = Math.abs(dScale) > 0.0004 ? sim.scale + dScale * kZoom : sim.targetScale;
 
     if (zoomLabelRef?.current) {
       const pct = Math.max(2, Math.round(sim.scale * 100));
@@ -416,10 +553,11 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): () => void 
       }
     }
 
+    const isZooming = Math.abs(sim.scale - prevScale) > 0.00025;
     const camMoved =
       Math.abs(sim.camX - prevCamX) > 0.01 ||
       Math.abs(sim.camY - prevCamY) > 0.01 ||
-      Math.abs(sim.scale - prevScale) > 0.00015;
+      isZooming;
     prevCamX = sim.camX;
     prevCamY = sim.camY;
     prevScale = sim.scale;
@@ -536,13 +674,15 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): () => void 
     const gitMap = gitStatusByPathRef?.current;
     const hasPathHighlight = Boolean(pathNodes && pathNodes.size > 0);
 
+    const gitCount = gitMap ? Object.keys(gitMap).length : 0;
+    const dragTick = sim.dragIdx !== -1 ? `${Math.round(sim.px[sim.dragIdx] ?? 0)}:${Math.round(sim.py[sim.dragIdx] ?? 0)}` : '';
     const frameSig = [
       w, h, dpr, Math.round(sim.camX * 2), Math.round(sim.camY * 2), Math.round(sim.scale * 1000),
-      focusIdx, sim.hoveredIdx, sim.dragIdx, sim.isPanning ? 1 : 0, q, mode,
+      focusIdx, sim.hoveredIdx, sim.dragIdx, dragTick, sim.isPanning ? 1 : 0, q, mode,
       activeFileIdRef.current ?? '', showHullsRef.current ? 1 : 0, flowOn ? 1 : 0,
       hopDepthRef.current, pinned.size, pal.bg, fontFamilyRef.current,
       colorBy, nodeFilter, blastOn ? blastNodes?.size ?? 0 : 0, hasPathHighlight ? pathOrder.join(',') : '',
-      cycleNodes?.size ?? 0, gitMap ? Object.keys(gitMap).length : 0,
+      cycleNodes?.size ?? 0, gitCount,
     ].join('|');
 
     const staticDirty = resized || graphReplaced || positionsChanged || camMoved || frameSig !== lastSig;
@@ -550,17 +690,17 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): () => void 
     // Fast path: when camera/layout are settled, ONLY animate GPU pulses without touching 2D canvases or node/edge buffers!
     if (!staticDirty) {
       if (sim.hoveredIdx !== -1 && hoverCardRef?.current && hoverCardRef.current.style.opacity !== '1') {
-        syncHoverCard(rect, sim, w, h);
+        syncHoverCard(sim, w, h);
       }
-      if (flowOn && gl && glRes && flowEdgeCache.length > 0 && nowMs - lastPulseDrawMs >= 33) {
+      if (flowOn && gl && glRes && flowEdgeCache.length > 0 && nowMs - lastPulseDrawMs >= 36) {
         lastPulseDrawMs = nowMs;
         const pCount = buildPulses(sim, nowMs * 0.001);
         drawGlScene(w, h, dpr, sim, pCount);
-      } else if (!flowOn && nowMs - lastActiveMs > 450) {
+      } else if (!flowOn && nowMs - lastActiveMs > 320) {
         idleTimerId = window.setTimeout(() => {
           idleTimerId = null;
           if (!disposed) rafId = window.requestAnimationFrame(renderFrame);
-        }, 48);
+        }, 64);
         return;
       }
       if (!disposed) rafId = window.requestAnimationFrame(renderFrame);
@@ -570,6 +710,10 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): () => void 
     lastSig = frameSig;
     lastActiveMs = nowMs;
     lastPulseDrawMs = nowMs;
+
+    ensureGraphMeta(g);
+    ensureColorCache(g, colorBy, gitMap, gitCount);
+    ensureSearchMask(g, q);
 
     const invScale = 1 / Math.max(0.015, sim.scale);
     const padWorld = 96 * invScale;
@@ -585,7 +729,10 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): () => void 
         ? hopDepthRef.current === 2 ? g.twoHopSets[focusIdx] : g.neighborSets[focusIdx]
         : null;
     const directNeighbors = focusIdx !== -1 ? g.neighborSets[focusIdx] : null;
-    const useGpuEdgeBatch = Boolean(gl && glRes && (g.edges.length > 220 || sim.scale < 0.45));
+    // Aggressively batch non-focused edges on GPU during pan/zoom or medium+ graphs for silky 60fps interaction.
+    const useGpuEdgeBatch = Boolean(
+      gl && glRes && (g.edges.length > 48 || sim.scale < 0.75 || sim.isPanning || isZooming)
+    );
 
     // Pass 1: Layout guides, distinct non-muddy cluster hulls, and curved Bezier edges
     edgeCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -831,35 +978,33 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): () => void 
       }
     }
 
-    // Pass 2: Upload static GPU buffers ONCE per staticDirty frame, then draw
+    // Pass 2: Stream static GPU buffers via bufferSubData (zero reallocation), then draw
     if (gl && glRes) {
       uploadedEdgeCount = gpuEdgeCount;
       if (gpuEdgeCount > 0) {
-        gl.bindBuffer(gl.ARRAY_BUFFER, glRes.edgePosBuf);
-        gl.bufferData(gl.ARRAY_BUFFER, edgePosScratch.subarray(0, gpuEdgeCount * 4), gl.DYNAMIC_DRAW);
-        gl.bindBuffer(gl.ARRAY_BUFFER, glRes.edgeColBuf);
-        gl.bufferData(gl.ARRAY_BUFFER, edgeColScratch.subarray(0, gpuEdgeCount * 8), gl.DYNAMIC_DRAW);
+        glEdgePosCap = uploadFloatBuffer(glRes.edgePosBuf, edgePosScratch.subarray(0, gpuEdgeCount * 4), glEdgePosCap);
+        glEdgeColCap = uploadFloatBuffer(glRes.edgeColBuf, edgeColScratch.subarray(0, gpuEdgeCount * 8), glEdgeColCap);
       }
 
-      const folderColorMap = colorBy === 'folder' ? buildFolderColorMap(g) : new Map();
       uploadedNodeCount = 0;
       if (count > 0 && sim.px.length === count) {
         ensureNodeScratch(count);
         let visCount = 0;
+        const activeId = activeFileIdRef.current;
         for (let i = 0; i < count; i++) {
           const x = sim.px[i];
           const y = sim.py[i];
           if (x < viewRect.minX || x > viewRect.maxX || y < viewRect.minY || y > viewRect.maxY) continue;
           const n = g.nodes[i];
-          const matchesSearch = !q || n.label.toLowerCase().includes(q) || n.path.toLowerCase().includes(q);
+          const matchesSearch = searchMatchMask[i] === 1;
           const isFocus = i === focusIdx;
           const isDirect = directNeighbors?.has(i) ?? false;
           const isTwoHop = focusNeighbors?.has(i) ?? false;
-          const isActiveFile = n.id === activeFileIdRef.current;
+          const isActiveFile = n.id === activeId;
           const isInPath = Boolean(hasPathHighlight && pathNodes?.has(n.id));
           const isInBlast = Boolean(blastOn && blastNodes?.has(n.id));
           const isInCycle = Boolean(cycleNodes?.has(n.id));
-          const isDirtyGit = Boolean(gitMap && gitMap[normalizeGitKey(n.path)]);
+          const isDirtyGit = dirtyGitMask[i] === 1;
 
           let filterMatch = true;
           if (nodeFilter === 'hotspots') filterMatch = Boolean(hotspots?.has(n.id));
@@ -873,7 +1018,6 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): () => void 
           else if (focusIdx !== -1 && !isFocus && !isTwoHop) alpha = 0.18;
           else if (focusIdx !== -1 && !isFocus && !isDirect && isTwoHop) alpha = 0.65;
 
-          const col = resolveNodeColor(n, colorBy, gitMap, folderColorMap);
           const glow =
             isFocus || isInPath
               ? 1.0
@@ -896,24 +1040,19 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): () => void 
           nodeSizeScratch[visCount] = n.radius * (isFocus || isInPath ? 1.35 : isInBlast || isDirect ? 1.14 : isActiveFile ? 1.16 : 1.0);
           nodeGlowScratch[visCount] = glow;
           nodePinScratch[visCount] = pinned.has(n.id) ? 1.0 : 0.0;
-          nodeColScratch[visCount * 4] = isInPath ? 0.13 : col.rgb[0];
-          nodeColScratch[visCount * 4 + 1] = isInPath ? 0.83 : col.rgb[1];
-          nodeColScratch[visCount * 4 + 2] = isInPath ? 0.93 : col.rgb[2];
+          nodeColScratch[visCount * 4] = isInPath ? 0.13 : resolvedRgb[i * 3];
+          nodeColScratch[visCount * 4 + 1] = isInPath ? 0.83 : resolvedRgb[i * 3 + 1];
+          nodeColScratch[visCount * 4 + 2] = isInPath ? 0.93 : resolvedRgb[i * 3 + 2];
           nodeColScratch[visCount * 4 + 3] = alpha;
           visCount++;
         }
         uploadedNodeCount = visCount;
         if (visCount > 0) {
-          gl.bindBuffer(gl.ARRAY_BUFFER, glRes.nodePosBuf);
-          gl.bufferData(gl.ARRAY_BUFFER, nodePosScratch.subarray(0, visCount * 2), gl.DYNAMIC_DRAW);
-          gl.bindBuffer(gl.ARRAY_BUFFER, glRes.nodeSizeBuf);
-          gl.bufferData(gl.ARRAY_BUFFER, nodeSizeScratch.subarray(0, visCount), gl.DYNAMIC_DRAW);
-          gl.bindBuffer(gl.ARRAY_BUFFER, glRes.nodeColBuf);
-          gl.bufferData(gl.ARRAY_BUFFER, nodeColScratch.subarray(0, visCount * 4), gl.DYNAMIC_DRAW);
-          gl.bindBuffer(gl.ARRAY_BUFFER, glRes.nodeGlowBuf);
-          gl.bufferData(gl.ARRAY_BUFFER, nodeGlowScratch.subarray(0, visCount), gl.DYNAMIC_DRAW);
-          gl.bindBuffer(gl.ARRAY_BUFFER, glRes.nodePinBuf);
-          gl.bufferData(gl.ARRAY_BUFFER, nodePinScratch.subarray(0, visCount), gl.DYNAMIC_DRAW);
+          glNodePosCap = uploadFloatBuffer(glRes.nodePosBuf, nodePosScratch.subarray(0, visCount * 2), glNodePosCap);
+          glNodeSizeCap = uploadFloatBuffer(glRes.nodeSizeBuf, nodeSizeScratch.subarray(0, visCount), glNodeSizeCap);
+          glNodeColCap = uploadFloatBuffer(glRes.nodeColBuf, nodeColScratch.subarray(0, visCount * 4), glNodeColCap);
+          glNodeGlowCap = uploadFloatBuffer(glRes.nodeGlowBuf, nodeGlowScratch.subarray(0, visCount), glNodeGlowCap);
+          glNodePinCap = uploadFloatBuffer(glRes.nodePinBuf, nodePinScratch.subarray(0, visCount), glNodePinCap);
         }
       }
 
@@ -969,7 +1108,7 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): () => void 
       const sy = toScreenY(sim.py[i]);
       if (sx < -100 || sx > w + 100 || sy < -44 || sy > h + 44) return;
 
-      const matchesSearch = !q || n.label.toLowerCase().includes(q) || n.path.toLowerCase().includes(q);
+      const matchesSearch = searchMatchMask[i] === 1;
       const isFocus = i === focusIdx;
       const isDirect = directNeighbors?.has(i) ?? false;
       const isNeighbor = focusNeighbors?.has(i) ?? false;
@@ -1071,7 +1210,7 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): () => void 
     labelCtx.font = `500 ${labelFontSize.toFixed(1)}px "${fontFamilyRef.current}", monospace`;
     labelCtx.globalAlpha = 1;
 
-    syncHoverCard(rect, sim, w, h);
+    syncHoverCard(sim, w, h);
 
     // Pass 4: Cached interactive minimap
     const mm = minimapCanvasRef.current;
@@ -1136,5 +1275,8 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): () => void 
     disposed = true;
     window.cancelAnimationFrame(rafId);
     if (idleTimerId !== null) window.clearTimeout(idleTimerId);
+    ro.disconnect();
+    window.removeEventListener('resize', onWinResizeOrScroll);
+    window.removeEventListener('scroll', onWinResizeOrScroll, true);
   };
 }

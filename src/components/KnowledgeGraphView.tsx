@@ -152,13 +152,34 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
     initialPrefs?.positions ?? null
   );
 
-  const visibleNodes = useMemo(() => filterVisibleNodes(nodes, excludePatterns), [nodes, excludePatterns]);
-  const visibleFiles = useMemo(() => filterVisibleFiles(files, excludePatterns), [files, excludePatterns]);
+  // Freeze workspace snapshot while graph tab is hidden so typing in the editor never re-parses topology in the background.
+  const frozenInputRef = useRef<{
+    nodes: WorkspaceNode[];
+    files: FileWithPath[];
+    excludePatterns: string[];
+    highlight: string;
+  }>({ nodes, files, excludePatterns, highlight: palette.highlight });
+  if (isActive) {
+    frozenInputRef.current = { nodes, files, excludePatterns, highlight: palette.highlight };
+  }
+  const activeNodesInput = frozenInputRef.current.nodes;
+  const activeFilesInput = frozenInputRef.current.files;
+  const activeExcludeInput = frozenInputRef.current.excludePatterns;
+  const initialHighlightRef = useRef(palette.highlight);
+
+  const visibleNodes = useMemo(
+    () => filterVisibleNodes(activeNodesInput, activeExcludeInput),
+    [activeNodesInput, activeExcludeInput]
+  );
+  const visibleFiles = useMemo(
+    () => filterVisibleFiles(activeFilesInput, activeExcludeInput),
+    [activeFilesInput, activeExcludeInput]
+  );
   const projectProfile = useMemo(() => summarizeProjectProfile(visibleFiles), [visibleFiles]);
 
   const fullTopology = useMemo(
-    () => buildGraphTopology(visibleNodes, visibleFiles, nodes, palette.highlight),
-    [visibleNodes, visibleFiles, nodes, palette.highlight]
+    () => buildGraphTopology(visibleNodes, visibleFiles, activeNodesInput, initialHighlightRef.current),
+    [visibleNodes, visibleFiles, activeNodesInput]
   );
 
   const graph = useMemo(
@@ -808,15 +829,31 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
     });
   }, []);
 
-  const pickNodeAt = (clientX: number, clientY: number): number => {
+  const cachedPointerRectRef = useRef<DOMRect | null>(null);
+  const lastCursorRef = useRef<string>('');
+  const setCursorFast = (el: HTMLDivElement, next: string) => {
+    if (lastCursorRef.current === next) return;
+    lastCursorRef.current = next;
+    el.style.cursor = next;
+  };
+
+  const getPointerRect = (): DOMRect | null => {
     const container = containerRef.current;
-    if (!container) return -1;
-    const rect = container.getBoundingClientRect();
+    if (!container) return null;
+    if (!cachedPointerRectRef.current) {
+      cachedPointerRectRef.current = container.getBoundingClientRect();
+    }
+    return cachedPointerRectRef.current;
+  };
+
+  const pickNodeAt = (clientX: number, clientY: number, rect?: DOMRect | null): number => {
+    const r = rect ?? getPointerRect();
+    if (!r) return -1;
     const sim = simRef.current;
     const count = graphRef.current.nodes.length;
     if (count === 0 || sim.px.length !== count) return -1;
-    const wx = (clientX - rect.left - rect.width * 0.5) / sim.scale + sim.camX;
-    const wy = (clientY - rect.top - rect.height * 0.5) / sim.scale + sim.camY;
+    const wx = (clientX - r.left - r.width * 0.5) / sim.scale + sim.camX;
+    const wy = (clientY - r.top - r.height * 0.5) / sim.scale + sim.camY;
     const hash = spatialHashRef.current!;
     if (hash.dirty) hash.rebuild(sim.px, sim.py, count);
     return hash.pickNearest(wx, wy, sim.px, sim.py, sim.radii, sim.scale);
@@ -824,8 +861,11 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
+    const container = containerRef.current;
+    const rect = container ? container.getBoundingClientRect() : null;
+    cachedPointerRectRef.current = rect;
     const sim = simRef.current;
-    const hit = pickNodeAt(e.clientX, e.clientY);
+    const hit = pickNodeAt(e.clientX, e.clientY, rect);
     e.currentTarget.setPointerCapture(e.pointerId);
     if (hit !== -1) {
       sim.dragIdx = hit;
@@ -836,8 +876,10 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
       sim.isPanning = true;
       sim.panStartX = e.clientX;
       sim.panStartY = e.clientY;
-      sim.panCamX = sim.targetCamX;
-      sim.panCamY = sim.targetCamY;
+      sim.panCamX = sim.camX;
+      sim.panCamY = sim.camY;
+      sim.targetCamX = sim.camX;
+      sim.targetCamY = sim.camY;
       setHoveredIdFast(null);
     }
   };
@@ -846,8 +888,17 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
     const sim = simRef.current;
     const container = containerRef.current;
     if (!container) return;
-    if (sim.dragIdx !== -1) {
-      const rect = container.getBoundingClientRect();
+    if (sim.isPanning) {
+      const nextX = sim.panCamX - (e.clientX - sim.panStartX) / sim.scale;
+      const nextY = sim.panCamY - (e.clientY - sim.panStartY) / sim.scale;
+      sim.camX = nextX;
+      sim.camY = nextY;
+      sim.targetCamX = nextX;
+      sim.targetCamY = nextY;
+      return;
+    }
+    const rect = getPointerRect();
+    if (sim.dragIdx !== -1 && rect) {
       const wx = (e.clientX - rect.left - rect.width * 0.5) / sim.scale + sim.camX;
       const wy = (e.clientY - rect.top - rect.height * 0.5) / sim.scale + sim.camY;
       sim.px[sim.dragIdx] = wx;
@@ -857,18 +908,12 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
         sim.ty[sim.dragIdx] = wy;
       }
       if (spatialHashRef.current) spatialHashRef.current.dirty = true;
-      sim.energy = 0.14;
-      if (Math.hypot(e.clientX - sim.panStartX, e.clientY - sim.panStartY) > 6) sim.dragMoved = true;
+      if (Math.hypot(e.clientX - sim.panStartX, e.clientY - sim.panStartY) > 5) sim.dragMoved = true;
       return;
     }
-    if (sim.isPanning) {
-      sim.targetCamX = sim.panCamX - (e.clientX - sim.panStartX) / sim.scale;
-      sim.targetCamY = sim.panCamY - (e.clientY - sim.panStartY) / sim.scale;
-      return;
-    }
-    const hit = pickNodeAt(e.clientX, e.clientY);
+    const hit = pickNodeAt(e.clientX, e.clientY, rect);
     sim.hoveredIdx = hit;
-    container.style.cursor = hit !== -1 ? 'pointer' : 'grab';
+    setCursorFast(container, hit !== -1 ? 'pointer' : 'grab');
     const hoveredNode = hit !== -1 ? graphRef.current.nodes[hit] : null;
     setHoveredIdFast(hoveredNode ? hoveredNode.id : null);
   };
@@ -1065,6 +1110,9 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
     >
       <div
         ref={containerRef}
+        onPointerEnter={() => {
+          cachedPointerRectRef.current = containerRef.current?.getBoundingClientRect() ?? null;
+        }}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}

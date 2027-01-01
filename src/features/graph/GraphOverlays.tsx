@@ -120,12 +120,13 @@ export const GraphOverlays: React.FC<GraphOverlaysProps> = React.memo(({
   return (
     <>
       {/* Top-Left Floating Architecture Bar */}
-      <div className="pointer-events-none absolute top-4 left-4 z-20 flex flex-wrap items-center gap-2">
+      <div className="pointer-events-none absolute top-3 left-3 z-20 flex flex-wrap items-center gap-1.5">
         <div
-          className="pointer-events-auto flex items-center gap-2.5 rounded-xl px-3 py-1.5 backdrop-blur-md"
+          className="pointer-events-auto flex items-center gap-1.5 rounded-lg px-2 py-1"
           style={{
-            backgroundColor: hexWithAlpha(palette.sidebarBg, 0.9),
-            border: `1px solid ${hexWithAlpha(palette.border, 0.45)}`,
+            backgroundColor: hexWithAlpha(palette.sidebarBg, 0.94),
+            border: `1px solid ${hexWithAlpha(palette.border, 0.48)}`,
+            boxShadow: `0 6px 18px -6px ${hexWithAlpha('#000000', 0.45)}`,
           }}
         >
           <button
@@ -133,29 +134,29 @@ export const GraphOverlays: React.FC<GraphOverlaysProps> = React.memo(({
             onClick={onClose}
             data-tooltip="Back to editor"
             data-shortcut="Esc"
-            className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg transition-colors hover:bg-[var(--mf-hover)]"
+            className="flex h-5.5 w-5.5 cursor-pointer items-center justify-center rounded-md transition-colors hover:bg-[var(--mf-hover)]"
             style={{ color: palette.muted }}
           >
-            <ArrowLeft className="h-3.5 w-3.5" />
+            <ArrowLeft className="h-3 w-3" />
           </button>
 
-          <div className="min-w-0 pr-1">
-            <div className="text-[12px] font-semibold tracking-tight whitespace-nowrap" style={{ color: palette.text }}>
+          <div className="min-w-0 pr-0.5 leading-tight">
+            <div className="text-[11px] font-semibold tracking-tight whitespace-nowrap" style={{ color: palette.text }}>
               {projectProfile.title}
             </div>
-            <div className="text-[10px] tabular-nums whitespace-nowrap" style={{ color: palette.muted }}>
+            <div className="text-[9.5px] tabular-nums whitespace-nowrap" style={{ color: palette.muted }}>
               {projectProfile.subtitle} · {edgeCount} links
             </div>
           </div>
 
           <div
-            className="flex items-center gap-1.5 rounded-lg px-2 py-1"
+            className="flex items-center gap-1 rounded-md px-1.5 py-0.5"
             style={{
-              backgroundColor: hexWithAlpha(palette.bg, 0.65),
+              backgroundColor: hexWithAlpha(palette.bg, 0.72),
               border: `1px solid ${hexWithAlpha(palette.border, 0.4)}`,
             }}
           >
-            <Search className="h-3 w-3 shrink-0" style={{ color: palette.muted }} />
+            <Search className="h-2.5 w-2.5 shrink-0" style={{ color: palette.muted }} />
             <input
               ref={searchInputRef}
               value={search}
@@ -163,8 +164,8 @@ export const GraphOverlays: React.FC<GraphOverlaysProps> = React.memo(({
               onKeyDown={(e) => {
                 if (e.key === 'Enter') onSearchSubmit();
               }}
-              placeholder="Locate node..."
-              className="w-28 bg-transparent text-[11px] outline-none"
+              placeholder="Locate..."
+              className="w-20 bg-transparent text-[10.5px] outline-none"
               style={{ color: palette.text }}
             />
             {search && (
@@ -174,7 +175,7 @@ export const GraphOverlays: React.FC<GraphOverlaysProps> = React.memo(({
                 className="cursor-pointer opacity-70 hover:opacity-100"
                 style={{ color: palette.muted }}
               >
-                <X className="h-3 w-3" />
+                <X className="h-2.5 w-2.5" />
               </button>
             )}
           </div>
@@ -182,9 +183,9 @@ export const GraphOverlays: React.FC<GraphOverlaysProps> = React.memo(({
 
         {/* 3 Live Morphing Layout Modes */}
         <div
-          className="pointer-events-auto flex items-center gap-0.5 rounded-xl p-1 text-[11px] backdrop-blur-md"
+          className="pointer-events-auto flex items-center gap-0.5 rounded-xl p-1 text-[11px]"
           style={{
-            backgroundColor: hexWithAlpha(palette.sidebarBg, 0.9),
+            backgroundColor: hexWithAlpha(palette.sidebarBg, 0.94),
             border: `1px solid ${hexWithAlpha(palette.border, 0.45)}`,
           }}
         >
@@ -221,9 +222,9 @@ export const GraphOverlays: React.FC<GraphOverlaysProps> = React.memo(({
       {/* Top-Right Compact Filters, Color-By & Snapshot Export */}
       <div className="pointer-events-none absolute top-4 right-4 z-20 flex flex-wrap items-center justify-end gap-2">
         <div
-          className="pointer-events-auto flex items-center gap-0.5 rounded-xl p-1 text-[10.5px] backdrop-blur-md"
+          className="pointer-events-auto flex items-center gap-0.5 rounded-xl p-1 text-[10.5px]"
           style={{
-            backgroundColor: hexWithAlpha(palette.sidebarBg, 0.9),
+            backgroundColor: hexWithAlpha(palette.sidebarBg, 0.94),
             border: `1px solid ${hexWithAlpha(palette.border, 0.45)}`,
           }}
         >
@@ -255,9 +256,9 @@ export const GraphOverlays: React.FC<GraphOverlaysProps> = React.memo(({
         </div>
 
         <div
-          className="pointer-events-auto flex items-center gap-0.5 rounded-xl p-1 text-[10.5px] backdrop-blur-md"
+          className="pointer-events-auto flex items-center gap-0.5 rounded-xl p-1 text-[10.5px]"
           style={{
-            backgroundColor: hexWithAlpha(palette.sidebarBg, 0.9),
+            backgroundColor: hexWithAlpha(palette.sidebarBg, 0.94),
             border: `1px solid ${hexWithAlpha(palette.border, 0.45)}`,
           }}
         >
@@ -293,7 +294,7 @@ export const GraphOverlays: React.FC<GraphOverlaysProps> = React.memo(({
             type="button"
             onClick={() => setExportOpen((v) => !v)}
             data-tooltip="Export graph snapshot"
-            className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-xl backdrop-blur-md transition-colors hover:bg-[var(--mf-hover)]"
+            className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-xl transition-colors hover:bg-[var(--mf-hover)]"
             style={{
               backgroundColor: hexWithAlpha(palette.sidebarBg, 0.9),
               border: `1px solid ${hexWithAlpha(palette.border, 0.45)}`,
@@ -304,7 +305,7 @@ export const GraphOverlays: React.FC<GraphOverlaysProps> = React.memo(({
           </button>
           {exportOpen && (
             <div
-              className="absolute top-10 right-0 w-36 overflow-hidden rounded-xl p-1 text-[11px] backdrop-blur-md"
+              className="absolute top-10 right-0 w-36 overflow-hidden rounded-xl p-1 text-[11px]"
               style={{
                 backgroundColor: hexWithAlpha(palette.sidebarBg, 0.96),
                 border: `1px solid ${hexWithAlpha(palette.border, 0.55)}`,
@@ -343,7 +344,7 @@ export const GraphOverlays: React.FC<GraphOverlaysProps> = React.memo(({
       {/* Shortest-path / Fold status banner */}
       {pathBanner && (
         <div
-          className="pointer-events-auto absolute top-16 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2 rounded-xl px-3 py-1.5 text-[11px] font-medium backdrop-blur-md"
+          className="pointer-events-auto absolute top-16 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2 rounded-xl px-3 py-1.5 text-[11px] font-medium"
           style={{
             backgroundColor: hexWithAlpha(palette.sidebarBg, 0.94),
             border: `1px solid ${hexWithAlpha('#22D3EE', 0.45)}`,
@@ -367,7 +368,7 @@ export const GraphOverlays: React.FC<GraphOverlaysProps> = React.memo(({
       <div className="pointer-events-none absolute bottom-4 left-4 z-20 flex flex-wrap items-center gap-2">
         {availableLayerOrder.length > 0 && (
           <div
-            className="pointer-events-auto flex items-center gap-1 rounded-xl p-1 text-[11px] backdrop-blur-md"
+            className="pointer-events-auto flex items-center gap-1 rounded-xl p-1 text-[11px]"
             style={{
               backgroundColor: hexWithAlpha(palette.sidebarBg, 0.9),
               border: `1px solid ${hexWithAlpha(palette.border, 0.45)}`,
@@ -398,9 +399,9 @@ export const GraphOverlays: React.FC<GraphOverlaysProps> = React.memo(({
         )}
 
         <div
-          className="pointer-events-auto flex items-center gap-1 rounded-xl p-1 text-[11px] backdrop-blur-md"
+          className="pointer-events-auto flex items-center gap-1 rounded-xl p-1 text-[11px]"
           style={{
-            backgroundColor: hexWithAlpha(palette.sidebarBg, 0.9),
+            backgroundColor: hexWithAlpha(palette.sidebarBg, 0.94),
             border: `1px solid ${hexWithAlpha(palette.border, 0.45)}`,
           }}
         >
@@ -454,7 +455,7 @@ export const GraphOverlays: React.FC<GraphOverlaysProps> = React.memo(({
       <div className="pointer-events-none absolute right-4 bottom-4 z-20 flex flex-col items-end gap-2">
         {nodeCount > 0 && (
           <div
-            className="pointer-events-auto overflow-hidden rounded-xl backdrop-blur-md"
+            className="pointer-events-auto overflow-hidden rounded-xl"
             style={{
               backgroundColor: hexWithAlpha(palette.sidebarBg, 0.84),
               border: `1px solid ${hexWithAlpha(palette.border, 0.45)}`,
@@ -471,7 +472,7 @@ export const GraphOverlays: React.FC<GraphOverlaysProps> = React.memo(({
         )}
 
         <div
-          className="pointer-events-auto flex items-center gap-0.5 rounded-xl p-1 backdrop-blur-md"
+          className="pointer-events-auto flex items-center gap-0.5 rounded-xl p-1"
           style={{
             backgroundColor: hexWithAlpha(palette.sidebarBg, 0.9),
             border: `1px solid ${hexWithAlpha(palette.border, 0.45)}`,

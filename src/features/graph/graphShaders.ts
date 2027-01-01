@@ -21,7 +21,7 @@ export const NODE_VERT = `
     vec2 screen = (a_pos - u_cam) * u_scale + u_res * 0.5;
     vec2 clip = (screen / u_res) * 2.0 - 1.0;
     gl_Position = vec4(clip.x, -clip.y, 0.0, 1.0);
-    gl_PointSize = max(8.0, a_size * u_scale * u_dpr * 2.8);
+    gl_PointSize = clamp(a_size * u_scale * u_dpr * 2.8, 6.0, 168.0);
     v_color = a_color;
     v_glow = a_glow;
     v_pinned = a_pinned;
@@ -63,7 +63,7 @@ export const PULSE_VERT = `
     vec2 screen = (a_pos - u_cam) * u_scale + u_res * 0.5;
     vec2 clip = (screen / u_res) * 2.0 - 1.0;
     gl_Position = vec4(clip.x, -clip.y, 0.0, 1.0);
-    gl_PointSize = max(4.0, a_size * u_scale * u_dpr * 2.2);
+    gl_PointSize = clamp(a_size * u_scale * u_dpr * 2.2, 3.0, 42.0);
     v_color = a_color;
   }
 `;

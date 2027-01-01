@@ -60,7 +60,7 @@ export const GraphHoverCard: React.FC<GraphHoverCardProps> = React.memo(({
   return (
     <div
       ref={cardRef}
-      className="pointer-events-none fixed top-0 left-0 z-30 w-72 rounded-xl px-3.5 py-2.5 backdrop-blur-md transition-opacity duration-100"
+      className="pointer-events-none fixed top-0 left-0 z-30 w-72 rounded-xl px-3.5 py-2.5 transition-opacity duration-75"
       style={{
         backgroundColor: hexWithAlpha(palette.sidebarBg, 0.96),
         border: `1px solid ${hexWithAlpha(isInCycle ? '#F59E0B' : displayColor, 0.45)}`,

@@ -75,7 +75,7 @@ export const GraphInspectorPanel: React.FC<GraphInspectorPanelProps> = React.mem
   onFocusNode,
 }) => (
   <aside
-    className="mf-tooltip-pop absolute top-16 right-4 z-25 flex max-h-[calc(100%-13.5rem)] w-72 flex-col overflow-hidden rounded-xl backdrop-blur-md"
+    className="mf-tooltip-pop absolute top-14 right-4 z-25 flex max-h-[calc(100%-12.5rem)] w-72 flex-col overflow-hidden rounded-xl"
     style={{
       backgroundColor: hexWithAlpha(palette.sidebarBg, 0.94),
       border: `1px solid ${hexWithAlpha(palette.border, 0.55)}`,

@@ -328,15 +328,40 @@ export class SpatialHashGrid {
     const safeScale = Math.max(0.02, scale);
     const padWorld = 14 / safeScale;
     const maxHitWorld = Math.max(20, 20 / safeScale) + padWorld;
-    const searchCells = Math.min(10, Math.max(1, Math.ceil(maxHitWorld * inv)));
+    const searchCells = Math.max(1, Math.ceil(maxHitWorld * inv));
+
+    // When zoomed far out, a linear typed-array scan beats scanning hundreds of hash buckets.
+    const count = Math.min(px.length, py.length, radii.length);
+    if (searchCells >= 4 && count <= 1500) {
+      let best = -1;
+      let bestScore = Infinity;
+      for (let i = 0; i < count; i++) {
+        const dx = px[i] - wx;
+        const dy = py[i] - wy;
+        const visualWorldR = Math.max(radii[i] * 0.72, 4.0 / safeScale);
+        const hitR = visualWorldR + padWorld;
+        if (Math.abs(dx) > hitR || Math.abs(dy) > hitR) continue;
+        const d2 = dx * dx + dy * dy;
+        if (d2 <= hitR * hitR) {
+          const score = Math.sqrt(d2) - visualWorldR * 0.35;
+          if (score < bestScore) {
+            best = i;
+            bestScore = score;
+          }
+        }
+      }
+      return best;
+    }
+
+    const clampedCells = Math.min(6, searchCells);
     const cgx = Math.floor(wx * inv);
     const cgy = Math.floor(wy * inv);
 
     let best = -1;
     let bestScore = Infinity;
 
-    for (let ox = -searchCells; ox <= searchCells; ox++) {
-      for (let oy = -searchCells; oy <= searchCells; oy++) {
+    for (let ox = -clampedCells; ox <= clampedCells; ox++) {
+      for (let oy = -clampedCells; oy <= clampedCells; oy++) {
         const list = this.buckets.get(this.hashCell(cgx + ox, cgy + oy));
         if (!list) continue;
         for (let k = 0; k < list.length; k++) {

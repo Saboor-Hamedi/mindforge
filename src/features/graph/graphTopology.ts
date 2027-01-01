@@ -186,6 +186,14 @@ function stripExt(name: string): string {
   return dot > 0 ? name.slice(0, dot) : name;
 }
 
+function countLinesFast(content: string): number {
+  let count = 1;
+  for (let i = 0; i < content.length; i++) {
+    if (content.charCodeAt(i) === 10) count++;
+  }
+  return count;
+}
+
 interface FileLookupIndex {
   byLowerPath: Map<string, FileWithPath>;
   byLowerPathNoExt: Map<string, FileWithPath>;
@@ -469,7 +477,7 @@ export function buildGraphTopology(
       file: f,
       language: f.language,
       parentId: f.parentId && visibleNodeIdSet.has(f.parentId) ? f.parentId : null,
-      lineCount: f.content.split('\n').length,
+      lineCount: countLinesFast(f.content),
       degree: 0,
       inDegree: 0,
       outDegree: 0,
