@@ -12,8 +12,10 @@ import {
   Plus,
   RotateCcw,
 } from 'lucide-react';
+import { convertFileSrc } from '@tauri-apps/api/core';
 import { FileWithPath, ThemePalette } from '../types';
 import { hexWithAlpha } from '../data/themes';
+import { isTauriRuntime, joinDiskPath } from '../utils/tauriBridge';
 
 export const IMAGE_EXTENSIONS = new Set([
   'png',
@@ -51,29 +53,62 @@ export const ImageViewer: React.FC<ImageViewerProps> = ({
   const [backdrop, setBackdrop] = useState<BackdropMode>('checker');
   const [dims, setDims] = useState<{ w: number; h: number } | null>(null);
   const [failed, setFailed] = useState(false);
+  const [attemptIdx, setAttemptIdx] = useState(0);
+  const [retryNonce, setRetryNonce] = useState(0);
 
   const ext = useMemo(() => {
     const dot = file.name.lastIndexOf('.');
     return dot >= 0 ? file.name.slice(dot + 1).toUpperCase() : 'IMG';
   }, [file.name]);
 
-  const srcUrl = useMemo(() => {
+  const candidateSrcs = useMemo(() => {
+    const list: string[] = [];
     const trimmed = (file.content || '').trim();
-    if (trimmed.startsWith('data:image/')) return trimmed;
-    if (file.name.toLowerCase().endsWith('.svg') && trimmed.startsWith('<svg')) {
-      return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(trimmed)}`;
+    if (trimmed.startsWith('data:image/')) {
+      list.push(trimmed);
+    } else if (
+      file.name.toLowerCase().endsWith('.svg') &&
+      /^(?:\uFEFF)?(?:\s*(?:<\?xml[\s\S]*?\?>|<!--[\s\S]*?-->))*\s*<svg[\s>]/i.test(trimmed)
+    ) {
+      list.push(`data:image/svg+xml;charset=utf-8,${encodeURIComponent(trimmed)}`);
     }
-    const params = new URLSearchParams();
-    params.set('path', file.path);
-    if (workspaceRootPath) params.set('root', workspaceRootPath);
-    return `/api/fs/raw?${params.toString()}`;
-  }, [file.content, file.name, file.path, workspaceRootPath]);
+
+    const cleanRel = file.path.replace(/\\/g, '/').replace(/^(\.\/)+/, '').replace(/^\/+/, '');
+    if (cleanRel) {
+      // In Tauri desktop builds, native asset:// conversion loads disk images directly without Express
+      if (workspaceRootPath && isTauriRuntime()) {
+        try {
+          list.push(convertFileSrc(joinDiskPath(workspaceRootPath, cleanRel)));
+        } catch {
+          // fall through to Express raw endpoint
+        }
+      }
+
+      const withRoot = new URLSearchParams();
+      withRoot.set('path', cleanRel);
+      if (workspaceRootPath) withRoot.set('root', workspaceRootPath);
+      if (retryNonce > 0) withRoot.set('v', String(retryNonce));
+      list.push(`/api/fs/raw?${withRoot.toString()}`);
+
+      if (workspaceRootPath) {
+        const noRoot = new URLSearchParams();
+        noRoot.set('path', cleanRel);
+        if (retryNonce > 0) noRoot.set('v', String(retryNonce));
+        list.push(`/api/fs/raw?${noRoot.toString()}`);
+      }
+    }
+
+    return Array.from(new Set(list));
+  }, [file.content, file.name, file.path, workspaceRootPath, retryNonce]);
+
+  const srcUrl = candidateSrcs[attemptIdx] ?? '';
 
   useEffect(() => {
     setZoom('fit');
     setDims(null);
     setFailed(false);
-  }, [file.id, srcUrl]);
+    setAttemptIdx(0);
+  }, [file.id, file.path, workspaceRootPath, retryNonce]);
 
   const stepZoom = (dir: 1 | -1) => {
     setZoom((prev) => {
@@ -247,9 +282,9 @@ export const ImageViewer: React.FC<ImageViewerProps> = ({
           }
         }}
       >
-        {failed ? (
+        {failed || !srcUrl ? (
           <div
-            className="flex max-w-md flex-col items-center gap-2 rounded-lg p-6 text-center"
+            className="flex max-w-md flex-col items-center gap-2.5 rounded-lg p-6 text-center"
             style={{
               backgroundColor: hexWithAlpha(palette.sidebarBg, 0.92),
               border: `1px solid ${hexWithAlpha(palette.border, 0.45)}`,
@@ -262,9 +297,26 @@ export const ImageViewer: React.FC<ImageViewerProps> = ({
                 ? 'macOS .icns container format may not decode in all browser engines.'
                 : `Could not load "${file.path}" from the active workspace.`}
             </div>
+            <button
+              type="button"
+              onClick={() => {
+                setAttemptIdx(0);
+                setFailed(false);
+                setRetryNonce((n) => n + 1);
+              }}
+              className="mt-1 inline-flex cursor-pointer items-center gap-1.5 rounded-md px-3 py-1.5 text-[11px] font-medium transition-opacity hover:opacity-90"
+              style={{
+                backgroundColor: hexWithAlpha(palette.accent, 0.16),
+                color: palette.accent,
+              }}
+            >
+              <RotateCcw className="h-3 w-3" />
+              Retry preview
+            </button>
           </div>
         ) : (
           <img
+            key={srcUrl}
             src={srcUrl}
             alt={file.name}
             draggable={false}
@@ -273,7 +325,13 @@ export const ImageViewer: React.FC<ImageViewerProps> = ({
               setDims({ w: img.naturalWidth, h: img.naturalHeight });
               setFailed(false);
             }}
-            onError={() => setFailed(true)}
+            onError={() => {
+              if (attemptIdx + 1 < candidateSrcs.length) {
+                setAttemptIdx((i) => i + 1);
+              } else {
+                setFailed(true);
+              }
+            }}
             className="rounded-[2px] shadow-2xl transition-transform duration-100"
             style={
               zoom === 'fit'

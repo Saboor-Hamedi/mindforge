@@ -23,6 +23,7 @@ import { WebXtermPane } from '../features/terminal/WebXtermPane';
 import { MenuEntry } from './ui';
 import {
   DEFAULT_SESSIONS,
+  DEFAULT_TERMINAL_WORKSPACE_KEY,
   PREFS_STORAGE_KEY,
   RuntimeSessionState,
   SESSION_COLORS,
@@ -30,6 +31,8 @@ import {
   TerminalEntry,
   closeRemoteTerminalSession,
   formatShortCwd,
+  getSessionsForWorkspace,
+  getTerminalWorkspaceKey,
   loadSavedPrefs,
   loadSavedSessions,
 } from '../features/terminal/terminalHelpers';
@@ -114,14 +117,41 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
   const initialPrefs = useRef(loadSavedPrefs()).current;
   const nativePtyMode = useRef(isTauriRuntime()).current;
 
+  const activeWorkspaceKey = useMemo(() => getTerminalWorkspaceKey(terminalCwd), [terminalCwd]);
+  const activeWorkspaceKeyRef = useRef(activeWorkspaceKey);
+  activeWorkspaceKeyRef.current = activeWorkspaceKey;
+  const terminalCwdRef = useRef(terminalCwd);
+  terminalCwdRef.current = terminalCwd;
+
+  const activeSessionByWsRef = useRef<Record<string, string>>({
+    ...(initialPrefs.activeSessionByWorkspace ?? {}),
+  });
+  const splitSessionByWsRef = useRef<Record<string, string | null>>({});
+
   const [profiles, setProfiles] = useState<TerminalShellProfile[]>(getFallbackProfiles);
   const [savedDefaultProfileId, setSavedDefaultProfileId] = useState<string | null>(loadDefaultProfileId);
-  const [sessions, setSessions] = useState<TerminalSessionConfig[]>(loadSavedSessions);
+  const [sessions, setSessions] = useState<TerminalSessionConfig[]>(() => {
+    const loaded = loadSavedSessions();
+    const initialKey = getTerminalWorkspaceKey(terminalCwd);
+    // Stamp legacy unkeyed sessions onto the initial workspace once so existing users keep them.
+    return loaded.map((s) =>
+      s.workspaceKey
+        ? s
+        : {
+            ...s,
+            workspaceKey: initialKey,
+            cwd: s.cwd || terminalCwd || undefined,
+          }
+    );
+  });
   const [activeSessionId, setActiveSessionId] = useState<string>(() => {
-    const list = loadSavedSessions();
-    return list.some((s) => s.id === initialPrefs.activeSessionId)
-      ? initialPrefs.activeSessionId
-      : list[0].id;
+    const initialKey = getTerminalWorkspaceKey(terminalCwd);
+    const loaded = loadSavedSessions().map((s) => (s.workspaceKey ? s : { ...s, workspaceKey: initialKey }));
+    const scoped = getSessionsForWorkspace(loaded, initialKey);
+    const savedForWs = initialPrefs.activeSessionByWorkspace?.[initialKey];
+    if (savedForWs && scoped.some((s) => s.id === savedForWs)) return savedForWs;
+    if (scoped.some((s) => s.id === initialPrefs.activeSessionId)) return initialPrefs.activeSessionId;
+    return scoped[0]?.id ?? loaded[0].id;
   });
   const [splitSessionId, setSplitSessionId] = useState<string | null>(null);
   const [splitRatio, setSplitRatio] = useState<number>(0.5);
@@ -141,6 +171,13 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
   const sessionsRef = useRef<TerminalSessionConfig[]>(sessions);
   sessionsRef.current = sessions;
   const openedRemoteSessionsRef = useRef<Set<string>>(new Set());
+
+  const visibleSessions = useMemo(
+    () => getSessionsForWorkspace(sessions, activeWorkspaceKey),
+    [sessions, activeWorkspaceKey]
+  );
+  const visibleSessionsRef = useRef(visibleSessions);
+  visibleSessionsRef.current = visibleSessions;
 
   // UI prefs (persisted to AppData)
   const [panelHeight, setPanelHeight] = useState<number>(initialPrefs.panelHeight);
@@ -201,23 +238,91 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
     };
   }, [nativePtyMode]);
 
+  // Keep per-workspace active & split terminal selection synced whenever the user switches projects
+  const prevWorkspaceKeyRef = useRef<string>(activeWorkspaceKey);
+  useEffect(() => {
+    const prevKey = prevWorkspaceKeyRef.current;
+    if (prevKey !== activeWorkspaceKey) {
+      // Save outgoing project's split session before swapping view
+      splitSessionByWsRef.current[prevKey] = splitSessionId;
+      prevWorkspaceKeyRef.current = activeWorkspaceKey;
+      setRenamingId(null);
+      setSessionMenu(null);
+      setColorPickerId(null);
+      setFocusedPane('primary');
+    }
+
+    const existingForWs = getSessionsForWorkspace(sessionsRef.current, activeWorkspaceKey);
+    if (existingForWs.length === 0) {
+      const hash = Math.abs(
+        activeWorkspaceKey.split('').reduce((acc, ch) => ((acc * 31 + ch.charCodeAt(0)) | 0), 7)
+      ).toString(36);
+      const prof = effectiveDefaultProfile;
+      const newSess: TerminalSessionConfig = {
+        id: `sess_ws_${hash}_${Date.now().toString(36).slice(-4)}`,
+        name: prof?.id || 'bash',
+        color: SESSION_COLORS[sessionsRef.current.length % SESSION_COLORS.length].hex,
+        shell: prof?.id || 'bash',
+        profileId: prof?.id,
+        cwd: terminalCwd || undefined,
+        workspaceKey: activeWorkspaceKey,
+      };
+      activeSessionByWsRef.current[activeWorkspaceKey] = newSess.id;
+      setSessions((prev) =>
+        getSessionsForWorkspace(prev, activeWorkspaceKey).length > 0 ? prev : [...prev, newSess]
+      );
+      setActiveSessionId(newSess.id);
+      setSplitSessionId(null);
+      return;
+    }
+
+    const rememberedActive = activeSessionByWsRef.current[activeWorkspaceKey];
+    const targetActive =
+      rememberedActive && existingForWs.some((s) => s.id === rememberedActive)
+        ? rememberedActive
+        : existingForWs[0].id;
+    activeSessionByWsRef.current[activeWorkspaceKey] = targetActive;
+    if (prevKey !== activeWorkspaceKey || !existingForWs.some((s) => s.id === activeSessionId)) {
+      setActiveSessionId(targetActive);
+    }
+
+    const rememberedSplit = splitSessionByWsRef.current[activeWorkspaceKey] ?? null;
+    const validSplit =
+      rememberedSplit &&
+      rememberedSplit !== targetActive &&
+      existingForWs.some((s) => s.id === rememberedSplit)
+        ? rememberedSplit
+        : null;
+    if (prevKey !== activeWorkspaceKey) {
+      setSplitSessionId(validSplit);
+    }
+  }, [activeWorkspaceKey, terminalCwd, effectiveDefaultProfile, activeSessionId, splitSessionId]);
+
   useEffect(() => {
     setAppConfig(SESSIONS_STORAGE_KEY, sessions);
   }, [sessions]);
 
   useEffect(() => {
+    if (visibleSessions.some((s) => s.id === activeSessionId)) {
+      activeSessionByWsRef.current[activeWorkspaceKey] = activeSessionId;
+    }
     setAppConfig(PREFS_STORAGE_KEY, {
       activeSessionId,
+      activeSessionByWorkspace: activeSessionByWsRef.current,
       panelHeight,
       sessionsOpen,
       sessionsWidth,
     });
-  }, [activeSessionId, panelHeight, sessionsOpen, sessionsWidth]);
+  }, [activeSessionId, activeWorkspaceKey, visibleSessions, panelHeight, sessionsOpen, sessionsWidth]);
 
-  const activeSession = sessions.find((s) => s.id === activeSessionId) ?? sessions[0];
+  const activeSession =
+    visibleSessions.find((s) => s.id === activeSessionId) ??
+    visibleSessions[0] ??
+    sessions.find((s) => s.id === activeSessionId) ??
+    sessions[0];
   const activeRuntime: RuntimeSessionState = runtimeMap[activeSession.id] ?? {
     entries: [],
-    cwd: activeSession.cwd || '',
+    cwd: activeSession.cwd || terminalCwd || '',
     gitBranch: terminalProfile?.gitBranch || '',
     running: false,
     history: [],
@@ -334,8 +439,10 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
   // Profile & Session CRUD
   const handleLaunchProfile = useCallback(
     (profile: TerminalShellProfile) => {
-      const num = sessionsRef.current.length + 1;
-      const color = SESSION_COLORS[sessionsRef.current.length % SESSION_COLORS.length].hex;
+      const wsKey = activeWorkspaceKeyRef.current;
+      const wsSessions = visibleSessionsRef.current;
+      const num = wsSessions.length + 1;
+      const color = SESSION_COLORS[wsSessions.length % SESSION_COLORS.length].hex;
       const id = `sess_${Date.now().toString(36)}_${num}`;
       const next: TerminalSessionConfig = {
         id,
@@ -343,7 +450,10 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
         color,
         shell: profile.id,
         profileId: profile.id,
+        cwd: terminalCwdRef.current || undefined,
+        workspaceKey: wsKey,
       };
+      activeSessionByWsRef.current[wsKey] = id;
       setSessions((prev) => [...prev, next]);
       setActiveSessionId(id);
     },
@@ -355,10 +465,23 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
       handleLaunchProfile(effectiveDefaultProfile);
       return;
     }
-    const num = sessionsRef.current.length + 1;
-    const color = SESSION_COLORS[sessionsRef.current.length % SESSION_COLORS.length].hex;
+    const wsKey = activeWorkspaceKeyRef.current;
+    const wsSessions = visibleSessionsRef.current;
+    const num = wsSessions.length + 1;
+    const color = SESSION_COLORS[wsSessions.length % SESSION_COLORS.length].hex;
     const id = `sess_${Date.now().toString(36)}_${num}`;
-    setSessions((prev) => [...prev, { id, name: `shell ${num}`, color, shell: 'bash' }]);
+    activeSessionByWsRef.current[wsKey] = id;
+    setSessions((prev) => [
+      ...prev,
+      {
+        id,
+        name: `shell ${num}`,
+        color,
+        shell: 'bash',
+        cwd: terminalCwdRef.current || undefined,
+        workspaceKey: wsKey,
+      },
+    ]);
     setActiveSessionId(id);
   }, [effectiveDefaultProfile, handleLaunchProfile]);
 
@@ -387,7 +510,9 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
   const handleDuplicateSession = (sourceId: string) => {
     const src = sessions.find((s) => s.id === sourceId);
     if (!src) return;
+    const wsKey = src.workspaceKey || activeWorkspaceKey;
     const id = `sess_${Date.now().toString(36)}_dup`;
+    activeSessionByWsRef.current[wsKey] = id;
     setSessions((prev) => [
       ...prev,
       {
@@ -396,7 +521,8 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
         color: src.color,
         shell: src.shell,
         profileId: src.profileId,
-        cwd: ptyMetaMap[sourceId]?.cwd || runtimeMap[sourceId]?.cwd || src.cwd,
+        cwd: ptyMetaMap[sourceId]?.cwd || runtimeMap[sourceId]?.cwd || src.cwd || terminalCwd || undefined,
+        workspaceKey: wsKey,
       },
     ]);
     setActiveSessionId(id);
@@ -404,9 +530,12 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
 
   const handleCloseSession = useCallback(
     (id: string) => {
-      if (sessionsRef.current.length <= 1) return;
+      const wsKey = activeWorkspaceKeyRef.current;
+      const wsSessions = visibleSessionsRef.current;
+      if (wsSessions.length <= 1) return;
       setSplitSessionId((prev) => {
         if (prev === id) {
+          splitSessionByWsRef.current[wsKey] = null;
           setFocusedPane('primary');
           return null;
         }
@@ -418,8 +547,11 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
       }
       setSessions((prev) => {
         const filtered = prev.filter((s) => s.id !== id);
-        if (activeSessionId === id && filtered.length > 0) {
-          setActiveSessionId(filtered[filtered.length - 1].id);
+        const remainingForWs = getSessionsForWorkspace(filtered, wsKey);
+        if (activeSessionId === id && remainingForWs.length > 0) {
+          const nextId = remainingForWs[remainingForWs.length - 1].id;
+          activeSessionByWsRef.current[wsKey] = nextId;
+          setActiveSessionId(nextId);
         }
         return filtered;
       });
@@ -445,13 +577,14 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
   const handleToggleSplitTerminal = () => {
     if (splitSessionId) {
       const closingId = splitSessionId;
+      splitSessionByWsRef.current[activeWorkspaceKey] = null;
       setSplitSessionId(null);
       setFocusedPane('primary');
-      if (sessions.length > 1) handleCloseSession(closingId);
+      if (visibleSessions.length > 1) handleCloseSession(closingId);
       return;
     }
-    const num = sessions.length + 1;
-    const color = SESSION_COLORS[sessions.length % SESSION_COLORS.length].hex;
+    const num = visibleSessions.length + 1;
+    const color = SESSION_COLORS[visibleSessions.length % SESSION_COLORS.length].hex;
     const id = `sess_${Date.now().toString(36)}_split_${num}`;
     const profId = effectiveDefaultProfile?.id || ptyMetaMap[activeSession.id]?.profileId || 'bash';
     setSessions((prev) => [
@@ -463,8 +596,10 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
         shell: profId,
         profileId: profId,
         cwd: ptyMetaMap[activeSession.id]?.cwd || activeRuntime.cwd || terminalCwd || undefined,
+        workspaceKey: activeWorkspaceKey,
       },
     ]);
+    splitSessionByWsRef.current[activeWorkspaceKey] = id;
     setSplitSessionId(id);
     setFocusedPane('split');
   };
@@ -497,13 +632,14 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
   useEffect(() => {
     const onCycle = (ev: Event) => {
       const dir = (ev as CustomEvent<{ dir?: number }>).detail?.dir === -1 ? -1 : 1;
-      const list = sessionsRef.current;
+      const list = visibleSessionsRef.current;
       if (list.length <= 1) return;
       const curId = termActionsRef.current.activeSessionId;
       const curIdx = Math.max(0, list.findIndex((s) => s.id === curId));
       const nextIdx = (curIdx + dir + list.length) % list.length;
       const target = list[nextIdx];
       if (target) {
+        activeSessionByWsRef.current[activeWorkspaceKeyRef.current] = target.id;
         setActiveSessionId(target.id);
         setFocusedPane('primary');
       }
@@ -531,12 +667,14 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
   }, []);
 
   const handleKillAllTerminals = useCallback(async () => {
-    const count = sessionsRef.current.length;
+    const wsKey = activeWorkspaceKeyRef.current;
+    const wsSessions = visibleSessionsRef.current;
+    const count = wsSessions.length;
     if (confirmKillAll) {
       const confirmed = await requestConfirmDialog({
-        title: 'Kill All Terminals',
+        title: 'Kill Project Terminals',
         subtitle: `${count} active session${count === 1 ? '' : 's'}`,
-        message: `Terminate all ${count} open terminal session${count === 1 ? '' : 's'} and stop any running processes?`,
+        message: `Terminate all ${count} open terminal session${count === 1 ? '' : 's'} in this project and stop any running processes?`,
         confirmLabel: 'Kill All',
         cancelLabel: 'Cancel',
         destructive: true,
@@ -551,30 +689,61 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
 
     if (isRunningPython) onStopPython();
 
+    const wsIds = new Set(wsSessions.map((s) => s.id));
     if (nativePtyMode) {
-      await invoke('pty_kill_all').catch(() => {});
+      for (const id of wsIds) {
+        await invoke('pty_kill', { sessionKey: id }).catch(() => {});
+      }
     } else {
-      const ids = new Set<string>([
-        ...openedRemoteSessionsRef.current,
-        ...sessionsRef.current.map((s) => s.id),
-      ]);
-      for (const id of ids) closeRemoteTerminalSession(id, false);
-      openedRemoteSessionsRef.current.clear();
+      for (const id of wsIds) {
+        closeRemoteTerminalSession(id, false);
+        openedRemoteSessionsRef.current.delete(id);
+      }
     }
+
+    const otherSessions = sessionsRef.current.filter((s) => !wsIds.has(s.id));
+    const prof = effectiveDefaultProfile;
+    const replacement: TerminalSessionConfig = {
+      id:
+        wsKey === DEFAULT_TERMINAL_WORKSPACE_KEY
+          ? DEFAULT_SESSIONS[0].id
+          : `sess_ws_${Date.now().toString(36)}`,
+      name: prof?.id || 'bash',
+      color: SESSION_COLORS[0].hex,
+      shell: prof?.id || 'bash',
+      profileId: prof?.id,
+      cwd: terminalCwdRef.current || undefined,
+      workspaceKey: wsKey,
+    };
+    const nextSessions = [...otherSessions, replacement];
+    activeSessionByWsRef.current[wsKey] = replacement.id;
+    splitSessionByWsRef.current[wsKey] = null;
 
     setSplitSessionId(null);
     setFocusedPane('primary');
-    setRuntimeMap({});
-    setPtyMetaMap({});
-    setUnreadActivityMap({});
-    setSessions(DEFAULT_SESSIONS);
-    setActiveSessionId(DEFAULT_SESSIONS[0].id);
-    setAppConfig(SESSIONS_STORAGE_KEY, DEFAULT_SESSIONS);
+    setRuntimeMap((prev) => {
+      const next = { ...prev };
+      for (const id of wsIds) delete next[id];
+      return next;
+    });
+    setPtyMetaMap((prev) => {
+      const next = { ...prev };
+      for (const id of wsIds) delete next[id];
+      return next;
+    });
+    setUnreadActivityMap((prev) => {
+      const next = { ...prev };
+      for (const id of wsIds) delete next[id];
+      return next;
+    });
+    setSessions(nextSessions);
+    setActiveSessionId(replacement.id);
+    setAppConfig(SESSIONS_STORAGE_KEY, nextSessions);
     onClear();
-    onToast(`Killed all ${count} terminal session${count === 1 ? '' : 's'}`);
+    onToast(`Killed ${count} terminal session${count === 1 ? '' : 's'} in this project`);
     if (onKillAllTerminals) onKillAllTerminals();
     else onClose();
-  }, [confirmKillAll, isRunningPython, nativePtyMode, onClear, onClose, onConfirmKillAllChange, onKillAllTerminals, onStopPython, onToast]);
+  }, [confirmKillAll, effectiveDefaultProfile, isRunningPython, nativePtyMode, onClear, onClose, onConfirmKillAllChange, onKillAllTerminals, onStopPython, onToast]);
 
   const handleRestartSession = useCallback(
     async (sessionId: string, opts?: { cleanProfile?: boolean; profileId?: string }) => {
@@ -646,11 +815,11 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
     return out;
   }, [ptyMetaMap]);
 
-  const menuSession = sessionMenu ? sessions.find((s) => s.id === sessionMenu.id) ?? null : null;
+  const menuSession = sessionMenu ? visibleSessions.find((s) => s.id === sessionMenu.id) ?? null : null;
   const sessionMenuItems: MenuEntry[] = buildTerminalSessionMenuItems({
     menuSession,
     menuPoint: sessionMenu,
-    totalSessions: sessions.length,
+    totalSessions: visibleSessions.length,
     nativePtyMode,
     onStartRename: (sess) => {
       setRenameDraft(sess.name);
@@ -695,7 +864,7 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <TerminalSessionsSidebar
-          sessions={sessions}
+          sessions={visibleSessions}
           activeSessionId={activeSession.id}
           runtimeMap={runtimeMap}
           ptyProfileMap={ptyProfileMap}
@@ -707,6 +876,7 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
           onStartResize={startSessionsResize}
           onResetWidth={() => setSessionsWidth(184)}
           onSelectSession={(sess) => {
+            activeSessionByWsRef.current[activeWorkspaceKey] = sess.id;
             setActiveSessionId(sess.id);
           }}
           onCloseSession={handleCloseSession}
@@ -773,7 +943,7 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
             }}
             onClearSession={() => handleClearSession(activeSession.id)}
             onKillAllTerminals={() => void handleKillAllTerminals()}
-            sessionCount={sessions.length}
+            sessionCount={visibleSessions.length}
             isMaximized={isMaximized}
             onToggleMaximized={() => setIsMaximized((m) => !m)}
             onClose={onClose}
@@ -785,8 +955,9 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
             return (
               <>
                 {sessions.map((sess) => {
-                  const isPrimaryVisible = sess.id === activeSession.id;
-                  const isSplitVisible = Boolean(hasSplit && sess.id === splitSessionId);
+                  const belongsToActiveWs = (sess.workspaceKey || DEFAULT_TERMINAL_WORKSPACE_KEY) === activeWorkspaceKey;
+                  const isPrimaryVisible = belongsToActiveWs && sess.id === activeSession.id;
+                  const isSplitVisible = Boolean(belongsToActiveWs && hasSplit && sess.id === splitSessionId);
                   const isVisible = isPrimaryVisible || isSplitVisible;
                   const isFocused = isSplitVisible ? focusedPane === 'split' : isPrimaryVisible && focusedPane === 'primary';
                   const resolvedShell = sess.profileId || (sess.id === 'sess_main' && savedDefaultProfileId ? savedDefaultProfileId : sess.shell);
@@ -808,7 +979,7 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
                         <XtermPtyPane
                           sessionKey={sess.id}
                           cwd={sess.cwd || terminalCwd || undefined}
-                          workspaceRootPath={terminalCwd || null}
+                          workspaceRootPath={sess.cwd || terminalCwd || null}
                           shell={resolvedShell}
                           palette={palette}
                           fontFamily={fontFamily}
@@ -845,7 +1016,7 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
                           sessionId={sess.id}
                           cwd={sess.cwd || terminalCwd || undefined}
                           gitBranch={runtimeMap[sess.id]?.gitBranch || terminalProfile?.gitBranch || ''}
-                          workspaceRootPath={terminalCwd || null}
+                          workspaceRootPath={sess.cwd || terminalCwd || null}
                           palette={palette}
                           fontFamily={fontFamily}
                           fontSize={fontSize}
@@ -887,7 +1058,7 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
                           }}
                           onSpecialCommand={(cmd) => handleWebSpecialCommand(sess.id, cmd)}
                           onExit={() => {
-                            if (sessionsRef.current.length > 1) handleCloseSession(sess.id);
+                            if (visibleSessionsRef.current.length > 1) handleCloseSession(sess.id);
                             else onClose();
                           }}
                         />

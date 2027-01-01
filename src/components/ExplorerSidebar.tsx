@@ -438,7 +438,9 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
         let count = 0;
         let lastName = '';
         for (const file of toProcess) {
-          const isImg = file.type.startsWith('image/');
+          const isRasterImgExt = /\.(png|jpe?g|gif|webp|bmp|ico|icns|avif)$/i.test(file.name || '');
+          const isImg =
+            (file.type.startsWith('image/') && !file.type.includes('svg')) || isRasterImgExt;
           const extFromType = file.type.split('/')[1]?.replace('jpeg', 'jpg').replace(/[^a-z0-9]/gi, '') || 'png';
           const rawName =
             file.name && file.name !== 'image.png'

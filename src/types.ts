@@ -545,4 +545,6 @@ export interface TerminalSessionConfig {
   shell: 'bash' | 'python' | (string & {});
   profileId?: string;
   cwd?: string;
+  /** Normalized workspace root key owning this session so project switches swap & remember terminals. */
+  workspaceKey?: string;
 }

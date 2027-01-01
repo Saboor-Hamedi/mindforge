@@ -412,6 +412,27 @@ export async function fsWriteTextFile(filePath: string, content: string): Promis
   });
 }
 
+export async function fsWriteBinaryFile(
+  filePath: string,
+  dataUriOrBase64: string,
+  rootPath?: string | null
+): Promise<boolean> {
+  try {
+    const resp = await fetch('/api/fs/write-binary', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        filePath,
+        rootPath: rootPath ?? undefined,
+        base64: dataUriOrBase64,
+      }),
+    });
+    return resp.ok;
+  } catch {
+    return false;
+  }
+}
+
 export async function fsCreateDir(dirPath: string): Promise<void> {
   if (isTauriRuntime()) {
     try {

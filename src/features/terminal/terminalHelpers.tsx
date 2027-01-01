@@ -6,6 +6,7 @@
 import React from 'react';
 import { TerminalSessionConfig } from '../../types';
 import { getAppConfig } from '../../utils/appConfigStore';
+import { normalizeWorkspaceRootKey } from '../../utils/workspacePath';
 
 export interface TerminalEntry {
   id: string;
@@ -25,9 +26,24 @@ export interface RuntimeSessionState {
 
 export interface TerminalPrefs {
   activeSessionId: string;
+  activeSessionByWorkspace?: Record<string, string>;
   panelHeight: number;
   sessionsOpen: boolean;
   sessionsWidth: number;
+}
+
+export const DEFAULT_TERMINAL_WORKSPACE_KEY = '__default__';
+
+export function getTerminalWorkspaceKey(workspaceRootPath?: string | null): string {
+  const norm = workspaceRootPath ? normalizeWorkspaceRootKey(workspaceRootPath) : '';
+  return norm || DEFAULT_TERMINAL_WORKSPACE_KEY;
+}
+
+export function getSessionsForWorkspace(
+  sessions: TerminalSessionConfig[],
+  workspaceKey: string
+): TerminalSessionConfig[] {
+  return sessions.filter((s) => (s.workspaceKey || DEFAULT_TERMINAL_WORKSPACE_KEY) === workspaceKey);
 }
 
 /** Upper bound on retained scrollback entries per terminal session to cap memory and render cost. */
@@ -84,8 +100,17 @@ export function loadSavedSessions(): TerminalSessionConfig[] {
 
 export function loadSavedPrefs(): TerminalPrefs {
   const saved = getAppConfig<Partial<TerminalPrefs>>(PREFS_STORAGE_KEY, DEFAULT_PREFS);
+  const byWs =
+    saved.activeSessionByWorkspace && typeof saved.activeSessionByWorkspace === 'object'
+      ? Object.fromEntries(
+          Object.entries(saved.activeSessionByWorkspace).filter(
+            (e): e is [string, string] => typeof e[0] === 'string' && typeof e[1] === 'string'
+          )
+        )
+      : {};
   return {
     activeSessionId: typeof saved.activeSessionId === 'string' ? saved.activeSessionId : 'sess_main',
+    activeSessionByWorkspace: byWs,
     panelHeight:
       typeof saved.panelHeight === 'number'
         ? Math.max(140, Math.min(720, saved.panelHeight))

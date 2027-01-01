@@ -37,11 +37,27 @@ export interface DeltaProjectFile {
   content?: string;
 }
 
+const BINARY_OR_MEDIA_RE =
+  /\.(png|jpe?g|gif|webp|bmp|ico|icns|avif|tiff?|woff2?|ttf|otf|eot|pdf|zip|gz|tar|7z|rar|exe|dll|so|dylib|rlib|wasm|sqlite3?|db|map|mp3|mp4|wav|ogg|webm|mov|avi|mkv|bin|dat)$/i;
+
+/** Default budget keeping JSON payloads comfortably below typical 4–10 MB server caps. */
+export const DEFAULT_MAX_DELTA_TOTAL_CHARS = 1_600_000;
+export const DEFAULT_MAX_PRIORITY_FILE_CHARS = 220_000;
+export const DEFAULT_MAX_BACKGROUND_FILE_CHARS = 90_000;
+
+export function isBinaryOrDataUriFile(filePath: string, content: string): boolean {
+  if (BINARY_OR_MEDIA_RE.test(filePath)) return true;
+  if (!content) return false;
+  const head = content.slice(0, 64).trimStart().toLowerCase();
+  return head.startsWith('data:image/') || head.startsWith('data:application/octet-stream') || head.startsWith('data:audio/') || head.startsWith('data:video/');
+}
+
 /**
  * Builds a compact delta payload for the Mentor agent:
- * - Always sends full content for active, pinned, or newly modified files.
- * - Sends metadata only (`path`, `language`, `hash`, `lines`) for unchanged background files
- *   so the payload stays tiny while the mentor can still fetch any file on demand.
+ * - Never embeds binary/image files or base64 data URIs (metadata only).
+ * - Always prioritizes active, pinned, and modified files within a total byte budget.
+ * - Sends metadata only (`path`, `language`, `hash`, `lines`) for unchanged or over-budget files
+ *   so the payload stays lean while the mentor can still fetch any file on demand.
  */
 export function buildDeltaProjectFiles(opts: {
   files: Array<{ path: string; language: string; content: string }>;
@@ -49,39 +65,68 @@ export function buildDeltaProjectFiles(opts: {
   pinnedPaths: string[];
   lastSentHashes: Map<string, string>;
   forceFull?: boolean;
+  maxTotalChars?: number;
 }): { payloadFiles: DeltaProjectFile[]; sentFullCount: number; skippedCount: number } {
   const priority = new Set<string>(opts.pinnedPaths);
   if (opts.activeFilePath) priority.add(opts.activeFilePath);
+  const maxTotalChars = opts.maxTotalChars ?? DEFAULT_MAX_DELTA_TOTAL_CHARS;
+  let usedChars = 0;
 
   const payloadFiles: DeltaProjectFile[] = [];
   let sentFullCount = 0;
   let skippedCount = 0;
 
-  for (const f of opts.files) {
-    const hash = hashFileContent(f.content);
-    const prevHash = opts.lastSentHashes.get(f.path);
-    const needsFull =
-      opts.forceFull || priority.has(f.path) || prevHash !== hash || f.content.length <= 2500;
+  // Order priority files first so the active/pinned files always get budget before background files.
+  const ordered = [...opts.files].sort((a, b) => {
+    const aPri = priority.has(a.path) ? 0 : 1;
+    const bPri = priority.has(b.path) ? 0 : 1;
+    if (aPri !== bPri) return aPri - bPri;
+    return a.content.length - b.content.length;
+  });
 
-    if (needsFull) {
-      payloadFiles.push({
+  const byPath = new Map<string, DeltaProjectFile>();
+
+  for (const f of ordered) {
+    const isBinary = isBinaryOrDataUriFile(f.path, f.content);
+    const hash = isBinary ? `bin:${f.content.length}` : hashFileContent(f.content);
+    const lines = isBinary ? 1 : countLinesFast(f.content);
+    if (isBinary) {
+      byPath.set(f.path, { path: f.path, language: f.language, hash, lines });
+      opts.lastSentHashes.set(f.path, hash);
+      skippedCount++;
+      continue;
+    }
+
+    const prevHash = opts.lastSentHashes.get(f.path);
+    const isPri = priority.has(f.path);
+    const wantsFull = opts.forceFull || isPri || prevHash !== hash || f.content.length <= 2500;
+    const perFileCap = isPri ? DEFAULT_MAX_PRIORITY_FILE_CHARS : DEFAULT_MAX_BACKGROUND_FILE_CHARS;
+    const fitsBudget = usedChars + Math.min(f.content.length, perFileCap) <= maxTotalChars;
+
+    if (wantsFull && (fitsBudget || isPri)) {
+      const clipped =
+        f.content.length > perFileCap
+          ? `${f.content.slice(0, perFileCap)}\n…(truncated for payload budget)`
+          : f.content;
+      byPath.set(f.path, {
         path: f.path,
         language: f.language,
         hash,
-        lines: countLinesFast(f.content),
-        content: f.content,
+        lines,
+        content: clipped,
       });
+      usedChars += clipped.length;
       opts.lastSentHashes.set(f.path, hash);
       sentFullCount++;
     } else {
-      payloadFiles.push({
-        path: f.path,
-        language: f.language,
-        hash,
-        lines: countLinesFast(f.content),
-      });
+      byPath.set(f.path, { path: f.path, language: f.language, hash, lines });
       skippedCount++;
     }
+  }
+
+  for (const f of opts.files) {
+    const item = byPath.get(f.path);
+    if (item) payloadFiles.push(item);
   }
 
   // Prune hashes for deleted files

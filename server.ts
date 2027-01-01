@@ -1204,7 +1204,14 @@ async function startServer() {
   app.disable('x-powered-by');
   app.use(securityHeadersMiddleware());
   app.use('/api', createApiRateLimiter());
-  app.use(express.json({ limit: '4mb' }));
+  const defaultJsonParser = express.json({ limit: '4mb' });
+  const aiJsonParser = express.json({ limit: '10mb' });
+  const binaryJsonParser = express.json({ limit: '25mb' });
+  app.use((req, res, next) => {
+    if (req.path === '/api/fs/write-binary') return binaryJsonParser(req, res, next);
+    if (req.path === '/api/ai' || req.path === '/api/ai/stream') return aiJsonParser(req, res, next);
+    return defaultJsonParser(req, res, next);
+  });
   app.use(jsonBodyErrorHandler);
 
   // Bounded in-memory cache so clients sending delta projectFiles only transmit modified contents
@@ -1533,8 +1540,12 @@ async function startServer() {
         res.status(400).json({ error: 'path is required' });
         return;
       }
-      const cleanRel = rawRel.replace(/\\/g, '/').replace(/^\/+/, '');
-      if (cleanRel.includes('\0') || cleanRel.split('/').includes('..')) {
+      const cleanRel = rawRel
+        .replace(/^file:\/\//i, '')
+        .replace(/\\/g, '/')
+        .replace(/^(\.\/)+/, '')
+        .replace(/^\/+/, '');
+      if (!cleanRel || cleanRel.includes('\0') || cleanRel.split('/').includes('..')) {
         res.status(400).json({ error: 'Invalid path' });
         return;
       }
@@ -1544,30 +1555,40 @@ async function startServer() {
         res.status(415).json({ error: 'Unsupported media type' });
         return;
       }
-      const candidateRoots = rawRoot
-        ? [path.resolve(rawRoot), path.resolve(process.cwd())]
-        : [path.resolve(process.cwd())];
 
-      let resolvedFile: string | null = null;
-      for (const root of candidateRoots) {
-        const target = path.resolve(root, cleanRel);
-        const relCheck = path.relative(root, target);
-        if (relCheck.startsWith('..') || path.isAbsolute(relCheck)) continue;
+      const tryResolveInRoot = async (rootDir: string, rel: string): Promise<string | null> => {
+        const resolvedRoot = path.resolve(rootDir);
+        const target = path.resolve(resolvedRoot, rel);
+        const relCheck = path.relative(resolvedRoot, target);
+        if (relCheck.startsWith('..') || path.isAbsolute(relCheck)) return null;
         const ok = await fs.stat(target).then((s) => s.isFile()).catch(() => false);
-        if (ok) {
-          resolvedFile = target;
-          break;
+        if (ok) return target;
+        // Case-insensitive filename fallback on case-sensitive filesystems
+        const dir = path.dirname(target);
+        const wantName = path.basename(target).toLowerCase();
+        const entries = await fs.readdir(dir, { withFileTypes: true }).catch(() => []);
+        const match = entries.find((e) => e.isFile() && e.name.toLowerCase() === wantName);
+        return match ? path.join(dir, match.name) : null;
+      };
+
+      const candidateRoots: Array<{ root: string; rel: string }> = [];
+      if (rawRoot) {
+        const r = path.resolve(rawRoot);
+        candidateRoots.push({ root: r, rel: cleanRel });
+        if (!cleanRel.startsWith('public/')) {
+          candidateRoots.push({ root: path.join(r, 'public'), rel: cleanRel });
         }
       }
-      // Also support public/<rel> fallback if file lives under /public
-      if (!resolvedFile && !cleanRel.startsWith('public/')) {
-        const pubRoot = path.resolve(process.cwd(), 'public');
-        const pubTarget = path.resolve(pubRoot, cleanRel);
-        const relCheck = path.relative(pubRoot, pubTarget);
-        if (!relCheck.startsWith('..') && !path.isAbsolute(relCheck)) {
-          const ok = await fs.stat(pubTarget).then((s) => s.isFile()).catch(() => false);
-          if (ok) resolvedFile = pubTarget;
-        }
+      const cwdRoot = path.resolve(process.cwd());
+      candidateRoots.push({ root: cwdRoot, rel: cleanRel });
+      if (!cleanRel.startsWith('public/')) {
+        candidateRoots.push({ root: path.join(cwdRoot, 'public'), rel: cleanRel });
+      }
+
+      let resolvedFile: string | null = null;
+      for (const cand of candidateRoots) {
+        resolvedFile = await tryResolveInRoot(cand.root, cand.rel);
+        if (resolvedFile) break;
       }
 
       if (!resolvedFile) {
@@ -1576,11 +1597,46 @@ async function startServer() {
       }
       const buf = await fs.readFile(resolvedFile);
       res.setHeader('Content-Type', mime);
+      res.setHeader('Content-Length', String(buf.length));
       res.setHeader('X-Content-Type-Options', 'nosniff');
-      res.setHeader('Cache-Control', 'private, max-age=30');
+      res.setHeader('Cache-Control', 'no-cache');
       res.send(buf);
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'Failed reading image' });
+    }
+  });
+
+  app.post('/api/fs/write-binary', async (req, res) => {
+    try {
+      const rawPath = typeof req.body?.filePath === 'string' ? req.body.filePath.trim() : '';
+      const rawRoot = typeof req.body?.rootPath === 'string' ? req.body.rootPath.trim() : undefined;
+      const rawData = typeof req.body?.base64 === 'string' ? req.body.base64.trim() : '';
+      if (!rawPath || !rawData) {
+        res.status(400).json({ error: 'filePath and base64 data are required' });
+        return;
+      }
+      const ext = path.extname(rawPath).toLowerCase();
+      if (!RAW_IMAGE_MIME[ext]) {
+        res.status(415).json({ error: 'Unsupported binary image type' });
+        return;
+      }
+      const check = await resolveConfinedPath(rawPath, { rootHint: rawRoot });
+      if (!check.ok) {
+        res.status(check.status).json({ error: check.error });
+        return;
+      }
+      const commaIdx = rawData.indexOf(',');
+      const pureBase64 = rawData.startsWith('data:') && commaIdx >= 0 ? rawData.slice(commaIdx + 1) : rawData;
+      const buf = Buffer.from(pureBase64, 'base64');
+      if (buf.length === 0) {
+        res.status(400).json({ error: 'Invalid base64 image payload' });
+        return;
+      }
+      await fs.mkdir(path.dirname(check.path), { recursive: true });
+      await fs.writeFile(check.path, buf);
+      res.json({ ok: true, bytes: buf.length });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed writing binary image' });
     }
   });
 

@@ -290,6 +290,7 @@ export const AppEditorPane: React.FC<AppEditorPaneProps> = ({
         {tabBarNode}
         {isImageFileName(activeFile.name) ? (
           <ImageViewer
+            key={activeFile.id}
             file={activeFile}
             workspaceRootPath={workspaceRootPath}
             palette={palette}
@@ -550,6 +551,7 @@ export const AppEditorPane: React.FC<AppEditorPaneProps> = ({
 
             {isImageFileName(splitFile.name) ? (
               <ImageViewer
+                key={`split:${splitFile.id}`}
                 file={splitFile}
                 workspaceRootPath={workspaceRootPath}
                 palette={palette}

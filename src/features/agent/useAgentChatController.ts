@@ -30,6 +30,7 @@ import {
 import {
   buildDeltaProjectFiles,
   hashFileContent,
+  isBinaryOrDataUriFile,
 } from './mentorMemory';
 import {
   AgentConfigState,
@@ -397,7 +398,9 @@ export function useAgentChatController({
       await runDirectAgent({
         payload: {
           ...payload,
-          projectFiles: accessibleFiles.map((f) => ({ path: f.path, language: f.language, content: f.content })),
+          projectFiles: accessibleFiles
+            .filter((f) => !isBinaryOrDataUriFile(f.path, f.content))
+            .map((f) => ({ path: f.path, language: f.language, content: f.content })),
         },
         provider: agentConfig.activeProvider,
         apiKey: savedApiKey,
