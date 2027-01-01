@@ -295,14 +295,22 @@ export function buildGraphTopology(
 
   for (const f of visibleFiles) {
     const badge = getLanguageBadge(f.language);
+    const lowerName = f.name.toLowerCase();
+    // Differentiate UI components (.tsx/.jsx) from core logic (.ts/.js) for richer visual clarity
+    const fileColor =
+      lowerName.endsWith('.tsx') || lowerName.endsWith('.jsx')
+        ? '#22D3EE'
+        : lowerName.endsWith('.ts') || lowerName.endsWith('.mts')
+          ? '#60A5FA'
+          : badge.color;
     addNode({
       id: f.id,
       kind: 'file',
       label: f.name,
       path: f.path,
-      color: badge.color,
-      rgb: hexToRgb01(badge.color),
-      radius: 11,
+      color: fileColor,
+      rgb: hexToRgb01(fileColor),
+      radius: 12,
       file: f,
       language: f.language,
       parentId: f.parentId && visibleNodeIdSet.has(f.parentId) ? f.parentId : null,
@@ -320,17 +328,23 @@ export function buildGraphTopology(
   }
 
   const fileIndex = buildFileLookupIndex(visibleFiles);
-  const symbolOwner = new Map<string, FileWithPath>();
+  // Only index specific exported symbols (>= 6 chars) owned by a single file so common
+  // short helper names never cause an unreadable O(N^2) edge hairball.
+  const symbolOwner = new Map<string, FileWithPath | null>();
   for (const f of visibleFiles) {
     if (f.content.length > 160_000) continue;
     for (const sym of extractExportedSymbolNames(f)) {
+      if (sym.length < 6) continue;
       if (!symbolOwner.has(sym)) symbolOwner.set(sym, f);
+      else symbolOwner.set(sym, null); // Ambiguous multi-file export — skip heuristic link
     }
   }
 
   const sqlRgb: [number, number, number] = [0.20, 0.82, 0.74];
   const hasSymbols = symbolOwner.size > 0;
   const identTokenRx = /\b[A-Za-z_]\w*\b/g;
+  const pendingSymbolEdges: Array<{ from: string; to: string; sym: string }> = [];
+  const symRefFileCount = new Map<string, number>();
 
   for (const f of visibleFiles) {
     // Skip binary/data-URI payloads so image assets never stall topology extraction.
@@ -350,20 +364,24 @@ export function buildGraphTopology(
       (f.language === 'python' || f.language === 'typescript' || f.language === 'javascript' || f.language === 'rust') &&
       f.content.length <= 160_000
     ) {
-      // O(uniqueTokens) hash lookup instead of O(allSymbolsInRepo) scan per file.
+      // Collect candidate non-imported symbol references; filter out overly common global names below.
       const usedTargets = new Set<string>();
       const seenTokens = new Set<string>();
+      let addedForFile = 0;
       let tok: RegExpExecArray | null;
       identTokenRx.lastIndex = 0;
       while ((tok = identTokenRx.exec(f.content)) !== null) {
         const name = tok[0];
-        if (name.length < 4 || seenTokens.has(name)) continue;
+        if (name.length < 6 || seenTokens.has(name)) continue;
         seenTokens.add(name);
         const owner = symbolOwner.get(name);
         if (!owner || owner.id === f.id || importedIds.has(owner.id) || usedTargets.has(owner.id)) continue;
         if (nodeIndex.has(owner.id)) {
           usedTargets.add(owner.id);
-          addEdge(f.id, owner.id, 'symbol', `uses ${name}`);
+          symRefFileCount.set(name, (symRefFileCount.get(name) ?? 0) + 1);
+          pendingSymbolEdges.push({ from: f.id, to: owner.id, sym: name });
+          addedForFile++;
+          if (addedForFile >= 3) break;
         }
       }
     }
@@ -395,6 +413,13 @@ export function buildGraphTopology(
         });
         addEdge(f.id, tableId, 'sql', relation);
       }
+    }
+  }
+
+  // Emit only focused, non-spammy heuristic symbol links (referenced in at most 8 files).
+  for (const cand of pendingSymbolEdges) {
+    if ((symRefFileCount.get(cand.sym) ?? 0) <= 8) {
+      addEdge(cand.from, cand.to, 'symbol', `uses ${cand.sym}`);
     }
   }
 

@@ -346,6 +346,7 @@ export function drawLabelPass(params: {
   isMovingCamera: boolean;
   hasPathHighlight: boolean;
   pathOrder: string[];
+  skipClear?: boolean;
   toScreenX: (wx: number) => number;
   toScreenY: (wy: number) => number;
 }): void {
@@ -369,13 +370,14 @@ export function drawLabelPass(params: {
     isMovingCamera,
     hasPathHighlight,
     pathOrder,
+    skipClear,
     toScreenX,
     toScreenY,
   } = params;
   const count = g.nodes.length;
 
   labelCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  labelCtx.clearRect(0, 0, w, h);
+  if (!skipClear) labelCtx.clearRect(0, 0, w, h);
   labelCtx.textAlign = 'center';
   labelCtx.textBaseline = 'middle';
   const labelFontSize = Math.max(10, Math.min(12.5, 11 * Math.pow(Math.max(0.25, sim.scale), 0.25)));

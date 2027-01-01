@@ -221,15 +221,26 @@ export function computeStructuredTargets(
   if (count === 0) return { tx, ty, radialRings, layerBands };
 
   if (mode === 'radial') {
-    const hubs: number[] = [];
+    const folders: number[] = [];
+    const files: number[] = [];
+    for (let i = 0; i < count; i++) {
+      if (g.nodes[i].kind === 'folder') folders.push(i);
+      else files.push(i);
+    }
+    files.sort((a, b) => g.nodes[b].degree - g.nodes[a].degree);
+
+    // Inner ring: top architectural hubs (max 12) + any visible folders; middle: connected modules; outer: leaf files
+    const hubLimit = Math.min(12, Math.max(4, Math.ceil(files.length * 0.08)));
+    const hubs: number[] = [...folders];
     const core: number[] = [];
     const leaf: number[] = [];
-    for (let i = 0; i < count; i++) {
-      const n = g.nodes[i];
-      if (n.kind === 'folder' || n.degree >= 4) hubs.push(i);
-      else if (n.kind === 'file' && n.degree >= 2) core.push(i);
-      else leaf.push(i);
+    for (let k = 0; k < files.length; k++) {
+      const idx = files[k];
+      if (k < hubLimit && g.nodes[idx].degree >= 2) hubs.push(idx);
+      else if (g.nodes[idx].degree >= 1) core.push(idx);
+      else leaf.push(idx);
     }
+
     const byGroup = (a: number, b: number) => {
       const pa = g.nodes[a].parentId ?? '';
       const pb = g.nodes[b].parentId ?? '';
@@ -253,11 +264,11 @@ export function computeStructuredTargets(
           tx[indices[cursor]] = 0;
           ty[indices[cursor]] = 0;
           cursor++;
-          currentR = 88;
+          currentR = 130;
           shellIdx++;
           continue;
         }
-        const desiredR = shellIdx === 0 ? Math.max(minFirstR, currentR + 96) : currentR + 92;
+        const desiredR = shellIdx === 0 ? Math.max(minFirstR, currentR + 155) : currentR + 135;
         const maxOnRing = Math.max(8, Math.floor((2 * Math.PI * desiredR) / nodeArcSpacing));
         const take = Math.min(indices.length - cursor, maxOnRing);
         const r = Math.max(desiredR, (take * nodeArcSpacing) / (2 * Math.PI));
@@ -279,40 +290,45 @@ export function computeStructuredTargets(
       }
     };
 
-    placeShells(hubs, 'Hubs', 105, 58);
-    placeShells(core, 'Core', currentR + 108, 52);
-    placeShells(leaf, 'Modules', currentR + 104, 46);
+    placeShells(hubs, 'Core Hubs', 140, 88);
+    placeShells(core, 'App Modules', currentR + 165, 78);
+    placeShells(leaf, 'Leaf Files', currentR + 155, 72);
     return { tx, ty, radialRings, layerBands };
   }
 
   if (mode === 'hierarchy') {
     const rawTiers: Array<{ label: string; rgb: [number, number, number]; items: number[] }> = [
-      { label: 'Folders & Roots', rgb: [0.49, 0.65, 0.87], items: [] },
-      { label: 'Entry & Orchestrators', rgb: [0.35, 0.68, 0.98], items: [] },
-      { label: 'Shared Modules', rgb: [0.69, 0.56, 0.98], items: [] },
-      { label: 'Schemas & Leaves', rgb: [0.20, 0.82, 0.74], items: [] },
+      { label: 'Folders', rgb: [0.65, 0.55, 0.98], items: [] },
+      { label: 'Entry & Views (imports others)', rgb: [0.22, 0.74, 0.97], items: [] },
+      { label: 'Core Logic (connects modules)', rgb: [0.51, 0.55, 0.97], items: [] },
+      { label: 'Shared Utilities & Leaves', rgb: [0.20, 0.83, 0.60], items: [] },
     ];
     for (let i = 0; i < count; i++) {
       const n = g.nodes[i];
       if (n.kind === 'folder') rawTiers[0].items.push(i);
       else if (n.kind === 'table') rawTiers[3].items.push(i);
-      else if (n.outDegree > n.inDegree) rawTiers[1].items.push(i);
-      else if (n.inDegree > 0) rawTiers[2].items.push(i);
+      else if (n.outDegree > 0 && n.inDegree === 0) rawTiers[1].items.push(i);
+      else if (n.outDegree > 0 && n.inDegree > 0) rawTiers[2].items.push(i);
       else rawTiers[3].items.push(i);
     }
 
     const activeTiers = rawTiers.filter((t) => t.items.length > 0);
-    const colGap = 104;
-    const subRowGap = 76;
-    const padX = 52;
-    const padTop = 44;
-    const padBottom = 34;
+    const colGap = 132;
+    const subRowGap = 94;
+    const padX = 68;
+    const padTop = 56;
+    const padBottom = 42;
     const maxTierLen = Math.max(1, ...activeTiers.map((t) => t.items.length));
-    const maxCols = Math.max(5, Math.min(14, Math.ceil(Math.sqrt(maxTierLen * 2.4))));
+    const maxCols = Math.max(6, Math.min(16, Math.ceil(Math.sqrt(maxTierLen * 2.6))));
 
     let maxRowWidth = 0;
     const tierLayouts = activeTiers.map((tier) => {
-      tier.items.sort((a, b) => g.nodes[b].degree - g.nodes[a].degree);
+      tier.items.sort((a, b) => {
+        const pa = g.nodes[a].parentId ?? '';
+        const pb = g.nodes[b].parentId ?? '';
+        if (pa !== pb) return pa.localeCompare(pb);
+        return g.nodes[b].degree - g.nodes[a].degree;
+      });
       const cols = Math.min(maxCols, tier.items.length);
       const rows = Math.ceil(tier.items.length / maxCols);
       const rowWidth = (cols - 1) * colGap;
@@ -322,8 +338,8 @@ export function computeStructuredTargets(
 
     const totalHeight =
       tierLayouts.reduce((sum, t) => sum + padTop + (t.rows - 1) * subRowGap + padBottom, 0) +
-      Math.max(0, tierLayouts.length - 1) * 28;
-    const halfBandW = Math.max(220, maxRowWidth * 0.5 + padX);
+      Math.max(0, tierLayouts.length - 1) * 44;
+    const halfBandW = Math.max(260, maxRowWidth * 0.5 + padX);
 
     let yCursor = -totalHeight * 0.5;
     for (const tier of tierLayouts) {
@@ -351,7 +367,7 @@ export function computeStructuredTargets(
         count: tier.items.length,
         rgb: tier.rgb,
       });
-      yCursor = bandBottom + 28;
+      yCursor = bandBottom + 44;
     }
 
     return { tx, ty, radialRings, layerBands };

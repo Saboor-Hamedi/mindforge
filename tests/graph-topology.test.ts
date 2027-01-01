@@ -236,7 +236,7 @@ test('resolveNodeColor supports size, git, and folder modes; extractCodePeek ret
   const folderMap = buildFolderColors(active);
   const nodeB = active.nodes.find((n) => n.id === 'f_b')!;
   assert.equal(resolveNodeColor(nodeB, 'git', { 'src/b.ts': 'M' }, folderMap).hex, '#FBBF24');
-  assert.equal(resolveNodeColor(nodeB, 'size', undefined, folderMap).hex, '#64748B');
+  assert.equal(resolveNodeColor(nodeB, 'size', undefined, folderMap).hex, '#34D399');
   assert.ok(resolveNodeColor(nodeB, 'folder', undefined, folderMap).hex.startsWith('#'));
 
   const peek = extractCodePeek(files.find((f) => f.id === 'f_c'));

@@ -72,9 +72,13 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
   const [sidebarTab, setSidebarTab] = useState<GraphSidebarTab>('controls');
   const [search, setSearch] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [disabledLayers, setDisabledLayers] = useState<Set<GraphEdgeKind>>(new Set());
+  // Start with clean file-to-file dependency links (Imports/Links/Schema) so first open is
+  // crisp and readable; Folders & Calls can be toggled on at any time without burying nodes.
+  const [disabledLayers, setDisabledLayers] = useState<Set<GraphEdgeKind>>(
+    () => new Set<GraphEdgeKind>(['structure', 'symbol'])
+  );
   const [layoutMode, setLayoutMode] = useState<GraphLayoutMode>(() => initialPrefs?.layoutMode ?? 'force');
-  const [colorBy, setColorBy] = useState<GraphColorBy>(() => initialPrefs?.colorBy ?? 'language');
+  const [colorBy, setColorBy] = useState<GraphColorBy>(() => initialPrefs?.colorBy ?? 'folder');
   const [nodeFilter, setNodeFilter] = useState<GraphNodeFilter>('all');
   const [flowEnabled, setFlowEnabled] = useState(false);
   const [showHulls, setShowHulls] = useState(true);
@@ -140,7 +144,10 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
   });
 
   const cycleInfo = useMemo(() => detectCycleMembers(graph), [graph]);
-  const depMetrics = useMemo(() => computeDependencyMetrics(graph), [graph]);
+  const depMetrics = useMemo(
+    () => computeDependencyMetrics(graph, fullTopology.rawEdges),
+    [graph, fullTopology.rawEdges]
+  );
   const pathResult = useMemo(
     () => (pathStartId && pathEndId ? findShortestPath(graph, pathStartId, pathEndId) : null),
     [graph, pathStartId, pathEndId]

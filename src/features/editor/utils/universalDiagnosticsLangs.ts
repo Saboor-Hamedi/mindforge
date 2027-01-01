@@ -165,27 +165,61 @@ const JS_KEYWORD_TYPOS: Record<string, string> = {
   defualt: 'default',
 };
 
-export function analyzeJsTsCode(source: string, isTs: boolean): CodeDiagnostic[] {
+export function analyzeJsTsCode(source: string, isTs: boolean, filePath = ''): CodeDiagnostic[] {
   const src: CodeDiagnostic['source'] = isTs ? 'ts' : 'js';
+  const isJsx = /\.[jt]sx$/i.test(filePath);
   const diags = scanBalancedDelimiters(source, {
     source: src,
     lineComment: '//',
     blockCommentStart: '/*',
     blockCommentEnd: '*/',
     allowBacktick: true,
+    allowRegex: true,
+    allowJsx: isJsx,
   });
 
   const lines = source.split('\n');
+  let inBlockComment = false;
+  let inTemplateLiteral = false;
   for (let i = 0; i < lines.length; i++) {
     const raw = lines[i];
-    const trimmed = raw.trimStart();
-    if (!trimmed || trimmed.startsWith('//') || trimmed.startsWith('*') || trimmed.startsWith('/*')) continue;
 
-    const firstWordMatch = trimmed.match(/^([a-z]{4,10})\b/);
+    // Track multiline block comments and template literals so embedded text never fires typo errors
+    if (inBlockComment) {
+      const endIdx = raw.indexOf('*/');
+      if (endIdx === -1) continue;
+      inBlockComment = false;
+      continue;
+    }
+    if (inTemplateLiteral) {
+      const unescapedTicks = (raw.replace(/\\./g, '').match(/`/g) ?? []).length;
+      if (unescapedTicks % 2 === 1) inTemplateLiteral = false;
+      continue;
+    }
+
+    const trimmed = raw.trimStart();
+    if (!trimmed || trimmed.startsWith('//') || trimmed.startsWith('*')) continue;
+    if (trimmed.startsWith('/*')) {
+      if (!trimmed.includes('*/')) inBlockComment = true;
+      continue;
+    }
+
+    // Mask inline string/template literals and line comments before checking code typos
+    const strippedTicks = raw
+      .replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, (m) => ' '.repeat(m.length))
+      .replace(/\/\/.*$/, '');
+    const unescapedTicks = (strippedTicks.replace(/\\./g, '').match(/`/g) ?? []).length;
+    if (unescapedTicks % 2 === 1) {
+      inTemplateLiteral = true;
+    }
+    const codeOnly = strippedTicks.replace(/`(?:\\.|[^`\\])*`/g, (m) => ' '.repeat(m.length));
+    const trimmedCode = codeOnly.trimStart();
+
+    const firstWordMatch = trimmedCode.match(/^([a-z]{4,10})\b(?!\s*:)/);
     if (firstWordMatch) {
       const w = firstWordMatch[1];
       if (JS_KEYWORD_TYPOS[w]) {
-        const col = raw.indexOf(w) + 1;
+        const col = codeOnly.indexOf(w) + 1;
         pushDiag(diags, {
           line: i + 1,
           col,
@@ -198,15 +232,15 @@ export function analyzeJsTsCode(source: string, isTs: boolean): CodeDiagnostic[]
       }
     }
 
-    const lgMatch = raw.match(/\bconsole\.lg\s*\(/);
+    const lgMatch = codeOnly.match(/\bconsole\.lg\s*\(/);
     if (lgMatch && lgMatch.index !== undefined) {
       pushDiag(diags, { line: i + 1, col: lgMatch.index + 1, endCol: lgMatch.index + 11, severity: 'error', source: src, symbol: 'console.lg', message: 'Did you mean "console.log"?' });
     }
-    const docMatch = raw.match(/\bdocumnet\./);
+    const docMatch = codeOnly.match(/\bdocumnet\./);
     if (docMatch && docMatch.index !== undefined) {
       pushDiag(diags, { line: i + 1, col: docMatch.index + 1, endCol: docMatch.index + 9, severity: 'error', source: src, symbol: 'documnet', message: 'Did you mean "document"?' });
     }
-    const constNoInit = raw.match(/\bconst\s+([A-Za-z_$][\w$]*)\s*;/);
+    const constNoInit = codeOnly.match(/\bconst\s+([A-Za-z_$][\w$]*)\s*;/);
     if (constNoInit && constNoInit.index !== undefined) {
       pushDiag(diags, {
         line: i + 1,
@@ -235,16 +269,53 @@ export function analyzeCssCode(source: string): CodeDiagnostic[] {
 
   const lines = source.split('\n');
   let braceDepth = 0;
+  let inBlockComment = false;
+  let inMultilineDecl = false;
   for (let i = 0; i < lines.length; i++) {
-    const clean = lines[i].replace(/\/\*.*?\*\//g, '').trim();
+    let raw = lines[i];
+    if (inBlockComment) {
+      const endIdx = raw.indexOf('*/');
+      if (endIdx === -1) continue;
+      raw = raw.slice(endIdx + 2);
+      inBlockComment = false;
+    }
+    raw = raw.replace(/\/\*[\s\S]*?\*\//g, '');
+    const startBlock = raw.indexOf('/*');
+    if (startBlock !== -1) {
+      raw = raw.slice(0, startBlock);
+      inBlockComment = true;
+    }
+    const clean = raw.replace(/\/\/.*$/, '').trim();
     if (!clean) continue;
+
     const opens = (clean.match(/\{/g) ?? []).length;
     const closes = (clean.match(/\}/g) ?? []).length;
-    if (braceDepth > 0 && opens === 0 && closes === 0 && !clean.startsWith('@') && !clean.endsWith(',')) {
+
+    if (inMultilineDecl) {
+      if (clean.endsWith(';') || closes > 0) inMultilineDecl = false;
+      braceDepth = Math.max(0, braceDepth + opens - closes);
+      continue;
+    }
+
+    const nextTrimmed = lines[i + 1]?.trim() ?? '';
+    const isSelectorLine = nextTrimmed.startsWith('{') || clean.endsWith(',');
+    if (braceDepth > 0 && opens === 0 && closes === 0 && !clean.startsWith('@') && !isSelectorLine) {
       if (!clean.includes(':') && !clean.endsWith(';')) {
         pushDiag(diags, { line: i + 1, severity: 'error', source: 'css', message: `Invalid CSS declaration "${clean}" — expected "property: value;".` });
-      } else if (clean.includes(':') && !clean.endsWith(';') && !lines[i + 1]?.trim().startsWith('}')) {
-        pushDiag(diags, { line: i + 1, severity: 'warning', source: 'css', message: 'Missing semicolon (;) at end of CSS declaration.' });
+      } else if (clean.includes(':') && !clean.endsWith(';') && !nextTrimmed.startsWith('}')) {
+        // Multiline CSS values (e.g. box-shadow, linear-gradient) continue on indented/comma lines
+        const looksMultiline =
+          clean.endsWith(':') ||
+          clean.endsWith('(') ||
+          clean.endsWith(',') ||
+          clean.endsWith('+') ||
+          clean.endsWith('-') ||
+          /^[a-z0-9#.(,-]/i.test(nextTrimmed) && !/^[a-z-]+\s*:/i.test(nextTrimmed);
+        if (looksMultiline) {
+          inMultilineDecl = true;
+        } else {
+          pushDiag(diags, { line: i + 1, severity: 'warning', source: 'css', message: 'Missing semicolon (;) at end of CSS declaration.' });
+        }
       }
     }
     braceDepth = Math.max(0, braceDepth + opens - closes);
@@ -261,7 +332,12 @@ const VOID_HTML_TAGS = new Set([
 export function analyzeHtmlCode(source: string): CodeDiagnostic[] {
   const diags: CodeDiagnostic[] = [];
   const stack: Array<{ tag: string; line: number; col: number }> = [];
-  const stripped = source.replace(/<!--[\s\S]*?-->/g, (m) => m.replace(/[^\n]/g, ' '));
+  // Strip comments and inline <script>/<style> bodies while preserving line numbers
+  const preserveNewlines = (m: string) => m.replace(/[^\n]/g, ' ');
+  const stripped = source
+    .replace(/<!--[\s\S]*?-->/g, preserveNewlines)
+    .replace(/(<script\b[^>]*>)([\s\S]*?)(<\/script>)/gi, (_m, open, body, close) => open + preserveNewlines(body) + close)
+    .replace(/(<style\b[^>]*>)([\s\S]*?)(<\/style>)/gi, (_m, open, body, close) => open + preserveNewlines(body) + close);
   const tagRe = /<(\/?)([A-Za-z][A-Za-z0-9-]*)([^>]*?)(\/?)>/g;
 
   let m: RegExpExecArray | null;
@@ -311,17 +387,39 @@ export function analyzeYamlCode(source: string): CodeDiagnostic[] {
   const diags: CodeDiagnostic[] = [];
   const seenRoot = new Set<string>();
   const lines = source.split('\n');
+  let blockScalarIndent = -1;
+
   for (let i = 0; i < lines.length; i++) {
     const raw = lines[i];
-    if (!raw.trim() || raw.trim().startsWith('#')) continue;
-    if (/^\t+/.test(raw)) {
-      pushDiag(diags, { line: i + 1, col: 1, endCol: raw.search(/\S/) + 1, severity: 'error', source: 'yaml', message: 'YAML does not allow tabs for indentation — use spaces.' });
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+
+    const indent = raw.search(/\S/);
+    if (blockScalarIndent >= 0) {
+      if (indent > blockScalarIndent) continue;
+      blockScalarIndent = -1;
     }
+
+    if (/^\t+/.test(raw)) {
+      pushDiag(diags, { line: i + 1, col: 1, endCol: indent + 1, severity: 'error', source: 'yaml', message: 'YAML does not allow tabs for indentation — use spaces.' });
+    }
+
+    // Track multiline block scalars (`|` / `>`) so embedded shell/code lines are not checked as YAML mappings
+    if (/:\s*[|>][+-]?\d*\s*(#.*)?$/.test(trimmed)) {
+      blockScalarIndent = indent;
+    }
+
     const colonMatch = raw.match(/^(\s*)([A-Za-z0-9_.-]+):([^\s].*)$/);
-    if (colonMatch && !/^https?:/.test(colonMatch[2] + ':' + colonMatch[3])) {
+    if (
+      colonMatch &&
+      !/^(https?|ftp|mailto|ssh|git):/i.test(colonMatch[2] + ':' + colonMatch[3]) &&
+      !trimmed.startsWith('- ') &&
+      !trimmed.includes('${{')
+    ) {
       const col = colonMatch[1].length + colonMatch[2].length + 1;
       pushDiag(diags, { line: i + 1, col, endCol: col + 2, severity: 'error', source: 'yaml', message: 'Expected a space after ":" in YAML mapping.' });
     }
+
     const rootKey = raw.match(/^([A-Za-z0-9_.-]+)\s*:/);
     if (rootKey) {
       if (seenRoot.has(rootKey[1])) {
@@ -337,21 +435,53 @@ export function analyzeTomlCode(source: string): CodeDiagnostic[] {
   const diags: CodeDiagnostic[] = [];
   const seenTables = new Set<string>();
   const lines = source.split('\n');
+  let bracketDepth = 0;
+  let multilineQuote: '"""' | "'''" | null = null;
+
   for (let i = 0; i < lines.length; i++) {
-    const trimmed = lines[i].trim();
+    const rawLine = lines[i];
+    const trimmed = rawLine.trim();
     if (!trimmed || trimmed.startsWith('#')) continue;
+
+    // Handle triple-quoted multiline TOML strings
+    if (multilineQuote) {
+      if (trimmed.includes(multilineQuote)) multilineQuote = null;
+      continue;
+    }
+
+    // Strip inline comments outside quoted strings before counting brackets
+    const codeOnly = trimmed.replace(/"(?:\\.|[^"\\])*"|'(?:[^']*)'/g, '""').replace(/#.*$/, '').trim();
+
+    if (bracketDepth > 0) {
+      const opens = (codeOnly.match(/[\[{]/g) ?? []).length;
+      const closes = (codeOnly.match(/[\]}]/g) ?? []).length;
+      bracketDepth = Math.max(0, bracketDepth + opens - closes);
+      continue;
+    }
+
     if (trimmed.startsWith('[')) {
-      if (!trimmed.endsWith(']')) {
+      if (!codeOnly.endsWith(']')) {
         pushDiag(diags, { line: i + 1, severity: 'error', source: 'toml', message: 'Unclosed TOML table header — missing "]".' });
-      } else if (!trimmed.startsWith('[[')) {
-        const name = trimmed.slice(1, -1).trim();
+      } else if (!codeOnly.startsWith('[[')) {
+        const name = codeOnly.slice(1, -1).trim();
         if (seenTables.has(name)) {
           pushDiag(diags, { line: i + 1, severity: 'error', source: 'toml', symbol: name, message: `Duplicate TOML table [${name}].` });
         }
         seenTables.add(name);
       }
-    } else if (!trimmed.includes('=')) {
+    } else if (!codeOnly.includes('=')) {
       pushDiag(diags, { line: i + 1, severity: 'error', source: 'toml', message: 'Expected "key = value" pair in TOML.' });
+    } else {
+      if ((rawLine.match(/"""/g) ?? []).length % 2 === 1) {
+        multilineQuote = '"""';
+      } else if ((rawLine.match(/'''/g) ?? []).length % 2 === 1) {
+        multilineQuote = "'''";
+      } else {
+        const rhs = codeOnly.slice(codeOnly.indexOf('=') + 1);
+        const opens = (rhs.match(/[\[{]/g) ?? []).length;
+        const closes = (rhs.match(/[\]}]/g) ?? []).length;
+        bracketDepth = Math.max(0, opens - closes);
+      }
     }
   }
   return diags;

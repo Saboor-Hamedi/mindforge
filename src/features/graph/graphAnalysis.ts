@@ -14,14 +14,16 @@ export type GraphNodeFilter = 'all' | 'hotspots' | 'orphans' | 'cycles';
 const DEPENDENCY_KINDS = new Set<GraphEdgeKind>(['import', 'symbol', 'wikilink', 'sql']);
 
 const FOLDER_COLOR_SWATCHES = [
-  '#58A6FF',
-  '#2DD4BF',
-  '#A78BFA',
-  '#4ADE80',
-  '#FBBF24',
-  '#38BDF8',
-  '#C084FC',
-  '#8FA8C8',
+  '#38BDF8', // Sky
+  '#34D399', // Emerald
+  '#A78BFA', // Violet
+  '#FBBF24', // Amber
+  '#FB7185', // Rose
+  '#2DD4BF', // Teal
+  '#FB923C', // Orange
+  '#818CF8', // Indigo
+  '#22D3EE', // Cyan
+  '#A3E635', // Lime
 ];
 
 export interface CycleAnalysis {
@@ -212,37 +214,61 @@ export function computeBlastRadius(g: ActiveGraph, rootId: string): BlastRadiusR
   return { affectedNodeIds, affectedEdgeIds, directDependentIds };
 }
 
-/** Compute dependency-only degree per node (ignores folder containment edges). */
-export function computeDependencyMetrics(g: ActiveGraph): {
+/**
+ * Compute dependency-only degree per node (ignores folder containment edges).
+ * Accepts optional `fullRawEdges` so turning off edge layers in the UI never wipes out
+ * hotspot/orphan metrics or turns every node colorless.
+ */
+export function computeDependencyMetrics(
+  g: ActiveGraph,
+  fullRawEdges?: ReadonlyArray<{ from: string; to: string; kind: GraphEdgeKind }>
+): {
   depDegree: Int32Array;
   hotspotIds: Set<string>;
   orphanIds: Set<string>;
 } {
   const n = g.nodes.length;
   const depDegree = new Int32Array(n);
+
+  let countedActiveDep = 0;
   for (const e of g.edges) {
     if (!DEPENDENCY_KINDS.has(e.kind)) continue;
     depDegree[e.fromIdx]++;
     depDegree[e.toIdx]++;
+    countedActiveDep++;
   }
 
-  const fileDegrees: number[] = [];
-  for (let i = 0; i < n; i++) {
-    if (g.nodes[i].kind === 'file' && depDegree[i] > 0) fileDegrees.push(depDegree[i]);
+  // If the user hid all dependency edge layers, fall back to full topology edges
+  // so Hotspots/Orphans remain meaningful instead of dimming every node to zero.
+  if (countedActiveDep === 0 && fullRawEdges && fullRawEdges.length > 0) {
+    for (const e of fullRawEdges) {
+      if (!DEPENDENCY_KINDS.has(e.kind)) continue;
+      const fi = g.idxMap.get(e.from);
+      const ti = g.idxMap.get(e.to);
+      if (fi === undefined || ti === undefined || fi === ti) continue;
+      depDegree[fi]++;
+      depDegree[ti]++;
+    }
   }
-  fileDegrees.sort((a, b) => b - a);
-  const cutoff =
-    fileDegrees.length > 0
-      ? Math.max(3, fileDegrees[Math.min(fileDegrees.length - 1, Math.floor(fileDegrees.length * 0.2))])
-      : 3;
 
-  const hotspotIds = new Set<string>();
+  const rankedFiles: Array<{ id: string; deg: number }> = [];
   const orphanIds = new Set<string>();
   for (let i = 0; i < n; i++) {
     const node = g.nodes[i];
     if (node.kind !== 'file') continue;
     if (depDegree[i] === 0) orphanIds.add(node.id);
-    else if (depDegree[i] >= cutoff) hotspotIds.add(node.id);
+    else rankedFiles.push({ id: node.id, deg: depDegree[i] });
+  }
+
+  rankedFiles.sort((a, b) => b.deg - a.deg);
+  const hotspotIds = new Set<string>();
+  if (rankedFiles.length > 0) {
+    // Highlight only the true top architectural hubs (top 10%, capped at 18 files)
+    const maxHotspots = Math.min(18, Math.max(4, Math.ceil(rankedFiles.length * 0.1)));
+    const minDeg = Math.max(3, rankedFiles[Math.min(rankedFiles.length - 1, maxHotspots - 1)].deg);
+    for (let i = 0; i < rankedFiles.length && hotspotIds.size < maxHotspots; i++) {
+      if (rankedFiles[i].deg >= minDeg) hotspotIds.add(rankedFiles[i].id);
+    }
   }
   return { depDegree, hotspotIds, orphanIds };
 }
@@ -279,18 +305,18 @@ export function resolveNodeColor(
   }
   if (colorBy === 'size') {
     const lines = node.lineCount ?? 0;
-    if (node.kind !== 'file') return { hex: '#7DA6DE', rgb: hexToRgb01('#7DA6DE') };
-    if (lines >= 500) return { hex: '#F59E0B', rgb: hexToRgb01('#F59E0B') };
-    if (lines >= 220) return { hex: '#38BDF8', rgb: hexToRgb01('#38BDF8') };
-    if (lines >= 80) return { hex: '#2DD4BF', rgb: hexToRgb01('#2DD4BF') };
-    return { hex: '#64748B', rgb: hexToRgb01('#64748B') };
+    if (node.kind !== 'file') return { hex: '#818CF8', rgb: hexToRgb01('#818CF8') };
+    if (lines >= 500) return { hex: '#FB7185', rgb: hexToRgb01('#FB7185') };
+    if (lines >= 240) return { hex: '#F59E0B', rgb: hexToRgb01('#F59E0B') };
+    if (lines >= 90) return { hex: '#38BDF8', rgb: hexToRgb01('#38BDF8') };
+    return { hex: '#34D399', rgb: hexToRgb01('#34D399') };
   }
   if (colorBy === 'git') {
     const status = gitStatusByPath?.[normalizeGitKey(node.path)];
     if (status === 'M') return { hex: '#FBBF24', rgb: hexToRgb01('#FBBF24') };
     if (status === 'A' || status === 'U') return { hex: '#34D399', rgb: hexToRgb01('#34D399') };
     if (status === 'D') return { hex: '#FB7185', rgb: hexToRgb01('#FB7185') };
-    return { hex: '#5C6B82', rgb: hexToRgb01('#5C6B82') };
+    return { hex: '#60A5FA', rgb: hexToRgb01('#60A5FA') };
   }
   return { hex: node.color, rgb: node.rgb };
 }

@@ -116,6 +116,7 @@ export function stepGraphPhysics(
 export function packEdgeAndFlowBuffers(params: {
   g: ActiveGraph;
   sim: GraphSimState;
+  layoutMode: string;
   canBatchGpu: boolean;
   edgePosScratch: Float32Array;
   edgeColScratch: Float32Array;
@@ -134,7 +135,7 @@ export function packEdgeAndFlowBuffers(params: {
   maxPulses: number;
 }): { gpuEdgeCount: number; accentEdges: AccentEdgeItem[]; flowEdgeCache: FlowEdgeCache[] } {
   const {
-    g, sim, canBatchGpu, edgePosScratch, edgeColScratch, focusIdx, hopDepth,
+    g, sim, layoutMode, canBatchGpu, edgePosScratch, edgeColScratch, focusIdx, hopDepth,
     directNeighbors, focusNeighbors, hasPathHighlight, pathEdges, blastOn, blastEdges,
     nodeFilter, cycleEdges, hotspots, flowOn, maxPulses,
   } = params;
@@ -143,7 +144,15 @@ export function packEdgeAndFlowBuffers(params: {
   const flowEdgeCache: FlowEdgeCache[] = [];
   let gpuEdgeCount = 0;
 
-  for (let i = 0; i < g.edges.length; i++) {
+  // Density-adaptive idle opacity keeps lines a clean backdrop even when all layers are enabled
+  const edgeTotal = g.edges.length;
+  const structuredCalm = layoutMode === 'hierarchy' ? 0.62 : layoutMode === 'radial' ? 0.72 : 1.0;
+  const baseDepAlpha =
+    (edgeTotal > 750 ? 0.1 : edgeTotal > 300 ? 0.15 : edgeTotal > 100 ? 0.22 : 0.34) * structuredCalm;
+  const baseStructAlpha =
+    (edgeTotal > 750 ? 0.065 : edgeTotal > 300 ? 0.1 : edgeTotal > 100 ? 0.14 : 0.2) * structuredCalm;
+
+  for (let i = 0; i < edgeTotal; i++) {
     const e = g.edges[i];
     const isDirectFocus = focusIdx !== -1 && (e.fromIdx === focusIdx || e.toIdx === focusIdx);
     const isTwoHopFocus =
@@ -157,13 +166,27 @@ export function packEdgeAndFlowBuffers(params: {
     const isCycleEdge = nodeFilter === 'cycles' && Boolean(cycleEdges?.has(e.id));
 
     let alpha =
-      focusIdx === -1 ? (e.kind === 'structure' ? 0.2 : 0.42) : isDirectFocus ? 0.92 : isTwoHopFocus ? 0.4 : 0.04;
-    if (hasPathHighlight) alpha = isPathEdge ? 0.98 : 0.045;
-    else if (blastOn) alpha = isBlastEdge ? 0.94 : 0.04;
-    else if (nodeFilter === 'cycles') alpha = isCycleEdge ? 0.92 : 0.04;
-    else if (nodeFilter === 'orphans') alpha = 0.05;
+      focusIdx === -1
+        ? e.kind === 'structure'
+          ? baseStructAlpha
+          : baseDepAlpha
+        : isDirectFocus
+          ? 0.92
+          : isTwoHopFocus
+            ? 0.34
+            : 0.03;
+
+    if (hasPathHighlight) alpha = isPathEdge ? 0.96 : 0.03;
+    else if (blastOn) alpha = isBlastEdge ? 0.94 : 0.03;
+    else if (nodeFilter === 'cycles') alpha = isCycleEdge ? 0.9 : 0.025;
+    else if (nodeFilter === 'orphans') alpha = 0.035;
     else if (nodeFilter === 'hotspots') {
-      alpha = hotspots?.has(e.from) || hotspots?.has(e.to) ? Math.max(alpha, 0.52) : 0.045;
+      const bothHot = Boolean(hotspots?.has(e.from) && hotspots?.has(e.to));
+      const oneHot = Boolean(hotspots?.has(e.from) || hotspots?.has(e.to));
+      if (isDirectFocus) alpha = 0.9;
+      else if (bothHot) alpha = 0.42;
+      else if (oneHot && edgeTotal <= 140) alpha = 0.14;
+      else alpha = 0.025;
     }
 
     let [r, gr, b] = EDGE_COLORS[e.kind];
@@ -197,7 +220,7 @@ export function packEdgeAndFlowBuffers(params: {
     } else {
       accentEdges.push({
         idx: i, r, g: gr, b, alpha,
-        width: isPathEdge ? 2.6 : isBlastEdge || isCycleEdge ? 2.1 : isDirectFocus ? 1.9 : e.kind === 'structure' ? 1 : 1.2,
+        width: isPathEdge ? 2.6 : isBlastEdge || isCycleEdge ? 2.1 : isDirectFocus ? 1.95 : e.kind === 'structure' ? 0.9 : 1.15,
         arrow: (isDirectFocus || isPathEdge || isBlastEdge || isCycleEdge) && e.kind !== 'structure',
         direct: isDirectFocus,
       });
@@ -263,6 +286,10 @@ export function packNodeBuffers(params: {
     nodeGlowScratch, nodePinScratch,
   } = params;
 
+  const hasHotspots = Boolean(hotspots && hotspots.size > 0);
+  const hasOrphans = Boolean(orphans && orphans.size > 0);
+  const hasCycles = Boolean(cycleNodes && cycleNodes.size > 0);
+
   const count = g.nodes.length;
   for (let i = 0; i < count; i++) {
     const n = g.nodes[i];
@@ -274,30 +301,32 @@ export function packNodeBuffers(params: {
     const isInBlast = Boolean(blastOn && blastNodes?.has(n.id));
     const isInCycle = nodeFilter === 'cycles' && Boolean(cycleNodes?.has(n.id));
 
+    // If a focus filter has zero matches (e.g. no cycles exist), keep nodes clearly visible
+    // instead of turning the entire canvas into colorless faded dots.
     let filterMatch = true;
-    if (nodeFilter === 'hotspots') filterMatch = Boolean(hotspots?.has(n.id));
-    else if (nodeFilter === 'orphans') filterMatch = Boolean(orphans?.has(n.id));
-    else if (nodeFilter === 'cycles') filterMatch = isInCycle;
+    if (nodeFilter === 'hotspots' && hasHotspots) filterMatch = Boolean(hotspots?.has(n.id));
+    else if (nodeFilter === 'orphans' && hasOrphans) filterMatch = Boolean(orphans?.has(n.id));
+    else if (nodeFilter === 'cycles' && hasCycles) filterMatch = isInCycle;
 
-    let alpha = 0.96;
-    if (searchMatchMask[i] !== 1 || !filterMatch) alpha = 0.14;
-    else if (hasPathHighlight) alpha = isInPath ? 1 : 0.14;
-    else if (blastOn) alpha = isInBlast ? 1 : 0.12;
-    else if (focusIdx !== -1 && !isFocus && !isTwoHop) alpha = 0.18;
-    else if (focusIdx !== -1 && !isFocus && !isDirect && isTwoHop) alpha = 0.65;
+    let alpha = 0.98;
+    if (searchMatchMask[i] !== 1 || !filterMatch) alpha = 0.28;
+    else if (hasPathHighlight) alpha = isInPath ? 1 : 0.26;
+    else if (blastOn) alpha = isInBlast ? 1 : 0.24;
+    else if (focusIdx !== -1 && !isFocus && !isTwoHop) alpha = 0.3;
+    else if (focusIdx !== -1 && !isFocus && !isDirect && isTwoHop) alpha = 0.72;
 
     nodePosScratch[i * 2] = sim.px[i];
     nodePosScratch[i * 2 + 1] = sim.py[i];
     nodeSizeScratch[i] =
-      n.radius * (isFocus || isInPath ? 1.32 : isInBlast || isDirect ? 1.12 : isActiveFile ? 1.14 : 1.0);
+      n.radius * (isFocus || isInPath ? 1.32 : isInBlast || isDirect ? 1.14 : isActiveFile ? 1.15 : 1.0);
     nodeGlowScratch[i] =
       isFocus || isInPath ? 1.0
         : isInBlast ? 0.85
-          : isActiveFile ? 0.72
-            : dirtyGitMask[i] === 1 ? 0.65
+          : isActiveFile ? 0.76
+            : dirtyGitMask[i] === 1 ? 0.62
               : isInCycle ? 0.82
-                : isDirect ? 0.56
-                  : isTwoHop ? 0.25 : 0.1;
+                : isDirect ? 0.58
+                  : isTwoHop ? 0.26 : 0.1;
     nodePinScratch[i] = pinned.has(n.id) ? 1.0 : 0.0;
     nodeColScratch[i * 4] = isInPath ? 0.13 : resolvedRgb[i * 3];
     nodeColScratch[i * 4 + 1] = isInPath ? 0.83 : resolvedRgb[i * 3 + 1];

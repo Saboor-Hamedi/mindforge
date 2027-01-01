@@ -47,10 +47,10 @@ export function analyzeUniversalCode(
     return analyzeLuaCode(source, filePath, workspaceFiles);
   }
   if (language === 'typescript' || ext === 'ts' || ext === 'tsx' || ext === 'mts' || ext === 'cts') {
-    return analyzeJsTsCode(source, true);
+    return analyzeJsTsCode(source, true, filePath);
   }
   if (language === 'javascript' || ext === 'js' || ext === 'jsx' || ext === 'mjs' || ext === 'cjs') {
-    return analyzeJsTsCode(source, false);
+    return analyzeJsTsCode(source, false, filePath);
   }
   if (language === 'css' || ext === 'css' || ext === 'scss') {
     return analyzeCssCode(source);

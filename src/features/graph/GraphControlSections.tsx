@@ -114,10 +114,18 @@ interface LayoutFilterColorProps {
 }
 
 const LAYOUT_OPTIONS = [
-  { id: 'force', label: 'Force', icon: Compass, key: '1' },
-  { id: 'radial', label: 'Radial', icon: Orbit, key: '2' },
-  { id: 'hierarchy', label: 'Layers', icon: GitBranch, key: '3' },
+  { id: 'force', label: 'Force', icon: Compass, key: '1', tip: 'Organic force-clustered map' },
+  { id: 'radial', label: 'Radial', icon: Orbit, key: '2', tip: 'Core hubs in center, modules & leaves on outer rings' },
+  { id: 'hierarchy', label: 'Layers', icon: GitBranch, key: '3', tip: 'Top-to-bottom tiers: Views → Core Logic → Utilities' },
 ] as const;
+
+const EDGE_LAYER_TIPS: Record<GraphEdgeKind, string> = {
+  structure: 'Show folder nodes and folder containment lines',
+  import: 'Show direct file-to-file import dependencies',
+  symbol: 'Show cross-file exported symbol references',
+  wikilink: 'Show [[wikilink]] connections in docs and comments',
+  sql: 'Show SQL table and schema references',
+};
 
 const COLOR_OPTIONS = [
   { id: 'language', label: 'Language' },
@@ -163,7 +171,7 @@ export const LayoutFilterColorSection = React.memo<LayoutFilterColorProps>(({
                 key={m.id}
                 type="button"
                 onClick={() => onSetLayoutMode(m.id)}
-                data-tooltip={`${m.label} layout`}
+                data-tooltip={m.tip}
                 data-shortcut={m.key}
                 className="flex cursor-pointer items-center justify-center gap-1 rounded-[5px] px-2 py-1 font-medium whitespace-nowrap transition-colors hover:bg-[var(--mf-hover)]"
                 style={{
@@ -292,6 +300,7 @@ export const LayersDisplaySection = React.memo<LayersDisplayProps>(({
                 key={kind}
                 type="button"
                 onClick={() => onToggleLayer(kind)}
+                data-tooltip={EDGE_LAYER_TIPS[kind]}
                 className="flex cursor-pointer items-center gap-1.5 rounded-[5px] px-2 py-1 font-medium whitespace-nowrap transition-colors"
                 style={{
                   backgroundColor: active ? hexWithAlpha(palette.surface, 0.92) : 'transparent',

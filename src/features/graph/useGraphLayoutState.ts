@@ -298,7 +298,7 @@ export function useGraphLayoutState(params: UseGraphLayoutStateParams) {
     const nextLayout = saved?.layoutMode ?? 'force';
     prevLayoutModeRef.current = nextLayout;
     setLayoutMode(nextLayout);
-    setColorBy(saved?.colorBy ?? 'language');
+    setColorBy(saved?.colorBy ?? 'folder');
     setSidebarOpen(saved?.sidebarOpen ?? false);
     setPinnedIds(new Set(saved?.pinnedIds ?? []));
     setCollapsedFolderIds(new Set(saved?.collapsedFolderIds ?? []));
@@ -388,7 +388,8 @@ export function useGraphLayoutState(params: UseGraphLayoutStateParams) {
     const vy = new Float32Array(count);
 
     const folders = fullNodes.map((n, i) => ({ n, i })).filter((x) => x.n.kind === 'folder');
-    const folderRadius = Math.max(135, Math.min(680, folders.length * 26));
+    // Generous spacing scaled by sqrt(count) prevents large repos from collapsing into one dense cluster
+    const folderRadius = Math.max(210, Math.min(1150, Math.sqrt(Math.max(1, count)) * 46));
     folders.forEach(({ i }, idx) => {
       const ang = (idx / Math.max(1, folders.length)) * Math.PI * 2 - Math.PI / 2;
       px[i] = Math.cos(ang) * folderRadius;
@@ -396,16 +397,18 @@ export function useGraphLayoutState(params: UseGraphLayoutStateParams) {
     });
 
     const placed = new Set<number>(folders.map((f) => f.i));
+    const childSpread = count > 200 ? 128 : 96;
     fullNodes.forEach((n, i) => {
       if (placed.has(i)) return;
       const parentIdx = n.parentId ? fullTopology.nodeIndex.get(n.parentId) : undefined;
       if (parentIdx !== undefined && placed.has(parentIdx)) {
         const ang = (i * 2.39996) % (Math.PI * 2);
-        px[i] = px[parentIdx] + Math.cos(ang) * 84;
-        py[i] = py[parentIdx] + Math.sin(ang) * 84;
+        const rOff = childSpread * (0.65 + ((i % 5) * 0.16));
+        px[i] = px[parentIdx] + Math.cos(ang) * rOff;
+        py[i] = py[parentIdx] + Math.sin(ang) * rOff;
       } else {
         const ang = (i / Math.max(1, count)) * Math.PI * 2;
-        const r = 175 + (i % 3) * 40;
+        const r = 210 + (i % 4) * 58;
         px[i] = Math.cos(ang) * r;
         py[i] = Math.sin(ang) * r;
       }
@@ -416,11 +419,11 @@ export function useGraphLayoutState(params: UseGraphLayoutStateParams) {
     for (let i = 0; i < count; i++) fullRadii[i] = fullNodes[i].radius;
 
     const bh = barnesHutRef.current!;
-    const preWarmSteps = count > 1000 ? 8 : count > 300 ? 12 : count > 100 ? 18 : 26;
+    const preWarmSteps = count > 1000 ? 12 : count > 300 ? 20 : count > 100 ? 26 : 32;
     const preTheta = count > 600 ? 0.92 : 0.78;
     const rawEdges = fullTopology.rawEdges;
     for (let step = 0; step < preWarmSteps; step++) {
-      bh.applyRepulsion(px, py, vx, vy, fullRadii, count, 2800, 62, preTheta, 1.0);
+      bh.applyRepulsion(px, py, vx, vy, fullRadii, count, 4200, 82, preTheta, 1.0);
       for (let ei = 0; ei < rawEdges.length; ei++) {
         const e = rawEdges[ei];
         const fi = fullTopology.nodeIndex.get(e.from);
@@ -429,8 +432,8 @@ export function useGraphLayoutState(params: UseGraphLayoutStateParams) {
         const dx = px[ti] - px[fi];
         const dy = py[ti] - py[fi];
         const d = Math.max(1, Math.sqrt(dx * dx + dy * dy));
-        const ideal = e.kind === 'structure' ? 104 : e.kind === 'sql' ? 120 : 164;
-        const k = e.kind === 'structure' ? 0.055 : 0.022;
+        const ideal = e.kind === 'structure' ? 124 : e.kind === 'sql' ? 140 : 196;
+        const k = e.kind === 'structure' ? 0.048 : 0.018;
         const f = (d - ideal) * k;
         const fx = (dx / d) * f;
         const fy = (dy / d) * f;
@@ -440,10 +443,10 @@ export function useGraphLayoutState(params: UseGraphLayoutStateParams) {
         vy[ti] -= fy;
       }
       for (let i = 0; i < count; i++) {
-        vx[i] = (vx[i] - px[i] * 0.0055) * 0.66;
-        vy[i] = (vy[i] - py[i] * 0.0055) * 0.66;
-        px[i] += Math.max(-16, Math.min(16, vx[i]));
-        py[i] += Math.max(-16, Math.min(16, vy[i]));
+        vx[i] = (vx[i] - px[i] * 0.0042) * 0.68;
+        vy[i] = (vy[i] - py[i] * 0.0042) * 0.68;
+        px[i] += Math.max(-24, Math.min(24, vx[i]));
+        py[i] += Math.max(-24, Math.min(24, vy[i]));
       }
     }
 
@@ -565,18 +568,27 @@ export function useGraphLayoutState(params: UseGraphLayoutStateParams) {
     prevGraphNodesRef.current = nextNodes;
     sim.px = px;
     sim.py = py;
-    sim.tx = tx;
-    sim.ty = ty;
+    if (layoutModeRef.current !== 'force') {
+      const structured = computeStructuredTargets(layoutModeRef.current, graph);
+      sim.tx = structured.tx;
+      sim.ty = structured.ty;
+      sim.radialRings = structured.radialRings;
+      sim.layerBands = structured.layerBands;
+      sim.energy = 0.65;
+    } else {
+      sim.tx = tx;
+      sim.ty = ty;
+      sim.energy = 0;
+    }
     sim.vx = new Float32Array(count);
     sim.vy = new Float32Array(count);
     sim.radii = radii;
     sim.labelPriority = labelPriority;
-    sim.energy = 0;
     sim.dragIdx = -1;
     sim.hoveredIdx = prevHoveredId ? (graph.idxMap.get(prevHoveredId) ?? -1) : -1;
     spatialHashRef.current?.rebuild(px, py, count);
     wakeLoop();
-  }, [graph, simRef, spatialHashRef, snapshotPositions, wakeLoop]);
+  }, [graph, layoutModeRef, simRef, spatialHashRef, snapshotPositions, wakeLoop]);
 
   useEffect(() => {
     if (prevLayoutModeRef.current === layoutMode) return;
