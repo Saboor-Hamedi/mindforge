@@ -325,14 +325,15 @@ export class SpatialHashGrid {
     scale: number
   ): number {
     const inv = this.invCell;
-    const maxHitWorld = Math.max(24, 24 / Math.max(0.25, scale));
-    const searchCells = Math.min(4, Math.max(1, Math.ceil(maxHitWorld * inv)));
+    const safeScale = Math.max(0.06, scale);
+    const padWorld = 11 / safeScale;
+    const maxHitWorld = Math.max(20, 20 / safeScale) + padWorld;
+    const searchCells = Math.min(8, Math.max(1, Math.ceil(maxHitWorld * inv)));
     const cgx = Math.floor(wx * inv);
     const cgy = Math.floor(wy * inv);
 
     let best = -1;
-    let bestDistSq = Infinity;
-    const scaleClamped = Math.max(0.35, scale);
+    let bestScore = Infinity;
 
     for (let ox = -searchCells; ox <= searchCells; ox++) {
       for (let oy = -searchCells; oy <= searchCells; oy++) {
@@ -343,10 +344,15 @@ export class SpatialHashGrid {
           const dx = px[i] - wx;
           const dy = py[i] - wy;
           const d2 = dx * dx + dy * dy;
-          const hitR = Math.max(15, radii[i] * 1.42) / scaleClamped;
-          if (d2 <= hitR * hitR && d2 < bestDistSq) {
-            best = i;
-            bestDistSq = d2;
+          const visualWorldR = Math.max(radii[i], 3.5 / safeScale);
+          const hitR = visualWorldR + padWorld;
+          if (d2 <= hitR * hitR) {
+            // Prefer nodes whose visual center is closest relative to their radius.
+            const score = Math.sqrt(d2) - visualWorldR * 0.35;
+            if (score < bestScore) {
+              best = i;
+              bestScore = score;
+            }
           }
         }
       }

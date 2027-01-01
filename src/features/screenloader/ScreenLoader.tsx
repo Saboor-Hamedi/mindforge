@@ -10,7 +10,6 @@ import {
   getScreenLoaderVars,
   SCREEN_LOADER_DOT_COUNT,
   SCREEN_LOADER_DOT_DELAY_MS,
-  SCREEN_LOADER_ICON,
 } from './utils/screenloader';
 import './screenloader.css';
 
@@ -45,20 +44,19 @@ export const ScreenLoader: React.FC<ScreenLoaderProps> = React.memo(
         }
       }}
     >
-      <img
-        src={SCREEN_LOADER_ICON}
-        alt=""
-        draggable={false}
-        className="mf-screenloader__mark"
-      />
-      <div className="mf-screenloader__dots" aria-hidden="true">
-        {Array.from({ length: SCREEN_LOADER_DOT_COUNT }).map((_, i) => (
-          <span
-            key={i}
-            className="mf-screenloader__dot"
-            style={{ animationDelay: `${i * SCREEN_LOADER_DOT_DELAY_MS}ms` }}
-          />
-        ))}
+      <div className="mf-screenloader__pulse" aria-hidden="true">
+        <span className="mf-screenloader__ring mf-screenloader__ring--outer" />
+        <span className="mf-screenloader__ring mf-screenloader__ring--mid" />
+        <span className="mf-screenloader__ring mf-screenloader__ring--inner" />
+        <div className="mf-screenloader__dots">
+          {Array.from({ length: SCREEN_LOADER_DOT_COUNT }).map((_, i) => (
+            <span
+              key={i}
+              className="mf-screenloader__dot"
+              style={{ animationDelay: `${i * SCREEN_LOADER_DOT_DELAY_MS}ms` }}
+            />
+          ))}
+        </div>
       </div>
     </div>
   )

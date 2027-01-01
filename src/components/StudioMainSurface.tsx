@@ -22,10 +22,7 @@ import { loadTabs } from '../utils/storage';
 import { popPreviousAppMode, recordAppModeTransition } from '../utils/appModeHistory';
 import { hexWithAlpha } from '../data/themes';
 import { GlobalViewLoader } from './ui/GlobalViewLoader';
-
-const KnowledgeGraphView = React.lazy(() =>
-  import('./KnowledgeGraphView').then((m) => ({ default: m.KnowledgeGraphView }))
-);
+import { KnowledgeGraphView } from './KnowledgeGraphView';
 const DatabaseSchemaDiagram = React.lazy(() =>
   import('../features/sql/DatabaseSchemaDiagram').then((m) => ({ default: m.DatabaseSchemaDiagram }))
 );
@@ -144,6 +141,7 @@ export const StudioMainSurface: React.FC<StudioMainSurfaceProps> = ({
   const prevAppModeRef = useRef<AppMode>(appMode);
   const [hasOpenedSettings, setHasOpenedSettings] = useState(appMode === 'settings');
   const [hasOpenedMarketplace, setHasOpenedMarketplace] = useState(appMode === 'marketplace');
+  const [hasOpenedGraph, setHasOpenedGraph] = useState(appMode === 'graph');
 
   useEffect(() => {
     if (prevAppModeRef.current !== appMode) {
@@ -152,12 +150,14 @@ export const StudioMainSurface: React.FC<StudioMainSurfaceProps> = ({
     }
     if (appMode === 'settings') setHasOpenedSettings(true);
     if (appMode === 'marketplace') setHasOpenedMarketplace(true);
+    if (appMode === 'graph') setHasOpenedGraph(true);
   }, [appMode]);
 
   const showSettings = hasOpenedSettings || appMode === 'settings';
   const showMarketplace = hasOpenedMarketplace || appMode === 'marketplace';
+  const showGraph = hasOpenedGraph || appMode === 'graph';
   const isSecondaryStudio =
-    appMode !== 'normal' && appMode !== 'settings' && appMode !== 'marketplace';
+    appMode !== 'normal' && appMode !== 'settings' && appMode !== 'marketplace' && appMode !== 'graph';
 
   return (
     <main
@@ -244,36 +244,42 @@ export const StudioMainSurface: React.FC<StudioMainSurfaceProps> = ({
         </div>
       )}
 
+      {showGraph && (
+        <div className={appMode === 'graph' ? 'flex min-h-0 min-w-0 flex-1 flex-col' : 'hidden'}>
+          {!settings.zenMode && tabBarNode}
+          <KnowledgeGraphView
+            isActive={appMode === 'graph'}
+            nodes={nodes}
+            files={files}
+            activeFileId={activeFileId}
+            excludePatterns={settings.excludePatterns}
+            palette={palette}
+            fontFamily={settings.fontFamily}
+            onOpenFile={(id) => {
+              openFileById(id);
+              updateSettings({ sidebarOpen: true });
+              window.setTimeout(() => {
+                window.dispatchEvent(new CustomEvent('mindforge:reveal-node', { detail: { nodeId: id } }));
+              }, 40);
+            }}
+            onOpenFolder={(folderId) => {
+              setAppMode('normal');
+              updateSettings({ sidebarOpen: true });
+              window.setTimeout(() => {
+                window.dispatchEvent(new CustomEvent('mindforge:reveal-node', { detail: { nodeId: folderId } }));
+              }, 60);
+            }}
+            onClose={() => setAppMode(popPreviousAppMode('graph'))}
+          />
+        </div>
+      )}
+
       {isSecondaryStudio && (
         <Suspense fallback={<GlobalViewLoader palette={palette} />}>
         <>
-          {/* Keep EditorTabBar visible on tab-based studio views (Project Graph, Schema Graph, Docs, Changelog, Stats, Help, Scan) */}
+          {/* Keep EditorTabBar visible on tab-based studio views (Schema Graph, Docs, Changelog, Stats, Help, Scan) */}
           {!settings.zenMode && tabBarNode}
-          {appMode === 'graph' ? (
-        <KnowledgeGraphView
-          nodes={nodes}
-          files={files}
-          activeFileId={activeFileId}
-          excludePatterns={settings.excludePatterns}
-          palette={palette}
-          fontFamily={settings.fontFamily}
-          onOpenFile={(id) => {
-            openFileById(id);
-            updateSettings({ sidebarOpen: true });
-            window.setTimeout(() => {
-              window.dispatchEvent(new CustomEvent('mindforge:reveal-node', { detail: { nodeId: id } }));
-            }, 40);
-          }}
-          onOpenFolder={(folderId) => {
-            setAppMode('normal');
-            updateSettings({ sidebarOpen: true });
-            window.setTimeout(() => {
-              window.dispatchEvent(new CustomEvent('mindforge:reveal-node', { detail: { nodeId: folderId } }));
-            }, 60);
-          }}
-          onClose={() => setAppMode('normal')}
-        />
-      ) : appMode === 'schema' && schemaDiagramConn ? (
+          {appMode === 'schema' && schemaDiagramConn ? (
         <DatabaseSchemaDiagram
           connection={schemaDiagramConn}
           palette={palette}

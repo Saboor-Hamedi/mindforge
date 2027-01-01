@@ -26,6 +26,7 @@ import { GraphOverlays } from '../features/graph/GraphOverlays';
 import { GraphInspectorPanel } from '../features/graph/GraphInspectorPanel';
 
 interface KnowledgeGraphViewProps {
+  isActive?: boolean;
   nodes: WorkspaceNode[];
   files: FileWithPath[];
   activeFileId: string | null;
@@ -66,6 +67,7 @@ const INITIAL_SIM_STATE: GraphSimState = {
 };
 
 export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
+  isActive = true,
   nodes,
   files,
   activeFileId,
@@ -135,20 +137,39 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
   hopDepthRef.current = hopDepth;
   const pinnedIdsRef = useRef<Set<string>>(pinnedIds);
   pinnedIdsRef.current = pinnedIds;
+  const isActiveRef = useRef<boolean>(isActive);
+  isActiveRef.current = isActive;
+  const posByIdRef = useRef<Map<string, { x: number; y: number }>>(new Map());
+  const fullTopologyRef = useRef(fullTopology);
+  fullTopologyRef.current = fullTopology;
+  const prevGraphNodesRef = useRef<GraphNode[]>(graph.nodes);
+
+  // Save current positions by node ID so layer filtering preserves exact node coordinates.
+  const snapshotPositions = useCallback(() => {
+    const sim = simRef.current;
+    const prevNodes = prevGraphNodesRef.current;
+    const map = posByIdRef.current;
+    const n = Math.min(prevNodes.length, sim.px.length);
+    for (let i = 0; i < n; i++) {
+      map.set(prevNodes[i].id, { x: sim.px[i], y: sim.py[i] });
+    }
+  }, []);
 
   useEffect(() => {
     simRef.current.selectedIdx = selectedId ? (graph.idxMap.get(selectedId) ?? -1) : -1;
   }, [selectedId, graph.idxMap]);
 
-  // Initialize node positions and pre-warm Barnes-Hut layout whenever topology or resetTick changes
+  // Initialize node positions and pre-warm Barnes-Hut layout ONLY when workspace topology or resetTick changes.
+  // Toggling Links / Imports / Layers NEVER restarts physics or moves nodes!
   useEffect(() => {
-    const count = graph.nodes.length;
+    const fullNodes = fullTopology.nodeList;
+    const count = fullNodes.length;
     const px = new Float32Array(count);
     const py = new Float32Array(count);
     const vx = new Float32Array(count);
     const vy = new Float32Array(count);
 
-    const folders = graph.nodes.map((n, i) => ({ n, i })).filter((x) => x.n.kind === 'folder');
+    const folders = fullNodes.map((n, i) => ({ n, i })).filter((x) => x.n.kind === 'folder');
     const folderRadius = Math.max(145, folders.length * 30);
     folders.forEach(({ i }, idx) => {
       const ang = (idx / Math.max(1, folders.length)) * Math.PI * 2 - Math.PI / 2;
@@ -157,9 +178,9 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
     });
 
     const placed = new Set<number>(folders.map((f) => f.i));
-    graph.nodes.forEach((n, i) => {
+    fullNodes.forEach((n, i) => {
       if (placed.has(i)) return;
-      const parentIdx = n.parentId ? graph.idxMap.get(n.parentId) : undefined;
+      const parentIdx = n.parentId ? fullTopology.nodeIndex.get(n.parentId) : undefined;
       if (parentIdx !== undefined && placed.has(parentIdx)) {
         const ang = (i * 2.39996) % (Math.PI * 2);
         px[i] = px[parentIdx] + Math.cos(ang) * 92;
@@ -173,93 +194,176 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
       placed.add(i);
     });
 
-    const radii = new Float32Array(count);
-    const labelPriority = new Int32Array(count);
+    const fullRadii = new Float32Array(count);
     for (let i = 0; i < count; i++) {
-      radii[i] = graph.nodes[i].radius;
-      labelPriority[i] = i;
+      fullRadii[i] = fullNodes[i].radius;
     }
-    labelPriority.sort((a, b) => graph.nodes[b].degree - graph.nodes[a].degree);
 
     const bh = barnesHutRef.current!;
-    const preWarmSteps = count > 2500 ? 16 : count > 600 ? 28 : 50;
+    const preWarmSteps = count > 2500 ? 18 : count > 600 ? 32 : 60;
     const preTheta = count > 1000 ? 0.9 : 0.72;
+    const rawEdges = fullTopology.rawEdges;
     for (let step = 0; step < preWarmSteps; step++) {
-      bh.applyRepulsion(px, py, vx, vy, radii, count, 3200, 70, preTheta, 1.0);
-      for (let ei = 0; ei < graph.edges.length; ei++) {
-        const e = graph.edges[ei];
-        const dx = px[e.toIdx] - px[e.fromIdx];
-        const dy = py[e.toIdx] - py[e.fromIdx];
+      bh.applyRepulsion(px, py, vx, vy, fullRadii, count, 3000, 68, preTheta, 1.0);
+      for (let ei = 0; ei < rawEdges.length; ei++) {
+        const e = rawEdges[ei];
+        const fi = fullTopology.nodeIndex.get(e.from);
+        const ti = fullTopology.nodeIndex.get(e.to);
+        if (fi === undefined || ti === undefined) continue;
+        const dx = px[ti] - px[fi];
+        const dy = py[ti] - py[fi];
         const d = Math.max(1, Math.sqrt(dx * dx + dy * dy));
         const ideal = e.kind === 'structure' ? 108 : e.kind === 'sql' ? 124 : 172;
-        const k = e.kind === 'structure' ? 0.052 : 0.022;
+        const k = e.kind === 'structure' ? 0.052 : 0.02;
         const f = (d - ideal) * k;
         const fx = (dx / d) * f;
         const fy = (dy / d) * f;
-        vx[e.fromIdx] += fx;
-        vy[e.fromIdx] += fy;
-        vx[e.toIdx] -= fx;
-        vy[e.toIdx] -= fy;
+        vx[fi] += fx;
+        vy[fi] += fy;
+        vx[ti] -= fx;
+        vy[ti] -= fy;
       }
       for (let i = 0; i < count; i++) {
-        vx[i] = (vx[i] - px[i] * 0.005) * 0.7;
-        vy[i] = (vy[i] - py[i] * 0.005) * 0.7;
-        px[i] += Math.max(-18, Math.min(18, vx[i]));
-        py[i] += Math.max(-18, Math.min(18, vy[i]));
+        vx[i] = (vx[i] - px[i] * 0.005) * 0.66;
+        vy[i] = (vy[i] - py[i] * 0.005) * 0.66;
+        px[i] += Math.max(-16, Math.min(16, vx[i]));
+        py[i] += Math.max(-16, Math.min(16, vy[i]));
       }
     }
 
-    const structured = computeStructuredTargets(layoutModeRef.current, graph);
+    const posMap = new Map<string, { x: number; y: number }>();
+    for (let i = 0; i < count; i++) {
+      posMap.set(fullNodes[i].id, { x: px[i], y: py[i] });
+    }
+    posByIdRef.current = posMap;
+
+    // Project full coordinates onto the currently active subset
+    const activeNodes = graphRef.current.nodes;
+    const actCount = activeNodes.length;
+    const actPx = new Float32Array(actCount);
+    const actPy = new Float32Array(actCount);
+    const actRadii = new Float32Array(actCount);
+    const labelPriority = new Int32Array(actCount);
+    for (let i = 0; i < actCount; i++) {
+      const p = posMap.get(activeNodes[i].id);
+      actPx[i] = p ? p.x : 0;
+      actPy[i] = p ? p.y : 0;
+      actRadii[i] = activeNodes[i].radius;
+      labelPriority[i] = i;
+    }
+    labelPriority.sort((a, b) => activeNodes[b].degree - activeNodes[a].degree);
+
+    const structured = computeStructuredTargets(layoutModeRef.current, graphRef.current);
     if (layoutModeRef.current !== 'force') {
-      px.set(structured.tx);
-      py.set(structured.ty);
+      actPx.set(structured.tx);
+      actPy.set(structured.ty);
+      for (let i = 0; i < actCount; i++) {
+        posMap.set(activeNodes[i].id, { x: actPx[i], y: actPy[i] });
+      }
     }
 
-    simRef.current.px = px;
-    simRef.current.py = py;
+    prevGraphNodesRef.current = activeNodes;
+    simRef.current.px = actPx;
+    simRef.current.py = actPy;
     simRef.current.tx = structured.tx;
     simRef.current.ty = structured.ty;
-    simRef.current.vx = new Float32Array(count);
-    simRef.current.vy = new Float32Array(count);
-    simRef.current.radii = radii;
+    simRef.current.vx = new Float32Array(actCount);
+    simRef.current.vy = new Float32Array(actCount);
+    simRef.current.radii = actRadii;
     simRef.current.labelPriority = labelPriority;
-    simRef.current.energy = 0.48;
+    simRef.current.energy = layoutModeRef.current === 'force' ? 0.14 : 0;
     simRef.current.hoveredIdx = -1;
     simRef.current.dragIdx = -1;
-    spatialHashRef.current?.rebuild(px, py, count);
+    spatialHashRef.current?.rebuild(actPx, actPy, actCount);
 
-    if (count > 0 && containerRef.current) {
+    if (actCount > 0 && containerRef.current) {
       let minX = Infinity;
       let maxX = -Infinity;
       let minY = Infinity;
       let maxY = -Infinity;
-      for (let i = 0; i < count; i++) {
-        if (px[i] < minX) minX = px[i];
-        if (px[i] > maxX) maxX = px[i];
-        if (py[i] < minY) minY = py[i];
-        if (py[i] > maxY) maxY = py[i];
+      for (let i = 0; i < actCount; i++) {
+        if (actPx[i] < minX) minX = actPx[i];
+        if (actPx[i] > maxX) maxX = actPx[i];
+        if (actPy[i] < minY) minY = actPy[i];
+        if (actPy[i] > maxY) maxY = actPy[i];
       }
+      simRef.current.worldBounds = { minX: minX - 80, maxX: maxX + 80, minY: minY - 80, maxY: maxY + 80 };
       const rect = containerRef.current.getBoundingClientRect();
-      const spanX = Math.max(280, maxX - minX + 200);
-      const spanY = Math.max(240, maxY - minY + 200);
-      const fitScale = Math.max(0.45, Math.min(1.25, Math.min(rect.width / spanX, rect.height / spanY)));
-      simRef.current.targetCamX = (minX + maxX) / 2;
-      simRef.current.targetCamY = (minY + maxY) / 2;
-      simRef.current.targetScale = fitScale;
-      simRef.current.camX = simRef.current.targetCamX;
-      simRef.current.camY = simRef.current.targetCamY;
-      simRef.current.scale = fitScale;
+      if (rect.width > 10 && rect.height > 10) {
+        const spanX = Math.max(280, maxX - minX + 200);
+        const spanY = Math.max(240, maxY - minY + 200);
+        const fitScale = Math.max(0.06, Math.min(1.25, Math.min(rect.width / spanX, rect.height / spanY)));
+        simRef.current.targetCamX = (minX + maxX) / 2;
+        simRef.current.targetCamY = (minY + maxY) / 2;
+        simRef.current.targetScale = fitScale;
+        simRef.current.camX = simRef.current.targetCamX;
+        simRef.current.camY = simRef.current.targetCamY;
+        simRef.current.scale = fitScale;
+      }
     }
-  }, [graph, resetTick]);
+  }, [fullTopology, resetTick]);
 
-  // Smooth layout morphing when switching between Force / Radial / Hierarchy
+  // Project layer toggles (Imports / Links / Symbols / Structure / SQL) onto existing coordinates
+  // with ZERO refresh, ZERO physics restart, and ZERO camera jump!
   useEffect(() => {
     const sim = simRef.current;
+    const prevNodes = prevGraphNodesRef.current;
+    const nextNodes = graph.nodes;
+    if (prevNodes === nextNodes) return;
+
+    // Remember hovered node ID across filtered re-indexing
+    const hoveredId =
+      sim.hoveredIdx >= 0 && sim.hoveredIdx < prevNodes.length
+        ? prevNodes[sim.hoveredIdx]?.id ?? null
+        : null;
+
+    snapshotPositions();
+    const posMap = posByIdRef.current;
+    const count = nextNodes.length;
+    const px = new Float32Array(count);
+    const py = new Float32Array(count);
+    const tx = new Float32Array(count);
+    const ty = new Float32Array(count);
+    const radii = new Float32Array(count);
+    const labelPriority = new Int32Array(count);
+
+    for (let i = 0; i < count; i++) {
+      const p = posMap.get(nextNodes[i].id);
+      px[i] = p ? p.x : 0;
+      py[i] = p ? p.y : 0;
+      tx[i] = px[i];
+      ty[i] = py[i];
+      radii[i] = nextNodes[i].radius;
+      labelPriority[i] = i;
+    }
+    labelPriority.sort((a, b) => nextNodes[b].degree - nextNodes[a].degree);
+
+    prevGraphNodesRef.current = nextNodes;
+    sim.px = px;
+    sim.py = py;
+    sim.tx = tx;
+    sim.ty = ty;
+    sim.vx = new Float32Array(count);
+    sim.vy = new Float32Array(count);
+    sim.radii = radii;
+    sim.labelPriority = labelPriority;
+    sim.energy = 0;
+    sim.dragIdx = -1;
+    sim.hoveredIdx = hoveredId ? (graph.idxMap.get(hoveredId) ?? -1) : -1;
+    spatialHashRef.current?.rebuild(px, py, count);
+  }, [graph, snapshotPositions]);
+
+  // Smooth layout morphing ONLY when switching between Force / Radial / Layers (never on layer toggle!)
+  const prevLayoutModeRef = useRef<GraphLayoutMode>(layoutMode);
+  useEffect(() => {
+    if (prevLayoutModeRef.current === layoutMode) return;
+    prevLayoutModeRef.current = layoutMode;
+    const sim = simRef.current;
     if (layoutMode === 'force') {
-      sim.energy = 0.65;
+      sim.energy = 0.52;
       return;
     }
-    const { tx, ty } = computeStructuredTargets(layoutMode, graph);
+    const { tx, ty } = computeStructuredTargets(layoutMode, graphRef.current);
     sim.tx = tx;
     sim.ty = ty;
     sim.energy = 0.85;
@@ -279,9 +383,9 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
       const spanY = Math.max(240, maxY - minY + 220);
       sim.targetCamX = (minX + maxX) / 2;
       sim.targetCamY = (minY + maxY) / 2;
-      sim.targetScale = Math.max(0.42, Math.min(1.2, Math.min(rect.width / spanX, rect.height / spanY)));
+      sim.targetScale = Math.max(0.06, Math.min(1.2, Math.min(rect.width / spanX, rect.height / spanY)));
     }
-  }, [layoutMode, graph]);
+  }, [layoutMode]);
 
   const fitCamera = useCallback(() => {
     const sim = simRef.current;
@@ -299,11 +403,12 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
       if (sim.py[i] > maxY) maxY = sim.py[i];
     }
     const rect = container.getBoundingClientRect();
+    if (rect.width < 10 || rect.height < 10) return;
     const spanX = Math.max(260, maxX - minX + 200);
     const spanY = Math.max(220, maxY - minY + 200);
     sim.targetCamX = (minX + maxX) / 2;
     sim.targetCamY = (minY + maxY) / 2;
-    sim.targetScale = Math.max(0.42, Math.min(1.35, Math.min(rect.width / spanX, rect.height / spanY)));
+    sim.targetScale = Math.max(0.06, Math.min(1.35, Math.min(rect.width / spanX, rect.height / spanY)));
   }, []);
 
   const focusNodeById = useCallback((id: string) => {
@@ -338,10 +443,10 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
   const handleToggleHulls = useCallback(() => setShowHulls((v) => !v), []);
   const handleCloseInspector = useCallback(() => setSelectedId(null), []);
   const handleZoomIn = useCallback(() => {
-    simRef.current.targetScale = Math.min(3.5, simRef.current.targetScale * 1.24);
+    simRef.current.targetScale = Math.min(4.5, simRef.current.targetScale * 1.24);
   }, []);
   const handleZoomOut = useCallback(() => {
-    simRef.current.targetScale = Math.max(0.28, simRef.current.targetScale * 0.8);
+    simRef.current.targetScale = Math.max(0.06, simRef.current.targetScale * 0.78);
   }, []);
   const handleResetLayout = useCallback(() => {
     setPinnedIds(new Set());
@@ -360,6 +465,7 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
   }, [focusNodeById]);
 
   useEffect(() => {
+    if (!isActive) return;
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       const inInput = target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA';
@@ -388,7 +494,7 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [selectedId, onClose, fitCamera]);
+  }, [isActive, selectedId, onClose, fitCamera]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -416,6 +522,7 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
       showHullsRef,
       hopDepthRef,
       pinnedIdsRef,
+      isActiveRef,
     });
   }, []);
 
@@ -467,8 +574,8 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
         sim.ty[sim.dragIdx] = wy;
       }
       if (spatialHashRef.current) spatialHashRef.current.dirty = true;
-      sim.energy = 0.42;
-      if (Math.hypot(e.clientX - sim.panStartX, e.clientY - sim.panStartY) > 4) sim.dragMoved = true;
+      sim.energy = 0.14;
+      if (Math.hypot(e.clientX - sim.panStartX, e.clientY - sim.panStartY) > 6) sim.dragMoved = true;
       return;
     }
     if (sim.isPanning) {
@@ -481,12 +588,20 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
     container.style.cursor = hit !== -1 ? 'pointer' : 'grab';
   };
 
+  const handlePointerLeave = () => {
+    const sim = simRef.current;
+    if (sim.dragIdx === -1 && !sim.isPanning) {
+      sim.hoveredIdx = -1;
+    }
+  };
+
   const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
     const sim = simRef.current;
     if (sim.dragIdx !== -1) {
       const idx = sim.dragIdx;
       const moved = sim.dragMoved;
       sim.dragIdx = -1;
+      snapshotPositions();
       if (!moved) {
         const node = graphRef.current.nodes[idx];
         if (node) {
@@ -502,7 +617,7 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
       }
     }
     if (sim.isPanning) {
-      const moved = Math.hypot(e.clientX - sim.panStartX, e.clientY - sim.panStartY) > 4;
+      const moved = Math.hypot(e.clientX - sim.panStartX, e.clientY - sim.panStartY) > 6;
       sim.isPanning = false;
       if (!moved) setSelectedId(null);
     }
@@ -531,7 +646,7 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
     if (!container) return;
     const rect = container.getBoundingClientRect();
     const sim = simRef.current;
-    const nextScale = Math.max(0.05, Math.min(5.0, sim.targetScale * (e.deltaY < 0 ? 1.14 : 0.88)));
+    const nextScale = Math.max(0.06, Math.min(4.5, sim.targetScale * (e.deltaY < 0 ? 1.15 : 0.86)));
     const mx = e.clientX - rect.left - rect.width * 0.5;
     const my = e.clientY - rect.top - rect.height * 0.5;
     const worldX = mx / sim.targetScale + sim.targetCamX;
@@ -595,6 +710,7 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
+        onPointerLeave={handlePointerLeave}
         onContextMenu={handleContextMenu}
         onDoubleClick={handleDoubleClick}
         onWheel={handleWheel}

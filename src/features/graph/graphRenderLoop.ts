@@ -72,6 +72,7 @@ export interface GraphRenderLoopParams {
   showHullsRef: MutableRefObject<boolean>;
   hopDepthRef: MutableRefObject<1 | 2>;
   pinnedIdsRef: MutableRefObject<Set<string>>;
+  isActiveRef?: MutableRefObject<boolean>;
 }
 
 /** Start the triple-pass WebGL/Canvas graph renderer and return its disposer. */
@@ -96,6 +97,7 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): () => void 
     showHullsRef,
     hopDepthRef,
     pinnedIdsRef,
+    isActiveRef,
   } = params;
 
   const edgeCtx = edgeCanvas.getContext('2d');
@@ -151,6 +153,14 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): () => void 
   let prevGraphRef = graphRef.current;
 
   const renderFrame = (nowMs: number) => {
+    if (isActiveRef && !isActiveRef.current) {
+      idleTimerId = window.setTimeout(() => {
+        idleTimerId = null;
+        if (!disposed) rafId = window.requestAnimationFrame(renderFrame);
+      }, 120);
+      return;
+    }
+
     const rect = container.getBoundingClientRect();
     const w = Math.max(1, Math.floor(rect.width));
     const h = Math.max(1, Math.floor(rect.height));
@@ -198,13 +208,13 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): () => void 
 
     // Scalable O(N log N) Barnes-Hut physics or target layout morphing
     let positionsChanged = false;
-    if (count > 0) {
+    if (count > 0 && sim.px.length === count) {
       const { px, py, vx, vy, radii } = sim;
       if (mode === 'force') {
-        if (sim.energy > 0.008 || sim.dragIdx !== -1) {
+        if (sim.energy > 0.012) {
           positionsChanged = true;
           const theta = count > 2000 ? 0.92 : count > 400 ? 0.8 : 0.72;
-          bh.applyRepulsion(px, py, vx, vy, radii, count, 1900, 68, theta, 0.25);
+          bh.applyRepulsion(px, py, vx, vy, radii, count, 1800, 64, theta, 0.22 * Math.min(1, sim.energy + 0.2));
 
           for (let ei = 0; ei < g.edges.length; ei++) {
             const e = g.edges[ei];
@@ -212,8 +222,8 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): () => void 
             const dy = py[e.toIdx] - py[e.fromIdx];
             const d = Math.max(1, Math.sqrt(dx * dx + dy * dy));
             const ideal = e.kind === 'structure' ? 108 : e.kind === 'sql' ? 124 : 172;
-            const k = e.kind === 'structure' ? 0.024 : 0.01;
-            const f = (d - ideal) * k;
+            const k = e.kind === 'structure' ? 0.022 : 0.009;
+            const f = (d - ideal) * k * Math.min(1, sim.energy + 0.2);
             const fx = (dx / d) * f;
             const fy = (dy / d) * f;
             vx[e.fromIdx] += fx;
@@ -228,14 +238,29 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): () => void 
               vy[i] = 0;
               continue;
             }
-            vx[i] = (vx[i] - px[i] * 0.002) * 0.78;
-            vy[i] = (vy[i] - py[i] * 0.002) * 0.78;
+            vx[i] = (vx[i] - px[i] * 0.0018) * 0.66;
+            vy[i] = (vy[i] - py[i] * 0.0018) * 0.66;
+            if (Math.abs(vx[i]) < 0.05) vx[i] = 0;
+            if (Math.abs(vy[i]) < 0.05) vy[i] = 0;
             const sp = Math.hypot(vx[i], vy[i]);
             if (sp > maxSpeed) maxSpeed = sp;
-            px[i] += Math.max(-12, Math.min(12, vx[i]));
-            py[i] += Math.max(-12, Math.min(12, vy[i]));
+            if (sp > 0) {
+              px[i] += Math.max(-8, Math.min(8, vx[i]));
+              py[i] += Math.max(-8, Math.min(8, vy[i]));
+            }
           }
-          sim.energy = sim.dragIdx !== -1 ? 0.35 : Math.min(sim.energy * 0.94, maxSpeed * 0.12);
+          const nextEnergy = sim.dragIdx !== -1 ? 0.14 : Math.min(sim.energy * 0.9, maxSpeed * 0.12);
+          if (nextEnergy <= 0.012 && sim.dragIdx === -1) {
+            sim.energy = 0;
+            vx.fill(0);
+            vy.fill(0);
+          } else {
+            sim.energy = nextEnergy;
+          }
+        } else if (sim.energy !== 0) {
+          sim.energy = 0;
+          vx.fill(0);
+          vy.fill(0);
         }
       } else if (sim.tx.length === count && sim.energy > 0.003) {
         positionsChanged = true;
@@ -244,12 +269,17 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): () => void 
           if (i === sim.dragIdx || pinned.has(g.nodes[i].id)) continue;
           const dx = sim.tx[i] - px[i];
           const dy = sim.ty[i] - py[i];
-          px[i] += dx * 0.14;
-          py[i] += dy * 0.14;
+          if (Math.abs(dx) < 0.35 && Math.abs(dy) < 0.35) {
+            px[i] = sim.tx[i];
+            py[i] = sim.ty[i];
+            continue;
+          }
+          px[i] += dx * 0.16;
+          py[i] += dy * 0.16;
           const d = Math.hypot(dx, dy);
           if (d > maxDelta) maxDelta = d;
         }
-        sim.energy = maxDelta * 0.01;
+        sim.energy = maxDelta < 0.35 ? 0 : maxDelta * 0.01;
       }
 
       if (positionsChanged) {

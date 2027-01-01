@@ -367,7 +367,12 @@ export function buildGraphTopology(
   }
 
   const sqlRgb: [number, number, number] = [0.18, 0.83, 0.75];
+  const symbolOwnerEntries = Array.from(symbolOwner.entries());
+  const identTokenRx = /\b[A-Za-z_]\w*\b/g;
   for (const f of visibleFiles) {
+    // Skip binary/data-URI payloads so image assets never stall topology extraction.
+    if (/^\s*data:[a-z0-9/+.-]+;base64,/i.test(f.content) || f.content.includes('\0')) continue;
+
     const importedIds = new Set<string>();
     for (const spec of extractImports(f)) {
       const target = resolveImportTarget(spec, f, visibleFiles);
@@ -377,20 +382,23 @@ export function buildGraphTopology(
       }
     }
 
-    if (f.language === 'python' || f.language === 'typescript' || f.language === 'javascript') {
-      const usedTargets = new Map<string, string>();
-      for (const [sym, owner] of symbolOwner) {
-        if (owner.id === f.id || importedIds.has(owner.id)) continue;
-        if (f.content.includes(sym)) {
-          const rx = new RegExp(`\\b${sym}\\b`);
-          if (rx.test(f.content) && !usedTargets.has(owner.id)) {
-            usedTargets.set(owner.id, sym);
-          }
-        }
+    if (
+      (f.language === 'python' || f.language === 'typescript' || f.language === 'javascript') &&
+      f.content.length <= 250_000 &&
+      symbolOwnerEntries.length > 0
+    ) {
+      const fileTokens = new Set<string>();
+      const matches = f.content.match(identTokenRx);
+      if (matches) {
+        for (let m = 0; m < matches.length; m++) fileTokens.add(matches[m]);
       }
-      for (const [targetId, sym] of usedTargets) {
-        if (nodeIndex.has(targetId)) {
-          addEdge(f.id, targetId, 'symbol', `uses ${sym}`);
+      const usedTargets = new Set<string>();
+      for (let s = 0; s < symbolOwnerEntries.length; s++) {
+        const [sym, owner] = symbolOwnerEntries[s];
+        if (owner.id === f.id || importedIds.has(owner.id) || usedTargets.has(owner.id)) continue;
+        if (fileTokens.has(sym) && nodeIndex.has(owner.id)) {
+          usedTargets.add(owner.id);
+          addEdge(f.id, owner.id, 'symbol', `uses ${sym}`);
         }
       }
     }
