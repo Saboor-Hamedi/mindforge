@@ -58,6 +58,7 @@ export interface BuildAppWorkbenchPropsArgs {
   savedBaselines: Record<string, string>;
   appMode: AppMode;
   profileTabOpen: boolean;
+  graphTabOpen: boolean;
   sidebarView: SidebarView;
   rightPaneOpen: boolean;
   rightPaneTab: RightPaneTab;
@@ -114,6 +115,7 @@ export interface BuildAppWorkbenchPropsArgs {
   setSplitFileId: React.Dispatch<React.SetStateAction<string | null>>;
   setAppMode: React.Dispatch<React.SetStateAction<AppMode>>;
   setProfileTabOpen: React.Dispatch<React.SetStateAction<boolean>>;
+  setGraphTabOpen: React.Dispatch<React.SetStateAction<boolean>>;
   setSidebarView: (view: SidebarView) => void;
   setRightPaneOpen: React.Dispatch<React.SetStateAction<boolean>>;
   setRightPaneTab: React.Dispatch<React.SetStateAction<RightPaneTab>>;
@@ -495,6 +497,12 @@ export function buildAppWorkbenchProps(a: BuildAppWorkbenchPropsArgs): AppWorkbe
         onCloseProfileTab={() => {
           a.setProfileTabOpen(false);
           if (a.appMode === 'stats') a.setAppMode('normal');
+        }}
+        graphTabOpen={a.graphTabOpen}
+        onSelectGraphTab={() => a.setAppMode('graph')}
+        onCloseGraphTab={() => {
+          a.setGraphTabOpen(false);
+          if (a.appMode === 'graph') a.setAppMode('normal');
         }}
         showTabs={a.settings.showTabs} savedBaselines={a.savedBaselines}
         closedTabsCount={a.closedTabsHistory.length} palette={a.palette}

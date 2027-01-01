@@ -10,6 +10,7 @@ import {
   ChevronRight,
   Columns2,
   Github,
+  Network,
   Plus,
   X,
 } from 'lucide-react';
@@ -36,6 +37,9 @@ interface EditorTabBarProps {
   profileTabOpen?: boolean;
   onSelectProfileTab?: () => void;
   onCloseProfileTab?: () => void;
+  graphTabOpen?: boolean;
+  onSelectGraphTab?: () => void;
+  onCloseGraphTab?: () => void;
   showTabs: boolean;
   savedBaselines: Record<string, string>;
   closedTabsCount: number;
@@ -66,6 +70,9 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = React.memo(({
   profileTabOpen = false,
   onSelectProfileTab,
   onCloseProfileTab,
+  graphTabOpen = false,
+  onSelectGraphTab,
+  onCloseGraphTab,
   showTabs,
   savedBaselines,
   closedTabsCount,
@@ -443,7 +450,7 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = React.memo(({
     );
   };
 
-  if (!showTabs && !viewMeta) {
+  if (!showTabs && !viewMeta && !profileTabOpen && !graphTabOpen) {
     return (
       <div
         data-tauri-drag-region
@@ -660,7 +667,63 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = React.memo(({
             </div>
           )}
 
-          {viewMeta && !(appMode === 'stats' && profileTabOpen) && (
+          {graphTabOpen && (
+            <div
+              role="tab"
+              aria-selected={appMode === 'graph'}
+              data-tab-item="true"
+              data-no-drag="true"
+              onClick={() => onSelectGraphTab?.()}
+              onMouseDown={(e) => {
+                e.stopPropagation();
+                if (e.button === 1) e.preventDefault();
+              }}
+              onAuxClick={(e) => {
+                if (e.button === 1) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  onCloseGraphTab?.();
+                }
+              }}
+              data-tooltip="Project Graph"
+              data-tooltip-sub="Click to return to graph · Middle-click or × to close"
+              className="group relative flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-[11.5px] font-medium transition-colors hover:bg-[var(--mf-hover)]"
+              style={{
+                color: appMode === 'graph' ? palette.text : palette.muted,
+                backgroundColor: appMode === 'graph' ? hexWithAlpha(palette.bg, 0.82) : 'transparent',
+                fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
+              }}
+            >
+              <Network
+                className="h-3 w-3 shrink-0"
+                style={{ color: appMode === 'graph' ? palette.accent : palette.muted }}
+              />
+              <span className="whitespace-nowrap">Project Graph</span>
+              <button
+                type="button"
+                aria-label="Close Project Graph"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onCloseGraphTab?.();
+                }}
+                className={`flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded transition-opacity hover:opacity-100 ${
+                  appMode === 'graph' ? 'opacity-70' : 'opacity-0 group-hover:opacity-70'
+                }`}
+                style={{ color: appMode === 'graph' ? palette.text : palette.muted }}
+              >
+                <X className="h-3 w-3" />
+              </button>
+              {appMode === 'graph' && (
+                <span
+                  aria-hidden="true"
+                  className="absolute right-2 bottom-0 left-2 h-[1.5px] rounded-full"
+                  style={{ backgroundColor: palette.accent }}
+                />
+              )}
+            </div>
+          )}
+
+          {viewMeta && !(appMode === 'stats' && profileTabOpen) && !(appMode === 'graph' && graphTabOpen) && (
             <div
               ref={viewTabElRef}
               role="tab"

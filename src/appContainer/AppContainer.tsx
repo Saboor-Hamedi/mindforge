@@ -114,6 +114,7 @@ export function AppContainer() {
   // --- Layout, split pane & overlay state ---
   const [appMode, setAppMode] = useState<AppMode>('normal');
   const [profileTabOpen, setProfileTabOpen] = useState(false);
+  const [graphTabOpen, setGraphTabOpen] = useState(false);
   const [sidebarView, setSidebarView] = useState<SidebarView>('explorer');
   const [rightPaneOpen, setRightPaneOpen] = useState(false);
   const [rightPaneTab, setRightPaneTab] = useState<RightPaneTab>('ai');
@@ -182,6 +183,13 @@ export function AppContainer() {
       setProfileTabOpen(true);
     }
   }, [appMode, profileTabOpen]);
+
+  // Keep Project Graph tab pinned open once opened so clicking a node opens a file tab without closing the graph
+  React.useEffect(() => {
+    if (appMode === 'graph' && !graphTabOpen) {
+      setGraphTabOpen(true);
+    }
+  }, [appMode, graphTabOpen]);
 
   // --- Shared mutable refs for zero-lag callbacks ---
   const toastTimerRef = useRef<number | null>(null);
@@ -770,14 +778,14 @@ export function AppContainer() {
   const layoutProps = buildAppWorkbenchProps({
     nodes, deferredNodes, files, deferredFiles, visibleFiles, activeFile, activeFileId, splitFile, initLuaFile,
     tabs, closedTabsHistory, settings, palette, activePlugins, activeDatabase, excludedInfo, savedBaselines,
-    appMode, profileTabOpen, sidebarView, rightPaneOpen, rightPaneTab, studioMenuOpen, isWindowMaximized, commandDockOpen,
+    appMode, profileTabOpen, graphTabOpen, sidebarView, rightPaneOpen, rightPaneTab, studioMenuOpen, isWindowMaximized, commandDockOpen,
     paletteModal, settingsInitialSection, docsInitialPageId, workspaceRootPath, isWorkspaceLoading, loadingProjectPath, recentProjects,
     pythonEnvPickerOpen, createRequest, renameTarget, deleteTargets, draggingFiles, schemaDiagramConn,
     activePane, splitContainerRef, splitRatio, cursor, splitCursor, scrollPct, vim, splitVim, customKeymaps,
     luaDiagnostics, fileHistory, editorFocusSignal, splitFocusSignal, referencesPeek, externalMentorPrompt,
     cmdHistory, aiMessages, activity, scans, activeScan, scanning, scanError, appDataIndex, statusToast,
     testResultsById, row, col, wordCount, charCount, rightInspectorProps,
-    setNodes, setTabs, setActiveFileId, setSplitFileId, setAppMode, setProfileTabOpen, setSidebarView, setRightPaneOpen, setRightPaneTab,
+    setNodes, setTabs, setActiveFileId, setSplitFileId, setAppMode, setProfileTabOpen, setGraphTabOpen, setSidebarView, setRightPaneOpen, setRightPaneTab,
     setStudioMenuOpen, setCommandDockOpen, setPaletteModal, setSettingsInitialSection, setDocsInitialPageId,
     setRecentProjects, setPythonEnvPickerOpen, setCreateRequest, setRenameTarget,
     setDeleteTargets, setDraggingFiles, setSchemaDiagramConn, setActivePane, setCursor, setSplitCursor,
