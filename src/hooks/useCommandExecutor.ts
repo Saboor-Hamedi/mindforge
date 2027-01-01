@@ -738,6 +738,9 @@ export function useCommandExecutor({
         case 'term':
           setTerminalOpen((v) => !v);
           break;
+        case 'term-open':
+          setTerminalOpen(true);
+          break;
         case 'help':
           setAppMode('help');
           break;

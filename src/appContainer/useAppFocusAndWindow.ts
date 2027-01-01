@@ -340,9 +340,9 @@ export function useAppFocusAndWindow({
       root.style.setProperty('--mf-border', palette.border);
       root.style.setProperty('--mf-muted', palette.muted);
       root.style.setProperty('--mf-highlight', palette.highlight);
-      root.style.setProperty('--mf-hover', isLight ? 'rgba(15, 23, 42, 0.055)' : 'rgba(255, 255, 255, 0.06)');
-      root.style.setProperty('--mf-hover-strong', isLight ? 'rgba(15, 23, 42, 0.1)' : 'rgba(255, 255, 255, 0.1)');
-      root.style.setProperty('--mf-border-subtle', isLight ? 'rgba(15, 23, 42, 0.12)' : 'rgba(255, 255, 255, 0.09)');
+      root.style.setProperty('--mf-hover', isLight ? 'rgba(15, 23, 42, 0.06)' : 'rgba(255, 255, 255, 0.075)');
+      root.style.setProperty('--mf-hover-strong', isLight ? 'rgba(15, 23, 42, 0.105)' : 'rgba(255, 255, 255, 0.13)');
+      root.style.setProperty('--mf-border-subtle', isLight ? 'rgba(15, 23, 42, 0.11)' : 'rgba(255, 255, 255, 0.1)');
       root.style.setProperty('--mf-scrollbar', isLight ? 'rgba(15, 23, 42, 0.2)' : 'rgba(148, 163, 184, 0.2)');
       root.style.setProperty('--mf-scrollbar-hover', isLight ? 'rgba(15, 23, 42, 0.36)' : 'rgba(148, 163, 184, 0.4)');
       root.style.setProperty('--mf-focus-ring', palette.accent);

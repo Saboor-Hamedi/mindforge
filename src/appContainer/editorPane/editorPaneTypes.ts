@@ -131,6 +131,7 @@ export interface AppEditorPaneProps {
   setAppMode: (m: AppMode) => void;
   showToast: (msg: string) => void;
   recentProjects?: string[];
+  onNewFile?: () => void;
   onOpenFolder?: () => void;
   onOpenRecentProject?: (rootPath: string) => void;
   onRemoveRecentProject?: (rootPath: string) => void;

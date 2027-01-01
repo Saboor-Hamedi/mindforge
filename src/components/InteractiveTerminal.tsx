@@ -17,26 +17,21 @@ import { hexWithAlpha } from '../data/themes';
 import { getAppConfig, setAppConfig } from '../utils/appConfigStore';
 import { requestConfirmDialog } from '../utils/confirmDialog';
 import { isTauriRuntime } from '../utils/tauriBridge';
-import { TerminalOutputEntry } from '../features/terminal/TerminalOutputEntry';
 import { TerminalHeaderBar } from '../features/terminal/TerminalHeaderBar';
-import { TerminalPromptBar } from '../features/terminal/TerminalPromptBar';
 import { XtermPtyPane, type XtermRestartRequest } from '../features/terminal/XtermPtyPane';
+import { WebXtermPane } from '../features/terminal/WebXtermPane';
 import { MenuEntry } from './ui';
 import {
   DEFAULT_SESSIONS,
-  MAX_HISTORY_ENTRIES,
-  MAX_SCROLLBACK_ENTRIES,
   PREFS_STORAGE_KEY,
   RuntimeSessionState,
   SESSION_COLORS,
   SESSIONS_STORAGE_KEY,
   TerminalEntry,
-  appendScrollback,
   closeRemoteTerminalSession,
   formatShortCwd,
   loadSavedPrefs,
   loadSavedSessions,
-  renderClickableTerminalLine,
 } from '../features/terminal/terminalHelpers';
 import { TerminalSessionsSidebar } from '../features/terminal/TerminalSessionsSidebar';
 import {
@@ -50,7 +45,6 @@ import {
   resolveEffectiveDefaultProfile,
   saveDefaultProfileId,
 } from '../features/terminal/terminalProfiles';
-import { useWebTerminalStream } from '../features/terminal/useWebTerminalStream';
 
 export type { TerminalEntry };
 
@@ -91,22 +85,22 @@ interface InteractiveTerminalProps {
 }
 
 export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
-  entries: externalEntries,
+  entries: _externalEntries,
   isRunningPython,
   onStopPython,
   terminalCwd = '',
   terminalProfile,
-  activePythonEnvName = null,
+  activePythonEnvName: _activePythonEnvName = null,
   onExecuteCommand,
   onJumpToFileLine,
   onOpenWorkspacePath,
-  onAskMentorAboutError,
+  onAskMentorAboutError: _onAskMentorAboutError,
   onClear,
   onClose,
   onKillAllTerminals,
   onOpenTerminalSettings,
   panelVisible = true,
-  files,
+  files: _files,
   palette,
   fontFamily,
   fontSize = 13,
@@ -144,7 +138,6 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
   const [runtimeMap, setRuntimeMap] = useState<Record<string, RuntimeSessionState>>({});
   const runtimeMapRef = useRef(runtimeMap);
   runtimeMapRef.current = runtimeMap;
-  const abortMapRef = useRef<Record<string, AbortController | null>>({});
   const sessionsRef = useRef<TerminalSessionConfig[]>(sessions);
   sessionsRef.current = sessions;
   const openedRemoteSessionsRef = useRef<Set<string>>(new Set());
@@ -157,21 +150,14 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
   const [sessionsWidth, setSessionsWidth] = useState<number>(initialPrefs.sessionsWidth);
   const [isResizingSessions, setIsResizingSessions] = useState(false);
 
-  // Input & rename / menu / color picker state
-  const [input, setInput] = useState('');
-  const [historyIdx, setHistoryIdx] = useState<number>(-1);
+  // Rename / menu / color picker state
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
   const [sessionMenu, setSessionMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   const [colorPickerId, setColorPickerId] = useState<string | null>(null);
   const [colorPickerPos, setColorPickerPos] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
-  const [completions, setCompletions] = useState<string[]>([]);
 
-  const scrollRef = useRef<HTMLDivElement | null>(null);
-  const inputRef = useRef<HTMLInputElement | null>(null);
   const renameInputRef = useRef<HTMLInputElement | null>(null);
-  const autoScrollRef = useRef(true);
-  const lastExternalCountRef = useRef(0);
 
   // Auto-detect all installed shells on mount & stay synced with Settings -> Terminal
   useEffect(() => {
@@ -198,10 +184,6 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
   // Guaranteed teardown on unmount or page unload
   useEffect(() => {
     const teardownAll = (useBeacon: boolean) => {
-      for (const [id, ctrl] of Object.entries(abortMapRef.current)) {
-        ctrl?.abort();
-        abortMapRef.current[id] = null;
-      }
       if (!nativePtyMode) {
         const ids = new Set<string>([
           ...openedRemoteSessionsRef.current,
@@ -251,40 +233,15 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
     });
   }, [activeSession.id]);
 
-  // Forward IDE Python/SQL externalEntries into the primary session
-  useEffect(() => {
-    if (externalEntries.length === 0) {
-      if (lastExternalCountRef.current > 0) {
-        lastExternalCountRef.current = 0;
-        setRuntimeMap((prev) => {
-          const cur = prev['sess_main'];
-          if (!cur) return prev;
-          return {
-            ...prev,
-            sess_main: { ...cur, entries: cur.entries.filter((e) => !e.id.startsWith('ext_')) },
-          };
-        });
-      }
-      return;
-    }
-    const primaryId = sessions[0]?.id ?? 'sess_main';
-    setRuntimeMap((prev) => {
-      const cur = prev[primaryId] ?? {
-        entries: [],
-        cwd: sessions[0]?.cwd || '',
-        gitBranch: terminalProfile?.gitBranch || '',
-        running: false,
-        history: [],
-      };
-      const localOnly = cur.entries.filter((e) => !e.id.startsWith('ext_'));
-      const mapped = externalEntries.map((e) => ({ ...e, id: `ext_${e.id}` }));
-      return {
-        ...prev,
-        [primaryId]: { ...cur, entries: appendScrollback(localOnly, mapped) },
-      };
-    });
-    lastExternalCountRef.current = externalEntries.length;
-  }, [externalEntries, sessions, terminalProfile?.gitBranch]);
+  // Ref-backed handlers for global terminal keybindings (Alt+M cycle, new, split, clear, kill, toggle sessions, focus)
+  const termActionsRef = useRef({
+    activeSessionId,
+    handleAddDefaultSession: () => {},
+    handleToggleSplitTerminal: () => {},
+    handleClearSession: (_id: string) => {},
+    handleCloseSession: (_id: string) => {},
+  });
+  termActionsRef.current.activeSessionId = activeSession.id;
 
   const updateRuntime = useCallback(
     (sessionId: string, updater: (prev: RuntimeSessionState) => RuntimeSessionState) => {
@@ -296,41 +253,14 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
           running: false,
           history: [],
         };
-        const next = updater(cur);
-        const boundedEntries =
-          next.entries.length > MAX_SCROLLBACK_ENTRIES
-            ? next.entries.slice(next.entries.length - MAX_SCROLLBACK_ENTRIES)
-            : next.entries;
         return {
           ...prev,
-          [sessionId]: boundedEntries === next.entries ? next : { ...next, entries: boundedEntries },
+          [sessionId]: updater(cur),
         };
       });
     },
     []
   );
-
-  const { runInBashSession } = useWebTerminalStream({
-    runtimeMapRef,
-    abortMapRef,
-    openedRemoteSessionsRef,
-    autoScrollRef,
-    setSessions,
-    updateRuntime,
-    onExecuteCommand,
-  });
-
-  useEffect(() => {
-    if (scrollRef.current && autoScrollRef.current) {
-      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
-    }
-  }, [activeRuntime.entries, activeSession.id]);
-
-  useEffect(() => {
-    if (!renamingId && !colorPickerId && !nativePtyMode) {
-      window.setTimeout(() => inputRef.current?.focus({ preventScroll: true }), 16);
-    }
-  }, [activeSession.id, renamingId, colorPickerId, nativePtyMode]);
 
   useEffect(() => {
     if (renamingId) {
@@ -482,8 +412,6 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
         }
         return prev;
       });
-      abortMapRef.current[id]?.abort();
-      abortMapRef.current[id] = null;
       if (!nativePtyMode) {
         openedRemoteSessionsRef.current.delete(id);
         closeRemoteTerminalSession(id, false);
@@ -561,6 +489,47 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
     updateRuntime(sessionId, (prev) => ({ ...prev, entries: [] }));
   };
 
+  termActionsRef.current.handleAddDefaultSession = handleAddDefaultSession;
+  termActionsRef.current.handleToggleSplitTerminal = handleToggleSplitTerminal;
+  termActionsRef.current.handleClearSession = handleClearSession;
+  termActionsRef.current.handleCloseSession = handleCloseSession;
+
+  useEffect(() => {
+    const onCycle = (ev: Event) => {
+      const dir = (ev as CustomEvent<{ dir?: number }>).detail?.dir === -1 ? -1 : 1;
+      const list = sessionsRef.current;
+      if (list.length <= 1) return;
+      const curId = termActionsRef.current.activeSessionId;
+      const curIdx = Math.max(0, list.findIndex((s) => s.id === curId));
+      const nextIdx = (curIdx + dir + list.length) % list.length;
+      const target = list[nextIdx];
+      if (target) {
+        setActiveSessionId(target.id);
+        setFocusedPane('primary');
+      }
+    };
+    const onNew = () => termActionsRef.current.handleAddDefaultSession();
+    const onSplit = () => termActionsRef.current.handleToggleSplitTerminal();
+    const onClearEv = () => termActionsRef.current.handleClearSession(termActionsRef.current.activeSessionId);
+    const onCloseEv = () => termActionsRef.current.handleCloseSession(termActionsRef.current.activeSessionId);
+    const onToggleSessions = () => setSessionsOpen((v) => !v);
+
+    window.addEventListener('mindforge:cycle-terminal-session', onCycle);
+    window.addEventListener('mindforge:new-terminal-session', onNew);
+    window.addEventListener('mindforge:split-terminal', onSplit);
+    window.addEventListener('mindforge:clear-terminal', onClearEv);
+    window.addEventListener('mindforge:close-terminal-session', onCloseEv);
+    window.addEventListener('mindforge:toggle-terminal-sessions', onToggleSessions);
+    return () => {
+      window.removeEventListener('mindforge:cycle-terminal-session', onCycle);
+      window.removeEventListener('mindforge:new-terminal-session', onNew);
+      window.removeEventListener('mindforge:split-terminal', onSplit);
+      window.removeEventListener('mindforge:clear-terminal', onClearEv);
+      window.removeEventListener('mindforge:close-terminal-session', onCloseEv);
+      window.removeEventListener('mindforge:toggle-terminal-sessions', onToggleSessions);
+    };
+  }, []);
+
   const handleKillAllTerminals = useCallback(async () => {
     const count = sessionsRef.current.length;
     if (confirmKillAll) {
@@ -580,10 +549,6 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
       }
     }
 
-    for (const [id, ctrl] of Object.entries(abortMapRef.current)) {
-      ctrl?.abort();
-      abortMapRef.current[id] = null;
-    }
     if (isRunningPython) onStopPython();
 
     if (nativePtyMode) {
@@ -624,12 +589,9 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
         }));
         return;
       }
-      abortMapRef.current[sessionId]?.abort();
-      abortMapRef.current[sessionId] = null;
       updateRuntime(sessionId, (prev) => ({
         ...prev,
         running: false,
-        entries: appendScrollback(prev.entries, { id: `int_${Date.now()}`, kind: 'info', text: '^C' }),
       }));
       await fetch('/api/terminal/interrupt', {
         method: 'POST',
@@ -640,140 +602,35 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
     [nativePtyMode, updateRuntime]
   );
 
-  const submitCommand = () => {
-    const trimmed = input.trim();
-    if (!trimmed) {
-      updateRuntime(activeSession.id, (prev) => ({
-        ...prev,
-        entries: appendScrollback(prev.entries, { id: `nl_${Date.now()}`, kind: 'info', text: '' }),
-      }));
-      return;
-    }
-
-    setCompletions([]);
-    setHistoryIdx(-1);
-    setInput('');
-    updateRuntime(activeSession.id, (prev) => ({
-      ...prev,
-      history: [trimmed, ...prev.history.filter((c) => c !== trimmed)].slice(0, MAX_HISTORY_ENTRIES),
-    }));
-
-    const verb = trimmed.toLowerCase().split(/\s+/)[0];
-    if (verb === 'clear' || verb === 'cls') return handleClearSession(activeSession.id);
-    if (verb === 'exit') return sessions.length > 1 ? handleCloseSession(activeSession.id) : onClose();
-
-    if ((verb === 'mind' || verb === 'mindforge') && onOpenWorkspacePath) {
-      const argMatch = trimmed.match(/^(?:mindforge|mind)(?:\s+(.*))?$/i);
-      const rawArg = (argMatch?.[1] ?? '.').trim().replace(/^(['"])(.*)\1$/, '$2') || '.';
-      const sid = activeSession.id;
-      const fallbackCwd = runtimeMap[sid]?.cwd || terminalCwd;
-      updateRuntime(sid, (prev) => ({
-        ...prev,
-        entries: appendScrollback(prev.entries, {
-          id: `cmd_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
-          kind: 'command',
-          text: `$ ${trimmed}`,
-        }),
-      }));
-      autoScrollRef.current = true;
-      void resolveAndOpenWorkspaceFromTerminal({
-        sessionId: sid,
-        target: rawArg,
-        cwd: fallbackCwd,
-        onOpenWorkspacePath,
-      }).then((result) => {
-        updateRuntime(sid, (prev) => ({
-          ...prev,
-          entries: appendScrollback(
-            prev.entries,
-            result.ok
-              ? { id: `ok_${Date.now()}`, kind: 'info', text: `Opened workspace: ${result.path}` }
-              : { id: `err_${Date.now()}`, kind: 'error', text: `mind: ${result.error}` }
-          ),
-        }));
-      });
-      return;
-    }
-
-    if (
-      trimmed.startsWith(':') ||
-      ['sql', 'db', 'reset-db', 'conda', 'anaconda', 'mamba', 'py', 'help', '?'].includes(verb)
-    ) {
-      return onExecuteCommand(trimmed);
-    }
-    void runInBashSession(activeSession.id, trimmed);
-  };
-
-  const handleTabComplete = async () => {
-    const parts = input.split(/(\s+)/);
-    const last = parts[parts.length - 1] ?? '';
-    if (!last) return;
-    try {
-      const resp = await fetch('/api/terminal/complete', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sessionId: activeSession.id, partial: last, cwd: activeRuntime.cwd || undefined }),
-      });
-      if (resp.ok) {
-        const data = (await resp.json()) as { matches?: Array<{ value: string; isDir: boolean }> };
-        const matches = data.matches ?? [];
-        if (matches.length === 1) {
-          parts[parts.length - 1] = matches[0].value;
-          setInput(parts.join(''));
-          setCompletions([]);
-          return;
-        }
-        if (matches.length > 1) return setCompletions(matches.map((m) => m.value));
+  const handleWebSpecialCommand = useCallback(
+    (sessId: string, trimmed: string): boolean => {
+      const verb = trimmed.toLowerCase().split(/\s+/)[0];
+      if ((verb === 'mind' || verb === 'mindforge') && onOpenWorkspacePath) {
+        const argMatch = trimmed.match(/^(?:mindforge|mind)(?:\s+(.*))?$/i);
+        const rawArg = (argMatch?.[1] ?? '.').trim().replace(/^(['"])(.*)\1$/, '$2') || '.';
+        const fallbackCwd = runtimeMapRef.current[sessId]?.cwd || terminalCwd;
+        void resolveAndOpenWorkspaceFromTerminal({
+          sessionId: sessId,
+          target: rawArg,
+          cwd: fallbackCwd,
+          onOpenWorkspacePath,
+        }).then((result) => {
+          if (result.ok) onToast(`Opened workspace: ${result.path}`);
+          else onToast(`mind: ${result.error}`);
+        });
+        return true;
       }
-    } catch {
-      // fall through
-    }
-    const match = files.find(
-      (f) => f.path.toLowerCase().startsWith(last.toLowerCase()) || f.name.toLowerCase().startsWith(last.toLowerCase())
-    );
-    if (match) {
-      parts[parts.length - 1] = match.path;
-      setInput(parts.join(''));
-      setCompletions([]);
-    }
-  };
-
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      submitCommand();
-    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c' && !window.getSelection()?.toString()) {
-      e.preventDefault();
-      void handleRestartSession(activeSession.id);
-    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'l') {
-      e.preventDefault();
-      handleClearSession(activeSession.id);
-    } else if (e.key === 'ArrowUp') {
-      e.preventDefault();
-      if (activeRuntime.history.length === 0) return;
-      const nextIdx = Math.min(activeRuntime.history.length - 1, historyIdx + 1);
-      setHistoryIdx(nextIdx);
-      setInput(activeRuntime.history[nextIdx]);
-    } else if (e.key === 'ArrowDown') {
-      e.preventDefault();
-      if (historyIdx <= 0) {
-        setHistoryIdx(-1);
-        setInput('');
-      } else {
-        const nextIdx = historyIdx - 1;
-        setHistoryIdx(nextIdx);
-        setInput(activeRuntime.history[nextIdx]);
+      if (
+        trimmed.startsWith(':') ||
+        ['sql', 'db', 'reset-db', 'conda', 'anaconda', 'mamba', 'py', 'help', '?'].includes(verb)
+      ) {
+        onExecuteCommand(trimmed);
+        return true;
       }
-    } else if (e.key === 'Tab') {
-      e.preventDefault();
-      void handleTabComplete();
-    } else if (e.key === 'Escape') {
-      e.preventDefault();
-      setCompletions([]);
-      inputRef.current?.blur();
-      document.querySelector<HTMLElement>('[data-editor-input="true"], .cm-content, main textarea')?.focus({ preventScroll: true });
-    }
-  };
+      return false;
+    },
+    [onExecuteCommand, onOpenWorkspacePath, onToast, terminalCwd]
+  );
 
   const displayCwd = activeRuntime.cwd ? formatShortCwd(activeRuntime.cwd) : terminalCwd ? `~/${terminalCwd}` : '~';
   const displayBranch = activeRuntime.gitBranch || terminalProfile?.gitBranch || '';
@@ -836,49 +693,6 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
         style={{ backgroundColor: isResizingHeight ? hexWithAlpha(palette.accent, 0.55) : undefined }}
       />
 
-      <TerminalHeaderBar
-        palette={palette}
-        sessionsOpen={sessionsOpen}
-        onToggleSessions={() => setSessionsOpen((v) => !v)}
-        activeSession={activeSession}
-        activeProfileId={ptyMetaMap[activeSession.id]?.profileId || activeSession.profileId}
-        activeRuntime={activeRuntime}
-        displayCwd={displayCwd}
-        displayBranch={displayBranch}
-        profileSummary={profileSummary}
-        isRunningPython={isRunningPython}
-        onStopActive={() => {
-          if (activeRuntime.running) void handleRestartSession(activeSession.id);
-          if (isRunningPython) onStopPython();
-        }}
-        nativePtyMode={nativePtyMode}
-        splitSessionId={splitSessionId}
-        onToggleSplitTerminal={handleToggleSplitTerminal}
-        profiles={profiles}
-        defaultProfile={effectiveDefaultProfile}
-        savedDefaultProfileId={savedDefaultProfileId}
-        onAddDefaultSession={handleAddDefaultSession}
-        onLaunchProfile={handleLaunchProfile}
-        onSetDefaultProfile={handleSetDefaultProfile}
-        onResetDefaultProfile={handleResetDefaultProfile}
-        onResetActiveProfileClean={() => {
-          void handleRestartSession(activeSession.id, { cleanProfile: true });
-          onToast(`Reset ${activeSession.name} with clean shell profile`);
-        }}
-        onRefreshProfiles={handleRefreshProfiles}
-        onOpenTerminalSettings={onOpenTerminalSettings}
-        onOpenSearch={() => {
-          const targetId = focusedPane === 'split' && splitSessionId ? splitSessionId : activeSession.id;
-          setSearchSignals((prev) => ({ ...prev, [targetId]: (prev[targetId] ?? 0) + 1 }));
-        }}
-        onClearSession={() => handleClearSession(activeSession.id)}
-        onKillAllTerminals={() => void handleKillAllTerminals()}
-        sessionCount={sessions.length}
-        isMaximized={isMaximized}
-        onToggleMaximized={() => setIsMaximized((m) => !m)}
-        onClose={onClose}
-      />
-
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <TerminalSessionsSidebar
           sessions={sessions}
@@ -892,7 +706,6 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
           isResizingSessions={isResizingSessions}
           onStartResize={startSessionsResize}
           onResetWidth={() => setSessionsWidth(184)}
-          onAddDefaultSession={handleAddDefaultSession}
           onSelectSession={(sess) => {
             setActiveSessionId(sess.id);
           }}
@@ -922,32 +735,76 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
           onSetSessionColor={handleSetSessionColor}
         />
 
-        {nativePtyMode ? (
-          <div ref={splitContainerRef} className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
-            {(() => {
-              const hasSplit = Boolean(splitSessionId && splitSessionId !== activeSession.id);
-              return (
-                <>
-                  {sessions.map((sess) => {
-                    const isPrimaryVisible = sess.id === activeSession.id;
-                    const isSplitVisible = Boolean(hasSplit && sess.id === splitSessionId);
-                    const isVisible = isPrimaryVisible || isSplitVisible;
-                    const isFocused = isSplitVisible ? focusedPane === 'split' : isPrimaryVisible && focusedPane === 'primary';
-                    const resolvedShell = sess.profileId || (sess.id === 'sess_main' && savedDefaultProfileId ? savedDefaultProfileId : sess.shell);
-                    return (
-                      <div
-                        key={sess.id}
-                        className="relative flex min-h-0 min-w-0 flex-col overflow-hidden"
-                        style={{
-                          display: isVisible ? 'flex' : 'none',
-                          order: isSplitVisible ? 3 : 1,
-                          flex: hasSplit
-                            ? isPrimaryVisible
-                              ? `0 0 calc(${splitRatio * 100}% - 5px)`
-                              : '1 1 0%'
-                            : '1 1 0%',
-                        }}
-                      >
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+          <TerminalHeaderBar
+            palette={palette}
+            sessionsOpen={sessionsOpen}
+            onToggleSessions={() => setSessionsOpen((v) => !v)}
+            activeSession={activeSession}
+            activeProfileId={ptyMetaMap[activeSession.id]?.profileId || activeSession.profileId}
+            activeRuntime={activeRuntime}
+            displayCwd={displayCwd}
+            displayBranch={displayBranch}
+            profileSummary={profileSummary}
+            isRunningPython={isRunningPython}
+            onStopActive={() => {
+              if (activeRuntime.running) void handleRestartSession(activeSession.id);
+              if (isRunningPython) onStopPython();
+            }}
+            nativePtyMode={nativePtyMode}
+            splitSessionId={splitSessionId}
+            onToggleSplitTerminal={handleToggleSplitTerminal}
+            profiles={profiles}
+            defaultProfile={effectiveDefaultProfile}
+            savedDefaultProfileId={savedDefaultProfileId}
+            onAddDefaultSession={handleAddDefaultSession}
+            onLaunchProfile={handleLaunchProfile}
+            onSetDefaultProfile={handleSetDefaultProfile}
+            onResetDefaultProfile={handleResetDefaultProfile}
+            onResetActiveProfileClean={() => {
+              void handleRestartSession(activeSession.id, { cleanProfile: true });
+              onToast(`Reset ${activeSession.name} with clean shell profile`);
+            }}
+            onRefreshProfiles={handleRefreshProfiles}
+            onOpenTerminalSettings={onOpenTerminalSettings}
+            onOpenSearch={() => {
+              const targetId = focusedPane === 'split' && splitSessionId ? splitSessionId : activeSession.id;
+              setSearchSignals((prev) => ({ ...prev, [targetId]: (prev[targetId] ?? 0) + 1 }));
+            }}
+            onClearSession={() => handleClearSession(activeSession.id)}
+            onKillAllTerminals={() => void handleKillAllTerminals()}
+            sessionCount={sessions.length}
+            isMaximized={isMaximized}
+            onToggleMaximized={() => setIsMaximized((m) => !m)}
+            onClose={onClose}
+          />
+
+        <div ref={splitContainerRef} className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
+          {(() => {
+            const hasSplit = Boolean(splitSessionId && splitSessionId !== activeSession.id);
+            return (
+              <>
+                {sessions.map((sess) => {
+                  const isPrimaryVisible = sess.id === activeSession.id;
+                  const isSplitVisible = Boolean(hasSplit && sess.id === splitSessionId);
+                  const isVisible = isPrimaryVisible || isSplitVisible;
+                  const isFocused = isSplitVisible ? focusedPane === 'split' : isPrimaryVisible && focusedPane === 'primary';
+                  const resolvedShell = sess.profileId || (sess.id === 'sess_main' && savedDefaultProfileId ? savedDefaultProfileId : sess.shell);
+                  return (
+                    <div
+                      key={sess.id}
+                      className="relative flex min-h-0 min-w-0 flex-col overflow-hidden"
+                      style={{
+                        display: isVisible ? 'flex' : 'none',
+                        order: isSplitVisible ? 3 : 1,
+                        flex: hasSplit
+                          ? isPrimaryVisible
+                            ? `0 0 calc(${splitRatio * 100}% - 5px)`
+                            : '1 1 0%'
+                          : '1 1 0%',
+                      }}
+                    >
+                      {nativePtyMode ? (
                         <XtermPtyPane
                           sessionKey={sess.id}
                           cwd={sess.cwd || terminalCwd || undefined}
@@ -983,115 +840,99 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
                             if (meta.cwd) updateRuntime(sess.id, (prev) => ({ ...prev, cwd: meta.cwd }));
                           }}
                         />
-                      </div>
-                    );
-                  })}
+                      ) : (
+                        <WebXtermPane
+                          sessionId={sess.id}
+                          cwd={sess.cwd || terminalCwd || undefined}
+                          gitBranch={runtimeMap[sess.id]?.gitBranch || terminalProfile?.gitBranch || ''}
+                          workspaceRootPath={terminalCwd || null}
+                          palette={palette}
+                          fontFamily={fontFamily}
+                          fontSize={fontSize}
+                          cursorStyle={cursorStyle}
+                          cursorBlink={cursorBlink}
+                          scrollback={scrollback}
+                          visible={panelVisible && isVisible}
+                          focused={panelVisible && isFocused}
+                          clearSignal={clearSignals[sess.id] ?? 0}
+                          searchOpenSignal={searchSignals[sess.id] ?? 0}
+                          sessionColor={sess.color}
+                          onFocus={() => {
+                            if (isSplitVisible) setFocusedPane('split');
+                            else {
+                              setFocusedPane('primary');
+                              setActiveSessionId(sess.id);
+                            }
+                          }}
+                          onActivity={() => {
+                            setUnreadActivityMap((prev) => (prev[sess.id] ? prev : { ...prev, [sess.id]: true }));
+                          }}
+                          onJumpToFileLine={onJumpToFileLine}
+                          onCwdChange={(nextCwd, nextBranch) => {
+                            openedRemoteSessionsRef.current.add(sess.id);
+                            updateRuntime(sess.id, (prev) => ({
+                              ...prev,
+                              cwd: nextCwd,
+                              gitBranch: nextBranch ?? prev.gitBranch,
+                            }));
+                          }}
+                          onRunningChange={(running, exitCode, elapsedMs) => {
+                            openedRemoteSessionsRef.current.add(sess.id);
+                            updateRuntime(sess.id, (prev) => ({
+                              ...prev,
+                              running,
+                              lastExitCode: exitCode !== undefined ? exitCode : prev.lastExitCode,
+                              lastElapsedMs: elapsedMs !== undefined ? elapsedMs : prev.lastElapsedMs,
+                            }));
+                          }}
+                          onSpecialCommand={(cmd) => handleWebSpecialCommand(sess.id, cmd)}
+                          onExit={() => {
+                            if (sessionsRef.current.length > 1) handleCloseSession(sess.id);
+                            else onClose();
+                          }}
+                        />
+                      )}
+                    </div>
+                  );
+                })}
 
-                  {hasSplit && (
-                    <div
-                      onPointerDown={startSplitResize}
-                      onDoubleClick={() => setSplitRatio(0.5)}
-                      title="Drag to resize split terminal (double-click to reset)"
-                      className="group relative flex w-2.5 shrink-0 cursor-ew-resize items-center justify-center select-none"
+                {hasSplit && (
+                  <div
+                    onPointerDown={startSplitResize}
+                    onDoubleClick={() => setSplitRatio(0.5)}
+                    title="Drag to resize split terminal (double-click to reset)"
+                    className="group relative flex w-2.5 shrink-0 cursor-ew-resize items-center justify-center select-none"
+                    style={{
+                      order: 2,
+                      backgroundColor: isResizingSplit ? hexWithAlpha(palette.accent, 0.14) : 'transparent',
+                    }}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-y-0 left-1/2 w-px -translate-x-1/2 transition-colors"
                       style={{
-                        order: 2,
-                        backgroundColor: isResizingSplit ? hexWithAlpha(palette.accent, 0.14) : 'transparent',
+                        backgroundColor: isResizingSplit
+                          ? palette.accent
+                          : hexWithAlpha(palette.border, 0.72),
+                      }}
+                    />
+                    <span
+                      className="relative z-10 flex h-7 w-2.5 items-center justify-center rounded-full transition-colors group-hover:opacity-100"
+                      style={{
+                        backgroundColor: isResizingSplit ? palette.accent : palette.sidebarBg,
+                        border: `1px solid ${isResizingSplit ? palette.accent : hexWithAlpha(palette.border, 0.8)}`,
+                        color: isResizingSplit ? palette.bg : palette.muted,
                       }}
                     >
-                      <span
-                        aria-hidden="true"
-                        className="pointer-events-none absolute inset-y-0 left-1/2 w-px -translate-x-1/2 transition-colors"
-                        style={{
-                          backgroundColor: isResizingSplit
-                            ? palette.accent
-                            : hexWithAlpha(palette.border, 0.72),
-                        }}
-                      />
-                      <span
-                        className="relative z-10 flex h-7 w-2.5 items-center justify-center rounded-full transition-colors group-hover:opacity-100"
-                        style={{
-                          backgroundColor: isResizingSplit ? palette.accent : palette.sidebarBg,
-                          border: `1px solid ${isResizingSplit ? palette.accent : hexWithAlpha(palette.border, 0.8)}`,
-                          color: isResizingSplit ? palette.bg : palette.muted,
-                        }}
-                      >
-                        <GripVertical className="h-3 w-3" />
-                      </span>
-                    </div>
-                  )}
-                </>
-              );
-            })()}
-          </div>
-        ) : (
-          <div
-            className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
-            onClick={() => {
-              if (!window.getSelection()?.toString()) inputRef.current?.focus();
-            }}
-          >
-            <div
-              ref={scrollRef}
-              onScroll={(e) => {
-                const el = e.currentTarget;
-                autoScrollRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 42;
-              }}
-              className="min-h-0 flex-1 overflow-y-auto px-3.5 py-2 text-[12px] leading-relaxed"
-              style={{ fontFamily: `"${fontFamily}", monospace` }}
-            >
-              {activeRuntime.entries.length === 0 ? (
-                <div className="flex h-full items-start pt-1 text-[11.5px]" style={{ color: hexWithAlpha(palette.muted, 0.72) }}>
-                  <span>
-                    Ready in <span style={{ color: hexWithAlpha(palette.text, 0.85) }}>{displayCwd}</span>
-                    {displayBranch && <> · <span style={{ color: palette.accent }}>{displayBranch}</span></>}
-                    {' '}— {terminalProfile?.shellLabel ?? 'bash'}
-                  </span>
-                </div>
-              ) : (
-                activeRuntime.entries.map((entry) => (
-                  <TerminalOutputEntry
-                    key={entry.id}
-                    entry={entry}
-                    palette={palette}
-                    renderClickableLine={(line) => renderClickableTerminalLine(line, onJumpToFileLine, palette.accent)}
-                    onJumpToFileLine={onJumpToFileLine}
-                    onAskMentorAboutError={onAskMentorAboutError}
-                    onExecuteCommand={(cmd) => {
-                      void runInBashSession(activeSession.id, cmd);
-                    }}
-                    onToast={onToast}
-                  />
-                ))
-              )}
-            </div>
-
-            <TerminalPromptBar
-              palette={palette}
-              fontFamily={fontFamily}
-              completions={completions}
-              input={input}
-              onInputChange={(val) => {
-                setInput(val);
-                if (completions.length > 0) setCompletions([]);
-              }}
-              onSelectCompletion={(c) => {
-                const parts = input.split(/(\s+)/);
-                parts[parts.length - 1] = c;
-                setInput(parts.join(''));
-                setCompletions([]);
-                inputRef.current?.focus();
-              }}
-              onKeyDown={handleKeyDown}
-              inputRef={inputRef}
-              activePythonEnvName={activePythonEnvName ?? undefined}
-              displayCwd={displayCwd}
-              displayBranch={displayBranch}
-              profileSummary={profileSummary}
-              running={activeRuntime.running}
-              sessionColor={activeSession.color}
-            />
-          </div>
-        )}
+                      <GripVertical className="h-3 w-3" />
+                    </span>
+                  </div>
+                )}
+              </>
+            );
+          })()}
+        </div>
+        </div>
       </div>
     </div>
   );

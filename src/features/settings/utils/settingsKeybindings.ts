@@ -18,7 +18,7 @@ export function isMacPlatform(): boolean {
 }
 
 /**
- * Organized, conflict-free cross-platform defaults (75 actions across 6 categories).
+ * Organized, conflict-free cross-platform defaults (85 actions across 6 categories).
  * Canonical modifier `ctrl+` automatically binds to Ctrl on Windows/Linux and Cmd on macOS.
  */
 export const DEFAULT_KEYBINDINGS: IdeKeybinding[] = [
@@ -96,6 +96,16 @@ export const DEFAULT_KEYBINDINGS: IdeKeybinding[] = [
 
   // ── Tools ──────────────────────────────────────────────────────────────────
   { id: 'toggleTerminal', label: 'Toggle Embedded Terminal', category: 'Tools', keys: 'ctrl+j', vscodeCommand: 'workbench.action.terminal.toggleTerminal' },
+  { id: 'focusTerminal', label: 'Focus Terminal', category: 'Tools', keys: 'ctrl+`', vscodeCommand: 'workbench.action.terminal.focus' },
+  { id: 'cycleTerminalSession', label: 'Next Terminal Session', category: 'Tools', keys: 'alt+m', vscodeCommand: 'workbench.action.terminal.focusNext' },
+  { id: 'prevTerminalSession', label: 'Previous Terminal Session', category: 'Tools', keys: '', vscodeCommand: 'workbench.action.terminal.focusPrevious' },
+  { id: 'newTerminalSession', label: 'New Terminal Session', category: 'Tools', keys: 'ctrl+shift+`', vscodeCommand: 'workbench.action.terminal.new' },
+  { id: 'splitTerminal', label: 'Split Terminal Pane', category: 'Tools', keys: 'ctrl+shift+5', vscodeCommand: 'workbench.action.terminal.split' },
+  { id: 'clearTerminal', label: 'Clear Terminal Output', category: 'Tools', keys: 'ctrl+shift+l', vscodeCommand: 'workbench.action.terminal.clear' },
+  { id: 'closeTerminalSession', label: 'Kill Active Terminal Session', category: 'Tools', keys: 'ctrl+alt+x', vscodeCommand: 'workbench.action.terminal.kill' },
+  { id: 'toggleTerminalSessions', label: 'Toggle Terminal Sessions Sidebar', category: 'Tools', keys: 'ctrl+alt+b', vscodeCommand: 'mindforge.toggleTerminalSessions' },
+  { id: 'openDbView', label: 'Focus Database Sidebar', category: 'Tools', keys: 'ctrl+alt+q', vscodeCommand: 'workbench.view.extension.sqltools' },
+  { id: 'openTestsView', label: 'Focus Tests Sidebar', category: 'Tools', keys: 'ctrl+alt+t', vscodeCommand: 'workbench.view.testing.focus' },
   { id: 'runCode', label: 'Run Active Python / JS / SQL', category: 'Tools', keys: 'ctrl+enter', vscodeCommand: 'python.execInTerminal' },
   { id: 'openMarketplace', label: 'Open Extensions Marketplace', category: 'Tools', keys: 'ctrl+shift+x', vscodeCommand: 'workbench.view.extensions' },
   { id: 'openAi', label: 'Toggle AI Mentor', category: 'Tools', keys: 'ctrl+shift+b', vscodeCommand: 'workbench.panel.chat.view.copilot.focus' },
@@ -176,7 +186,20 @@ export function normalizeKeyCombo(raw: string): string {
     } else if (p === 'shift') {
       if (!mods.includes('shift')) mods.push('shift');
     } else {
-      key = p === 'plus' ? '=' : p === 'minus' ? '-' : p === 'space' ? 'space' : p;
+      key =
+        p === 'plus' || p === 'oem_plus'
+          ? '='
+          : p === 'minus' || p === 'oem_minus'
+            ? '-'
+            : p === 'backquote' || p === 'oem_3'
+              ? '`'
+              : p === 'esc'
+                ? 'escape'
+                : p === 'del'
+                  ? 'delete'
+                  : p === 'space'
+                    ? 'space'
+                    : p;
     }
   }
   // Canonicalize shifted slash (`ctrl+shift+/`, `ctrl+shift+?`) to `ctrl+?`

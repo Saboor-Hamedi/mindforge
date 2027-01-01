@@ -816,7 +816,7 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
               </div>
             )}
 
-            {/* Compact empty root drop/context area at bottom of tree */}
+            {/* Invisible empty root drop/context area at bottom of tree */}
             <div
               data-explorer-drop-id="__root__"
               onClick={() => setFocusedFolderId(null)}
@@ -826,16 +826,7 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
                 setContextMenu(null);
                 setBodyContextMenu({ x: e.clientX, y: e.clientY });
               }}
-              className="mt-auto min-h-[28px] shrink-0 rounded-[4px] transition-colors"
-              style={{
-                borderTop: `1px solid ${hexWithAlpha(
-                  bodyContextMenu ? palette.accent : palette.border,
-                  bodyContextMenu ? 0.32 : 0.14
-                )}`,
-                backgroundColor: bodyContextMenu
-                  ? hexWithAlpha(palette.accent, 0.04)
-                  : 'transparent',
-              }}
+              className="mt-auto min-h-[32px] shrink-0"
               aria-hidden="true"
             />
           </div>

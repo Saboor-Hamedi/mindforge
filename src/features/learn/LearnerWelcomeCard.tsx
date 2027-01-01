@@ -1,7 +1,7 @@
 /**
  * @file src/features/learn/LearnerWelcomeCard.tsx
  * @description Clean VS Code-style empty editor welcome canvas shown when no file tab is open.
- * Features Start quick actions (Open Folder, New Python, New SQL, Connect Database) alongside
+ * Features Start quick actions (New File, Open Project, New Query, Connect Database) alongside
  * persistent Recent Projects for instant one-click switching, fully theme-aware for light & dark themes.
  */
 import React, { useState } from 'react';
@@ -16,7 +16,7 @@ interface LearnerWelcomeCardProps {
   onOpenFolder?: () => void;
   onOpenRecentProject?: (rootPath: string) => void;
   onRemoveRecentProject?: (rootPath: string) => void;
-  onNewPythonFile: () => void;
+  onNewFile: () => void;
   onNewSqlQuery: () => void;
   onConnectDatabase: () => void;
   onOpenSnippet: (snippet: PracticeSnippet) => void;
@@ -33,7 +33,7 @@ export const LearnerWelcomeCard: React.FC<LearnerWelcomeCardProps> = ({
   onOpenFolder,
   onOpenRecentProject,
   onRemoveRecentProject,
-  onNewPythonFile,
+  onNewFile,
   onNewSqlQuery,
   onConnectDatabase,
 }) => {
@@ -41,10 +41,16 @@ export const LearnerWelcomeCard: React.FC<LearnerWelcomeCardProps> = ({
   const hoverBg = hexWithAlpha(palette.text, palette.isLight ? 0.055 : 0.06);
 
   const actions = [
+    {
+      label: 'New File',
+      shortcut: 'Ctrl+N',
+      icon: <FilePlus2 className="h-3.5 w-3.5" />,
+      onClick: onNewFile,
+    },
     ...(onOpenFolder
       ? [
           {
-            label: 'Open Folder',
+            label: 'Open Project',
             shortcut: 'Ctrl+K O',
             icon: <FolderOpen className="h-3.5 w-3.5" />,
             onClick: onOpenFolder,
@@ -52,15 +58,9 @@ export const LearnerWelcomeCard: React.FC<LearnerWelcomeCardProps> = ({
         ]
       : []),
     {
-      label: 'New Python File',
-      shortcut: 'F5 to run',
-      icon: <FileCode2 className="h-3.5 w-3.5" />,
-      onClick: onNewPythonFile,
-    },
-    {
-      label: 'New SQL Query',
+      label: 'New Query',
       shortcut: 'Ctrl+Enter',
-      icon: <FilePlus2 className="h-3.5 w-3.5" />,
+      icon: <FileCode2 className="h-3.5 w-3.5" />,
       onClick: onNewSqlQuery,
     },
     {
@@ -96,13 +96,6 @@ export const LearnerWelcomeCard: React.FC<LearnerWelcomeCardProps> = ({
       />
 
       <div className={`relative z-10 m-auto flex w-full min-w-0 ${hasRecent ? 'max-w-2xl' : 'max-w-xs'} flex-col items-center gap-7`}>
-        {/* Clean typographic wordmark */}
-        <span
-          className="font-mono text-[12px] font-semibold tracking-[0.26em] uppercase"
-          style={{ color: hexWithAlpha(palette.text, 0.72) }}
-        >
-          MF IDE
-        </span>
 
         {/* Container-responsive Start / Recent Grid: stacks cleanly whenever sidebar + Mentor narrow the canvas */}
         <div

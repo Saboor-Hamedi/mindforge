@@ -20,16 +20,18 @@ export type DropdownPlacement =
 
 export function getDropdownSurfaceStyle(palette: ThemePalette): React.CSSProperties {
   return {
-    backgroundColor: hexWithAlpha(palette.surface, palette.isLight ? 0.985 : 0.97),
-    backdropFilter: 'blur(20px) saturate(140%)',
-    WebkitBackdropFilter: 'blur(20px) saturate(140%)',
+    backgroundColor: palette.isLight
+      ? 'rgba(255, 255, 255, 0.96)'
+      : hexWithAlpha(palette.surface, 0.96),
+    backdropFilter: 'blur(24px) saturate(160%)',
+    WebkitBackdropFilter: 'blur(24px) saturate(160%)',
     color: palette.text,
     border: `1px solid ${
-      palette.isLight ? 'rgba(15, 23, 42, 0.09)' : 'rgba(255, 255, 255, 0.09)'
+      palette.isLight ? 'rgba(15, 23, 42, 0.11)' : 'rgba(255, 255, 255, 0.11)'
     }`,
     boxShadow: palette.isLight
-      ? '0 14px 36px -10px rgba(15, 23, 42, 0.16), 0 4px 12px -4px rgba(15, 23, 42, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.85)'
-      : '0 18px 44px -10px rgba(0, 0, 0, 0.64), 0 4px 14px -4px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.06)',
+      ? '0 20px 44px -12px rgba(15, 23, 42, 0.2), 0 6px 16px -6px rgba(15, 23, 42, 0.1), inset 0 1px 0 rgba(255, 255, 255, 0.95)'
+      : '0 24px 52px -12px rgba(0, 0, 0, 0.72), 0 6px 18px -6px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.08)',
     fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
   };
 }

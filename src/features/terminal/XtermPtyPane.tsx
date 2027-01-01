@@ -355,8 +355,20 @@ export const XtermPtyPane: React.FC<XtermPtyPaneProps> = React.memo(({
         return false;
       }
 
-      // Let IDE global shortcuts like Ctrl+J (toggle terminal) and Ctrl+, (settings) pass through
-      if (isCtrlOrMeta && !ev.shiftKey && !ev.altKey && (key === 'j' || key === ',')) {
+      // Let global IDE & terminal session shortcuts pass through instead of being swallowed by xterm
+      if (ev.altKey && !isCtrlOrMeta && !ev.shiftKey && (key === 'm' || ev.code === 'KeyM')) {
+        return false;
+      }
+      if (
+        isCtrlOrMeta &&
+        !ev.altKey &&
+        ((!ev.shiftKey && (key === 'j' || key === ',' || key === 'p' || key === 'b' || ev.code === 'Backquote')) ||
+          (ev.shiftKey &&
+            (key === 'p' || key === 'b' || key === 'e' || key === 'g' || key === 'l' || key === '5' || ev.code === 'Backquote')))
+      ) {
+        return false;
+      }
+      if (isCtrlOrMeta && ev.altKey && !ev.shiftKey && (key === 'x' || key === 'b')) {
         return false;
       }
 

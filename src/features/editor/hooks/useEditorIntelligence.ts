@@ -40,6 +40,7 @@ import {
 import { offsetToLspPosition } from '../cm6/editorHelpers';
 import { applyLspTextEdits, computeMinimalChange } from '../cm6/editorDiff';
 import { getBuiltinHoverInfo } from '../utils/builtinHover';
+import { getEditorPerfProfile } from '../cm6/largeFileGuard';
 
 export interface RenameSymbolState {
   oldName: string;
@@ -164,9 +165,14 @@ export function useEditorIntelligence({
     });
   }, [file.path, isLspSupportedLang]);
 
+  const liveDiagnosticsEnabled = useMemo(
+    () => getEditorPerfProfile(deferredContent).enableLiveDiagnostics,
+    [deferredContent]
+  );
+
   // Debounced document sync with LSP server
   useEffect(() => {
-    if (!isLspSupportedLang) return;
+    if (!isLspSupportedLang || !liveDiagnosticsEnabled) return;
     let cancelled = false;
     const timer = window.setTimeout(() => {
       void syncLspDocument({
@@ -182,9 +188,10 @@ export function useEditorIntelligence({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [file.id, file.path, file.language, deferredContent, isLspSupportedLang, workspaceRootPath]);
+  }, [file.id, file.path, file.language, deferredContent, isLspSupportedLang, liveDiagnosticsEnabled, workspaceRootPath]);
 
   const builtinDiagnostics: CodeDiagnostic[] = useMemo(() => {
+    if (!liveDiagnosticsEnabled) return [];
     if (
       isPythonFile &&
       (activePlugins.has('ms-python.python') ||

@@ -103,6 +103,7 @@ export const AppEditorPane: React.FC<AppEditorPaneProps> = ({
   setAppMode,
   showToast,
   recentProjects,
+  onNewFile,
   onOpenFolder,
   onOpenRecentProject,
   onRemoveRecentProject,
@@ -203,13 +204,8 @@ export const AppEditorPane: React.FC<AppEditorPaneProps> = ({
           onOpenFolder={onOpenFolder}
           onOpenRecentProject={onOpenRecentProject}
           onRemoveRecentProject={onRemoveRecentProject}
-          onNewPythonFile={() =>
-            createNodeByPath(
-              'file',
-              null,
-              'main.py',
-              '# Write your Python code here and press F5 to run!\n\ndef main() -> None:\n    print("Hello from MindForge!")\n\n\nif __name__ == "__main__":\n    main()\n'
-            )
+          onNewFile={
+            onNewFile ?? (() => createNodeByPath('file', null, 'untitled.txt', ''))
           }
           onNewSqlQuery={() => {
             const dbName = activeDatabase?.name ?? 'Database';

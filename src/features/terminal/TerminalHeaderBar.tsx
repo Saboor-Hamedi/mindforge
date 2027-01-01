@@ -218,28 +218,24 @@ export const TerminalHeaderBar: React.FC<TerminalHeaderBarProps> = ({
           </button>
         </div>
 
-        {nativePtyMode && (
-          <button
-            type="button"
-            onClick={onOpenSearch}
-            data-tooltip="Find in terminal (Ctrl+F)"
-            className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[4px] opacity-70 transition-colors hover:bg-[var(--mf-hover)] hover:opacity-100"
-            style={{ color: palette.muted }}
-          >
-            <Search className="h-3 w-3" />
-          </button>
-        )}
-        {nativePtyMode && (
-          <button
-            type="button"
-            onClick={onToggleSplitTerminal}
-            data-tooltip={splitSessionId ? 'Close split terminal' : 'Split terminal'}
-            className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[4px] transition-colors hover:bg-[var(--mf-hover)]"
-            style={{ color: splitSessionId ? palette.accent : palette.muted, opacity: splitSessionId ? 1 : 0.7 }}
-          >
-            <Columns2 className="h-3.5 w-3.5" />
-          </button>
-        )}
+        <button
+          type="button"
+          onClick={onOpenSearch}
+          data-tooltip="Find in terminal (Ctrl+F)"
+          className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[4px] opacity-70 transition-colors hover:bg-[var(--mf-hover)] hover:opacity-100"
+          style={{ color: palette.muted }}
+        >
+          <Search className="h-3 w-3" />
+        </button>
+        <button
+          type="button"
+          onClick={onToggleSplitTerminal}
+          data-tooltip={splitSessionId ? 'Close split terminal' : 'Split terminal'}
+          className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[4px] transition-colors hover:bg-[var(--mf-hover)]"
+          style={{ color: splitSessionId ? palette.accent : palette.muted, opacity: splitSessionId ? 1 : 0.7 }}
+        >
+          <Columns2 className="h-3.5 w-3.5" />
+        </button>
         <button
           type="button"
           onClick={onClearSession}

@@ -4,7 +4,7 @@
  * activity indicators, session context menu, and color picker popover.
  */
 import React from 'react';
-import { GripVertical, Loader2, MoreHorizontal, Plus, X } from 'lucide-react';
+import { GripVertical, Loader2, MoreHorizontal, X } from 'lucide-react';
 import { TerminalSessionConfig, ThemePalette } from '../../types';
 import { hexWithAlpha } from '../../data/themes';
 import { DropdownContainer, MenuContainer, MenuEntry } from '../../components/ui';
@@ -23,7 +23,6 @@ interface TerminalSessionsSidebarProps {
   isResizingSessions: boolean;
   onStartResize: (e: React.PointerEvent<HTMLDivElement>) => void;
   onResetWidth: () => void;
-  onAddDefaultSession: () => void;
   onSelectSession: (session: TerminalSessionConfig) => void;
   onCloseSession: (id: string) => void;
   renamingId: string | null;
@@ -58,7 +57,6 @@ export const TerminalSessionsSidebar: React.FC<TerminalSessionsSidebarProps> = R
     isResizingSessions,
     onStartResize,
     onResetWidth,
-    onAddDefaultSession,
     onSelectSession,
     onCloseSession,
     renamingId,
@@ -91,25 +89,7 @@ export const TerminalSessionsSidebar: React.FC<TerminalSessionsSidebarProps> = R
                 borderRight: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
               }}
             >
-              <div
-                className="flex h-7 shrink-0 items-center justify-between px-2.5 text-[10px] font-semibold tracking-wider uppercase"
-                style={{
-                  color: palette.muted,
-                  borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.22)}`,
-                }}
-              >
-                <span>Sessions ({sessions.length})</span>
-                <button
-                  type="button"
-                  onClick={onAddDefaultSession}
-                  title="New default shell session"
-                  className="flex h-4 w-4 cursor-pointer items-center justify-center rounded opacity-75 transition-opacity hover:opacity-100"
-                  style={{ color: palette.accent }}
-                >
-                  <Plus className="h-3 w-3" />
-                </button>
-              </div>
-              <div className="mf-no-scrollbar flex-1 space-y-0.5 overflow-y-auto p-1.5">
+              <div className="mf-no-scrollbar flex-1 space-y-0.5 overflow-y-auto px-1.5 pt-0.5 pb-1.5">
                 {sessions.map((sess) => {
                   const isActive = sess.id === activeSessionId;
                   const rt = runtimeMap[sess.id];
@@ -129,7 +109,7 @@ export const TerminalSessionsSidebar: React.FC<TerminalSessionsSidebarProps> = R
                         e.stopPropagation();
                         onOpenSessionMenu({ id: sess.id, x: e.clientX, y: e.clientY });
                       }}
-                      className="group flex cursor-pointer items-center justify-between gap-1 rounded-[5px] px-2 py-1 text-[11px] transition-colors hover:bg-[var(--mf-hover)]"
+                      className="group flex h-7 cursor-pointer items-center justify-between gap-1 rounded-[5px] px-2 text-[11px] transition-colors hover:bg-[var(--mf-hover)]"
                       style={{
                         backgroundColor: isActive
                           ? hexWithAlpha(palette.text, palette.isLight ? 0.065 : 0.075)

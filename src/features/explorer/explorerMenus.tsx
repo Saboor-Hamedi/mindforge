@@ -193,7 +193,7 @@ export const ExplorerMenus: React.FC<ExplorerMenusProps> = ({
     {
       id: 'hdr_new_window',
       label: 'New Window',
-      shortcut: 'Ctrl+Shift+N',
+      shortcut: 'Ctrl+Alt+N',
       icon: <AppWindow className="h-3.5 w-3.5" />,
       onSelect: () => {
         const ok = openNewIdeWindow(createNewWindowUrl());
@@ -203,14 +203,14 @@ export const ExplorerMenus: React.FC<ExplorerMenusProps> = ({
     { kind: 'separator', id: 'hdr_sep_1' },
     {
       id: 'hdr_new_file',
-      label: 'New File…',
+      label: 'New File',
       shortcut: 'Ctrl+N',
       icon: <FilePlus2 className="h-3.5 w-3.5" />,
       onSelect: () => onStartInlineCreate('file', null),
     },
     {
       id: 'hdr_new_folder',
-      label: 'New Folder…',
+      label: 'New Folder',
       shortcut: 'Ctrl+Shift+N',
       icon: <FolderPlus className="h-3.5 w-3.5" />,
       onSelect: () => onStartInlineCreate('folder', null),
@@ -274,14 +274,14 @@ export const ExplorerMenus: React.FC<ExplorerMenusProps> = ({
   const bodyItems: MenuEntry[] = [
     {
       id: 'root_new_file',
-      label: 'New File…',
+      label: 'New File',
       shortcut: 'Ctrl+N',
       icon: <FilePlus2 className="h-3.5 w-3.5" />,
       onSelect: () => onStartInlineCreate('file', null),
     },
     {
       id: 'root_new_folder',
-      label: 'New Folder…',
+      label: 'New Folder',
       shortcut: 'Ctrl+Shift+N',
       icon: <FolderPlus className="h-3.5 w-3.5" />,
       onSelect: () => onStartInlineCreate('folder', null),
@@ -308,7 +308,7 @@ export const ExplorerMenus: React.FC<ExplorerMenusProps> = ({
     {
       id: 'root_new_window',
       label: 'New Window',
-      shortcut: 'Ctrl+Shift+N',
+      shortcut: 'Ctrl+Alt+N',
       icon: <AppWindow className="h-3.5 w-3.5" />,
       onSelect: () => {
         const ok = openNewIdeWindow(createNewWindowUrl());

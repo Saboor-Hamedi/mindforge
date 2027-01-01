@@ -152,6 +152,16 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
               setQuery('');
               setSelectedIdx(0);
             },
+            onOpenTasksPicker: () => {
+              setMode('tasks');
+              setQuery('');
+              setSelectedIdx(0);
+            },
+            onOpenWorkspaceSymbols: () => {
+              setMode('workspace-symbols');
+              setQuery('');
+              setSelectedIdx(0);
+            },
           })
         : [],
     [open, effectiveMode, deferredQuery, files, activeFile, history, kbByCmd, palette, onSelectFile, onCreateFileByPath, onRunCommand]
@@ -318,8 +328,10 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         >
           :
         </span>
-      ) : effectiveMode === 'symbols' ? (
+      ) : effectiveMode === 'symbols' || effectiveMode === 'workspace-symbols' ? (
         <AtSign className="h-4 w-4 shrink-0" style={{ color: palette.accent }} />
+      ) : effectiveMode === 'tasks' ? (
+        <Terminal className="h-4 w-4 shrink-0" style={{ color: palette.accent }} />
       ) : effectiveMode === 'line' ? (
         <Hash className="h-4 w-4 shrink-0" style={{ color: palette.accent }} />
       ) : (
@@ -373,9 +385,13 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
               ? 'Neovim command (w, q, theme, db, run, term)...'
               : effectiveMode === 'symbols'
                 ? `Jump to symbol in ${activeFile?.name ?? 'active file'}...`
-                : effectiveMode === 'line'
-                  ? `Go to line[:column] (1–${activeFile ? activeFile.content.split('\n').length : 1})...`
-                  : 'Search files...'
+                : effectiveMode === 'workspace-symbols'
+                  ? 'Search symbols across workspace...'
+                  : effectiveMode === 'tasks'
+                    ? 'Run a detected project task (npm, cargo, make, pytest, go)...'
+                    : effectiveMode === 'line'
+                      ? `Go to line[:column] (1–${activeFile ? activeFile.content.split('\n').length : 1})...`
+                      : 'Search files...'
         }
         className="flex-1 bg-transparent text-[13px] outline-none"
         style={{

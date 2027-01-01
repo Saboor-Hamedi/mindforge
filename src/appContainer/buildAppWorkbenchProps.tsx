@@ -564,6 +564,7 @@ export function buildAppWorkbenchProps(a: BuildAppWorkbenchPropsArgs): AppWorkbe
       setAppMode: a.setAppMode,
       showToast: a.showToast,
       recentProjects: a.recentProjects,
+      onNewFile: () => a.setCreateRequest({ kind: 'file', parentId: null, parentPath: '' }),
       onOpenFolder: () => {
         void fsPickFolder().then((picked) => {
           if (!picked) return;

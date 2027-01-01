@@ -328,8 +328,18 @@ export const Setting: React.FC<SettingProps> = React.memo(({
       return;
     }
     onUpdateSettings({ keybindings: res.nextKeybindings });
-    const skipSuffix = res.skippedCount > 0 ? ` · ${res.skippedCount} unmapped skipped` : '';
-    const msg = `Imported ${res.importedCount} keybinding${res.importedCount === 1 ? '' : 's'}${skipSuffix}`;
+    const parts = [`Imported ${res.importedCount} keybinding${res.importedCount === 1 ? '' : 's'}`];
+    if (res.conflicts.length > 0) {
+      parts.push(`${res.conflicts.length} reassigned`);
+    }
+    if (res.chordSkippedCount > 0) {
+      parts.push(`${res.chordSkippedCount} chord${res.chordSkippedCount === 1 ? '' : 's'} skipped`);
+    }
+    const otherSkipped = res.skippedCount - res.chordSkippedCount;
+    if (otherSkipped > 0) {
+      parts.push(`${otherSkipped} unmapped skipped`);
+    }
+    const msg = parts.join(' · ');
     setImportNote({ ok: true, msg });
     onStatusToast?.(msg);
   };
@@ -671,6 +681,10 @@ export const Setting: React.FC<SettingProps> = React.memo(({
               kbFilter={kbFilter}
               recordingId={recordingId}
               palette={palette}
+              importNote={importNote}
+              onClearImportNote={() => setImportNote(null)}
+              onPickVsCodeKeysFile={() => vscodeKeysFileRef.current?.click()}
+              onImportVsCodeKeysText={applyVsCodeKeybindingsText}
               onFilterChange={setKbFilter}
               onStartRecording={(id) => {
                 setRecordingId(id);

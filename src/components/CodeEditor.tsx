@@ -63,6 +63,7 @@ import {
 import { getAppConfig } from '../utils/appConfigStore';
 import { hexWithAlpha } from '../data/themes';
 import { useEditorLiveAndVim } from '../features/editor/hooks/useEditorLiveAndVim';
+import { resolveEditorConfigForPath } from '../features/config/editorConfig';
 import { CursorEchoEntry, DocEchoEntry } from '../features/editor/cm6/editorEchoGuard';
 
 interface CodeEditorProps {
@@ -476,11 +477,18 @@ export const CodeEditor: React.FC<CodeEditorProps> = React.memo(({
   showPopoverRef.current = showPopoverAt;
   wikilinksRef.current = allWikilinks;
 
+  const editorConfigRules = useMemo(
+    () => resolveEditorConfigForPath(file.path, files),
+    [file.path, files]
+  );
+
   const { handleJumpMatch, handleReplaceCurrent, handleReplaceAll } = useCodeMirrorView({
     file,
     settings,
     palette,
     effectiveFontSize,
+    resolvedTabSize: editorConfigRules.indentSize ?? editorConfigRules.tabWidth,
+    resolvedIndentStyle: editorConfigRules.indentStyle,
     cursor,
     vim,
     highlightTodos,

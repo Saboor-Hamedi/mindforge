@@ -586,12 +586,56 @@ export function analyzeSettingsJson(rawJson: string, current: AppSettings): Code
   return diags;
 }
 
+const VSCODE_CMD_ALIASES: Record<string, KeybindingActionId> = {
+  'workbench.action.terminal.focusnextpane': 'cycleTerminalSession',
+  'workbench.action.terminal.focuspreviouspane': 'prevTerminalSession',
+  'workbench.action.terminal.newinactiveworkspace': 'newTerminalSession',
+  'workbench.action.terminal.splitactivetab': 'splitTerminal',
+  'workbench.action.terminal.killactivetab': 'closeTerminalSession',
+  'workbench.action.terminal.clearprevioussessionhistory': 'clearTerminal',
+  'workbench.action.togglepanel': 'toggleTerminal',
+  'workbench.action.files.newfile': 'newFile',
+  'workbench.action.files.saveas': 'saveFile',
+  'workbench.action.closewindow': 'closeTab',
+  'workbench.action.nexteditoringroup': 'nextTab',
+  'workbench.action.previouseditoringroup': 'prevTab',
+  'workbench.action.quickopenview': 'quickOpen',
+  'workbench.action.opensettingsjson': 'openSettings',
+  'workbench.action.opensettings2': 'openSettings',
+  'workbench.action.openglobalkeybindingsfile': 'openShortcuts',
+  'workbench.action.terminal.toggle': 'toggleTerminal',
+  'workbench.view.testing': 'openTestsView',
+  'workbench.view.extension.db': 'openDbView',
+  'workbench.view.scm.focus': 'openGitView',
+  'editor.action.format': 'formatCode',
+  'editor.action.revealdeclaration': 'goToDefinition',
+  'editor.action.referencesearch.trigger': 'findReferences',
+  'editor.action.findwithselection': 'findInFile',
+  'workbench.action.splitEditorright': 'splitEditor',
+  'workbench.action.spliteditorright': 'splitEditor',
+  'workbench.action.focusleftgroup': 'focusPrimaryPane',
+  'workbench.action.focusrightgroup': 'focusSplitPane',
+  'workbench.action.terminal.focusnext': 'cycleTerminalSession',
+  'workbench.action.terminal.focusprevious': 'prevTerminalSession',
+  'workbench.action.chat.open': 'openAi',
+  'github.copilot.interactiveEditor.explain': 'openAi',
+  'mindforge.cycleterminalsession': 'cycleTerminalSession',
+  'mindforge.prevterminalsession': 'prevTerminalSession',
+  'mindforge.newterminalsession': 'newTerminalSession',
+  'mindforge.splitterminal': 'splitTerminal',
+  'mindforge.clearterminal': 'clearTerminal',
+  'mindforge.closeterminalsession': 'closeTerminalSession',
+  'mindforge.toggleterminalsessions': 'toggleTerminalSessions',
+  'mindforge.focusterminal': 'focusTerminal',
+};
+
 const VSCODE_CMD_TO_ACTION: Record<string, KeybindingActionId> = DEFAULT_KEYBINDINGS.reduce(
   (acc, item) => {
     acc[item.vscodeCommand.toLowerCase()] = item.id;
+    acc[item.id.toLowerCase()] = item.id;
     return acc;
   },
-  {} as Record<string, KeybindingActionId>
+  { ...VSCODE_CMD_ALIASES } as Record<string, KeybindingActionId>
 );
 
 export interface VsCodeKeybindingsImportResult {
@@ -599,6 +643,7 @@ export interface VsCodeKeybindingsImportResult {
   error?: string;
   importedCount: number;
   skippedCount: number;
+  chordSkippedCount: number;
   conflicts: string[];
   nextKeybindings: IdeKeybinding[];
 }
@@ -617,6 +662,7 @@ export function importVsCodeKeybindingsJson(
         error: 'keybindings.json must be a JSON array [ { "key": "...", "command": "..." } ].',
         importedCount: 0,
         skippedCount: 0,
+        chordSkippedCount: 0,
         conflicts: [],
         nextKeybindings: current,
       };
@@ -628,6 +674,7 @@ export function importVsCodeKeybindingsJson(
       error: err instanceof Error ? `Invalid JSON: ${err.message}` : 'Invalid keybindings.json syntax.',
       importedCount: 0,
       skippedCount: 0,
+      chordSkippedCount: 0,
       conflicts: [],
       nextKeybindings: current,
     };
@@ -636,20 +683,40 @@ export function importVsCodeKeybindingsJson(
   const next = current.map((k) => ({ ...k }));
   let importedCount = 0;
   let skippedCount = 0;
+  let chordSkippedCount = 0;
   const conflicts: string[] = [];
 
   for (const entry of arr) {
     if (!entry || typeof entry !== 'object') continue;
     const rec = entry as Record<string, unknown>;
-    const rawCmd = typeof rec.command === 'string' ? rec.command.replace(/^-/, '').toLowerCase() : '';
-    const rawKey = typeof rec.key === 'string' ? rec.key : '';
+    const rawCmdStr = typeof rec.command === 'string' ? rec.command.trim() : '';
+    const isRemoval = rawCmdStr.startsWith('-');
+    const rawCmd = rawCmdStr.replace(/^-/, '').toLowerCase();
+    const rawKey = typeof rec.key === 'string' ? rec.key.trim() : '';
     const actionId = VSCODE_CMD_TO_ACTION[rawCmd];
     if (!actionId) {
       skippedCount++;
       continue;
     }
+    if (isRemoval) {
+      const targetIdx = next.findIndex((k) => k.id === actionId);
+      if (targetIdx !== -1 && (!rawKey || normalizeKeyCombo(next[targetIdx].keys) === normalizeKeyCombo(rawKey))) {
+        next[targetIdx] = { ...next[targetIdx], keys: '' };
+        importedCount++;
+      }
+      continue;
+    }
+    // Skip multi-key VS Code chords (e.g. "ctrl+k ctrl+s") safely instead of corrupting the binding
+    if (/\s+/.test(rawKey)) {
+      chordSkippedCount++;
+      skippedCount++;
+      continue;
+    }
     const norm = normalizeKeyCombo(rawKey);
-    if (!norm) continue;
+    if (!norm) {
+      skippedCount++;
+      continue;
+    }
 
     const dup = findDuplicateKeybinding(next, actionId, norm);
     if (dup) {
@@ -665,7 +732,17 @@ export function importVsCodeKeybindingsJson(
     }
   }
 
-  return { ok: true, importedCount, skippedCount, conflicts, nextKeybindings: next };
+  return { ok: true, importedCount, skippedCount, chordSkippedCount, conflicts, nextKeybindings: next };
+}
+
+export function serializeKeybindingsToVsCodeJson(keybindings: IdeKeybinding[]): string {
+  const entries = keybindings
+    .filter((kb) => Boolean(kb.keys))
+    .map((kb) => ({
+      key: kb.keys,
+      command: kb.vscodeCommand,
+    }));
+  return JSON.stringify(entries, null, 2) + '\n';
 }
 
 export function serializeSettingsToVsCodeJson(settings: AppSettings): string {

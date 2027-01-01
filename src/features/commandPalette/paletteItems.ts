@@ -15,8 +15,19 @@ import { COMMAND_CATALOG, findCommandDoc, getCommandSuggestions } from '../../ut
 import { fuzzyScore } from '../../utils/wikilinks';
 import { extractFileSymbols, getLanguageBadge } from '../../utils/workspace';
 import { formatKeyComboDisplay } from '../../utils/vscodeImport';
+import { detectProjectTasks } from '../config/projectTasks';
+import { dispatchToLivePty } from '../terminal/ptyCommandBus';
 
-export type PaletteMode = 'files' | 'commands' | 'colon' | 'symbols' | 'line' | 'themes' | 'icon-themes';
+export type PaletteMode =
+  | 'files'
+  | 'commands'
+  | 'colon'
+  | 'symbols'
+  | 'workspace-symbols'
+  | 'tasks'
+  | 'line'
+  | 'themes'
+  | 'icon-themes';
 
 export interface PaletteDocInfo {
   usage: string;
@@ -138,6 +149,20 @@ const EXTRA_COMMANDS: Array<{
     fallbackShortcut: 'F2',
   },
   {
+    cmd: 'tasks',
+    usage: 'Tasks: Run Task',
+    description: 'Run detected npm, Cargo, Python, Go, Make, or tasks.json tasks',
+    category: 'Build',
+    keywords: 'tasks run build test dev lint npm cargo make pytest go scripts',
+  },
+  {
+    cmd: 'wsym',
+    usage: 'Go to Symbol in Workspace',
+    description: 'Fuzzy-search functions, classes, types, and tables across the project',
+    category: 'Navigation',
+    keywords: 'workspace symbol go to jump function class interface struct table',
+  },
+  {
     cmd: 'reload',
     usage: 'Window: Reload Window',
     description: 'Refresh the IDE safely',
@@ -182,6 +207,8 @@ interface BuildItemsArgs {
   onRunCommand: (cmd: string) => void;
   onOpenThemePicker?: () => void;
   onOpenIconThemePicker?: () => void;
+  onOpenTasksPicker?: () => void;
+  onOpenWorkspaceSymbols?: () => void;
 }
 
 export function buildPaletteItems({
@@ -197,6 +224,8 @@ export function buildPaletteItems({
   onRunCommand,
   onOpenThemePicker,
   onOpenIconThemePicker,
+  onOpenTasksPicker,
+  onOpenWorkspaceSymbols,
 }: BuildItemsArgs): PaletteRow[] {
   if (mode === 'line') {
     if (!activeFile) return [];
@@ -260,6 +289,90 @@ export function buildPaletteItems({
       .map((x) => x.row);
   }
 
+  if (mode === 'workspace-symbols') {
+    const colorMap: Record<string, string> = {
+      class: '#F59E0B',
+      function: '#60A5FA',
+      interface: '#2DD4BF',
+      heading: '#FB7185',
+      selector: '#C084FC',
+      config: '#4ADE80',
+      variable: '#94A3B8',
+    };
+    const candidates: Array<{ row: PaletteRow; score: number }> = [];
+    const scannedFiles = files.filter(
+      (f) => f.kind === 'file' && !isInternalConfigFile(f) && f.content.length < 300_000
+    );
+    for (const f of scannedFiles) {
+      const syms = extractFileSymbols(f.content, f.language);
+      for (let idx = 0; idx < syms.length && idx < 120; idx++) {
+        const sym = syms[idx];
+        const score = cleanQuery ? fuzzyScore(cleanQuery, `${sym.text} ${sym.kind} ${f.name}`) : 1;
+        if (score === null) continue;
+        candidates.push({
+          score,
+          row: {
+            id: `wsym_${f.id}_${sym.lineIndex}_${idx}`,
+            badge: sym.kind.slice(0, 3).toUpperCase(),
+            badgeColor: colorMap[sym.kind] ?? palette.accent,
+            title: sym.text,
+            subtitle: `${f.path} · Line ${sym.lineIndex + 1}`,
+            shortcut: `L${sym.lineIndex + 1}`,
+            action: () => onSelectFile(f.id, sym.charOffset),
+          },
+        });
+      }
+      if (candidates.length >= 600) break;
+    }
+    return candidates
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 30)
+      .map((x) => x.row);
+  }
+
+  if (mode === 'tasks') {
+    const groupColors: Record<string, string> = {
+      build: '#60A5FA',
+      test: '#34D399',
+      dev: '#F59E0B',
+      lint: '#C084FC',
+      task: palette.accent,
+    };
+    const tasks = detectProjectTasks(files);
+    if (tasks.length === 0) {
+      return [
+        {
+          id: 'tasks_none',
+          badge: 'TASK',
+          badgeColor: palette.muted,
+          title: 'No project tasks detected',
+          subtitle: 'Add scripts to package.json, Makefile, Cargo.toml, or .mindforge/tasks.json',
+          action: () => onRunCommand(':term-open'),
+        },
+      ];
+    }
+    return tasks
+      .map((task) => ({
+        score: cleanQuery ? fuzzyScore(cleanQuery, `${task.label} ${task.command} ${task.source} ${task.group ?? ''}`) : 1,
+        row: {
+          id: task.id,
+          badge: (task.group ?? task.source).toUpperCase().slice(0, 5),
+          badgeColor: groupColors[task.group ?? 'task'] ?? palette.accent,
+          title: task.label,
+          subtitle: task.detail ? `${task.command} — ${task.detail}` : task.command,
+          shortcut: task.source,
+          action: () => {
+            onRunCommand(':term-open');
+            dispatchToLivePty(() => task.command);
+          },
+        } as PaletteRow,
+      }))
+      .filter((x) => x.score !== null)
+      .sort((a, b) => (b.score ?? 0) - (a.score ?? 0))
+      .slice(0, 30)
+      .map((x) => x.row);
+  }
+
   if (mode === 'colon') {
     const suggestions = getCommandSuggestions(cleanQuery, history);
     return suggestions.map((s, idx) => ({
@@ -317,12 +430,20 @@ export function buildPaletteItems({
         subtitle: e.cmd === 'lua' ? '.mindforge/init.lua' : e.category,
         shortcut: kbByCmd.get(e.cmd) ?? e.fallbackShortcut,
         fillValue: e.cmd,
-        keepOpen: e.cmd === 'color-theme' || e.cmd === 'icontheme',
+        keepOpen:
+          e.cmd === 'color-theme' ||
+          e.cmd === 'icontheme' ||
+          e.cmd === 'tasks' ||
+          e.cmd === 'wsym',
         action: () => {
           if (e.cmd === 'color-theme' && onOpenThemePicker) {
             onOpenThemePicker();
           } else if (e.cmd === 'icontheme' && onOpenIconThemePicker) {
             onOpenIconThemePicker();
+          } else if (e.cmd === 'tasks' && onOpenTasksPicker) {
+            onOpenTasksPicker();
+          } else if (e.cmd === 'wsym' && onOpenWorkspaceSymbols) {
+            onOpenWorkspaceSymbols();
           } else {
             onRunCommand(`:${e.cmd}`);
           }

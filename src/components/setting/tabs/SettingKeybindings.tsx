@@ -5,13 +5,14 @@
  * for `init.lua`, and opens KeybindingRecorderModal on row click.
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Copy, RotateCcw, Search, X } from 'lucide-react';
+import { Check, Copy, Download, RotateCcw, Search, Upload, X } from 'lucide-react';
 import { IdeKeybinding, KeybindingActionId, ThemePalette } from '../../../types';
 import { hexWithAlpha } from '../../../data/themes';
 import {
   DEFAULT_KEYBINDINGS,
   formatKeyComboDisplay,
 } from '../../../features/settings/utils/settingsKeybindings';
+import { serializeKeybindingsToVsCodeJson } from '../../../features/settings/utils/settingsJsonSync';
 import { SettingGroup, settingButtonStyle } from '../SettingPrimitives';
 
 interface SettingKeybindingsProps {
@@ -19,6 +20,10 @@ interface SettingKeybindingsProps {
   kbFilter: string;
   recordingId: KeybindingActionId | null;
   palette: ThemePalette;
+  importNote?: { ok: boolean; msg: string } | null;
+  onClearImportNote?: () => void;
+  onPickVsCodeKeysFile?: () => void;
+  onImportVsCodeKeysText?: (raw: string) => void;
   onFilterChange: (next: string) => void;
   onStartRecording: (id: KeybindingActionId) => void;
   onResetSingle: (id: KeybindingActionId) => void;
@@ -43,6 +48,10 @@ export const SettingKeybindings: React.FC<SettingKeybindingsProps> = ({
   kbFilter,
   recordingId,
   palette,
+  importNote,
+  onClearImportNote,
+  onPickVsCodeKeysFile,
+  onImportVsCodeKeysText,
   onFilterChange,
   onStartRecording,
   onResetSingle,
@@ -50,6 +59,8 @@ export const SettingKeybindings: React.FC<SettingKeybindingsProps> = ({
 }) => {
   const [scopeFilter, setScopeFilter] = useState<string>('all');
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
+  const [pasteDraft, setPasteDraft] = useState('');
   const filterInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -123,6 +134,17 @@ export const SettingKeybindings: React.FC<SettingKeybindingsProps> = ({
     window.setTimeout(() => setCopiedId((cur) => (cur === kb.id ? null : cur)), 1400);
   };
 
+  const handleExportVsCode = () => {
+    const json = serializeKeybindingsToVsCodeJson(filteredKeybindings);
+    const blob = new Blob([json], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'keybindings.json';
+    a.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 500);
+  };
+
   const renderRow = (kb: IdeKeybinding, isLast: boolean) => {
     const isEditing = recordingId === kb.id;
     const defaultKey = DEFAULT_KEYS_MAP.get(kb.id);
@@ -148,6 +170,7 @@ export const SettingKeybindings: React.FC<SettingKeybindingsProps> = ({
           <span
             className="truncate text-[12.5px] font-medium"
             style={{ color: isEditing ? palette.accent : palette.text }}
+            title={`init.lua: mindforge.keymap("${kb.id}", "${kb.keys}")\nVS Code: ${kb.vscodeCommand}`}
           >
             {kb.label}
           </span>
@@ -223,9 +246,9 @@ export const SettingKeybindings: React.FC<SettingKeybindingsProps> = ({
 
   return (
     <div>
-      <div className="mb-3 flex items-center gap-2">
+      <div className="mb-3 flex flex-wrap items-center gap-2">
         <div
-          className="flex flex-1 items-center gap-2 rounded-[6px] px-3 py-1.5"
+          className="flex min-w-[200px] flex-1 items-center gap-2 rounded-[6px] px-3 py-1.5"
           style={{
             backgroundColor: hexWithAlpha(palette.text, palette.isLight ? 0.035 : 0.045),
             border: `1px solid ${hexWithAlpha(palette.border, palette.isLight ? 0.36 : 0.24)}`,
@@ -259,6 +282,30 @@ export const SettingKeybindings: React.FC<SettingKeybindingsProps> = ({
             </button>
           )}
         </div>
+        {onImportVsCodeKeysText && (
+          <button
+            type="button"
+            onClick={() => setImportOpen((v) => !v)}
+            className="flex cursor-pointer items-center gap-1.5 rounded-[6px] px-2.5 py-1.5 text-[11.5px] font-medium transition-colors hover:bg-[var(--mf-hover)]"
+            style={{
+              ...settingButtonStyle(palette),
+              color: importOpen ? palette.accent : palette.text,
+            }}
+          >
+            <Upload className="h-3 w-3 opacity-80" />
+            <span>Import VS Code</span>
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={handleExportVsCode}
+          title="Export current keybindings as VS Code keybindings.json"
+          className="flex cursor-pointer items-center gap-1.5 rounded-[6px] px-2.5 py-1.5 text-[11.5px] font-medium transition-colors hover:bg-[var(--mf-hover)]"
+          style={settingButtonStyle(palette)}
+        >
+          <Download className="h-3 w-3 opacity-75" />
+          <span>Export</span>
+        </button>
         <button
           type="button"
           onClick={() => {
@@ -272,6 +319,122 @@ export const SettingKeybindings: React.FC<SettingKeybindingsProps> = ({
           <span>Reset All</span>
         </button>
       </div>
+
+      {importOpen && onImportVsCodeKeysText && (
+        <div
+          className="mb-3 rounded-[8px] p-3"
+          style={{
+            backgroundColor: hexWithAlpha(palette.text, palette.isLight ? 0.025 : 0.035),
+            border: `1px solid ${hexWithAlpha(palette.border, palette.isLight ? 0.28 : 0.22)}`,
+          }}
+        >
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="text-[12px] font-medium" style={{ color: palette.text }}>
+                Import VS Code keybindings.json
+              </div>
+              <div className="text-[11px]" style={{ color: palette.muted }}>
+                Upload your file or paste JSONC below. Existing conflicts are automatically reassigned.
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5">
+              {onPickVsCodeKeysFile && (
+                <button
+                  type="button"
+                  onClick={() => onPickVsCodeKeysFile()}
+                  className="flex cursor-pointer items-center gap-1.5 rounded-[6px] px-2.5 py-1 text-[11.5px] font-medium transition-colors hover:bg-[var(--mf-hover)]"
+                  style={settingButtonStyle(palette)}
+                >
+                  <Upload className="h-3 w-3" />
+                  <span>Choose file</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setImportOpen(false)}
+                className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[5px] opacity-65 hover:bg-[var(--mf-hover)] hover:opacity-100"
+                style={{ color: palette.muted }}
+                aria-label="Close importer"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+
+          <textarea
+            value={pasteDraft}
+            onChange={(e) => setPasteDraft(e.target.value)}
+            rows={4}
+            placeholder={'[\n  { "key": "alt+m", "command": "workbench.action.terminal.focusNext" }\n]'}
+            className="w-full resize-y rounded-[6px] px-2.5 py-2 font-mono text-[11px] outline-none"
+            style={{
+              backgroundColor: palette.bg,
+              color: palette.text,
+              border: `1px solid ${hexWithAlpha(palette.border, palette.isLight ? 0.35 : 0.25)}`,
+            }}
+          />
+
+          <div className="mt-2 flex items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setPasteDraft('');
+                setImportOpen(false);
+              }}
+              className="cursor-pointer rounded-[6px] px-2.5 py-1 text-[11.5px] opacity-75 hover:bg-[var(--mf-hover)] hover:opacity-100"
+              style={{ color: palette.muted }}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={!pasteDraft.trim()}
+              onClick={() => {
+                if (!pasteDraft.trim()) return;
+                onImportVsCodeKeysText(pasteDraft);
+                setPasteDraft('');
+                setImportOpen(false);
+              }}
+              className="cursor-pointer rounded-[6px] px-3 py-1 text-[11.5px] font-medium transition-opacity disabled:cursor-default disabled:opacity-40"
+              style={{
+                backgroundColor: palette.text,
+                color: palette.bg,
+              }}
+            >
+              Apply Keymap
+            </button>
+          </div>
+        </div>
+      )}
+
+      {importNote && (
+        <div
+          className="mb-3 flex items-center justify-between gap-2 rounded-[6px] px-3 py-1.5 text-[11.5px]"
+          style={{
+            backgroundColor: importNote.ok
+              ? hexWithAlpha(palette.accent, palette.isLight ? 0.08 : 0.12)
+              : 'rgba(244, 63, 94, 0.12)',
+            color: importNote.ok ? palette.text : palette.isLight ? '#BE2A3E' : '#FDA4AF',
+            border: `1px solid ${
+              importNote.ok
+                ? hexWithAlpha(palette.accent, 0.22)
+                : 'rgba(244, 63, 94, 0.24)'
+            }`,
+          }}
+        >
+          <span>{importNote.msg}</span>
+          {onClearImportNote && (
+            <button
+              type="button"
+              onClick={onClearImportNote}
+              className="cursor-pointer opacity-70 hover:opacity-100"
+              aria-label="Dismiss message"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+      )}
 
       <div
         className="mb-1 flex flex-wrap items-center gap-1 pb-2"

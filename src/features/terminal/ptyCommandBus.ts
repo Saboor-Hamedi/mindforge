@@ -96,5 +96,25 @@ export function buildRunCommandForShell(params: {
     return 'cargo run';
   }
 
+  if (language === 'lua') {
+    return `lua ${quotedFile}`;
+  }
+
+  const ext = relPath.split('.').pop()?.toLowerCase() ?? '';
+  if (ext === 'go') {
+    return `go run ${quotedFile}`;
+  }
+  if (ext === 'rb') {
+    return `ruby ${quotedFile}`;
+  }
+  if (ext === 'c') {
+    const out = isPowerShell ? '.\\a.exe' : './a.out';
+    return `cc ${quotedFile} -o a.out && ${out}`;
+  }
+  if (ext === 'cpp' || ext === 'cc' || ext === 'cxx') {
+    const out = isPowerShell ? '.\\a.exe' : './a.out';
+    return `c++ -std=c++17 ${quotedFile} -o a.out && ${out}`;
+  }
+
   return null;
 }

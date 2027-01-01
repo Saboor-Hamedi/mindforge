@@ -59,6 +59,8 @@ import {
   visualLinesDecorations,
 } from '../cm6/cmExtensions';
 import { computeMinimalChange } from '../cm6/editorDiff';
+import { getEditorPerfProfile } from '../cm6/largeFileGuard';
+import { createMergeConflictExtension } from '../cm6/mergeConflictExtension';
 import {
   consumeMatchingCursorEcho,
   consumeMatchingDocEcho,
@@ -76,6 +78,8 @@ interface UseCodeMirrorViewArgs {
   settings: AppSettings;
   palette: ThemePalette;
   effectiveFontSize: number;
+  resolvedTabSize?: number;
+  resolvedIndentStyle?: 'space' | 'tab';
   cursor: number;
   vim: VimState;
   highlightTodos: boolean;
@@ -126,6 +130,8 @@ export function useCodeMirrorView({
   settings,
   palette,
   effectiveFontSize,
+  resolvedTabSize,
+  resolvedIndentStyle,
   cursor,
   vim,
   highlightTodos,
@@ -180,6 +186,7 @@ export function useCodeMirrorView({
   const dimComp = useRef(new Compartment()).current;
   const markupComp = useRef(new Compartment()).current;
   const indentComp = useRef(new Compartment()).current;
+  const mergeConflictComp = useRef(new Compartment()).current;
   const scheduleCursorSyncRef = useRef<((pos: number) => void) | null>(null);
   const contentSyncTimerRef = useRef<number | null>(null);
   const metricsRafRef = useRef<number | null>(null);
@@ -331,12 +338,30 @@ export function useCodeMirrorView({
         ),
         wrapComp.of(settingsRef.current.wordWrap ? EditorView.lineWrapping : []),
         tabSizeComp.of([
-          EditorState.tabSize.of(settingsRef.current.tabSize),
-          indentUnit.of(' '.repeat(settingsRef.current.tabSize)),
+          EditorState.tabSize.of(resolvedTabSize ?? settingsRef.current.tabSize),
+          indentUnit.of(
+            resolvedIndentStyle === 'tab'
+              ? '\t'
+              : ' '.repeat(resolvedTabSize ?? settingsRef.current.tabSize)
+          ),
         ]),
-        dimComp.of(createDimInactiveLines(Boolean(settingsRef.current.dimInactiveLines))),
-        markupComp.of(createInlineMarkupPlugin(settingsRef.current.wikilinksInComments, true)),
-        indentComp.of(createIndentGuides(settingsRef.current.tabSize, true)),
+        dimComp.of(createDimInactiveLines(Boolean(settingsRef.current.dimInactiveLines) && getEditorPerfProfile(file.content).enableDimInactive)),
+        markupComp.of(
+          getEditorPerfProfile(file.content).enableInlineMarkup
+            ? createInlineMarkupPlugin(settingsRef.current.wikilinksInComments, true)
+            : []
+        ),
+        indentComp.of(
+          createIndentGuides(
+            resolvedTabSize ?? settingsRef.current.tabSize,
+            getEditorPerfProfile(file.content).enableIndentGuides
+          )
+        ),
+        mergeConflictComp.of(
+          getEditorPerfProfile(file.content).enableMergeConflictLens
+            ? createMergeConflictExtension()
+            : []
+        ),
         langComp.of(getCmLanguageExtension(file.language, file.name, settingsRef.current.sqlDialect)),
         themeComp.of(
           buildMfEditorTheme({
@@ -620,35 +645,48 @@ export function useCodeMirrorView({
     });
   }, [settings.wordWrap, wrapComp, viewRef]);
 
+  const perfTier = getEditorPerfProfile(file.content).tier;
+  const effectiveTabSize = resolvedTabSize ?? settings.tabSize;
+  const effectiveIndentStr = resolvedIndentStyle === 'tab' ? '\t' : ' '.repeat(effectiveTabSize);
+
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return;
+    const perf = getEditorPerfProfile(file.content);
     view.dispatch({
       effects: [
         tabSizeComp.reconfigure([
-          EditorState.tabSize.of(settings.tabSize),
-          indentUnit.of(' '.repeat(settings.tabSize)),
+          EditorState.tabSize.of(effectiveTabSize),
+          indentUnit.of(effectiveIndentStr),
         ]),
-        indentComp.reconfigure(createIndentGuides(settings.tabSize, true)),
+        indentComp.reconfigure(createIndentGuides(effectiveTabSize, perf.enableIndentGuides)),
+        mergeConflictComp.reconfigure(perf.enableMergeConflictLens ? createMergeConflictExtension() : []),
       ],
     });
-  }, [settings.tabSize, tabSizeComp, indentComp, viewRef]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [effectiveTabSize, effectiveIndentStr, perfTier, file.id, tabSizeComp, indentComp, mergeConflictComp, viewRef]);
 
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return;
     view.dispatch({
-      effects: dimComp.reconfigure(createDimInactiveLines(Boolean(settings.dimInactiveLines))),
+      effects: dimComp.reconfigure(
+        createDimInactiveLines(Boolean(settings.dimInactiveLines) && perfTier === 'normal')
+      ),
     });
-  }, [settings.dimInactiveLines, dimComp, viewRef]);
+  }, [settings.dimInactiveLines, perfTier, dimComp, viewRef]);
 
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return;
     view.dispatch({
-      effects: markupComp.reconfigure(createInlineMarkupPlugin(settings.wikilinksInComments, highlightTodos)),
+      effects: markupComp.reconfigure(
+        perfTier === 'normal'
+          ? createInlineMarkupPlugin(settings.wikilinksInComments, highlightTodos)
+          : []
+      ),
     });
-  }, [settings.wikilinksInComments, highlightTodos, markupComp, viewRef]);
+  }, [settings.wikilinksInComments, highlightTodos, perfTier, markupComp, viewRef]);
 
   useEffect(() => {
     const view = viewRef.current;

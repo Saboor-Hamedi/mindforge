@@ -18,6 +18,7 @@ import {
   normalizeKeyCombo,
 } from '../src/features/settings/utils/settingsKeybindings.ts';
 import { evaluateLuaConfig } from '../src/utils/luaEngine.ts';
+import { importVsCodeKeybindingsJson } from '../src/features/settings/utils/settingsJsonSync.ts';
 
 describe('Git commit graph & parsers', () => {
   it('parses disk git log entries including merge parents and refs', () => {
@@ -57,30 +58,58 @@ describe('Git commit graph & parsers', () => {
 });
 
 describe('Cross-platform keybindings & init.lua overrides', () => {
-  it('has 75 unique, conflict-free default keybindings', () => {
-    assert.equal(DEFAULT_KEYBINDINGS.length, 75);
+  it('has 85 unique, conflict-free default keybindings including Alt+M only for terminal cycling', () => {
+    assert.equal(DEFAULT_KEYBINDINGS.length, 85);
     const seen = new Map<string, string>();
     for (const kb of DEFAULT_KEYBINDINGS) {
+      if (!kb.keys) continue;
       const norm = normalizeKeyCombo(kb.keys);
       assert.ok(norm, `Expected valid combo for ${kb.id}`);
       assert.equal(seen.has(norm), false, `Duplicate key ${norm} between ${seen.get(norm)} and ${kb.id}`);
       seen.set(norm, kb.id);
     }
+    const cycleBinding = DEFAULT_KEYBINDINGS.find((k) => k.id === 'cycleTerminalSession');
+    const prevBinding = DEFAULT_KEYBINDINGS.find((k) => k.id === 'prevTerminalSession');
+    assert.equal(cycleBinding?.keys, 'alt+m');
+    assert.equal(prevBinding?.keys, '');
   });
 
-  it('normalizes Vim notation and platform aliases identically', () => {
+  it('normalizes Vim notation, backquote, and platform aliases identically', () => {
     assert.equal(normalizeKeyCombo('<C-s>'), 'ctrl+s');
     assert.equal(normalizeKeyCombo('<D-S-p>'), 'ctrl+shift+p');
     assert.equal(normalizeKeyCombo('cmd+shift+p'), 'ctrl+shift+p');
     assert.equal(normalizeKeyCombo('<M-z>'), 'alt+z');
     assert.equal(normalizeKeyCombo('option+t'), 'alt+t');
+    assert.equal(normalizeKeyCombo('ctrl+oem_3'), 'ctrl+`');
     assert.equal(formatKeyComboDisplay('ctrl+shift+p', { platform: 'mac' }), 'Cmd+Shift+P');
     assert.equal(formatKeyComboDisplay('ctrl+shift+p', { platform: 'other' }), 'Ctrl+Shift+P');
+  });
+
+  it('imports VS Code keybindings.json with JSONC comments, aliases, chords, and conflict resolution', () => {
+    const raw = `[
+      // Switch terminal session with custom shortcut
+      { "key": "alt+n", "command": "workbench.action.terminal.focusNextPane" },
+      // Multi-step chord should be skipped safely
+      { "key": "ctrl+k ctrl+s", "command": "workbench.action.files.save" },
+      // Reassigning ctrl+s to openSettings unbinds saveFile cleanly
+      { "key": "ctrl+s", "command": "workbench.action.openSettingsJson" },
+      { "key": "ctrl+alt+u", "command": "unknown.extension.cmd" }
+    ]`;
+    const res = importVsCodeKeybindingsJson(raw, DEFAULT_KEYBINDINGS);
+    assert.equal(res.ok, true);
+    assert.equal(res.importedCount, 2);
+    assert.equal(res.chordSkippedCount, 1);
+    assert.equal(res.skippedCount, 2);
+    assert.equal(res.conflicts.length, 1);
+    assert.equal(res.nextKeybindings.find((k) => k.id === 'cycleTerminalSession')?.keys, 'alt+n');
+    assert.equal(res.nextKeybindings.find((k) => k.id === 'openSettings')?.keys, 'ctrl+s');
+    assert.equal(res.nextKeybindings.find((k) => k.id === 'saveFile')?.keys, '');
   });
 
   it('parses mindforge.keymap and multiline mindforge.keybindings from init.lua', () => {
     const lua = [
       'mindforge.keymap("saveFile", "<C-s>")',
+      'mindforge.keymap("cycleTerminalSession", "<M-m>")',
       'mindforge.keybindings({',
       '  toggleWordWrap = "alt+z",',
       '  quickOpen = "cmd+p",',
@@ -89,6 +118,7 @@ describe('Cross-platform keybindings & init.lua overrides', () => {
     const res = evaluateLuaConfig(lua);
     assert.equal(res.diagnostics.length, 0);
     assert.equal(res.keybindingOverrides?.saveFile, 'ctrl+s');
+    assert.equal(res.keybindingOverrides?.cycleTerminalSession, 'alt+m');
     assert.equal(res.keybindingOverrides?.toggleWordWrap, 'alt+z');
     assert.equal(res.keybindingOverrides?.quickOpen, 'ctrl+p');
   });

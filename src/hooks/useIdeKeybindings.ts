@@ -230,6 +230,24 @@ export function useIdeKeybindings(options: UseIdeKeybindingsOptions) {
         return;
       }
 
+      // Priority capture for Alt+M terminal session switcher (handles macOS Option+M 'µ')
+      if (
+        e.altKey &&
+        !mod &&
+        !e.shiftKey &&
+        (key === 'm' || e.code === 'KeyM') &&
+        (!comboToAction.has('alt+m') || comboToAction.get('alt+m') === 'cycleTerminalSession')
+      ) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.repeat) return;
+        setTerminalOpen(true);
+        window.requestAnimationFrame(() => {
+          window.dispatchEvent(new CustomEvent('mindforge:cycle-terminal-session', { detail: { dir: 1 } }));
+        });
+        return;
+      }
+
       if (e.defaultPrevented) return;
 
       const pressedCombo = eventToKeyCombo(e);
@@ -408,6 +426,54 @@ export function useIdeKeybindings(options: UseIdeKeybindingsOptions) {
               if (v) focusActiveEditor();
               return !v;
             });
+            return;
+          case 'focusTerminal':
+            setTerminalOpen(true);
+            window.requestAnimationFrame(() => {
+              window.dispatchEvent(new CustomEvent('mindforge:focus-terminal'));
+            });
+            return;
+          case 'cycleTerminalSession':
+            setTerminalOpen(true);
+            window.requestAnimationFrame(() => {
+              window.dispatchEvent(new CustomEvent('mindforge:cycle-terminal-session', { detail: { dir: 1 } }));
+            });
+            return;
+          case 'prevTerminalSession':
+            setTerminalOpen(true);
+            window.requestAnimationFrame(() => {
+              window.dispatchEvent(new CustomEvent('mindforge:cycle-terminal-session', { detail: { dir: -1 } }));
+            });
+            return;
+          case 'newTerminalSession':
+            setTerminalOpen(true);
+            window.requestAnimationFrame(() => {
+              window.dispatchEvent(new CustomEvent('mindforge:new-terminal-session'));
+            });
+            return;
+          case 'splitTerminal':
+            setTerminalOpen(true);
+            window.requestAnimationFrame(() => {
+              window.dispatchEvent(new CustomEvent('mindforge:split-terminal'));
+            });
+            return;
+          case 'clearTerminal':
+            window.dispatchEvent(new CustomEvent('mindforge:clear-terminal'));
+            return;
+          case 'closeTerminalSession':
+            window.dispatchEvent(new CustomEvent('mindforge:close-terminal-session'));
+            return;
+          case 'toggleTerminalSessions':
+            setTerminalOpen(true);
+            window.requestAnimationFrame(() => {
+              window.dispatchEvent(new CustomEvent('mindforge:toggle-terminal-sessions'));
+            });
+            return;
+          case 'openDbView':
+            toggleSidebarView('db');
+            return;
+          case 'openTestsView':
+            toggleSidebarView('tests');
             return;
           case 'toggleZen':
             if (e.repeat) return;
