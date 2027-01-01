@@ -68,3 +68,23 @@ Open **Settings (`Ctrl + ,`) → Shortcuts (`Ctrl + ?`)** to rebind any IDE comm
 - **SQL & Multi-Database Support**: Query PostgreSQL, MySQL, MariaDB, and SQLite with dialect switching in the footer.
 - **Extensions & Open VSX Marketplace (`Ctrl + Shift + X`)**: Browse, filter, install, enable/disable, and uninstall themes, icon themes, LSP servers, and plugins.
 - **Integrated Terminal (`Ctrl + J`)**: Persistent inline xterm.js sessions (native Rust PTY on desktop, xterm.js in web mode), anchored profile dropdown (`+ ▾`), split panes, in-terminal find (`Ctrl+F`), and clickable `file:line` links.
+
+---
+
+## Knowledge Graph, Exclusions & Configuration Studio
+
+- **Knowledge Graph & Floating Inspector (`Ctrl + G`)**: Interactive canvas visualizing imports, symbol references, SQL tables, and `[[wikilinks]]`. Clicking a node opens that file right next to the Graph tab while keeping you in the graph, and **Graph + Live Code Split** lets you inspect and edit code beside the live graph. The floating right-side inspector overlays cleanly without pushing or reflowing the canvas.
+- **`.gitignore` Auto-Sync & Quick Exclusions**: **Settings → Exclusions** automatically merges patterns from your workspace `.gitignore` files (toggleable via **Respect `.gitignore`**) into Explorer dimming, Global Search, AI Mentor context, and Knowledge Graph filtering. You can also exclude any folder or file directly from the Graph sidebar.
+- **Unified Drag-to-Reorder Tabs**: File tabs and view tabs (Knowledge Graph, Settings, Extensions, Docs Hub) live in one unified tab strip with smooth drag-to-reorder.
+- **Visual LSP & Mason Manager (`Settings → LSP & Mason`)**: One-click stack packs for React/TS, Python, Rust, and Lua, live server install/uninstall/restart, inline `:checkhealth`, and `:MasonLog` viewer (see `lsp-mason.md`).
+- **`init.lua` Studio (`Settings → init.lua Studio`)**: Apply curated `.mindforge/init.lua` recipes in one click or search the full read-only reference (see `init-lua-guide.md`).
+
+---
+
+## Large React & Rust Repository Performance
+
+- **Virtualized Explorer Tree & Smart Auto-Expand**: Workspaces with hundreds of folders or thousands of files automatically keep deep subtrees collapsed until needed and virtualize visible Explorer rows so scrolling stays fluid at 60–120fps.
+- **Off-Main-Thread Graph & Diagnostics**: Heavy Knowledge Graph topology extraction and multi-file diagnostics offload to a dedicated Web Worker so typing never stutters.
+- **Lazy-Loaded IDE Surfaces**: Heavy panels (Settings, Extensions Marketplace, Knowledge Graph, Interactive Terminal, Right Inspector, Python Debugger, Problems Panel, and Command Palette) load on demand via `React.lazy` to keep initial startup fast.
+- **Heavy Build Directory Skipping**: Disk scanners automatically skip `node_modules`, `target`, `dist`, `.next`, `.turbo`, `.vite`, `coverage`, and cache folders so large monorepos open cleanly.
+

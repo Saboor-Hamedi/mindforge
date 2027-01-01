@@ -25,15 +25,20 @@ import {
 import { PythonEnvInfo } from '../utils/tauriBridge';
 import { hexWithAlpha } from '../data/themes';
 import {
-  CommandPalette,
   CreateNodeModal,
   DeleteConfirmModal,
   RenameModal,
 } from '../features/commandPalette';
 import { GlobalTooltipLayer } from '../components/IdeTooltip';
-import { PythonEnvPickerModal } from '../features/python/PythonEnvPickerModal';
 import { NvimCmdlinePopup } from '../features/nvim/NvimCmdlinePopup';
 import { ZoomHudOverlay } from '../components/ZoomHudOverlay';
+
+const CommandPalette = React.lazy(() =>
+  import('../features/commandPalette/CommandPalette').then((m) => ({ default: m.CommandPalette }))
+);
+const PythonEnvPickerModal = React.lazy(() =>
+  import('../features/python/PythonEnvPickerModal').then((m) => ({ default: m.PythonEnvPickerModal }))
+);
 
 export interface AppModalsLayerProps {
   settings: AppSettings;
@@ -115,7 +120,6 @@ export const AppModalsLayer: React.FC<AppModalsLayerProps> = ({
   setAppMode,
   showToast,
 }) => {
-  void Suspense;
   void schemaDiagramConn;
   void setSchemaDiagramConn;
   void runQuickSql;
@@ -135,36 +139,40 @@ export const AppModalsLayer: React.FC<AppModalsLayerProps> = ({
         onClose={handleCloseCmdline}
       />
 
-      {/* Top Floating Command Palette (Ctrl+P Files, Ctrl+Shift+P Commands >, @ Symbols, # Line, Themes) */}
-      <CommandPalette
-        open={paletteModal.open}
-        initialMode={paletteModal.mode}
-        files={visibleFiles}
-        activeFile={activeFile}
-        history={cmdHistory}
-        keybindings={settings.keybindings}
-        activeThemeKind={settings.themeKind}
-        activeCustomThemeId={settings.customThemeId ?? null}
-        palette={palette}
-        fontFamily={settings.fontFamily}
-        onSelectFile={openFileById}
-        onCreateFileByPath={(path) => createNodeByPath('file', null, path)}
-        onRunCommand={executeCommand}
-        onPreviewTheme={(themeKind, customThemeId) =>
-          updateSettings({ themeKind, customThemeId })
-        }
-        onCommitTheme={(themeKind, customThemeId, label) => {
-          if (settings.customThemeId && settings.customThemeId !== customThemeId) {
-            void import('../features/marketplace/openVsxThemes').then((m) =>
-              m.recordThemeHistory(settings.customThemeId)
-            );
-          }
-          updateSettings({ themeKind, customThemeId });
-          showToast(`Color Theme: ${label}`);
-        }}
-        onOpenMarketplace={() => setAppMode('marketplace')}
-        onClose={() => setPaletteModal((p) => ({ ...p, open: false }))}
-      />
+      {/* Top Floating Command Palette (lazy-loaded on first open) */}
+      {paletteModal.open && (
+        <Suspense fallback={null}>
+          <CommandPalette
+            open={paletteModal.open}
+            initialMode={paletteModal.mode}
+            files={visibleFiles}
+            activeFile={activeFile}
+            history={cmdHistory}
+            keybindings={settings.keybindings}
+            activeThemeKind={settings.themeKind}
+            activeCustomThemeId={settings.customThemeId ?? null}
+            palette={palette}
+            fontFamily={settings.fontFamily}
+            onSelectFile={openFileById}
+            onCreateFileByPath={(path) => createNodeByPath('file', null, path)}
+            onRunCommand={executeCommand}
+            onPreviewTheme={(themeKind, customThemeId) =>
+              updateSettings({ themeKind, customThemeId })
+            }
+            onCommitTheme={(themeKind, customThemeId, label) => {
+              if (settings.customThemeId && settings.customThemeId !== customThemeId) {
+                void import('../features/marketplace/openVsxThemes').then((m) =>
+                  m.recordThemeHistory(settings.customThemeId)
+                );
+              }
+              updateSettings({ themeKind, customThemeId });
+              showToast(`Color Theme: ${label}`);
+            }}
+            onOpenMarketplace={() => setAppMode('marketplace')}
+            onClose={() => setPaletteModal((p) => ({ ...p, open: false }))}
+          />
+        </Suspense>
+      )}
 
       <CreateNodeModal
         request={createRequest}
@@ -190,24 +198,28 @@ export const AppModalsLayer: React.FC<AppModalsLayerProps> = ({
         onClose={() => setDeleteTargets([])}
       />
 
-      <PythonEnvPickerModal
-        open={pythonEnvPickerOpen}
-        workspaceRootPath={workspaceRootPath}
-        activeEnv={activePythonEnv}
-        palette={palette}
-        onSelectEnv={(env) => {
-          setActivePythonEnv(env);
-          if (env) {
-            setAppConfig('mindforge_active_python_env_v1', env);
-            showToast(`Python env: ${env.name} (${env.kind})`);
-          } else {
-            removeAppConfig('mindforge_active_python_env_v1');
-            showToast('Reset to system default Python');
-          }
-        }}
-        onRunTerminalCommand={onRunTerminalCommand}
-        onClose={() => setPythonEnvPickerOpen(false)}
-      />
+      {pythonEnvPickerOpen && (
+        <Suspense fallback={null}>
+          <PythonEnvPickerModal
+            open={pythonEnvPickerOpen}
+            workspaceRootPath={workspaceRootPath}
+            activeEnv={activePythonEnv}
+            palette={palette}
+            onSelectEnv={(env) => {
+              setActivePythonEnv(env);
+              if (env) {
+                setAppConfig('mindforge_active_python_env_v1', env);
+                showToast(`Python env: ${env.name} (${env.kind})`);
+              } else {
+                removeAppConfig('mindforge_active_python_env_v1');
+                showToast('Reset to system default Python');
+              }
+            }}
+            onRunTerminalCommand={onRunTerminalCommand}
+            onClose={() => setPythonEnvPickerOpen(false)}
+          />
+        </Suspense>
+      )}
 
       <GlobalTooltipLayer palette={palette} keybindings={settings.keybindings} />
 

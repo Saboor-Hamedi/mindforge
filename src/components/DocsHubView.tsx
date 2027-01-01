@@ -3,29 +3,20 @@
  * @description Unified Documentation & Learning Studio following MF IDE's exact
  * WorkbenchSplitView (`h-9` + `h-7` borderless) UI convention:
  *  - Official External Docs (Online + Offline cached): `neovim.doc`, `python.doc`,
- *    `postgresql.doc`, `sql.doc`, `sqlite.doc` with runnable practice files.
- *  - Agent Brain (`/brain`): unified personal MF IDE docs (`scale.md`, `ide-guide.md`,
- *    `vim.md`, `motions.md`, `shortcuts.md`, etc.) indexed in SQLite FTS5 for the AI Agent.
- *  - Reference: Settings Schema (`settings.json` <-> `init.lua`) & Commands/Shortcuts.
+ *    `postgresql.doc`, `sql.doc`, `sqlite.doc` (rendered by `DocsOfficialLessonView`).
+ *  - Agent Brain (`/brain`): unified personal MF IDE docs indexed in SQLite FTS5.
+ *  - Reference: Settings Schema & Commands/Shortcuts (`DocsReferenceViews`).
  */
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  BookOpen,
-  Braces,
   Brain,
   Check,
-  Code2,
   Copy,
-  Database,
-  ExternalLink,
   FileCode2,
   Keyboard,
-  Loader2,
-  Play,
-  RefreshCw,
   Search,
   Settings2,
-  Terminal,
   X,
 } from 'lucide-react';
 import { FileWithPath, ThemePalette } from '../types';
@@ -45,8 +36,12 @@ import {
   TUTORIAL_LESSONS,
 } from '../features/tutorials/tutorialFetcher';
 import { CURRICULUM_LESSONS } from '../features/tutorials/curriculumData';
-import { CurriculumLessonView } from '../features/tutorials/CurriculumLessonView';
 import { getAppConfig, setAppConfig } from '../utils/appConfigStore';
+import { DocsOfficialLessonView } from '../features/docs/DocsOfficialLessonView';
+import {
+  CommandsShortcutsReferenceView,
+  SettingsSchemaReferenceView,
+} from '../features/docs/DocsReferenceViews';
 
 const PROGRESS_KEY = 'mf_doc_completed_v1';
 
@@ -97,7 +92,6 @@ export const DocsHubView: React.FC<DocsHubViewProps> = ({
   sidebarWidth = 228,
   onResizeSidebarWidth,
   onOpenFileById,
-  onCreatePythonExample,
   onOpenInitLua,
   onExecuteCommand,
   onClose,
@@ -124,7 +118,6 @@ export const DocsHubView: React.FC<DocsHubViewProps> = ({
       if (!el) return;
 
       const lower = e.key.toLowerCase();
-
       if (e.ctrlKey && (lower === 'd' || lower === 'u')) {
         e.preventDefault();
         const half = Math.max(180, Math.round(el.clientHeight * 0.5));
@@ -157,7 +150,6 @@ export const DocsHubView: React.FC<DocsHubViewProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  // Official .doc chapter state (Deep Curriculum by default; optional live upstream fetch without dumping files into sidebar!)
   const [activeLessonId, setActiveLessonId] = useState<string>(TUTORIAL_LESSONS[0].id);
   const [activeCurriculumId, setActiveCurriculumId] = useState<string>(CURRICULUM_LESSONS[0].id);
   const [completedLessons, setCompletedLessons] = useState<Set<string>>(() => loadCompletedLessons());
@@ -165,7 +157,7 @@ export const DocsHubView: React.FC<DocsHubViewProps> = ({
   const [loadedLesson, setLoadedLesson] = useState<LoadedTutorialLesson | null>(null);
   const [lessonLoading, setLessonLoading] = useState(false);
 
-  const toggleLessonComplete = (id: string) => {
+  const toggleLessonComplete = useCallback((id: string) => {
     setCompletedLessons((prev) => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);
@@ -173,13 +165,12 @@ export const DocsHubView: React.FC<DocsHubViewProps> = ({
       setAppConfig(PROGRESS_KEY, Array.from(next));
       return next;
     });
-  };
+  }, []);
 
   useEffect(() => {
     if (initialPageId) setSelection(resolveInitialSelection(initialPageId));
   }, [initialPageId]);
 
-  // Support direct `:doc python.doc`, `:doc sqlite.doc`, `:doc brain` jumps
   useEffect(() => {
     const onOpenDoc = (e: Event) => {
       const target = (e as CustomEvent<string>).detail;
@@ -208,7 +199,7 @@ export const DocsHubView: React.FC<DocsHubViewProps> = ({
     }
   }, [activeOfficialNs, lessonsForActiveNs, activeLessonId]);
 
-  const fetchLesson = async (id: string, forceRefresh = false) => {
+  const fetchLesson = useCallback(async (id: string, forceRefresh = false) => {
     setLessonLoading(true);
     try {
       const res = await loadTutorialLesson(id, { forceRefresh });
@@ -216,13 +207,13 @@ export const DocsHubView: React.FC<DocsHubViewProps> = ({
     } finally {
       setLessonLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     if (selection.kind !== 'official' || docSourceMode !== 'upstream') return;
     if (!lessonsForActiveNs.some((l) => l.id === activeLessonId)) return;
     void fetchLesson(activeLessonId, false);
-  }, [selection.kind, docSourceMode, activeLessonId, lessonsForActiveNs]);
+  }, [selection.kind, docSourceMode, activeLessonId, lessonsForActiveNs, fetchLesson]);
 
   const q = navSearch.trim().toLowerCase();
   const filteredOfficial = useMemo(
@@ -286,7 +277,6 @@ export const DocsHubView: React.FC<DocsHubViewProps> = ({
     [curriculumForActiveNs, completedLessons]
   );
 
-  const settingsCategories = ['All', 'Appearance', 'Editor', 'Neovim & Caret', 'Layout & Status Bar', 'SQL & Privacy', 'Extensions'];
   const filteredSettingsDocs = useMemo(() => {
     const rq = refFilter.trim().toLowerCase();
     return SETTINGS_SCHEMA_DOCS.filter((doc) => {
@@ -332,11 +322,11 @@ export const DocsHubView: React.FC<DocsHubViewProps> = ({
           ? 'Settings Schema'
           : 'Commands & Shortcuts';
 
-  const handleCopy = (id: string, text: string) => {
+  const handleCopy = useCallback((id: string, text: string) => {
     void navigator.clipboard?.writeText(text);
     setCopiedId(id);
     window.setTimeout(() => setCopiedId((prev) => (prev === id ? null : prev)), 1500);
-  };
+  }, []);
 
   return (
     <WorkbenchSplitView
@@ -385,7 +375,6 @@ export const DocsHubView: React.FC<DocsHubViewProps> = ({
       }
       sidebarBody={
         <div className="mf-no-scrollbar min-h-0 flex-1 overflow-y-auto py-1">
-          {/* OFFICIAL EXTERNAL DOCS (.doc) */}
           {filteredOfficial.length > 0 && (
             <div className="pb-1">
               <div
@@ -433,7 +422,6 @@ export const DocsHubView: React.FC<DocsHubViewProps> = ({
             </div>
           )}
 
-          {/* UNIFIED AGENT BRAIN (/brain) */}
           {filteredBrain.length > 0 && (
             <div
               className="pb-1"
@@ -464,7 +452,10 @@ export const DocsHubView: React.FC<DocsHubViewProps> = ({
                     }}
                   >
                     <span className="truncate">{doc.title}</span>
-                    <span className="shrink-0 font-mono text-[9.5px] opacity-55" style={{ color: palette.muted }}>
+                    <span
+                      className="shrink-0 font-mono text-[9.5px] opacity-55"
+                      style={{ color: palette.muted }}
+                    >
                       {doc.filename}
                     </span>
                   </button>
@@ -473,7 +464,6 @@ export const DocsHubView: React.FC<DocsHubViewProps> = ({
             </div>
           )}
 
-          {/* REFERENCE TABLES */}
           <div
             className="pb-2"
             style={{ borderTop: `1px solid ${hexWithAlpha(palette.border, 0.22)}` }}
@@ -486,8 +476,16 @@ export const DocsHubView: React.FC<DocsHubViewProps> = ({
             </div>
             {(
               [
-                { id: 'settings-reference', label: 'Settings Schema', icon: <Settings2 className="h-3.5 w-3.5" /> },
-                { id: 'commands-shortcuts', label: 'Commands & Shortcuts', icon: <Keyboard className="h-3.5 w-3.5" /> },
+                {
+                  id: 'settings-reference',
+                  label: 'Settings Schema',
+                  icon: <Settings2 className="h-3.5 w-3.5" />,
+                },
+                {
+                  id: 'commands-shortcuts',
+                  label: 'Commands & Shortcuts',
+                  icon: <Keyboard className="h-3.5 w-3.5" />,
+                },
               ] as const
             ).map((ref) => {
               const active = selection.kind === 'ref' && selection.id === ref.id;
@@ -512,223 +510,31 @@ export const DocsHubView: React.FC<DocsHubViewProps> = ({
         </div>
       }
     >
-      {/* 1. OFFICIAL EXTERNAL DOCS (.doc) VIEW */}
       {selection.kind === 'official' && activeOfficialNs && activeLessonMeta && (
-        <div className="mx-auto max-w-3xl space-y-5">
-          {/* Header */}
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <div
-                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg font-mono text-sm font-bold"
-                style={{
-                  backgroundColor: hexWithAlpha(activeOfficialNs.accentColor, 0.18),
-                  color: activeOfficialNs.accentColor,
-                }}
-              >
-                {activeOfficialNs.monogram}
-              </div>
-              <div>
-                <div className="flex items-center gap-2">
-                  <h1 className="font-mono text-[18px] font-bold tracking-tight" style={{ color: palette.text }}>
-                    {activeOfficialNs.label}
-                  </h1>
-                  {loadedLesson && (
-                    <span
-                      className="rounded px-1.5 py-0.5 font-mono text-[9.5px] uppercase"
-                      style={{
-                        backgroundColor:
-                          loadedLesson.source === 'offline'
-                            ? hexWithAlpha(palette.border, 0.35)
-                            : 'rgba(16, 185, 129, 0.14)',
-                        color: loadedLesson.source === 'offline' ? palette.muted : '#34D399',
-                      }}
-                    >
-                      {loadedLesson.source}
-                    </span>
-                  )}
-                </div>
-                <p className="mt-0.5 text-[12px]" style={{ color: palette.muted }}>
-                  {activeOfficialNs.tagline} · <span className="opacity-80">{activeOfficialNs.sourceLabel}</span>
-                </p>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-1.5">
-              {activeLessonMeta.sourceUrl && (
-                <div
-                  className="flex items-center rounded-md p-0.5"
-                  style={{ backgroundColor: hexWithAlpha(palette.surface, 0.75) }}
-                >
-                  <button
-                    type="button"
-                    onClick={() => setDocSourceMode('guide')}
-                    className="cursor-pointer rounded px-2 py-1 text-[10.5px] font-medium transition-colors"
-                    style={{
-                      backgroundColor: docSourceMode === 'guide' ? hexWithAlpha(palette.accent, 0.16) : 'transparent',
-                      color: docSourceMode === 'guide' ? palette.accent : palette.muted,
-                    }}
-                  >
-                    Structured Guide
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setDocSourceMode('upstream')}
-                    className="cursor-pointer rounded px-2 py-1 text-[10.5px] font-medium transition-colors"
-                    style={{
-                      backgroundColor: docSourceMode === 'upstream' ? hexWithAlpha(palette.accent, 0.16) : 'transparent',
-                      color: docSourceMode === 'upstream' ? palette.accent : palette.muted,
-                    }}
-                  >
-                    Official Upstream
-                  </button>
-                </div>
-              )}
-
-              <button
-                type="button"
-                onClick={() => handleCopy(`starter_${activeLessonMeta.id}`, activeLessonMeta.practiceStarterCode)}
-                data-tooltip="Copy runnable example to clipboard (never clutters your Explorer)"
-                className="flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[11px] font-medium transition-colors hover:bg-[var(--mf-hover-strong)]"
-                style={{
-                  backgroundColor: hexWithAlpha(palette.surface, 0.65),
-                  color: palette.text,
-                }}
-              >
-                {copiedId === `starter_${activeLessonMeta.id}` ? (
-                  <>
-                    <Check className="h-3 w-3 text-emerald-400" />
-                    <span>Copied Example</span>
-                  </>
-                ) : (
-                  <>
-                    <Copy className="h-3 w-3" style={{ color: palette.accent }} />
-                    <span>Copy Example</span>
-                  </>
-                )}
-              </button>
-
-              {activeLessonMeta.sourceUrl && docSourceMode === 'upstream' && (
-                <>
-                  <button
-                    type="button"
-                    disabled={lessonLoading}
-                    onClick={() => void fetchLesson(activeLessonMeta.id, true)}
-                    data-tooltip="Refresh live from official GitHub source"
-                    className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md opacity-75 transition-opacity hover:bg-[var(--mf-hover)] hover:opacity-100 disabled:opacity-40"
-                    style={{ color: palette.muted }}
-                  >
-                    <RefreshCw className={`h-3.5 w-3.5 ${lessonLoading ? 'animate-spin' : ''}`} />
-                  </button>
-                  <a
-                    href={activeLessonMeta.sourceUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    data-tooltip="Open raw upstream source"
-                    className="flex h-7 w-7 items-center justify-center rounded-md opacity-75 transition-opacity hover:bg-[var(--mf-hover)] hover:opacity-100"
-                    style={{ color: palette.muted }}
-                  >
-                    <ExternalLink className="h-3.5 w-3.5" />
-                  </a>
-                </>
-              )}
-            </div>
-          </div>
-
-          {/* Chapter Switcher Pills (Deep Curriculum in Guide mode, Upstream chapters in Upstream mode) */}
-          {docSourceMode === 'guide' && curriculumForActiveNs.length > 0 && (
-            <div
-              className="flex flex-wrap items-center justify-between gap-2 pb-3"
-              style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.25)}` }}
-            >
-              <div className="flex flex-wrap items-center gap-1.5">
-                {curriculumForActiveNs.map((c) => {
-                  const isAct = c.id === activeCurriculumLesson?.id;
-                  const isDone = completedLessons.has(c.id);
-                  return (
-                    <button
-                      key={c.id}
-                      type="button"
-                      onClick={() => setActiveCurriculumId(c.id)}
-                      className="flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 text-[11.5px] font-medium transition-colors"
-                      style={{
-                        backgroundColor: isAct
-                          ? hexWithAlpha(palette.accent, 0.16)
-                          : hexWithAlpha(palette.surface, 0.5),
-                        color: isAct ? palette.accent : palette.muted,
-                      }}
-                    >
-                      {isDone && <Check className="h-3 w-3 text-emerald-400" />}
-                      <span>{c.title}</span>
-                    </button>
-                  );
-                })}
-              </div>
-              <span className="font-mono text-[10.5px] tabular-nums" style={{ color: palette.muted }}>
-                {nsCompletedCount}/{curriculumForActiveNs.length} complete
-              </span>
-            </div>
-          )}
-
-          {docSourceMode === 'upstream' && lessonsForActiveNs.length > 1 && (
-            <div
-              className="flex flex-wrap items-center gap-1.5 pb-3"
-              style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.25)}` }}
-            >
-              {lessonsForActiveNs.map((lesson) => {
-                const isAct = lesson.id === activeLessonMeta.id;
-                return (
-                  <button
-                    key={lesson.id}
-                    type="button"
-                    onClick={() => setActiveLessonId(lesson.id)}
-                    className="cursor-pointer rounded-md px-2.5 py-1 text-[11.5px] font-medium transition-colors"
-                    style={{
-                      backgroundColor: isAct
-                        ? hexWithAlpha(palette.accent, 0.16)
-                        : hexWithAlpha(palette.surface, 0.5),
-                      color: isAct ? palette.accent : palette.muted,
-                    }}
-                  >
-                    {lesson.title}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
-          {/* Deep Structured Curriculum or Live Upstream Docs */}
-          <div className="space-y-6 pt-1">
-            {docSourceMode === 'upstream' ? (
-              lessonLoading ? (
-                <div className="flex items-center gap-2 py-10 text-xs" style={{ color: palette.muted }}>
-                  <Loader2 className="h-4 w-4 animate-spin" style={{ color: palette.accent }} />
-                  <span>Fetching live upstream {activeOfficialNs.label}…</span>
-                </div>
-              ) : (
-                <MarkdownRenderer
-                  content={loadedLesson ? loadedLesson.markdown : activeLessonMeta.fallbackMarkdown}
-                  palette={palette}
-                  files={files}
-                  onOpenWikilink={(target) => {
-                    const found = files.find((f) => f.path.toLowerCase().includes(target.toLowerCase()));
-                    if (found) onOpenFileById(found.id);
-                  }}
-                  fontSize={13}
-                />
-              )
-            ) : activeCurriculumLesson ? (
-              <CurriculumLessonView
-                lesson={activeCurriculumLesson}
-                palette={palette}
-                completed={completedLessons.has(activeCurriculumLesson.id)}
-                onToggleComplete={toggleLessonComplete}
-              />
-            ) : null}
-          </div>
-        </div>
+        <DocsOfficialLessonView
+          activeOfficialNs={activeOfficialNs}
+          activeLessonMeta={activeLessonMeta}
+          lessonsForActiveNs={lessonsForActiveNs}
+          curriculumForActiveNs={curriculumForActiveNs}
+          activeCurriculumLesson={activeCurriculumLesson}
+          completedLessons={completedLessons}
+          nsCompletedCount={nsCompletedCount}
+          docSourceMode={docSourceMode}
+          loadedLesson={loadedLesson}
+          lessonLoading={lessonLoading}
+          copiedId={copiedId}
+          files={files}
+          palette={palette}
+          onSetDocSourceMode={setDocSourceMode}
+          onSelectCurriculumId={setActiveCurriculumId}
+          onSelectLessonId={setActiveLessonId}
+          onToggleLessonComplete={toggleLessonComplete}
+          onRefreshUpstream={(id) => void fetchLesson(id, true)}
+          onCopy={handleCopy}
+          onOpenFileById={onOpenFileById}
+        />
       )}
 
-      {/* 2. UNIFIED AGENT BRAIN (/brain/*.md) VIEW */}
       {selection.kind === 'brain' && activeBrainDoc && (
         <div className="mx-auto max-w-3xl space-y-5">
           <div
@@ -741,13 +547,10 @@ export const DocsHubView: React.FC<DocsHubViewProps> = ({
                 <span className="font-mono text-[11px]" style={{ color: palette.muted }}>
                   brain/{activeBrainDoc.filename}
                 </span>
-                <span
-                  className="rounded px-1.5 py-0.5 font-mono text-[9.5px]"
-                  style={{
-                    backgroundColor: 'rgba(16, 185, 129, 0.14)',
-                    color: '#34D399',
-                  }}
-                >
+                <span className="opacity-35" style={{ color: palette.muted }}>
+                  ·
+                </span>
+                <span className="font-mono text-[10.5px]" style={{ color: '#34D399' }}>
                   FTS5 Agent Brain
                 </span>
               </div>
@@ -788,165 +591,26 @@ export const DocsHubView: React.FC<DocsHubViewProps> = ({
         </div>
       )}
 
-      {/* 3. SETTINGS SCHEMA REFERENCE */}
       {selection.kind === 'ref' && selection.id === 'settings-reference' && (
-        <div className="mx-auto max-w-3xl space-y-5">
-          <div>
-            <h1 className="text-[20px] font-bold tracking-tight" style={{ color: palette.text }}>
-              Settings Schema Reference
-            </h1>
-            <p className="mt-1 text-[12px]" style={{ color: palette.muted }}>
-              Every setting key in <code className="font-mono">settings.json</code> and its Neovim{' '}
-              <code className="font-mono">init.lua</code> equivalent.
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <div
-              className="flex min-w-[200px] flex-1 items-center gap-2 rounded-md px-2.5 py-1.5"
-              style={{ backgroundColor: hexWithAlpha(palette.surface, 0.55) }}
-            >
-              <Search className="h-3.5 w-3.5 opacity-55" style={{ color: palette.muted }} />
-              <input
-                value={refFilter}
-                onChange={(e) => setRefFilter(e.target.value)}
-                placeholder="Filter keys (e.g. dimInactiveLines, twilight, fontSize)..."
-                className="w-full bg-transparent text-xs outline-none"
-                style={{ color: palette.text }}
-              />
-            </div>
-            <div className="flex flex-wrap gap-1">
-              {settingsCategories.map((cat) => (
-                <button
-                  key={cat}
-                  type="button"
-                  onClick={() => setSettingsCat(cat)}
-                  className="cursor-pointer rounded-md px-2 py-1 text-[10.5px] font-medium"
-                  style={{
-                    backgroundColor: settingsCat === cat ? hexWithAlpha(palette.accent, 0.16) : 'transparent',
-                    color: settingsCat === cat ? palette.accent : palette.muted,
-                  }}
-                >
-                  {cat}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="divide-y" style={{ borderColor: hexWithAlpha(palette.border, 0.22) }}>
-            {filteredSettingsDocs.map((doc) => (
-              <div
-                key={doc.key}
-                className="py-3"
-                style={{ borderColor: hexWithAlpha(palette.border, 0.22) }}
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <code className="font-mono text-[12px] font-semibold" style={{ color: palette.accent }}>
-                    {doc.key}
-                  </code>
-                  <code className="font-mono text-[11px]" style={{ color: palette.highlight }}>
-                    {doc.luaKey}
-                  </code>
-                </div>
-                <p className="mt-1 text-[12px]" style={{ color: palette.muted }}>
-                  {doc.description}
-                </p>
-              </div>
-            ))}
-          </div>
-        </div>
+        <SettingsSchemaReferenceView
+          refFilter={refFilter}
+          settingsCat={settingsCat}
+          filteredDocs={filteredSettingsDocs}
+          palette={palette}
+          onChangeFilter={setRefFilter}
+          onSelectCategory={setSettingsCat}
+        />
       )}
 
-      {/* 4. COMMANDS & SHORTCUTS REFERENCE */}
       {selection.kind === 'ref' && selection.id === 'commands-shortcuts' && (
-        <div className="mx-auto max-w-3xl space-y-6">
-          <div>
-            <h1 className="text-[20px] font-bold tracking-tight" style={{ color: palette.text }}>
-              Commands & Shortcuts
-            </h1>
-            <p className="mt-1 text-[12px]" style={{ color: palette.muted }}>
-              Press <code className="font-mono">:</code> in Neovim mode or{' '}
-              <code className="font-mono">Ctrl+Shift+P</code> to run any command.
-            </p>
-          </div>
-
-          <div
-            className="flex items-center gap-2 rounded-md px-2.5 py-1.5"
-            style={{ backgroundColor: hexWithAlpha(palette.surface, 0.55) }}
-          >
-            <Search className="h-3.5 w-3.5 opacity-55" style={{ color: palette.muted }} />
-            <input
-              value={refFilter}
-              onChange={(e) => setRefFilter(e.target.value)}
-              placeholder="Filter :commands or shortcuts..."
-              className="w-full bg-transparent text-xs outline-none"
-              style={{ color: palette.text }}
-            />
-          </div>
-
-          <div className="space-y-2">
-            <div className="text-[11px] font-semibold uppercase tracking-wider" style={{ color: palette.muted }}>
-              Commands ({filteredCommands.length})
-            </div>
-            <div className="divide-y" style={{ borderColor: hexWithAlpha(palette.border, 0.22) }}>
-              {filteredCommands.map((c) => (
-                <div
-                  key={c.cmd}
-                  className="flex items-center justify-between gap-3 py-2"
-                  style={{ borderColor: hexWithAlpha(palette.border, 0.22) }}
-                >
-                  <div className="min-w-0">
-                    <code className="font-mono text-[12px] font-semibold" style={{ color: palette.accent }}>
-                      {c.usage}
-                    </code>
-                    <p className="text-[11.5px]" style={{ color: palette.muted }}>
-                      {c.description}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => onExecuteCommand(c.cmd)}
-                    className="shrink-0 cursor-pointer rounded px-2 py-1 text-[10.5px] font-medium hover:bg-[var(--mf-hover-strong)]"
-                    style={{ color: palette.text }}
-                  >
-                    Run
-                  </button>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          <div className="space-y-2">
-            <div className="text-[11px] font-semibold uppercase tracking-wider" style={{ color: palette.muted }}>
-              Keyboard Shortcuts ({filteredShortcuts.length})
-            </div>
-            <div className="divide-y" style={{ borderColor: hexWithAlpha(palette.border, 0.22) }}>
-              {filteredShortcuts.map((s, idx) => (
-                <div
-                  key={`${s.action}_${idx}`}
-                  className="flex items-center justify-between gap-3 py-2 text-[12px]"
-                  style={{ borderColor: hexWithAlpha(palette.border, 0.22) }}
-                >
-                  <span style={{ color: palette.text }}>{s.action}</span>
-                  <div className="flex shrink-0 items-center gap-1">
-                    {s.keys.map((k) => (
-                      <kbd
-                        key={k}
-                        className="rounded px-1.5 py-0.5 font-mono text-[10.5px]"
-                        style={{
-                          backgroundColor: hexWithAlpha(palette.surface, 0.8),
-                          color: palette.accent,
-                        }}
-                      >
-                        {k}
-                      </kbd>
-                    ))}
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
+        <CommandsShortcutsReferenceView
+          refFilter={refFilter}
+          filteredCommands={filteredCommands}
+          filteredShortcuts={filteredShortcuts}
+          palette={palette}
+          onChangeFilter={setRefFilter}
+          onExecuteCommand={onExecuteCommand}
+        />
       )}
     </WorkbenchSplitView>
   );

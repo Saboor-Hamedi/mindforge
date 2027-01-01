@@ -39,9 +39,11 @@ export const SettingTabs: React.FC<SettingTabsProps> = ({
       case 'keybindings':
         return `${settings.keybindings.length} custom shortcuts`;
       case 'defaultLua':
-        return 'Read-only init.lua reference';
+        return 'init.lua recipes & full reference';
       case 'exclusions':
         return `${(settings.excludePatterns ?? []).length} hidden patterns`;
+      case 'lsp':
+        return 'Mason language servers & :checkhealth';
       case 'databases':
         return `${(settings.databaseConnections ?? []).length} saved · ${settings.sqlDialect}`;
       case 'agent':

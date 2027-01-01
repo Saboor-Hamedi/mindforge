@@ -5,20 +5,28 @@
  * (AI Mentor / Graph / Outline), with a smooth 12px drag splitter and double-click width reset.
  * @calledBy src/appContainer/AppWorkbenchLayout.tsx
  */
-import React, { useCallback, useState } from 'react';
+import React, { Suspense, useCallback, useState } from 'react';
 import { getAppConfig, setAppConfig } from '../utils/appConfigStore';
 import { hexWithAlpha } from '../data/themes';
-import { PythonDebugPane } from '../components/PythonDebugPane';
-import { RightInspector } from '../components/RightInspector';
+import type { PythonDebugPane as PythonDebugPaneComponent } from '../components/PythonDebugPane';
+import type { RightInspector as RightInspectorComponent } from '../components/RightInspector';
 import { PaneErrorBoundary } from '../features/errors/GlobalErrorBell';
+import { GlobalViewLoader } from '../components/ui/GlobalViewLoader';
 import { ThemePalette } from '../types';
+
+const PythonDebugPane = React.lazy(() =>
+  import('../components/PythonDebugPane').then((m) => ({ default: m.PythonDebugPane }))
+);
+const RightInspector = React.lazy(() =>
+  import('../components/RightInspector').then((m) => ({ default: m.RightInspector }))
+);
 
 const RIGHT_PANE_WIDTH_KEY = 'mindforge_right_pane_width_v1';
 const DEFAULT_RIGHT_WIDTH = 380;
 
 export interface WorkbenchRightSlotProps {
-  debugPaneProps: React.ComponentProps<typeof PythonDebugPane> | null;
-  rightInspectorProps: React.ComponentProps<typeof RightInspector> | null;
+  debugPaneProps: React.ComponentProps<typeof PythonDebugPaneComponent> | null;
+  rightInspectorProps: React.ComponentProps<typeof RightInspectorComponent> | null;
   palette: ThemePalette;
   visible: boolean;
 }
@@ -118,11 +126,13 @@ export const WorkbenchRightSlot: React.FC<WorkbenchRightSlotProps> = React.memo(
         }}
       >
         <PaneErrorBoundary resetKey={debugPaneProps ? 'debug' : rightInspectorProps?.activeTab ?? 'right'}>
-          {debugPaneProps ? (
-            <PythonDebugPane {...debugPaneProps} />
-          ) : (
-            rightInspectorProps && <RightInspector {...rightInspectorProps} />
-          )}
+          <Suspense fallback={<GlobalViewLoader palette={palette} />}>
+            {debugPaneProps ? (
+              <PythonDebugPane {...debugPaneProps} />
+            ) : (
+              rightInspectorProps && <RightInspector {...rightInspectorProps} />
+            )}
+          </Suspense>
         </PaneErrorBoundary>
       </div>
     </div>

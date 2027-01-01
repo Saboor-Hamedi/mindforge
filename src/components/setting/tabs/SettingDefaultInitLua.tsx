@@ -1,21 +1,26 @@
 /**
  * @file src/components/setting/tabs/SettingDefaultInitLua.tsx
- * @description Read-only Default init.lua reference view inside Settings (modeled after
- * VS Code's un-editable Default Settings / Default Keybindings). Dynamically generated
- * from `DEFAULT_SETTINGS` and all `DEFAULT_KEYBINDINGS` organized by category.
+ * @description Interactive `init.lua` Studio & Read-Only Default Reference inside Settings.
+ * Offers two modes:
+ *  1. Quick Recipes — curated, one-click presets for React/TS, Rust, Python, Zen Focus,
+ *     Neovim Power User, and Modular `require("...")` configs with live preview + Apply.
+ *  2. Default Reference — un-editable, searchable reference dynamically generated from
+ *     `DEFAULT_SETTINGS` and every `DEFAULT_KEYBINDINGS` entry.
  */
 import React, { useMemo, useState } from 'react';
-import { Check, Copy, ExternalLink, Lock, Search, X } from 'lucide-react';
+import { Check, Copy, ExternalLink, Lock, Play, Search, X } from 'lucide-react';
 import { IdeKeybinding, ThemePalette } from '../../../types';
 import { hexWithAlpha } from '../../../data/themes';
 import { DEFAULT_SETTINGS } from '../../../utils/storage';
 import { DEFAULT_KEYBINDINGS } from '../../../features/settings/utils/settingsKeybindings';
-import { settingButtonStyle } from '../SettingPrimitives';
+import { SettingSegmented, settingButtonStyle } from '../SettingPrimitives';
+import { INIT_LUA_RECIPES, InitLuaRecipe } from './initLuaRecipes';
 
 interface SettingDefaultInitLuaProps {
   palette: ThemePalette;
   fontFamily: string;
   onOpenInitLua: () => void;
+  onImportInitLuaSource?: (luaSource: string) => void;
   onStatusToast?: (msg: string) => void;
 }
 
@@ -94,15 +99,11 @@ export function buildDefaultInitLuaReference(): string {
     '})',
     '',
     '-- ── Modular Config via require("...") ──────────────────────────────────────',
-    '-- You can move sections into separate files and call them from root .mindforge/init.lua:',
+    '-- Split sections into separate files and load them from .mindforge/init.lua:',
     '--   .mindforge/lua/plugins/terminal.lua  ->  require("plugins.terminal")',
     '--   .mindforge/lua/plugins/keymaps.lua   ->  require("plugins.keymaps")',
     '--   .mindforge/lua/plugins/ui.lua        ->  require("plugins.ui")',
-    '--   .mindforge/plugins/my_setup.lua      ->  require("plugins.my_setup")',
-    '-- MindForge automatically resolves .mindforge/lua/, .mindforge/nvim/lua/, .mindforge/, lua/, and root.',
-    '-- Example:',
-    '-- require("plugins.terminal")',
-    '-- require("plugins.keymaps")',
+    '-- MindForge resolves .mindforge/lua/, .mindforge/nvim/lua/, .mindforge/, lua/, and root.',
     '',
     '-- ── Custom Neovim Keymaps (Normal / Visual / Insert) ───────────────────────',
     'vim.keymap.set("n", "<leader>w", ":w", { desc = "Save active buffer" })',
@@ -111,12 +112,12 @@ export function buildDefaultInitLuaReference(): string {
     'vim.keymap.set("n", "<leader>m", ":plugins", { desc = "Open Plugin Marketplace" })',
     'vim.keymap.set("n", "<leader>t", ":term", { desc = "Toggle Embedded Terminal" })',
     'vim.keymap.set("n", "<leader>e", ":sidebar", { desc = "Toggle Explorer Sidebar" })',
+    '-- Mason & LSP commands: :Mason, :MasonInstall ts_ls, :LspInfo, :LspRestart, :checkhealth',
     '',
     '-- ── All Default IDE Shortcuts (Windows / macOS / Linux) ────────────────────',
     '-- Accepts IDE notation ("ctrl+shift+p", "alt+z") or Vim notation ("<C-s>", "<M-z>").',
     '-- On macOS, "ctrl+" automatically binds to Cmd and "alt+" binds to Option.',
     '-- Override a single key:  mindforge.keymap("saveFile", "<C-s>")',
-    '-- Or override a table:',
     'mindforge.keybindings({',
   ];
 
@@ -177,10 +178,18 @@ export const SettingDefaultInitLua: React.FC<SettingDefaultInitLuaProps> = ({
   palette,
   fontFamily,
   onOpenInitLua,
+  onImportInitLuaSource,
   onStatusToast,
 }) => {
+  const [mode, setMode] = useState<'recipes' | 'reference'>('recipes');
+  const [selectedRecipeId, setSelectedRecipeId] = useState<string>(INIT_LUA_RECIPES[0].id);
   const [filter, setFilter] = useState('');
-  const [copied, setCopied] = useState(false);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  const selectedRecipe: InitLuaRecipe = useMemo(
+    () => INIT_LUA_RECIPES.find((r) => r.id === selectedRecipeId) ?? INIT_LUA_RECIPES[0],
+    [selectedRecipeId]
+  );
 
   const fullSource = useMemo(() => buildDefaultInitLuaReference(), []);
   const lines = useMemo(() => {
@@ -192,113 +201,262 @@ export const SettingDefaultInitLua: React.FC<SettingDefaultInitLuaProps> = ({
       .filter((item) => item.text.toLowerCase().includes(q));
   }, [fullSource, filter]);
 
+  const markCopied = (key: string, msg: string) => {
+    setCopiedKey(key);
+    onStatusToast?.(msg);
+    window.setTimeout(() => setCopiedKey((prev) => (prev === key ? null : prev)), 1500);
+  };
+
   const handleCopyAll = () => {
     const content = filter.trim() ? lines.map((l) => l.text).join('\n') : fullSource;
     void navigator.clipboard?.writeText(content);
-    setCopied(true);
-    onStatusToast?.(filter.trim() ? 'Copied filtered default init.lua lines' : 'Copied default init.lua reference');
-    window.setTimeout(() => setCopied(false), 1500);
+    markCopied(
+      'reference',
+      filter.trim() ? 'Copied filtered default init.lua lines' : 'Copied default init.lua reference'
+    );
+  };
+
+  const handleCopyRecipe = (recipe: InitLuaRecipe) => {
+    void navigator.clipboard?.writeText(recipe.code);
+    markCopied(recipe.id, `Copied "${recipe.title}" recipe`);
+  };
+
+  const handleApplyRecipe = (recipe: InitLuaRecipe) => {
+    if (!onImportInitLuaSource) return;
+    onImportInitLuaSource(recipe.code);
+    onStatusToast?.(`Applied "${recipe.title}" to .mindforge/init.lua`);
   };
 
   return (
-    <div className="space-y-3">
-      {/* Quiet header bar: Read-only note + actions */}
+    <div className="space-y-3.5">
+      {/* Top mode switcher & direct init.lua editor link */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div
-          className="flex items-center gap-1.5 text-[12px]"
-          style={{ color: palette.muted }}
+        <SettingSegmented<'recipes' | 'reference'>
+          value={mode}
+          palette={palette}
+          onChange={setMode}
+          options={[
+            { value: 'recipes', label: 'Quick Recipes' },
+            { value: 'reference', label: 'Default Reference' },
+          ]}
+        />
+
+        <button
+          type="button"
+          onClick={onOpenInitLua}
+          className="flex cursor-pointer items-center gap-1.5 rounded-[5px] px-2.5 py-1.5 text-[11.5px] font-medium transition-colors hover:bg-[var(--mf-hover-strong)]"
+          style={{
+            backgroundColor: hexWithAlpha(palette.text, palette.isLight ? 0.08 : 0.1),
+            color: palette.text,
+          }}
         >
-          <Lock className="h-3.5 w-3.5 shrink-0 opacity-65" />
-          <span>Read-only reference for</span>
-          <span className="font-mono text-[11.5px]" style={{ color: palette.text }}>.mindforge/init.lua</span>
-        </div>
+          <ExternalLink className="h-3.5 w-3.5 opacity-75" />
+          <span>Edit .mindforge/init.lua</span>
+        </button>
+      </div>
 
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={handleCopyAll}
-            className="flex cursor-pointer items-center gap-1.5 rounded-[5px] px-2.5 py-1.5 text-[11.5px] font-medium transition-colors hover:bg-[var(--mf-hover-strong)]"
-            style={settingButtonStyle(palette)}
-          >
-            {copied ? <Check className="h-3.5 w-3.5" style={{ color: palette.accent }} /> : <Copy className="h-3.5 w-3.5 opacity-75" />}
-            <span>{copied ? 'Copied' : filter.trim() ? 'Copy Filtered' : 'Copy All'}</span>
-          </button>
+      {mode === 'recipes' ? (
+        <div className="space-y-3">
+          {/* Curated preset grid */}
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            {INIT_LUA_RECIPES.map((recipe) => {
+              const active = recipe.id === selectedRecipe.id;
+              return (
+                <button
+                  key={recipe.id}
+                  type="button"
+                  onClick={() => setSelectedRecipeId(recipe.id)}
+                  className="cursor-pointer rounded-[6px] p-3 text-left transition-colors hover:bg-[var(--mf-hover)]"
+                  style={{
+                    backgroundColor: active
+                      ? hexWithAlpha(palette.accent, palette.isLight ? 0.09 : 0.12)
+                      : hexWithAlpha(palette.text, palette.isLight ? 0.025 : 0.03),
+                    border: `1px solid ${
+                      active
+                        ? hexWithAlpha(palette.accent, 0.5)
+                        : hexWithAlpha(palette.border, palette.isLight ? 0.3 : 0.2)
+                    }`,
+                  }}
+                >
+                  <div className="flex items-baseline justify-between gap-2">
+                    <span className="text-[12.5px] font-semibold" style={{ color: palette.text }}>
+                      {recipe.title}
+                    </span>
+                    <span className="text-[10.5px] font-medium" style={{ color: palette.muted }}>
+                      {recipe.stack}
+                    </span>
+                  </div>
+                  <div className="mt-1 text-[11.5px] leading-snug" style={{ color: palette.muted }}>
+                    {recipe.summary}
+                  </div>
+                  <div
+                    className="mt-1.5 text-[10.5px]"
+                    style={{ color: hexWithAlpha(palette.muted, 0.8) }}
+                  >
+                    {recipe.highlights}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
 
-          <button
-            type="button"
-            onClick={onOpenInitLua}
-            className="flex cursor-pointer items-center gap-1.5 rounded-[5px] px-2.5 py-1.5 text-[11.5px] font-medium transition-colors hover:bg-[var(--mf-hover-strong)]"
+          {/* Live preview & Apply bar for the selected recipe */}
+          <div
+            className="overflow-hidden rounded-[6px]"
             style={{
-              backgroundColor: hexWithAlpha(palette.text, palette.isLight ? 0.08 : 0.1),
-              color: palette.text,
+              backgroundColor: hexWithAlpha(palette.sidebarBg, palette.isLight ? 0.68 : 0.82),
+              border: `1px solid ${hexWithAlpha(palette.border, 0.28)}`,
             }}
           >
-            <ExternalLink className="h-3.5 w-3.5 opacity-75" />
-            <span>Open init.lua</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Filter input */}
-      <div
-        className="flex items-center gap-2 rounded-[6px] px-3 py-1.5"
-        style={{
-          backgroundColor: hexWithAlpha(palette.text, palette.isLight ? 0.035 : 0.045),
-          border: `1px solid ${hexWithAlpha(palette.border, palette.isLight ? 0.36 : 0.24)}`,
-        }}
-      >
-        <Search className="h-3.5 w-3.5 opacity-55" style={{ color: palette.muted }} />
-        <input
-          value={filter}
-          onChange={(e) => setFilter(e.target.value)}
-          placeholder="Filter options, keymap ids, or comments..."
-          aria-label="Search default init.lua reference"
-          className="w-full bg-transparent text-[12px] outline-none"
-          style={{ color: palette.text }}
-        />
-        {filter && (
-          <button
-            type="button"
-            onClick={() => setFilter('')}
-            className="cursor-pointer opacity-60 hover:opacity-100"
-            style={{ color: palette.muted }}
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
-        )}
-      </div>
-
-      {/* Un-editable code viewer */}
-      <div
-        className="mf-no-scrollbar overflow-x-auto overflow-y-auto rounded-[6px] select-text"
-        style={{
-          maxHeight: 'calc(100vh - 245px)',
-          backgroundColor: hexWithAlpha(palette.sidebarBg, palette.isLight ? 0.65 : 0.8),
-          border: `1px solid ${hexWithAlpha(palette.border, 0.24)}`,
-          fontFamily: `"${fontFamily}", monospace`,
-        }}
-        aria-readonly="true"
-      >
-        <pre className="m-0 py-3 text-[11.5px] leading-[1.6]">
-          {lines.length === 0 ? (
-            <div className="px-4 py-6 text-center text-[12px]" style={{ color: palette.muted }}>
-              No lines match &ldquo;{filter}&rdquo;.
-            </div>
-          ) : (
-            lines.map((ln) => (
-              <div key={ln.num} className="flex px-3 hover:bg-[var(--mf-hover)]">
-                <span
-                  className="mr-4 w-8 shrink-0 text-right select-none tabular-nums opacity-45"
-                  style={{ color: palette.muted }}
-                >
-                  {ln.num}
+            <div
+              className="flex flex-wrap items-center justify-between gap-2 px-3 py-2"
+              style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.22)}` }}
+            >
+              <div className="text-[12px] font-medium" style={{ color: palette.text }}>
+                {selectedRecipe.title}
+                <span className="mx-1.5 opacity-45">·</span>
+                <span className="font-mono text-[11px]" style={{ color: palette.muted }}>
+                  .mindforge/init.lua
                 </span>
-                <code className="whitespace-pre">{renderLuaLine(ln.text, palette)}</code>
               </div>
-            ))
-          )}
-        </pre>
-      </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => handleCopyRecipe(selectedRecipe)}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-[5px] px-2.5 py-1 text-[11px] font-medium transition-colors hover:bg-[var(--mf-hover-strong)]"
+                  style={settingButtonStyle(palette)}
+                >
+                  {copiedKey === selectedRecipe.id ? (
+                    <Check className="h-3 w-3" style={{ color: palette.accent }} />
+                  ) : (
+                    <Copy className="h-3 w-3 opacity-75" />
+                  )}
+                  <span>{copiedKey === selectedRecipe.id ? 'Copied' : 'Copy'}</span>
+                </button>
+                {onImportInitLuaSource && (
+                  <button
+                    type="button"
+                    onClick={() => handleApplyRecipe(selectedRecipe)}
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-[5px] px-2.5 py-1 text-[11px] font-semibold transition-colors hover:brightness-110"
+                    style={{
+                      backgroundColor: palette.accent,
+                      color: '#FFFFFF',
+                    }}
+                  >
+                    <Play className="h-3 w-3" />
+                    <span>Apply Recipe</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <pre
+              className="mf-no-scrollbar m-0 max-h-[300px] overflow-auto py-3 text-[11.5px] leading-[1.6]"
+              style={{ fontFamily: `"${fontFamily}", monospace` }}
+            >
+              {selectedRecipe.code.trimEnd().split('\n').map((ln, idx) => (
+                <div key={idx} className="flex px-3 hover:bg-[var(--mf-hover)]">
+                  <span
+                    className="mr-4 w-6 shrink-0 text-right select-none tabular-nums opacity-45"
+                    style={{ color: palette.muted }}
+                  >
+                    {idx + 1}
+                  </span>
+                  <code className="whitespace-pre">{renderLuaLine(ln, palette)}</code>
+                </div>
+              ))}
+            </pre>
+          </div>
+        </div>
+      ) : (
+        <div className="space-y-3">
+          {/* Quiet header bar: Read-only note + Copy */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-[12px]" style={{ color: palette.muted }}>
+              <Lock className="h-3.5 w-3.5 shrink-0 opacity-65" />
+              <span>Read-only reference for</span>
+              <span className="font-mono text-[11.5px]" style={{ color: palette.text }}>
+                .mindforge/init.lua
+              </span>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleCopyAll}
+              className="flex cursor-pointer items-center gap-1.5 rounded-[5px] px-2.5 py-1.5 text-[11.5px] font-medium transition-colors hover:bg-[var(--mf-hover-strong)]"
+              style={settingButtonStyle(palette)}
+            >
+              {copiedKey === 'reference' ? (
+                <Check className="h-3.5 w-3.5" style={{ color: palette.accent }} />
+              ) : (
+                <Copy className="h-3.5 w-3.5 opacity-75" />
+              )}
+              <span>{copiedKey === 'reference' ? 'Copied' : filter.trim() ? 'Copy Filtered' : 'Copy All'}</span>
+            </button>
+          </div>
+
+          {/* Filter input */}
+          <div
+            className="flex items-center gap-2 rounded-[6px] px-3 py-1.5"
+            style={{
+              backgroundColor: hexWithAlpha(palette.text, palette.isLight ? 0.035 : 0.045),
+              border: `1px solid ${hexWithAlpha(palette.border, palette.isLight ? 0.36 : 0.24)}`,
+            }}
+          >
+            <Search className="h-3.5 w-3.5 opacity-55" style={{ color: palette.muted }} />
+            <input
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+              placeholder="Filter options, keymap ids, or comments..."
+              aria-label="Search default init.lua reference"
+              className="w-full bg-transparent text-[12px] outline-none"
+              style={{ color: palette.text }}
+            />
+            {filter && (
+              <button
+                type="button"
+                onClick={() => setFilter('')}
+                className="cursor-pointer opacity-60 hover:opacity-100"
+                style={{ color: palette.muted }}
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+
+          {/* Un-editable code viewer */}
+          <div
+            className="mf-no-scrollbar overflow-x-auto overflow-y-auto rounded-[6px] select-text"
+            style={{
+              maxHeight: 'calc(100vh - 285px)',
+              backgroundColor: hexWithAlpha(palette.sidebarBg, palette.isLight ? 0.65 : 0.8),
+              border: `1px solid ${hexWithAlpha(palette.border, 0.24)}`,
+              fontFamily: `"${fontFamily}", monospace`,
+            }}
+            aria-readonly="true"
+          >
+            <pre className="m-0 py-3 text-[11.5px] leading-[1.6]">
+              {lines.length === 0 ? (
+                <div className="px-4 py-6 text-center text-[12px]" style={{ color: palette.muted }}>
+                  No lines match &ldquo;{filter}&rdquo;.
+                </div>
+              ) : (
+                lines.map((ln) => (
+                  <div key={ln.num} className="flex px-3 hover:bg-[var(--mf-hover)]">
+                    <span
+                      className="mr-4 w-8 shrink-0 text-right select-none tabular-nums opacity-45"
+                      style={{ color: palette.muted }}
+                    >
+                      {ln.num}
+                    </span>
+                    <code className="whitespace-pre">{renderLuaLine(ln.text, palette)}</code>
+                  </div>
+                ))
+              )}
+            </pre>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

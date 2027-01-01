@@ -4,21 +4,22 @@ This document is indexed into MF IDE's SQLite FTS5 `/brain` knowledge base so th
 
 ## 1. Pure Neovim Modal Editing & Configuration Ownership
 MF IDE is a pure **Neovim-first** modal IDE (`Normal`, `Insert`, `Visual`, `Visual-Line`) with sticky column (`curswant`) on `j`/`k`, `f`/`F`/`t`/`T` character find, `{`/`}` paragraph jumps, `*`/`#` word search, `r<char>`, `~`, `>>`/`<<`, marks (`m<a-z>`, `'<a-z>`), macros (`q<a-z>`, `@<a-z>`), and full per-file undo/redo (`u`, `Ctrl+R`, `Ctrl+Z`, `Ctrl+Shift+Z`).
-- **Editor & Keymap Config** lives in `.mindforge/init.lua` (`:lua` to open, `:w` or `:source` to hot-reload):
+- **Editor & Keymap Config** lives in `.mindforge/init.lua` (`:lua` to open, `:w` or `:source` to hot-reload) or via one-click presets in **Settings (`Ctrl+,`) → init.lua Studio** (see `/brain/init-lua-guide.md`):
   - `vim.opt.number = true` / `vim.opt.relativenumber = true`
   - `vim.opt.cursorline = true` (active line highlight)
   - `vim.opt.twilight = false` (Twilight focus mode — dims inactive lines; off by default, never dims during Visual selection `ggVG`; toggle anytime with **`Alt+T`**, `:twilight`, or customize the shortcut in **Settings → Keyboard Shortcuts** or `vim.keymap.set("n", "<leader>tw", ":twilight")` in `init.lua`)
   - `vim.opt.wrap = false`, `vim.opt.tabstop = 4`, `vim.opt.showcmd = true`
-- **Themes, UI state, Extensions, DB profiles, and AI Agent keys** persist automatically in internal AppData (`~/.mindforge/appData/`) and can be managed visually in **Settings (`Ctrl+,`)** or **Extensions**.
+  - Supports modular multi-file configs via `require("plugins.keymaps")` under `.mindforge/lua/`.
+- **Themes, UI state, Extensions, Exclusions (`.gitignore` auto-sync), DB profiles, and AI Agent keys** persist automatically in internal AppData (`~/.mindforge/appData/`) and can be managed visually in **Settings (`Ctrl+,`)** or **Extensions**.
 
 ## 2. Editor Intelligence, LSP (Mason) & Quick Fixes
-- **Mason LSP Manager (`:Mason` or Extensions → LSP Servers)**: 1-click install for real language servers into `~/.mindforge/lsp/` over standard LSP JSON-RPC 2.0 stdio:
+- **Mason LSP Manager (`Settings → LSP & Mason`, `:Mason`, or Extensions → LSP Servers)**: 1-click Stack Packs and individual installs for real language servers into `~/.mindforge/lsp/` over standard LSP JSON-RPC 2.0 stdio (see `/brain/lsp-mason.md`):
   - `pyright` (Python type checking & completions)
   - `ruff` (Python Rust linter/formatter LSP)
   - `typescript-language-server` (`ts_ls`, TypeScript & JavaScript)
-  - `vscode-langservers-extracted` (HTML, CSS, JSON)
+  - `vscode-langservers-extracted` (HTML, CSS, JSON), `emmet-language-server`, and `prettier`
   - `lua-language-server` (`lua_ls`) & `rust-analyzer`
-  - Commands: `:LspInfo`, `:Mason`, `:LspInstall <server>`, `:LspRestart`.
+  - Commands: `:LspInfo`, `:Mason`, `:MasonInstall <server>`, `:LspRestart`, `:MasonLog`, `:checkhealth`.
 - **Smart Path IntelliSense**: Type `./`, `../`, or `/` inside strings, `import ... from`, `require()`, `open()`, `Path()`, `src=`, or `href=` to browse workspace folders and files with automatic folder drill-down.
 - **Emmet**: Expand HTML/TSX (`div.card>h2+p`, `ul>li*3`, `!`, `input:text`) and CSS (`df`, `jcc`, `aic`, `p16`, `m0`, `br8`) with live preview.
 - **Auto-Imports & Quick Fixes (`Ctrl+.`)**:

@@ -255,6 +255,22 @@ export function buildSettingQuickSearchMatches({
       actionText: 'Check',
     },
     {
+      id: 'lsp-mason',
+      label: 'LSP & Mason Language Servers',
+      sectionLabel: 'LSP & Mason',
+      keywords: 'lsp mason pyright ruff typescript ts_ls rust-analyzer lua_ls emmet prettier checkhealth language server',
+      onAction: jump('lsp'),
+      actionText: 'Manage',
+    },
+    {
+      id: 'init-lua-recipes',
+      label: 'init.lua Studio & Recipes',
+      sectionLabel: 'init.lua Studio',
+      keywords: 'init.lua recipe preset template react rust python vim lua reference',
+      onAction: jump('defaultLua'),
+      actionText: 'Explore',
+    },
+    {
       id: 'init-lua',
       label: 'Open .mindforge/init.lua',
       sectionLabel: 'Config & Sync',

@@ -6,20 +6,26 @@
  * or switching tabs NEVER hides, unmounts, or kills running terminal sessions.
  * @calledBy src/appContainer/AppWorkbenchLayout.tsx
  */
-import React, { useEffect, useRef, useState } from 'react';
+import React, { Suspense, useEffect, useRef, useState } from 'react';
 import { StudioMainSurface } from '../components/StudioMainSurface';
-import { InteractiveTerminal } from '../components/InteractiveTerminal';
+import type { InteractiveTerminal as InteractiveTerminalComponent } from '../components/InteractiveTerminal';
 import { PaneErrorBoundary } from '../features/errors/GlobalErrorBell';
 import { hexWithAlpha } from '../data/themes';
 import { isTauriRuntime } from '../utils/tauriBridge';
 import { AppEditorPane, AppEditorPaneProps } from './AppEditorPane';
-import { ProblemsPanel } from '../features/diagnostics/ProblemsPanel';
+
+const InteractiveTerminal = React.lazy(() =>
+  import('../components/InteractiveTerminal').then((m) => ({ default: m.InteractiveTerminal }))
+);
+const ProblemsPanel = React.lazy(() =>
+  import('../features/diagnostics/ProblemsPanel').then((m) => ({ default: m.ProblemsPanel }))
+);
 
 export interface WorkbenchMainSlotProps {
   studioSurfaceProps: Omit<React.ComponentProps<typeof StudioMainSurface>, 'children'>;
   tabBarNode?: React.ReactNode;
   editorPaneProps: AppEditorPaneProps;
-  terminalProps: React.ComponentProps<typeof InteractiveTerminal>;
+  terminalProps: React.ComponentProps<typeof InteractiveTerminalComponent>;
   sidebarWidth: number;
   onResizeSidebarWidth?: (width: number) => void;
   zenMode: boolean;
@@ -92,23 +98,27 @@ export const WorkbenchMainSlot: React.FC<WorkbenchMainSlotProps> = ({
         </PaneErrorBoundary>
       </div>
 
-      {/* Workspace-wide Problems Panel */}
-      <ProblemsPanel
-        open={problemsOpen}
-        files={editorPaneProps.visibleFiles}
-        palette={editorPaneProps.palette}
-        enableRuff={true}
-        sqlDialect={editorPaneProps.settings.sqlDialect}
-        onJumpToProblem={(fileId, offset) => {
-          editorPaneProps.openFileById(fileId);
-          window.requestAnimationFrame(() => {
-            editorPaneProps.setCursor(offset);
-          });
-        }}
-        onClose={() => setProblemsOpen(false)}
-      />
+      {/* Workspace-wide Problems Panel (lazy-loaded only when opened) */}
+      {problemsOpen && (
+        <Suspense fallback={null}>
+          <ProblemsPanel
+            open={problemsOpen}
+            files={editorPaneProps.visibleFiles}
+            palette={editorPaneProps.palette}
+            enableRuff={true}
+            sqlDialect={editorPaneProps.settings.sqlDialect}
+            onJumpToProblem={(fileId, offset) => {
+              editorPaneProps.openFileById(fileId);
+              window.requestAnimationFrame(() => {
+                editorPaneProps.setCursor(offset);
+              });
+            }}
+            onClose={() => setProblemsOpen(false)}
+          />
+        </Suspense>
+      )}
 
-      {/* Persistent Native PTY Terminal Drawer — stays visible and alive across Settings, Extensions, and all tabs */}
+      {/* Persistent Native PTY Terminal Drawer — lazy-loaded on first open, kept alive across all tabs */}
       {hasOpenedTerminal && (
         <div
           data-terminal-drawer={terminalVisible ? 'true' : undefined}
@@ -121,15 +131,17 @@ export const WorkbenchMainSlot: React.FC<WorkbenchMainSlotProps> = ({
           }}
         >
           <PaneErrorBoundary resetKey="terminal">
-            <InteractiveTerminal
-              {...terminalProps}
-              panelVisible={terminalVisible}
-              onKillAllTerminals={() => {
-                killedExplicitlyRef.current = true;
-                setHasOpenedTerminal(false);
-                terminalProps.onClose();
-              }}
-            />
+            <Suspense fallback={null}>
+              <InteractiveTerminal
+                {...terminalProps}
+                panelVisible={terminalVisible}
+                onKillAllTerminals={() => {
+                  killedExplicitlyRef.current = true;
+                  setHasOpenedTerminal(false);
+                  terminalProps.onClose();
+                }}
+              />
+            </Suspense>
           </PaneErrorBoundary>
         </div>
       )}

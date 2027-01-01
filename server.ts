@@ -1222,14 +1222,36 @@ async function startServer() {
     res.json({ ok: true, app: 'mindforge-web' });
   });
 
-  // Real Local Filesystem Workspace Endpoints
-  const FS_SKIP_DIRS = new Set(['node_modules', '.git', 'target', 'dist', '.next', '__pycache__', '.venv']);
+  // Real Local Filesystem Workspace Endpoints (skip heavy generated/build folders on huge React & Rust repos)
+  const FS_SKIP_DIRS = new Set([
+    'node_modules',
+    '.git',
+    'target',
+    'dist',
+    'build',
+    'out',
+    '.next',
+    '.nuxt',
+    '.svelte-kit',
+    '.vite',
+    '.turbo',
+    '.parcel-cache',
+    '.output',
+    '.cache',
+    'coverage',
+    '__pycache__',
+    '.pytest_cache',
+    '.mypy_cache',
+    '.ruff_cache',
+    '.venv',
+    'venv',
+  ]);
 
   async function scanDirRecursive(
     root: string,
     current: string,
     out: Array<{ path: string; name: string; isDir: boolean; content: string | null }>,
-    maxEntries = 500
+    maxEntries = 1500
   ) {
     if (out.length >= maxEntries) return;
     const items = await fs.readdir(current, { withFileTypes: true });

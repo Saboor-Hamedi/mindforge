@@ -6,6 +6,7 @@
 import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
+  Cpu,
   Database,
   Download,
   EyeOff,
@@ -37,6 +38,7 @@ import { SettingKeybindings } from './tabs/SettingKeybindings';
 import { SettingDefaultInitLua } from './tabs/SettingDefaultInitLua';
 import { KeybindingRecorderModal } from './KeybindingRecorderModal';
 import { SettingExclusions } from './tabs/SettingExclusions';
+import { SettingLspMason } from './tabs/SettingLspMason';
 import { SettingDatabases } from './tabs/SettingDatabases';
 import { SettingAgent } from './tabs/SettingAgent';
 import { SettingSync } from './tabs/SettingSync';
@@ -212,8 +214,8 @@ export const Setting: React.FC<SettingProps> = React.memo(({
       },
       {
         id: 'defaultLua',
-        label: 'Default init.lua',
-        subtitle: 'Un-editable reference of every default option, UI setting, and keyboard shortcut.',
+        label: 'init.lua Studio',
+        subtitle: 'Apply curated Lua presets in one click or browse the complete read-only init.lua reference.',
         icon: <FileCode2 className="h-4 w-4" />,
         group: 'Preferences',
       },
@@ -223,6 +225,13 @@ export const Setting: React.FC<SettingProps> = React.memo(({
         subtitle: 'Choose folders and files to dim in the sidebar and skip in Search, Graph & AI.',
         icon: <EyeOff className="h-4 w-4" />,
         group: 'Preferences',
+      },
+      {
+        id: 'lsp',
+        label: 'LSP & Mason',
+        subtitle: 'Install, restart, and inspect language servers for React/TS, Rust, Python, Web, and Lua.',
+        icon: <Cpu className="h-4 w-4" />,
+        group: 'Integrations & System',
       },
       {
         id: 'databases',
@@ -497,6 +506,13 @@ export const Setting: React.FC<SettingProps> = React.memo(({
               onResetDefaults={(defaults) => onUpdateSettings({ excludePatterns: defaults })}
             />
           )}
+          {tab === 'lsp' && (
+            <SettingLspMason
+              palette={palette}
+              fontFamily={settings.fontFamily}
+              onStatusToast={onStatusToast}
+            />
+          )}
           {tab === 'databases' && (
             <SettingDatabases
               settings={settings}
@@ -519,6 +535,7 @@ export const Setting: React.FC<SettingProps> = React.memo(({
               palette={palette}
               fontFamily={settings.fontFamily}
               onOpenInitLua={onOpenInitLua}
+              onImportInitLuaSource={onImportInitLuaSource}
               onStatusToast={onStatusToast}
             />
           )}

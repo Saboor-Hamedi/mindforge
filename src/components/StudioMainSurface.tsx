@@ -13,8 +13,7 @@ import {
   ThemePalette,
   WorkspaceNode,
 } from '../types';
-import { SettingsStudio, type SettingsSection } from './SettingsStudio';
-import { MarketplaceView } from './MarketplaceView';
+import type { SettingsSection } from './SettingsStudio';
 import { serializeSettingsToLua } from '../utils/luaEngine';
 import { syncAppDataIndex } from '../utils/appDataIndex';
 import { SEED_WORKSPACE } from '../data/seedWorkspace';
@@ -22,7 +21,20 @@ import { loadTabs } from '../utils/storage';
 import { popPreviousAppMode, recordAppModeTransition } from '../utils/appModeHistory';
 import { hexWithAlpha } from '../data/themes';
 import { GlobalViewLoader } from './ui/GlobalViewLoader';
-import { KnowledgeGraphView } from './KnowledgeGraphView';
+
+/**
+ * Heavy studio surfaces are code-split via React.lazy so initial editor paint stays lean,
+ * then kept mounted after first open for instant 0ms tab switching.
+ */
+const SettingsStudio = React.lazy(() =>
+  import('./SettingsStudio').then((m) => ({ default: m.SettingsStudio }))
+);
+const MarketplaceView = React.lazy(() =>
+  import('./MarketplaceView').then((m) => ({ default: m.MarketplaceView }))
+);
+const KnowledgeGraphView = React.lazy(() =>
+  import('./KnowledgeGraphView').then((m) => ({ default: m.KnowledgeGraphView }))
+);
 const DatabaseSchemaDiagram = React.lazy(() =>
   import('../features/sql/DatabaseSchemaDiagram').then((m) => ({ default: m.DatabaseSchemaDiagram }))
 );
@@ -205,9 +217,10 @@ export const StudioMainSurface: React.FC<StudioMainSurfaceProps> = ({
     >
       {appMode === 'normal' && children}
 
-      {/* Eagerly imported & kept mounted after first open for instant 0ms switching */}
+      {/* Code-split on startup, then kept mounted after first open for instant 0ms switching */}
       {showSettings && (
         <div className={appMode === 'settings' ? 'flex min-h-0 min-w-0 flex-1 flex-col' : 'hidden'}>
+          <Suspense fallback={<GlobalViewLoader palette={palette} />}>
           <SettingsStudio
             isActive={appMode === 'settings'}
             settings={settings}
@@ -243,12 +256,14 @@ export const StudioMainSurface: React.FC<StudioMainSurfaceProps> = ({
             onStatusToast={showToast}
             onClose={() => setAppMode(popPreviousAppMode('settings'))}
           />
+          </Suspense>
         </div>
       )}
 
       {showMarketplace && (
         <div className={appMode === 'marketplace' ? 'flex min-h-0 min-w-0 flex-1 flex-col' : 'hidden'}>
           {!settings.zenMode && tabBarNode}
+          <Suspense fallback={<GlobalViewLoader palette={palette} />}>
           <MarketplaceView
             isActive={appMode === 'marketplace'}
             installedPlugins={settings.installedPlugins}
@@ -274,6 +289,7 @@ export const StudioMainSurface: React.FC<StudioMainSurfaceProps> = ({
             onOpenInitLua={() => (initLuaFile ? openFileById(initLuaFile.id) : executeCommand(':lua'))}
             onClose={() => setAppMode(popPreviousAppMode('marketplace'))}
           />
+          </Suspense>
         </div>
       )}
 
@@ -285,6 +301,7 @@ export const StudioMainSurface: React.FC<StudioMainSurfaceProps> = ({
               className="flex min-h-0 min-w-0 flex-col overflow-hidden"
               style={{ width: graphSplitOpen ? `${Math.round(graphSplitRatio * 1000) / 10}%` : '100%' }}
             >
+              <Suspense fallback={<GlobalViewLoader palette={palette} />}>
               <KnowledgeGraphView
                 isActive={appMode === 'graph'}
                 nodes={nodes}
@@ -315,6 +332,7 @@ export const StudioMainSurface: React.FC<StudioMainSurfaceProps> = ({
                 }}
                 onClose={() => setAppMode(popPreviousAppMode('graph'))}
               />
+              </Suspense>
             </div>
 
             {appMode === 'graph' && graphSplitOpen && (

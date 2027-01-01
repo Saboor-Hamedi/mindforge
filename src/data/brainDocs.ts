@@ -10,6 +10,8 @@ import motionsMd from '../../brain/motions.md?raw';
 import featuresMd from '../../brain/features.md?raw';
 import scanMd from '../../brain/scan.md?raw';
 import terminalMd from '../../brain/terminal.md?raw';
+import lspMasonMd from '../../brain/lsp-mason.md?raw';
+import initLuaGuideMd from '../../brain/init-lua-guide.md?raw';
 import changelogMd from '../../brain/changelog.md?raw';
 import { DocItem } from '../types';
 
@@ -24,6 +26,8 @@ export const BRAIN_DOCS: DocItem[] = [
   { id: 'vim', title: 'Vim & Neovim', filename: 'vim.md', icon: '⚔', content: vimMd },
   { id: 'motions', title: 'Motions', filename: 'motions.md', icon: '⌘', content: motionsMd },
   { id: 'features', title: 'Features', filename: 'features.md', icon: '🚀', content: featuresMd },
+  { id: 'lsp-mason', title: 'LSP & Mason', filename: 'lsp-mason.md', icon: '⚙', content: lspMasonMd },
+  { id: 'init-lua-guide', title: 'init.lua Guide', filename: 'init-lua-guide.md', icon: '☾', content: initLuaGuideMd },
   { id: 'scan', title: 'WebScan', filename: 'scan.md', icon: '🌐', content: scanMd },
   { id: 'terminal', title: 'Terminal', filename: 'terminal.md', icon: '💻', content: terminalMd },
   { id: 'changelog', title: 'Changelog', filename: 'changelog.md', icon: '✦', content: changelogMd },

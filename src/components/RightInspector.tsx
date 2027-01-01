@@ -5,12 +5,13 @@
  *  - `InspectorPreviewTab` (Markdown, `init.lua`, wikilink previews)
  *  - `InspectorLinksTab` / `InspectorOutlineTab` (backlinks, outgoing links, symbols)
  *  - Engineering Mentor Agent (`AgentSessionHeader` + `AgentMessageList` + `AgentComposer`
- *    powered by `useAgentChatController`)
+ *    powered by `useAgentChatController` & `useAgentSuggestionPatch`)
  *
  * Kept strictly modular and memoized so typing or moving the cursor in the editor never
  * freezes or re-renders the Agent transcript.
  */
-import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef } from 'react';
 import { AlertTriangle, Bot, Eye, Link2, ListTree, RotateCcw, Square, X } from 'lucide-react';
 import {
   AiMessage,
@@ -31,23 +32,13 @@ import { AgentFollowUpBar } from '../features/agent/AgentFollowUpBar';
 import { AgentMessageList } from '../features/agent/AgentMessageList';
 import { AgentSessionHeader } from '../features/agent/AgentSessionHeader';
 import { AgentToolActivity } from '../features/agent/AgentToolActivity';
-import type { SuggestEditPayload, SuggestionCardHandlers } from '../features/agent/AgentSuggestionCard';
-import {
-  applySuggestionToContent,
-  findSuggestionTargetFile,
-  line1ToCharOffset,
-} from '../features/agent/applySuggestion';
-import {
-  getCheckpointsSnapshot,
-  getSuggestionCheckpoint,
-  recordSuggestionCheckpoint,
-  removeSuggestionCheckpoint,
-  type SuggestionDiagnosticDelta,
-} from '../features/agent/suggestionCheckpointStore';
-import { verifySuggestionPatch } from '../features/agent/verifySuggestionPatch';
+import { line1ToCharOffset } from '../features/agent/applySuggestion';
 import { SuggestionDiffModal } from '../features/agent/SuggestionDiffModal';
-import { extractInlineToolCalls } from '../features/agent/inlineToolCalls';
 import { useAgentChatController } from '../features/agent/useAgentChatController';
+import {
+  splitStreamingMarkdown,
+  useAgentSuggestionPatch,
+} from '../features/agent/useAgentSuggestionPatch';
 import { SplitFileViewer } from '../features/inspector/SplitFileViewer';
 import { InspectorPreviewTab } from '../features/inspector/InspectorPreviewTab';
 import { InspectorLinksTab, InspectorOutlineTab } from '../features/inspector/InspectorLinksAndOutline';
@@ -85,32 +76,6 @@ interface RightInspectorProps {
   onConsumeExternalPrompt?: () => void;
 }
 
-/** Splits streaming text at the last blank-line break outside code fences so settled blocks stay memoized while the active tail still renders live Markdown. */
-function splitStreamingMarkdown(text: string): { settled: string; live: string } {
-  const cleaned = text.includes('<') ? extractInlineToolCalls(text).visibleText : text;
-  const len = cleaned.length;
-  if (len === 0) return { settled: '', live: '' };
-  let inFence = false;
-  let lastSafeBreak = -1;
-  let i = 0;
-  while (i < len) {
-    const lineEnd = cleaned.indexOf('\n', i);
-    const end = lineEnd === -1 ? len : lineEnd;
-    const line = cleaned.slice(i, end);
-    if (/^\s*```/.test(line)) {
-      inFence = !inFence;
-    } else if (!inFence && line.trim() === '' && i > 0) {
-      lastSafeBreak = end + (lineEnd === -1 ? 0 : 1);
-    }
-    if (lineEnd === -1) break;
-    i = lineEnd + 1;
-  }
-  if (lastSafeBreak <= 0 || lastSafeBreak >= len) {
-    return { settled: '', live: cleaned };
-  }
-  return { settled: cleaned.slice(0, lastSafeBreak), live: cleaned.slice(lastSafeBreak) };
-}
-
 export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
   open,
   activeTab,
@@ -145,25 +110,7 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
 }) => {
   const deferredFiles = useDeferredValue(files);
   const deferredActiveCursorLine = useDeferredValue(activeCursorLine);
-  const [appliedSuggestionKeys, setAppliedSuggestionKeys] = useState<Set<string>>(
-    () => new Set(getCheckpointsSnapshot().keys())
-  );
-  const [diagnosticDeltas, setDiagnosticDeltas] = useState<Map<string, SuggestionDiagnosticDelta>>(() => {
-    const map = new Map<string, SuggestionDiagnosticDelta>();
-    for (const [k, cp] of getCheckpointsSnapshot()) {
-      if (cp.diagDelta) map.set(k, cp.diagDelta);
-    }
-    return map;
-  });
-  const [diffPreview, setDiffPreview] = useState<{
-    key: string;
-    suggestion: SuggestEditPayload;
-    fileId: string;
-    filePath: string;
-    currentContent: string;
-    proposedContent: string;
-    startLine?: number;
-  } | null>(null);
+
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
   const scrollRafRef = useRef<number | null>(null);
   const savedAgentScrollTopRef = useRef<number>(0);
@@ -202,9 +149,18 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
   );
 
   const agent = useAgentChatController({
-    open, activeTab, accessibleFiles, activeFileAccessible, activeCursorLine: deferredActiveCursorLine,
-    excludePatterns, sqlDialect, appDataIndex, aiMessages, onAiMessagesChange,
-    externalPromptRequest, onConsumeExternalPrompt,
+    open,
+    activeTab,
+    accessibleFiles,
+    activeFileAccessible,
+    activeCursorLine: deferredActiveCursorLine,
+    excludePatterns,
+    sqlDialect,
+    appDataIndex,
+    aiMessages,
+    onAiMessagesChange,
+    externalPromptRequest,
+    onConsumeExternalPrompt,
   });
 
   const onToggleProblems = useCallback(() => {
@@ -219,148 +175,20 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
     agent.setIncludeSelection((prev) => !prev);
   }, [agent.setIncludeSelection]);
 
-  const accessibleFilesRef = useRef(accessibleFiles);
-  accessibleFilesRef.current = accessibleFiles;
-  const activeFileAccessibleRef = useRef(activeFileAccessible);
-  activeFileAccessibleRef.current = activeFileAccessible;
-  const onApplyFileContentRef = useRef(onApplyFileContent);
-  onApplyFileContentRef.current = onApplyFileContent;
-  const onOpenFileByIdRef = useRef(onOpenFileById);
-  onOpenFileByIdRef.current = onOpenFileById;
-  const sqlDialectRef = useRef(sqlDialect);
-  sqlDialectRef.current = sqlDialect;
-
-  const applySuggestionDirect = useCallback((suggestion: SuggestEditPayload, key: string) => {
-    const applyFn = onApplyFileContentRef.current;
-    if (!applyFn) return { ok: false, reason: 'Direct editing is unavailable in this view.' };
-    const target = findSuggestionTargetFile(
-      accessibleFilesRef.current,
-      suggestion.file,
-      activeFileAccessibleRef.current
-    );
-    if (!target) {
-      return {
-        ok: false,
-        reason: suggestion.file
-          ? `Could not find "${suggestion.file}" in the current workspace.`
-          : 'Open a target file first to apply this patch.',
-      };
-    }
-    const res = applySuggestionToContent(target.content, suggestion);
-    if (!res.applied) return { ok: false, reason: res.reason };
-
-    const diagDelta = verifySuggestionPatch({
-      file: target,
-      prevContent: target.content,
-      nextContent: res.nextContent,
-      allFiles: accessibleFilesRef.current,
-      sqlDialect: sqlDialectRef.current,
-    });
-
-    recordSuggestionCheckpoint({
-      key,
-      fileId: target.id,
-      filePath: target.path,
-      title: suggestion.title || 'Suggested change',
-      prevContent: target.content,
-      nextContent: res.nextContent,
-      appliedAt: Date.now(),
-      diagDelta,
-    });
-
-    applyFn(target.id, res.nextContent);
-    const jumpOffset =
-      res.startLine && res.startLine >= 1
-        ? line1ToCharOffset(res.nextContent, res.startLine)
-        : undefined;
-    onOpenFileByIdRef.current(target.id, jumpOffset);
-    setAppliedSuggestionKeys((prev) => {
-      const next = new Set(prev);
-      next.add(key);
-      return next;
-    });
-    setDiagnosticDeltas((prev) => {
-      const next = new Map(prev);
-      next.set(key, diagDelta);
-      return next;
-    });
-    return { ok: true, diagDelta };
-  }, []);
-
-  const undoSuggestionDirect = useCallback((_suggestion: SuggestEditPayload, key: string) => {
-    const applyFn = onApplyFileContentRef.current;
-    const cp = getSuggestionCheckpoint(key);
-    if (!applyFn || !cp) return false;
-    applyFn(cp.fileId, cp.prevContent);
-    removeSuggestionCheckpoint(key);
-    setAppliedSuggestionKeys((prev) => {
-      if (!prev.has(key)) return prev;
-      const next = new Set(prev);
-      next.delete(key);
-      return next;
-    });
-    setDiagnosticDeltas((prev) => {
-      if (!prev.has(key)) return prev;
-      const next = new Map(prev);
-      next.delete(key);
-      return next;
-    });
-    return true;
-  }, []);
-
-  const suggestionHandlers = useMemo<SuggestionCardHandlers>(
-    () => ({
-      appliedKeys: appliedSuggestionKeys,
-      diagnosticDeltas,
-      canApply: (suggestion: SuggestEditPayload) =>
-        Boolean(
-          onApplyFileContentRef.current &&
-            findSuggestionTargetFile(accessibleFilesRef.current, suggestion.file, activeFileAccessibleRef.current)
-        ),
-      onPreview: (suggestion: SuggestEditPayload, key: string) => {
-        const target = findSuggestionTargetFile(
-          accessibleFilesRef.current,
-          suggestion.file,
-          activeFileAccessibleRef.current
-        );
-        if (!target) return;
-        const existingCp = getSuggestionCheckpoint(key);
-        if (existingCp) {
-          setDiffPreview({
-            key,
-            suggestion,
-            fileId: target.id,
-            filePath: target.path,
-            currentContent: existingCp.prevContent,
-            proposedContent: existingCp.nextContent,
-            startLine: suggestion.startLine,
-          });
-          return;
-        }
-        const res = applySuggestionToContent(target.content, suggestion);
-        if (res.applied) {
-          setDiffPreview({
-            key,
-            suggestion,
-            fileId: target.id,
-            filePath: target.path,
-            currentContent: target.content,
-            proposedContent: res.nextContent,
-            startLine: res.startLine,
-          });
-        } else {
-          const jumpOffset =
-            suggestion.startLine && suggestion.startLine >= 1
-              ? line1ToCharOffset(target.content, suggestion.startLine)
-              : undefined;
-          onOpenFileByIdRef.current(target.id, jumpOffset);
-        }
-      },
-      onApply: applySuggestionDirect,
-      onUndo: undoSuggestionDirect,
-    }),
-    [appliedSuggestionKeys, diagnosticDeltas, applySuggestionDirect, undoSuggestionDirect]
-  );
+  const {
+    appliedSuggestionKeys,
+    diffPreview,
+    setDiffPreview,
+    applySuggestionDirect,
+    undoSuggestionDirect,
+    suggestionHandlers,
+  } = useAgentSuggestionPatch({
+    accessibleFiles,
+    activeFileAccessible,
+    sqlDialect,
+    onApplyFileContent,
+    onOpenFileById,
+  });
 
   // Preserve exact scroll position in Agent chat transcript with rAF-throttled auto-scroll.
   useEffect(() => {
@@ -429,7 +257,6 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
         fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
       }}
     >
-      {/* Inspector Tab Bar */}
       <div
         className="flex h-9 shrink-0 items-center justify-between px-2"
         style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.7)}` }}
@@ -586,7 +413,10 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
                         <span>Stop</span>
                       </button>
                     </div>
-                    <div className="space-y-0.5 text-[13.5px] leading-[1.7]" style={{ color: hexWithAlpha(palette.text, 0.94) }}>
+                    <div
+                      className="space-y-0.5 text-[13.5px] leading-[1.7]"
+                      style={{ color: hexWithAlpha(palette.text, 0.94) }}
+                    >
                       {streamingChunks.settled && (
                         <MarkdownRenderer
                           content={streamingChunks.settled}
@@ -613,19 +443,29 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
                   </div>
                 ) : agent.loading && agent.toolEvents.length === 0 ? (
                   <div className="space-y-2 py-1">
-                    <div className="flex items-center justify-between gap-2 text-[12px]" style={{ color: palette.muted }}>
+                    <div
+                      className="flex items-center justify-between gap-2 text-[12px]"
+                      style={{ color: palette.muted }}
+                    >
                       <div className="flex items-center gap-2">
                         <span
                           aria-hidden="true"
                           className="mf-thinking-dot h-1.5 w-1.5 shrink-0 rounded-full"
                           style={{ backgroundColor: palette.accent }}
                         />
-                        <span className="mf-thinking-text font-medium" style={{ color: hexWithAlpha(palette.text, 0.88) }}>
+                        <span
+                          className="mf-thinking-text font-medium"
+                          style={{ color: hexWithAlpha(palette.text, 0.88) }}
+                        >
                           Thinking…
                         </span>
-                        <span aria-hidden="true" className="opacity-35">·</span>
+                        <span aria-hidden="true" className="opacity-35">
+                          ·
+                        </span>
                         <span className="truncate text-[11px] opacity-75">
-                          {agent.contextScope === 'project' ? `${accessibleFiles.length} workspace files` : activeFileAccessible?.name ?? 'context'}
+                          {agent.contextScope === 'project'
+                            ? `${accessibleFiles.length} workspace files`
+                            : activeFileAccessible?.name ?? 'context'}
                         </span>
                       </div>
                       <button
@@ -644,7 +484,9 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
                       }}
                     />
                   </div>
-                ) : !agent.loading && aiMessages.length > 0 && aiMessages[aiMessages.length - 1]?.role === 'assistant' ? (
+                ) : !agent.loading &&
+                  aiMessages.length > 0 &&
+                  aiMessages[aiMessages.length - 1]?.role === 'assistant' ? (
                   <AgentFollowUpBar
                     palette={palette}
                     activeFileName={activeFileAccessible?.path ?? null}
@@ -711,6 +553,7 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
             onSubmitPrompt={agent.handleComposerSubmit}
             onStopStreaming={agent.stopStreaming}
           />
+
           {diffPreview && (
             <SuggestionDiffModal
               suggestion={diffPreview.suggestion}
@@ -728,12 +571,8 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
                     : undefined;
                 onOpenFileById(diffPreview.fileId, jumpOffset);
               }}
-              onApply={() => {
-                applySuggestionDirect(diffPreview.suggestion, diffPreview.key);
-              }}
-              onUndo={() => {
-                undoSuggestionDirect(diffPreview.suggestion, diffPreview.key);
-              }}
+              onApply={() => applySuggestionDirect(diffPreview.suggestion, diffPreview.key)}
+              onUndo={() => undoSuggestionDirect(diffPreview.suggestion, diffPreview.key)}
             />
           )}
         </div>

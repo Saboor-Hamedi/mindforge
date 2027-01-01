@@ -1,153 +1,57 @@
+/**
+ * luaEngine.ts
+ * -----------------------------------------------------------------------------
+ * Deterministic Neovim-compatible Lua configuration evaluator (`init.lua`).
+ *
+ * Architecture:
+ * - Parsing helpers, module resolution, syntax validation, and serialization
+ *   live in `luaEngineSerializer.ts` and are re-exported here for backwards
+ *   compatibility so existing callers keep importing from `src/utils/luaEngine`.
+ * - This module focuses exclusively on `evaluateLuaConfig()`: resolving aliases,
+ *   recursing into `require("...")` modules with cycle protection, and applying
+ *   `vim.opt`, `vim.g`, `vim.keymap.set`, and `mindforge.*` tables into a typed
+ *   `LuaEvalResult` patch.
+ */
+
 import {
   AppSettings,
   CaretKind,
   CustomKeymap,
-  EditorFont,
   LuaDiagnostic,
   LuaEvalResult,
   LunaColorMode,
   LunaStyle,
-  SqlDialect,
 } from '../types';
 import { parseThemeKind } from '../data/themes';
 import { parseSoundProfile } from './soundEngine';
-import { DEFAULT_KEYBINDINGS, normalizeKeyCombo } from '../features/settings/utils/settingsKeybindings';
+import { normalizeKeyCombo } from '../features/settings/utils/settingsKeybindings';
+import {
+  KNOWN_NEOVIM_COMPAT_OPTS,
+  LuaEvalOptions,
+  VALID_CARETS,
+  VALID_LUNA_COLORS,
+  VALID_LUNA_STYLES,
+  applyTerminalTableKey,
+  createWorkspaceLuaModuleResolver,
+  detectLazyPluginSlug,
+  parseBool,
+  parseFont,
+  parseModes,
+  parseSqlDialect,
+  serializeSettingsToLua,
+  stripLuaInlineComment,
+  syncLuaBoolOptionInSource,
+  unquote,
+  validateLuaSyntaxBalance,
+} from './luaEngineSerializer';
 
-const VALID_CARETS = new Set<CaretKind>([
-  'block', 'beam', 'underline', 'candle', 'fire', 'water', 'snow',
-  'neon', 'rainbow', 'electric', 'comet', 'matrix', 'ice', 'glitch', 'heartbeat',
-]);
-
-const VALID_LUNA_STYLES = new Set<LunaStyle>(['pill', 'powerline', 'floating', 'minimal']);
-const VALID_LUNA_COLORS = new Set<LunaColorMode>(['dynamic', 'theme_accent', 'monochrome']);
-
-function stripLuaInlineComment(line: string): string {
-  let inSingle = false;
-  let inDouble = false;
-  for (let i = 0; i < line.length; i++) {
-    const ch = line[i];
-    if (ch === '"' && !inSingle && line[i - 1] !== '\\') inDouble = !inDouble;
-    else if (ch === "'" && !inDouble && line[i - 1] !== '\\') inSingle = !inSingle;
-    else if (ch === '-' && line[i + 1] === '-' && !inSingle && !inDouble) {
-      return line.slice(0, i).trim();
-    }
-  }
-  return line.trim();
-}
-
-function unquote(val: string): string {
-  const t = val.trim();
-  if ((t.startsWith('"') && t.endsWith('"')) || (t.startsWith("'") && t.endsWith("'"))) {
-    return t.slice(1, -1);
-  }
-  return t;
-}
-
-function parseBool(val: string): boolean | null {
-  const low = val.trim().toLowerCase();
-  if (low === 'true') return true;
-  if (low === 'false') return false;
-  return null;
-}
-
-function parseFont(val: string): EditorFont | null {
-  const low = unquote(val).toLowerCase();
-  if (low.includes('fira')) return 'Fira Code';
-  if (low.includes('victor')) return 'Victor Mono';
-  if (low.includes('jet') || low.includes('mono')) return 'JetBrains Mono';
-  return null;
-}
-
-function parseSqlDialect(val: string): SqlDialect | null {
-  const low = unquote(val).toLowerCase();
-  if (low.includes('maria')) return 'mariadb';
-  if (low.includes('mysql')) return 'mysql';
-  if (low.includes('sqlite')) return 'sqlite';
-  if (low.includes('pg') || low.includes('postgres')) return 'postgresql';
-  return null;
-}
-
-function parseModes(rawMode: string): Array<'n' | 'i' | 'v'> {
-  const trimmed = rawMode.trim();
-  const out: Array<'n' | 'i' | 'v'> = [];
-  if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
-    const inner = trimmed.slice(1, -1);
-    for (const part of inner.split(',')) {
-      const m = unquote(part).toLowerCase();
-      if (m === 'n' || m === 'i' || m === 'v') out.push(m);
-    }
-  } else {
-    const m = unquote(trimmed).toLowerCase();
-    if (m === 'n' || m === 'i' || m === 'v') out.push(m);
-  }
-  return out.length > 0 ? out : ['n'];
-}
-
-// Known standard Neovim desktop options that don't need to error in web MINDFORGE
-const KNOWN_NEOVIM_COMPAT_OPTS = new Set([
-  'clipboard', 'termguicolors', 'signcolumn', 'scrolloff', 'sidescrolloff',
-  'expandtab', 'smartindent', 'autoindent', 'cindent', 'ignorecase', 'smartcase',
-  'incsearch', 'hlsearch', 'updatetime', 'timeoutlen', 'splitright', 'splitbelow',
-  'swapfile', 'backup', 'undofile', 'hidden', 'mouse', 'completeopt', 'pumheight',
-  'cmdheight', 'laststatus', 'showmode', 'fillchars', 'list', 'listchars',
-  'colorcolumn', 'textwidth', 'linebreak', 'breakindent', 'foldmethod', 'foldenable',
-  'foldlevel', 'conceallevel', 'fileencoding', 'encoding', 'autoread', 'confirm',
-  'virtualedit', 'inccommand', 'winblend', 'pumblend',
-]);
-
-export interface LuaEvalOptions {
-  /** Resolves a `require("plugins.terminal")` module name to a workspace Lua file, or null if external. */
-  resolveModule?: (moduleName: string) => { path: string; content: string } | null;
-  /** Internal cycle-detection set for recursive require(). */
-  _visited?: Set<string>;
-  /** Internal recursion depth cap (max 8). */
-  _depth?: number;
-}
-
-/**
- * Builds a workspace-aware Lua module resolver supporting standard Neovim & MindForge layouts:
- * `.mindforge/lua/<mod>.lua`, `.mindforge/nvim/lua/<mod>.lua`, `.mindforge/<mod>.lua`,
- * `lua/<mod>.lua`, `<mod>.lua`, plus `<mod>/init.lua` package directories.
- */
-export function createWorkspaceLuaModuleResolver(
-  files: ReadonlyArray<{ path: string; content: string }>
-): (moduleName: string) => { path: string; content: string } | null {
-  const byPath = new Map<string, { path: string; content: string }>();
-  for (const f of files) {
-    const norm = f.path.replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase();
-    byPath.set(norm, { path: f.path, content: f.content });
-  }
-
-  return (moduleName: string) => {
-    const clean = moduleName
-      .trim()
-      .replace(/\.lua$/i, '')
-      .replace(/\./g, '/')
-      .replace(/\\/g, '/')
-      .replace(/^\/+|\/+$/g, '')
-      .toLowerCase();
-    if (!clean) return null;
-
-    const candidates = [
-      `.mindforge/lua/${clean}.lua`,
-      `.mindforge/lua/${clean}/init.lua`,
-      `.mindforge/nvim/lua/${clean}.lua`,
-      `.mindforge/nvim/lua/${clean}/init.lua`,
-      `.mindforge/${clean}.lua`,
-      `.mindforge/${clean}/init.lua`,
-      `lua/${clean}.lua`,
-      `lua/${clean}/init.lua`,
-      `${clean}.lua`,
-      `${clean}/init.lua`,
-    ];
-
-    for (const cand of candidates) {
-      const hit = byPath.get(cand);
-      if (hit) return hit;
-    }
-    return null;
-  };
-}
+// Re-export companion APIs so all external imports from `src/utils/luaEngine` remain stable.
+export {
+  createWorkspaceLuaModuleResolver,
+  serializeSettingsToLua,
+  syncLuaBoolOptionInSource,
+  type LuaEvalOptions,
+};
 
 /**
  * Evaluates Neovim-compatible Lua configuration (`init.lua`) cleanly and deterministically.
@@ -173,7 +77,8 @@ export function evaluateLuaConfig(source: string, options?: LuaEvalOptions): Lua
 
   let leader = ' ';
   let appliedCount = 0;
-  let activeTableBlock: 'none' | 'setup' | 'ui' | 'editor' | 'terminal' | 'lazy' | 'keybindings' = 'none';
+  type LuaTableBlockKind = 'none' | 'setup' | 'ui' | 'editor' | 'terminal' | 'lazy' | 'keybindings';
+  let activeTableBlock: LuaTableBlockKind = 'none';
   let tableBraceDepth = 0;
   const visitedModules = options?._visited ?? new Set<string>();
   const depth = options?._depth ?? 0;
@@ -273,7 +178,6 @@ export function evaluateLuaConfig(source: string, options?: LuaEvalOptions): Lua
         !rawSel || rawSel === 'nil' || rawSel === 'none' || rawSel === 'default' ? null : rawSel;
       appliedCount++;
     } else if (KNOWN_NEOVIM_COMPAT_OPTS.has(lowKey)) {
-      // Standard Neovim desktop option — accept gracefully without red errors
       diagnostics.push({
         line: lineNo,
         severity: 'info',
@@ -393,31 +297,24 @@ export function evaluateLuaConfig(source: string, options?: LuaEvalOptions): Lua
       }
     }
 
-    // Track mindforge.setup({ ... }) and mindforge.ui({ ... }) table blocks
-    if (/^mindforge\.setup\s*\(\s*\{/.test(clean)) {
-      activeTableBlock = 'setup';
-      tableBraceDepth = (clean.match(/\{/g)?.length ?? 0) - (clean.match(/\}/g)?.length ?? 0);
-      if (tableBraceDepth <= 0) activeTableBlock = 'none';
-      continue;
+    // Track mindforge.setup / ui / editor / terminal table blocks
+    const blockStarts: Array<[RegExp, LuaTableBlockKind]> = [
+      [/^mindforge\.setup\s*\(\s*\{/, 'setup'],
+      [/^mindforge\.ui\s*\(\s*\{/, 'ui'],
+      [/^mindforge\.editor\s*(?:\(\s*\{|=\s*\{)/, 'editor'],
+      [/^mindforge\.terminal\s*(?:\(\s*\{|=\s*\{)/, 'terminal'],
+    ];
+    let enteredBlock = false;
+    for (const [re, kind] of blockStarts) {
+      if (re.test(clean)) {
+        activeTableBlock = kind;
+        tableBraceDepth = (clean.match(/\{/g)?.length ?? 0) - (clean.match(/\}/g)?.length ?? 0);
+        if (tableBraceDepth <= 0) activeTableBlock = 'none';
+        enteredBlock = true;
+        break;
+      }
     }
-    if (/^mindforge\.ui\s*\(\s*\{/.test(clean)) {
-      activeTableBlock = 'ui';
-      tableBraceDepth = (clean.match(/\{/g)?.length ?? 0) - (clean.match(/\}/g)?.length ?? 0);
-      if (tableBraceDepth <= 0) activeTableBlock = 'none';
-      continue;
-    }
-    if (/^mindforge\.editor\s*(?:\(\s*\{|=\s*\{)/.test(clean)) {
-      activeTableBlock = 'editor';
-      tableBraceDepth = (clean.match(/\{/g)?.length ?? 0) - (clean.match(/\}/g)?.length ?? 0);
-      if (tableBraceDepth <= 0) activeTableBlock = 'none';
-      continue;
-    }
-    if (/^mindforge\.terminal\s*(?:\(\s*\{|=\s*\{)/.test(clean)) {
-      activeTableBlock = 'terminal';
-      tableBraceDepth = (clean.match(/\{/g)?.length ?? 0) - (clean.match(/\}/g)?.length ?? 0);
-      if (tableBraceDepth <= 0) activeTableBlock = 'none';
-      continue;
-    }
+    if (enteredBlock) continue;
 
     // Modular `require("plugins.terminal")` / `local m = require("...")` / `pcall(require, "...")`
     const reqMatch =
@@ -454,10 +351,7 @@ export function evaluateLuaConfig(source: string, options?: LuaEvalOptions): Lua
           appliedCount += sub.appliedCount;
           for (const d of sub.diagnostics) {
             if (d.severity !== 'info') {
-              diagnostics.push({
-                ...d,
-                message: `[${resolved.path}:${d.line}] ${d.message}`,
-              });
+              diagnostics.push({ ...d, message: `[${resolved.path}:${d.line}] ${d.message}` });
             }
           }
         }
@@ -609,57 +503,7 @@ export function evaluateLuaConfig(source: string, options?: LuaEvalOptions): Lua
           }
         }
       } else if (activeTableBlock === 'terminal') {
-        const kv = clean.match(/^([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*(.+?)\s*,?$/);
-        if (kv) {
-          const [, k, vRaw] = kv;
-          const v = vRaw.replace(/,$/, '').trim();
-          const lowK = k.toLowerCase();
-          if (lowK === 'cursor_style' || lowK === 'cursor') {
-            const cs = unquote(v).toLowerCase();
-            if (cs === 'block') {
-              settingsPatch.terminalCursorStyle = 'block';
-              appliedCount++;
-            } else if (cs === 'bar' || cs === 'line') {
-              settingsPatch.terminalCursorStyle = 'bar';
-              appliedCount++;
-            } else if (cs === 'underline') {
-              settingsPatch.terminalCursorStyle = 'underline';
-              appliedCount++;
-            }
-          } else if (lowK === 'cursor_blink' || lowK === 'blink') {
-            const b = parseBool(v);
-            if (b !== null) {
-              settingsPatch.terminalCursorBlink = b;
-              appliedCount++;
-            }
-          } else if (lowK === 'font_size' || lowK === 'fontsize') {
-            const num = Number(v);
-            if (!Number.isNaN(num) && num >= 10 && num <= 22) {
-              settingsPatch.terminalFontSize = Math.round(num);
-              appliedCount++;
-            }
-          } else if (lowK === 'scrollback') {
-            const num = Number(v);
-            if (!Number.isNaN(num) && num >= 1000 && num <= 50000) {
-              settingsPatch.terminalScrollback = Math.round(num);
-              appliedCount++;
-            }
-          } else if (lowK === 'default_profile' || lowK === 'profile' || lowK === 'shell') {
-            const raw = unquote(v).trim();
-            if (v === 'nil' || raw === '' || raw === 'auto') {
-              settingsPatch.terminalDefaultProfile = null;
-            } else {
-              settingsPatch.terminalDefaultProfile = raw;
-            }
-            appliedCount++;
-          } else if (lowK === 'confirm_kill_all') {
-            const b = parseBool(v);
-            if (b !== null) {
-              settingsPatch.terminalConfirmKillAll = b;
-              appliedCount++;
-            }
-          }
-        }
+        appliedCount += applyTerminalTableKey(clean, settingsPatch);
       } else if (activeTableBlock === 'keybindings') {
         const body = clean.includes('}') ? clean.slice(0, clean.indexOf('}')) : clean;
         for (const pair of body.split(',')) {
@@ -672,18 +516,8 @@ export function evaluateLuaConfig(source: string, options?: LuaEvalOptions): Lua
           }
         }
       } else if (activeTableBlock === 'lazy') {
-        // Detect recognizable plugin strings inside lazy.nvim tables like `"folke/tokyonight.nvim"`
-        const lazyPlug = clean.match(/["']([a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+)["']/);
-        if (lazyPlug) {
-          const slug = lazyPlug[1].toLowerCase();
-          if (slug.includes('tokyonight')) plugins.push('folke.tokyonight-pack');
-          else if (slug.includes('autopairs')) plugins.push('windwp.nvim-autopairs');
-          else if (slug.includes('indent-blankline')) plugins.push('lukas-reineke.indent-blankline');
-          else if (slug.includes('rainbow-delimiters')) plugins.push('hiphish.rainbow-delimiters');
-          else if (slug.includes('gitsigns')) plugins.push('lewis6991.gitsigns');
-          else if (slug.includes('todo-comments')) plugins.push('folke.todo-comments');
-          else if (slug.includes('twilight')) plugins.push('folke.twilight');
-        }
+        const detected = detectLazyPluginSlug(clean);
+        if (detected) plugins.push(detected);
       }
 
       if (tableBraceDepth <= 0) {
@@ -765,7 +599,7 @@ export function evaluateLuaConfig(source: string, options?: LuaEvalOptions): Lua
       continue;
     }
 
-    // vim.keymap.set(mode | {modes}, lhs, rhs, opts?) OR vim.api.nvim_set_keymap(mode, lhs, rhs, opts?)
+    // vim.keymap.set(mode | {modes}, lhs, rhs, opts?) OR vim.api.nvim_set_keymap(...)
     const kmMatch =
       clean.match(
         /^vim\.keymap\.set\s*\(\s*(\{[^}]+\}|["'][niv]["'])\s*,\s*["']([^"']+)["']\s*,\s*["']([^"']+)["'](?:\s*,\s*\{([^}]*)\})?\s*\)/
@@ -782,9 +616,7 @@ export function evaluateLuaConfig(source: string, options?: LuaEvalOptions): Lua
       if (/^mindforge:/i.test(rhs)) {
         const actionId = rhs.replace(/^mindforge:/i, '').trim();
         const norm = lhs ? normalizeKeyCombo(lhs) : '';
-        if (actionId) {
-          keybindingOverrides[actionId] = norm;
-        }
+        if (actionId) keybindingOverrides[actionId] = norm;
       } else {
         for (const mode of modes) {
           keymaps.push({ mode, lhs, rhs, desc: descMatch?.[1] });
@@ -819,58 +651,7 @@ export function evaluateLuaConfig(source: string, options?: LuaEvalOptions): Lua
     }
   }
 
-  // Lightweight syntax sanity check (unclosed quotes & unbalanced braces/parens)
-  // so broken edits are caught clearly on save without false-positiving valid Lua configs.
-  const rawLines = source.split('\n');
-  let parenDepth = 0;
-  let braceDepth = 0;
-  let inLongComment = false;
-  for (let i = 0; i < rawLines.length; i++) {
-    const ln = rawLines[i];
-    if (inLongComment) {
-      if (ln.includes(']]')) inLongComment = false;
-      continue;
-    }
-    if (ln.trimStart().startsWith('--[[')) {
-      if (!ln.includes(']]')) inLongComment = true;
-      continue;
-    }
-    let inSingle = false;
-    let inDouble = false;
-    for (let j = 0; j < ln.length; j++) {
-      const ch = ln[j];
-      if (!inSingle && !inDouble && ch === '-' && ln[j + 1] === '-') break;
-      if (ch === '"' && !inSingle && ln[j - 1] !== '\\') inDouble = !inDouble;
-      else if (ch === "'" && !inDouble && ln[j - 1] !== '\\') inSingle = !inSingle;
-      else if (!inSingle && !inDouble) {
-        if (ch === '(') parenDepth++;
-        else if (ch === ')') parenDepth--;
-        else if (ch === '{') braceDepth++;
-        else if (ch === '}') braceDepth--;
-      }
-    }
-    if (inSingle || inDouble) {
-      diagnostics.push({
-        line: i + 1,
-        severity: 'error',
-        message: 'Unclosed string literal in init.lua',
-      });
-    }
-  }
-  if (braceDepth !== 0) {
-    diagnostics.push({
-      line: rawLines.length,
-      severity: 'error',
-      message: braceDepth > 0 ? 'Unclosed `{` table brace in init.lua' : 'Unexpected closing `}` brace in init.lua',
-    });
-  }
-  if (parenDepth !== 0) {
-    diagnostics.push({
-      line: rawLines.length,
-      severity: 'error',
-      message: parenDepth > 0 ? 'Unclosed `(` parenthesis in init.lua' : 'Unexpected closing `)` parenthesis in init.lua',
-    });
-  }
+  validateLuaSyntaxBalance(source, diagnostics);
 
   return {
     settingsPatch,
@@ -883,152 +664,4 @@ export function evaluateLuaConfig(source: string, options?: LuaEvalOptions): Lua
     appliedCount,
     diagnostics,
   };
-}
-
-export function serializeSettingsToLua(settings: AppSettings, keymaps: CustomKeymap[]): string {
-  const activePluginIds = settings.installedPlugins.filter(
-    (id) => !settings.disabledPlugins.includes(id)
-  );
-  const pluginLines =
-    activePluginIds.length > 0
-      ? activePluginIds.map((id) => `mindforge.plugin("${id}")`)
-      : ['-- Install plugins from the Marketplace (:plugins)'];
-
-  const kmLines =
-    keymaps.length > 0
-      ? keymaps.map(
-          (k) =>
-            `vim.keymap.set("${k.mode}", "${k.lhs}", "${k.rhs}"${k.desc ? `, { desc = "${k.desc}" }` : ''})`
-        )
-      : [
-          'vim.keymap.set("n", "<leader>w", ":w", { desc = "Save active buffer" })',
-          'vim.keymap.set("n", "<leader>r", ":run", { desc = "Run active Python / JS file" })',
-          'vim.keymap.set("n", "<leader>g", ":graph", { desc = "Open Knowledge Graph" })',
-          'vim.keymap.set("n", "<leader>m", ":plugins", { desc = "Open Plugin Marketplace" })',
-          'vim.keymap.set("n", "<leader>t", ":term", { desc = "Toggle Terminal" })',
-          'vim.keymap.set("n", "<leader>p", ":preview", { desc = "Toggle Live Preview" })',
-          'vim.keymap.set("n", "<leader>e", ":sidebar", { desc = "Toggle Explorer Sidebar" })',
-        ];
-
-  const defaultKeysMap = new Map(DEFAULT_KEYBINDINGS.map((d) => [d.id, d.keys]));
-  const customIdeBindings = settings.keybindings.filter((kb) => {
-    const def = defaultKeysMap.get(kb.id);
-    return typeof def === 'string' && normalizeKeyCombo(def) !== normalizeKeyCombo(kb.keys);
-  });
-  const ideKeybindingLines =
-    customIdeBindings.length > 0
-      ? [
-          'mindforge.keybindings({',
-          ...customIdeBindings.map((kb) => `  ${kb.id} = "${kb.keys}", -- ${kb.label}`),
-          '})',
-        ]
-      : [
-          '-- Override any IDE shortcut below (works identically on Windows, macOS & Linux):',
-          '-- mindforge.keymap("saveFile", "ctrl+s")      -- accepts ctrl+s or <C-s> or cmd+s',
-          '-- mindforge.keymap("quickOpen", "<C-p>")',
-          '-- mindforge.keymap("toggleWordWrap", "alt+z")',
-        ];
-
-  const excludeLua = (settings.excludePatterns ?? []).map((p) => `"${p}"`).join(', ');
-
-  return [
-    '-- MINDFORGE IDE — Live Neovim Lua Configuration',
-    '-- Edit any option below and press Ctrl+S (or run :source) to apply immediately!',
-    '-- Full settings reference: [[docs/Neovim Guide]] | JSON mirror: [[.mindforge/settings.json]]',
-    '',
-    `vim.g.mapleader = "${settings.leaderKey}"`,
-    `vim.g.theme = "${settings.themeKind}"`,
-    `vim.g.accent = ${settings.accentOverrides.accent ? `"${settings.accentOverrides.accent}"` : 'nil'}`,
-    `vim.g.caret = "${settings.caretKind}"`,
-    `vim.g.sound = "${settings.soundProfile}"`,
-    `vim.g.sql_dialect = "${settings.sqlDialect}"`,
-    `vim.g.lunaline_style = "${settings.lunaline.style}"`,
-    `vim.g.wikilinks_in_comments = ${settings.wikilinksInComments}`,
-    '',
-    '-- Standard Neovim Editor Options',
-    `vim.opt.number = ${settings.showLineNumbers}`,
-    `vim.opt.relativenumber = ${settings.relativeLineNumbers}`,
-    `vim.opt.tabstop = ${settings.tabSize}`,
-    `vim.opt.fontsize = ${settings.fontSize}`,
-    `vim.opt.zoom = ${Math.round(settings.zoomLevel * 100)}`,
-    `vim.opt.font = "${settings.fontFamily}"`,
-    `vim.opt.wrap = ${settings.wordWrap}`,
-    `vim.opt.cursorline = ${settings.highlightActiveLine}`,
-    `vim.opt.twilight = ${Boolean(settings.dimInactiveLines)}`,
-    `vim.opt.selectionbg = ${settings.selectionBackground ? `"${settings.selectionBackground}"` : 'nil'}`,
-    '',
-    '-- Active IDE Extensions',
-    ...pluginLines,
-    '',
-    '-- Custom Neovim Keymaps',
-    ...kmLines,
-    '',
-    '-- IDE Shortcuts (Windows / macOS / Linux)',
-    ...ideKeybindingLines,
-    '',
-    '-- Customizable IDE Layout, Status Bar & Behavior',
-    'mindforge.setup({',
-    `  inline_markdown = ${settings.inlineMode},`,
-    `  caret_animations = ${settings.caretAnimations},`,
-    `  caret_blink = ${settings.caretBlink},`,
-    '})',
-    '',
-    'mindforge.ui({',
-    `  sidebar = ${settings.sidebarOpen},`,
-    `  sidebar_width = ${settings.sidebarWidth},`,
-    `  statusbar = ${settings.lunaline.enabled},`,
-    `  lunaline_color = "${settings.lunaline.colorMode}",`,
-    `  show_cursor_pos = ${settings.lunaline.showCursorPos},`,
-    `  show_progress = ${settings.lunaline.showProgress},`,
-    `  show_word_count = ${settings.lunaline.showWordCount},`,
-    `  zen = ${settings.zenMode},`,
-    `  exclude = { ${excludeLua} },`,
-    '})',
-    '',
-    '-- Integrated Terminal Configuration',
-    'mindforge.terminal({',
-    `  default_profile = ${settings.terminalDefaultProfile ? `"${settings.terminalDefaultProfile}"` : 'nil'},`,
-    `  cursor_style = "${settings.terminalCursorStyle ?? 'block'}",`,
-    `  cursor_blink = ${settings.terminalCursorBlink ?? true},`,
-    `  font_size = ${settings.terminalFontSize ?? settings.fontSize ?? 13},`,
-    `  scrollback = ${settings.terminalScrollback ?? 10000},`,
-    `  confirm_kill_all = ${settings.terminalConfirmKillAll ?? true},`,
-    '})',
-    '',
-  ].join('\n');
-}
-
-/**
- * Synchronizes a boolean `vim.opt.<key>` directive inside `.mindforge/init.lua` when toggled
- * from the Neovim command line (`Shift + :` / NvimCmdlinePopup):
- * - Turning OFF comments out an active `vim.opt.<key> = true` line (`-- vim.opt.<key> = true`).
- * - Turning ON uncomments `-- vim.opt.<key> = true`, flips `= false` to `= true`, or appends it.
- */
-export function syncLuaBoolOptionInSource(
-  luaSource: string,
-  optKey: string,
-  enabled: boolean
-): string {
-  const escaped = optKey.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const activeRe = new RegExp(`^([ \\t]*)((?:vim\\.opt|opt)\\.${escaped}\\s*=\\s*)(true|false)(.*)$`, 'm');
-  const commentedRe = new RegExp(`^([ \\t]*)--[ \\t]*((?:vim\\.opt|opt)\\.${escaped}\\s*=\\s*)(true|false)(.*)$`, 'm');
-
-  if (!enabled) {
-    if (activeRe.test(luaSource)) {
-      return luaSource.replace(activeRe, (_m, indent: string, lhs: string, val: string, tail: string) =>
-        val === 'true' ? `${indent}-- ${lhs}true${tail}` : `${indent}${lhs}false${tail}`
-      );
-    }
-    return luaSource;
-  }
-
-  // Enabling -> uncomment if commented out, or flip false -> true, or append cleanly
-  if (commentedRe.test(luaSource)) {
-    return luaSource.replace(commentedRe, `$1$2true$4`);
-  }
-  if (activeRe.test(luaSource)) {
-    return luaSource.replace(activeRe, `$1$2true$4`);
-  }
-  const suffix = luaSource.endsWith('\n') ? '' : '\n';
-  return `${luaSource}${suffix}vim.opt.${optKey} = true\n`;
 }
