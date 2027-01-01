@@ -846,7 +846,20 @@ export function useCodeMirrorView({
         const line = view.state.doc.line(d.line);
         let from = line.from;
         let to = line.to;
-        if (d.symbol) {
+        if (typeof d.col === 'number' && d.col >= 1) {
+          const lineLen = line.to - line.from;
+          const startOff = Math.min(Math.max(0, d.col - 1), lineLen);
+          const endOff =
+            typeof d.endCol === 'number' && d.endCol > d.col
+              ? Math.min(d.endCol - 1, lineLen)
+              : Math.min(startOff + 1, lineLen);
+          from = line.from + startOff;
+          to = line.from + endOff;
+          if (from === to && line.from < line.to) {
+            from = Math.max(line.from, line.to - 1);
+            to = line.to;
+          }
+        } else if (d.symbol) {
           const idx = line.text.indexOf(d.symbol);
           if (idx !== -1) {
             from = line.from + idx;
@@ -857,7 +870,10 @@ export function useCodeMirrorView({
           if (trimmedStart !== -1) from = line.from + trimmedStart;
         }
         const safeFrom = Math.max(0, Math.min(from, docLen));
-        const safeTo = Math.max(safeFrom, Math.min(to, docLen));
+        let safeTo = Math.max(safeFrom, Math.min(to, docLen));
+        if (safeTo === safeFrom && safeFrom < docLen) {
+          safeTo = safeFrom + 1;
+        }
         cmDiags.push({
           from: safeFrom,
           to: safeTo,

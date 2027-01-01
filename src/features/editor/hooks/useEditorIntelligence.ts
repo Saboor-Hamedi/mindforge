@@ -41,6 +41,7 @@ import { offsetToLspPosition } from '../cm6/editorHelpers';
 import { applyLspTextEdits, computeMinimalChange } from '../cm6/editorDiff';
 import { getBuiltinHoverInfo } from '../utils/builtinHover';
 import { getEditorPerfProfile } from '../cm6/largeFileGuard';
+import { analyzeUniversalCode } from '../utils/universalDiagnostics';
 
 export interface RenameSymbolState {
   oldName: string;
@@ -192,51 +193,42 @@ export function useEditorIntelligence({
 
   const builtinDiagnostics: CodeDiagnostic[] = useMemo(() => {
     if (!liveDiagnosticsEnabled) return [];
-    if (
-      isPythonFile &&
-      (activePlugins.has('ms-python.python') ||
-        activePlugins.has('ms-python.vscode-pylance') ||
-        activePlugins.has('charliermarsh.ruff'))
-    ) {
+    if (isPythonFile) {
       return analyzePythonCode(deferredContent, activePlugins.has('charliermarsh.ruff'));
     }
     if (isSqlFile && sqlToolsActive) {
       return analyzeSqlCode(deferredContent, settings.sqlDialect);
     }
     if (isLuaConfig) {
+      const liveLua = analyzeUniversalCode(deferredContent, file.path, file.language, files);
       const lowerName = file.name.toLowerCase();
       const lowerPath = file.path.toLowerCase();
-      if (lowerName === 'init.lua') {
-        return luaDiagnostics
-          .filter((d) => !/^\[.+?:\d+\]\s/.test(d.message))
-          .map((d) => ({
-            line: d.line,
-            severity: d.severity,
-            source: 'lua',
-            message: d.message,
-          }));
-      }
-      // For modular Lua files (e.g. lua/plugins/terminal.lua), only show diagnostics
-      // explicitly scoped to this file instead of bleeding init.lua line numbers onto it.
-      const scoped: CodeDiagnostic[] = [];
-      for (const d of luaDiagnostics) {
-        const m = d.message.match(/^\[(.+?):(\d+)\]\s*(.*)$/);
-        if (m) {
-          const diagPath = m[1].toLowerCase().replace(/\\/g, '/');
-          if (lowerPath === diagPath || lowerPath.endsWith(`/${diagPath}`) || diagPath.endsWith(`/${lowerPath}`)) {
-            scoped.push({
-              line: Number(m[2]) || d.line,
-              severity: d.severity,
-              source: 'lua',
-              message: m[3],
+      const savedScoped: CodeDiagnostic[] =
+        lowerName === 'init.lua'
+          ? luaDiagnostics
+              .filter((d) => !/^\[.+?:\d+\]\s/.test(d.message))
+              .map((d) => ({ line: d.line, severity: d.severity, source: 'lua' as const, message: d.message }))
+          : luaDiagnostics.flatMap((d) => {
+              const m = d.message.match(/^\[(.+?):(\d+)\]\s*(.*)$/);
+              if (!m) return [];
+              const diagPath = m[1].toLowerCase().replace(/\\/g, '/');
+              if (lowerPath === diagPath || lowerPath.endsWith(`/${diagPath}`) || diagPath.endsWith(`/${lowerPath}`)) {
+                return [{ line: Number(m[2]) || d.line, severity: d.severity, source: 'lua' as const, message: m[3] }];
+              }
+              return [];
             });
-          }
-        }
+      const seen = new Set<string>();
+      const out: CodeDiagnostic[] = [];
+      for (const d of [...liveLua, ...savedScoped]) {
+        const key = `${d.line}:${d.message.slice(0, 32)}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push(d);
       }
-      return scoped;
+      return out.sort((a, b) => a.line - b.line);
     }
-    return [];
-  }, [isPythonFile, isSqlFile, sqlToolsActive, isLuaConfig, deferredContent, activePlugins, luaDiagnostics, settings.sqlDialect]);
+    return analyzeUniversalCode(deferredContent, file.path, file.language, files);
+  }, [isPythonFile, isSqlFile, sqlToolsActive, isLuaConfig, deferredContent, activePlugins, luaDiagnostics, settings.sqlDialect, file.name, file.path, file.language, files, liveDiagnosticsEnabled]);
 
   const diagnostics: CodeDiagnostic[] = useMemo(() => {
     if (lspDiagnostics.length === 0) return builtinDiagnostics;

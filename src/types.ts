@@ -344,8 +344,10 @@ export interface PluginManifest {
 
 export interface CodeDiagnostic {
   line: number;
+  col?: number; // 1-based start column
+  endCol?: number; // 1-based exclusive end column
   severity: 'error' | 'warning' | 'info';
-  source: 'pyforge' | 'ruff' | 'lua' | 'sql' | 'json';
+  source: 'pyforge' | 'ruff' | 'lua' | 'sql' | 'json' | 'ts' | 'js' | 'css' | 'html' | 'yaml' | 'toml';
   message: string;
   code?: string;
   symbol?: string;

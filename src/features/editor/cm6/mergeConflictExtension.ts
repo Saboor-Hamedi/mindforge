@@ -112,7 +112,11 @@ const incomingBodyDeco = Decoration.line({ class: 'mf-conflict-incoming-body' })
 const incomingFooterDeco = Decoration.line({ class: 'mf-conflict-incoming-hdr' });
 
 class ConflictActionWidget extends WidgetType {
-  constructor(private readonly block: MergeConflictBlock) {
+  constructor(
+    private readonly block: MergeConflictBlock,
+    private readonly index: number,
+    private readonly total: number
+  ) {
     super();
   }
 
@@ -122,7 +126,9 @@ class ConflictActionWidget extends WidgetType {
       other.block.from === this.block.from &&
       other.block.to === this.block.to &&
       other.block.startLine === this.block.startLine &&
-      other.block.endLine === this.block.endLine
+      other.block.endLine === this.block.endLine &&
+      other.index === this.index &&
+      other.total === this.total
     );
   }
 
@@ -168,6 +174,13 @@ class ConflictActionWidget extends WidgetType {
       bar.appendChild(btn);
     });
 
+    if (this.total > 1) {
+      const badge = document.createElement('span');
+      badge.className = 'mf-conflict-count';
+      badge.textContent = `${this.index + 1}/${this.total}`;
+      bar.appendChild(badge);
+    }
+
     return bar;
   }
 
@@ -182,12 +195,12 @@ function buildConflictDecorations(doc: Text): DecorationSet {
   if (blocks.length === 0) return Decoration.none;
 
   const builder = new RangeSetBuilder<Decoration>();
-  for (const block of blocks) {
+  blocks.forEach((block, idx) => {
     const startInfo = doc.line(block.startLine);
     builder.add(
       startInfo.from,
       startInfo.from,
-      Decoration.widget({ widget: new ConflictActionWidget(block), side: -1, block: true })
+      Decoration.widget({ widget: new ConflictActionWidget(block, idx, blocks.length), side: -1, block: true })
     );
     builder.add(startInfo.from, startInfo.from, currentHeaderDeco);
 
@@ -207,7 +220,7 @@ function buildConflictDecorations(doc: Text): DecorationSet {
       builder.add(doc.line(ln).from, doc.line(ln).from, incomingBodyDeco);
     }
     builder.add(doc.line(block.endLine).from, doc.line(block.endLine).from, incomingFooterDeco);
-  }
+  });
   return builder.finish();
 }
 
@@ -239,6 +252,7 @@ const mergeConflictStyles = EditorView.baseTheme({
   '.mf-conflict-btn-incoming': { color: '#60A5FA' },
   '.mf-conflict-btn-both': { color: '#FBBF24' },
   '.mf-conflict-btn-sep': { opacity: '0.35', fontSize: '10px', userSelect: 'none' },
+  '.mf-conflict-count': { marginLeft: 'auto', opacity: '0.6', fontSize: '10px', fontFamily: 'monospace', userSelect: 'none' },
   '.mf-conflict-current-hdr': { backgroundColor: 'rgba(16, 185, 129, 0.18)' },
   '.mf-conflict-current-body': { backgroundColor: 'rgba(16, 185, 129, 0.09)' },
   '.mf-conflict-sep': { backgroundColor: 'rgba(148, 163, 184, 0.12)' },

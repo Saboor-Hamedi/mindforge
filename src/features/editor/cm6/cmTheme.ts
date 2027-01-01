@@ -312,16 +312,21 @@ export function buildMfEditorTheme(opts: CmThemeOptions): Extension {
       },
       '.cm-lintRange-error': {
         textDecoration: 'wavy underline #FB7185',
+        textDecorationThickness: '1.5px',
         textUnderlineOffset: '3px',
+        backgroundColor: hexWithAlpha('#FB7185', isLight ? 0.08 : 0.07),
         backgroundImage: 'none',
       },
       '.cm-lintRange-warning': {
         textDecoration: 'wavy underline #F59E0B',
+        textDecorationThickness: '1.5px',
         textUnderlineOffset: '3px',
+        backgroundColor: hexWithAlpha('#F59E0B', isLight ? 0.07 : 0.06),
         backgroundImage: 'none',
       },
       '.cm-lintRange-info': {
         textDecoration: 'wavy underline #38BDF8',
+        textDecorationThickness: '1.5px',
         textUnderlineOffset: '3px',
         backgroundImage: 'none',
       },
