@@ -143,7 +143,7 @@ async function main() {
     touchedFiles.push('release-manifest.json');
   }
 
-  // 5. Sync Homebrew Cask version
+  // 5. Sync Homebrew Cask & README version badge
   if (await fileExists(caskPath)) {
     const cask = await fs.readFile(caskPath, 'utf-8');
     const updatedCask = cask.replace(/version\s+\x22[^\x22]+\x22/, `version "${nextVersion}"`);
@@ -151,6 +151,21 @@ async function main() {
       await fs.writeFile(caskPath, updatedCask, 'utf-8');
     }
     touchedFiles.push('Casks/mindforge.rb');
+  }
+
+  const readmePath = path.join(ROOT, 'README.md');
+  if (await fileExists(readmePath)) {
+    const readme = await fs.readFile(readmePath, 'utf-8');
+    const updatedReadme = readme.replace(
+      /(https:\/\/img\.shields\.io\/badge\/version-)[^-]+(-[A-Za-z0-9]+\.svg)/,
+      `$1${nextVersion}$2`
+    );
+    if (updatedReadme !== readme) {
+      if (!dryRun) {
+        await fs.writeFile(readmePath, updatedReadme, 'utf-8');
+      }
+      touchedFiles.push('README.md');
+    }
   }
 
   // 6. Auto-generate CHANGELOG.md bullets from recent commits since last tag

@@ -10,9 +10,12 @@
   "scripts": {
     "dev": "tauri dev",
     "dev:web": "tsx server.ts",
+    "sync:version": "tsx scripts/sync-version.ts",
+    "prebuild": "tsx scripts/sync-version.ts",
     "build": "vite build",
     "start": "tsx server.ts",
     "lint": "tsc --noEmit",
+    "pretest": "tsx scripts/sync-version.ts",
     "test": "tsx --test tests/*.test.ts",
     "check:lines": "tsx scripts/check-line-limits.ts",
     "clean:rust": "cargo clean --manifest-path src-tauri/Cargo.toml",
