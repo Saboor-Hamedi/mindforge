@@ -505,18 +505,23 @@ interface ProjectFilePayload {
   content: string;
 }
 
-function serverGlobToRegex(pattern: string): RegExp {
+function serverGlobToRegex(pattern: string): RegExp | null {
   const cleaned = pattern
     .trim()
     .replace(/^\/+/, '')
     .replace(/\/+$/, '')
     .replace(/^\*\*\//, '');
-  const escaped = cleaned.replace(/[.+^${}()|[\]\\]/g, '\\$&');
+  if (!cleaned) return null;
+  const escaped = cleaned.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const regexStr = escaped
     .replace(/\\\*\\\*/g, '.*')
     .replace(/\\\*/g, '[^/]*')
     .replace(/\\\?/g, '[^/]');
-  return new RegExp(`^${regexStr}$`, 'i');
+  try {
+    return new RegExp(`^${regexStr}$`, 'i');
+  } catch {
+    return null;
+  }
 }
 
 function isServerPathExcluded(rawPath: string, patterns: string[]): boolean {
@@ -532,11 +537,11 @@ function isServerPathExcluded(rawPath: string, patterns: string[]): boolean {
       .replace(/^\/+/, '')
       .replace(/\/+$/, '');
     if (!stripped) continue;
+    const re = serverGlobToRegex(stripped);
+    if (!re) continue;
     if (!stripped.includes('/')) {
-      const re = serverGlobToRegex(stripped);
       if (segments.some((seg) => re.test(seg))) return true;
     } else {
-      const re = serverGlobToRegex(stripped);
       if (re.test(normalized)) return true;
       if (normalized.toLowerCase().startsWith(`${stripped.toLowerCase()}/`)) return true;
     }
