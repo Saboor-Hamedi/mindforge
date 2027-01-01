@@ -113,7 +113,7 @@ async function main() {
   if (await fileExists(cargoTomlPath)) {
     const cargoRaw = await fs.readFile(cargoTomlPath, 'utf-8');
     const updatedCargo = cargoRaw.replace(
-      /^(\s*version\s*=\s*")[^"]+(")/m,
+       /^(\s*version\s*=\s*\x22)[^\x22]+(\x22)/m,
       `$1${nextVersion}$2`
     );
     if (!dryRun) {
@@ -146,7 +146,7 @@ async function main() {
   // 5. Sync Homebrew Cask version
   if (await fileExists(caskPath)) {
     const cask = await fs.readFile(caskPath, 'utf-8');
-    const updatedCask = cask.replace(/version\s+"[^"]+"/, `version "${nextVersion}"`);
+    const updatedCask = cask.replace(/version\s+\x22[^\x22]+\x22/, `version "${nextVersion}"`);
     if (!dryRun) {
       await fs.writeFile(caskPath, updatedCask, 'utf-8');
     }
