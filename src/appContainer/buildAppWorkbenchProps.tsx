@@ -9,6 +9,7 @@
 import React from 'react';
 import { removeAppConfig, setAppConfig } from '../utils/appConfigStore';
 import { removeRecentProject } from '../utils/storage';
+import { removeTerminalOpenForWorkspace } from '../features/terminal/terminalHelpers';
 import { areWorkspaceRootsEqual, getWorkspaceFolderName } from '../utils/workspacePath';
 import { fsPickFolder, isTauriRuntime } from '../utils/tauriBridge';
 import type { LoadDiskWorkspaceOptions } from './useWorkspaceDiskSync';
@@ -594,6 +595,7 @@ export function buildAppWorkbenchProps(a: BuildAppWorkbenchPropsArgs): AppWorkbe
           .catch((err) => a.showToast(err instanceof Error ? err.message : 'Project folder not found'));
       },
       onRemoveRecentProject: (rootPath: string) => {
+        removeTerminalOpenForWorkspace(rootPath);
         a.setRecentProjects(removeRecentProject(rootPath));
       },
     },

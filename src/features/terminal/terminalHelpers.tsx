@@ -5,7 +5,7 @@
  */
 import React from 'react';
 import { TerminalSessionConfig } from '../../types';
-import { getAppConfig } from '../../utils/appConfigStore';
+import { getAppConfig, setAppConfig } from '../../utils/appConfigStore';
 import { normalizeWorkspaceRootKey } from '../../utils/workspacePath';
 
 export interface TerminalEntry {
@@ -33,6 +33,8 @@ export interface TerminalPrefs {
 }
 
 export const DEFAULT_TERMINAL_WORKSPACE_KEY = '__default__';
+export const MAX_TERMINAL_WORKSPACE_PREFS = 20;
+export const TERMINAL_OPEN_BY_WS_KEY = 'mindforge_terminal_open_by_ws_v1';
 
 export function getTerminalWorkspaceKey(workspaceRootPath?: string | null): string {
   const norm = workspaceRootPath ? normalizeWorkspaceRootKey(workspaceRootPath) : '';
@@ -44,6 +46,53 @@ export function getSessionsForWorkspace(
   workspaceKey: string
 ): TerminalSessionConfig[] {
   return sessions.filter((s) => (s.workspaceKey || DEFAULT_TERMINAL_WORKSPACE_KEY) === workspaceKey);
+}
+
+/** Keeps a workspace-keyed map bounded by retaining the most recently touched entries. */
+export function pruneWorkspaceRecord<T>(
+  record: Record<string, T>,
+  maxEntries = MAX_TERMINAL_WORKSPACE_PREFS
+): Record<string, T> {
+  const entries = Object.entries(record);
+  if (entries.length <= maxEntries) return record;
+  return Object.fromEntries(entries.slice(entries.length - maxEntries));
+}
+
+export function loadTerminalOpenMap(): Record<string, boolean> {
+  const raw = getAppConfig<unknown>(TERMINAL_OPEN_BY_WS_KEY, {});
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const clean: Record<string, boolean> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof k === 'string' && k && typeof v === 'boolean') {
+      clean[k] = v;
+    }
+  }
+  return pruneWorkspaceRecord(clean);
+}
+
+export function loadTerminalOpenForWorkspace(workspaceRootPath?: string | null): boolean {
+  const key = getTerminalWorkspaceKey(workspaceRootPath);
+  return Boolean(loadTerminalOpenMap()[key]);
+}
+
+export function saveTerminalOpenForWorkspace(
+  workspaceRootPath: string | null | undefined,
+  open: boolean
+): void {
+  const key = getTerminalWorkspaceKey(workspaceRootPath);
+  const current = loadTerminalOpenMap();
+  // Delete and re-insert so iteration order reflects most recently touched workspace.
+  delete current[key];
+  current[key] = open;
+  setAppConfig(TERMINAL_OPEN_BY_WS_KEY, pruneWorkspaceRecord(current));
+}
+
+export function removeTerminalOpenForWorkspace(workspaceRootPath: string): void {
+  const key = getTerminalWorkspaceKey(workspaceRootPath);
+  const current = loadTerminalOpenMap();
+  if (!(key in current)) return;
+  delete current[key];
+  setAppConfig(TERMINAL_OPEN_BY_WS_KEY, current);
 }
 
 /** Upper bound on retained scrollback entries per terminal session to cap memory and render cost. */

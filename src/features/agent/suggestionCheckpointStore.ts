@@ -29,8 +29,9 @@ export interface SuggestionCheckpoint {
 }
 
 const STORAGE_KEY = 'mindforge_agent_checkpoints_v1';
-const MAX_CHECKPOINTS = 40;
-const MAX_CONTENT_BYTES = 160_000;
+const MAX_CHECKPOINTS = 12;
+const MAX_CONTENT_BYTES = 12_000;
+const MAX_SERIALIZED_BYTES = 56_000;
 
 let memoryCache: Map<string, SuggestionCheckpoint> | null = null;
 const listeners = new Set<() => void>();
@@ -63,10 +64,13 @@ function persist(): void {
     .slice(0, MAX_CHECKPOINTS);
   // Keep memory map aligned with persisted cap
   memoryCache = new Map(sorted.map((cp) => [cp.key, cp]));
-  // Only serialize reasonably sized snapshots so storage quota is never exceeded
+  // Only serialize reasonably sized snapshots and keep total JSON strictly under appConfigStore's 64KB key cap.
   const persistable = sorted.filter(
     (cp) => cp.prevContent.length <= MAX_CONTENT_BYTES && cp.nextContent.length <= MAX_CONTENT_BYTES
   );
+  while (persistable.length > 0 && JSON.stringify(persistable).length > MAX_SERIALIZED_BYTES) {
+    persistable.pop();
+  }
   setAppConfig(STORAGE_KEY, persistable);
   listeners.forEach((fn) => {
     try {

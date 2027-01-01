@@ -28,9 +28,38 @@ export interface LineDiffResult {
 }
 
 const MAX_SNAPSHOTS_PER_FILE = 18;
+const MAX_TRACKED_FILES = 40;
+const MAX_SNAPSHOT_CHARS = 120_000;
 let historyCache: Record<string, FileSnapshot[]> = {};
 let historyHydrated = false;
 let historyFlushTimer: number | null = null;
+
+function isPersistableSnapshotContent(content: string): boolean {
+  if (content.length > MAX_SNAPSHOT_CHARS) return false;
+  if (/^\s*data:[a-z0-9/+.-]+;base64,/i.test(content)) return false;
+  if (content.includes('\0')) return false;
+  return true;
+}
+
+/** Keeps file history bounded to the most recently snapshotted text files. */
+export function pruneFileHistory(
+  history: Record<string, FileSnapshot[]>,
+  maxFiles = MAX_TRACKED_FILES,
+  maxPerFile = MAX_SNAPSHOTS_PER_FILE
+): Record<string, FileSnapshot[]> {
+  const entries = Object.entries(history)
+    .map(([fileId, snaps]) => {
+      const clean = (Array.isArray(snaps) ? snaps : [])
+        .filter((s) => s && typeof s.content === 'string' && isPersistableSnapshotContent(s.content))
+        .slice(0, maxPerFile);
+      const newestTs = clean[0]?.timestamp ?? 0;
+      return { fileId, clean, newestTs };
+    })
+    .filter((entry) => entry.clean.length > 0)
+    .sort((a, b) => b.newestTs - a.newestTs)
+    .slice(0, maxFiles);
+  return Object.fromEntries(entries.map((entry) => [entry.fileId, entry.clean]));
+}
 
 async function persistHistoryToDisk(): Promise<void> {
   if (typeof window === 'undefined') return;
@@ -214,7 +243,7 @@ export function loadFileHistory(): Record<string, FileSnapshot[]> {
 }
 
 export function saveFileHistory(history: Record<string, FileSnapshot[]>): void {
-  historyCache = history;
+  historyCache = pruneFileHistory(history);
   if (typeof window === 'undefined') return;
   if (historyFlushTimer !== null) window.clearTimeout(historyFlushTimer);
   historyFlushTimer = window.setTimeout(() => {
@@ -229,6 +258,9 @@ export function appendFileSnapshot(
   content: string,
   label: string
 ): Record<string, FileSnapshot[]> {
+  if (!isPersistableSnapshotContent(content)) {
+    return history;
+  }
   const existing = history[fileId] ?? [];
   const latest = existing[0];
   if (latest && latest.content === content) {
@@ -244,10 +276,10 @@ export function appendFileSnapshot(
     added: delta.added,
     removed: delta.removed,
   };
-  return {
+  return pruneFileHistory({
     ...history,
     [fileId]: [snap, ...existing].slice(0, MAX_SNAPSHOTS_PER_FILE),
-  };
+  });
 }
 
 export function formatRelativeTime(timestamp: number): string {

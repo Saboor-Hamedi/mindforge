@@ -68,7 +68,8 @@ export const WorkbenchMainSlot: React.FC<WorkbenchMainSlotProps> = ({
     return () => window.clearTimeout(timer);
   }, [hasOpenedTerminal]);
 
-  const terminalVisible = terminalOpen;
+  const isWorkspaceLoading = Boolean(editorPaneProps.isWorkspaceLoading);
+  const terminalVisible = terminalOpen && !isWorkspaceLoading;
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">

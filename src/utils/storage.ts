@@ -249,6 +249,7 @@ export function removeRecentProject(rootPath: string): string[] {
     (p) => p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase() !== norm
   );
   setAppConfig(RECENT_PROJECTS_KEY, next);
+  removeAppConfig(sessionKeyForRoot(rootPath));
   persistAppConfigNow();
   return next;
 }

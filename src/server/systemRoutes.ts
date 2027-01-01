@@ -292,8 +292,11 @@ export function createSystemRouter(deps: SystemRouteDeps): express.Router {
     try {
       const body = (req.body ?? {}) as { history?: Record<string, unknown> };
       const p = getHistoryJsonPath();
-      await fs.mkdir(path.dirname(p), { recursive: true });
-      await fs.writeFile(p, JSON.stringify(body.history ?? {}), 'utf8');
+      const dir = path.dirname(p);
+      await fs.mkdir(dir, { recursive: true });
+      const tmp = path.join(dir, `.snapshots.${process.pid}.${Date.now()}.tmp`);
+      await fs.writeFile(tmp, JSON.stringify(body.history ?? {}), 'utf8');
+      await fs.rename(tmp, p);
       res.json({ ok: true, path: p });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to write file history' });

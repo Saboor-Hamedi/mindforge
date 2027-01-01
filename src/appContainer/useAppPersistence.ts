@@ -32,7 +32,7 @@ import {
 } from '../utils/storage';
 import { FileSnapshot, saveFileHistory } from '../utils/fileHistory';
 import { syncAppDataIndex } from '../utils/appDataIndex';
-import { idbSet, scheduleIdleTask } from '../utils/indexedStorage';
+import { scheduleIdleTask } from '../utils/indexedStorage';
 import { syncWorkspaceIndex } from '../utils/workspaceIndexClient';
 import { buildNodePathMap } from '../utils/workspace';
 
@@ -202,7 +202,6 @@ export function useAppPersistence({
   useDebouncedIdleEffect(
     () => {
       saveFileHistory(fileHistory);
-      void idbSet('file_history', fileHistory);
     },
     [fileHistory],
     800

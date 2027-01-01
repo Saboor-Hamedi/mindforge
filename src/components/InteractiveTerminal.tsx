@@ -35,6 +35,7 @@ import {
   getTerminalWorkspaceKey,
   loadSavedPrefs,
   loadSavedSessions,
+  pruneWorkspaceRecord,
 } from '../features/terminal/terminalHelpers';
 import { TerminalSessionsSidebar } from '../features/terminal/TerminalSessionsSidebar';
 import {
@@ -154,6 +155,10 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
     return scoped[0]?.id ?? loaded[0].id;
   });
   const [splitSessionId, setSplitSessionId] = useState<string | null>(null);
+  const activeSessionIdRef = useRef<string>(activeSessionId);
+  activeSessionIdRef.current = activeSessionId;
+  const splitSessionIdRef = useRef<string | null>(splitSessionId);
+  splitSessionIdRef.current = splitSessionId;
   const [splitRatio, setSplitRatio] = useState<number>(0.5);
   const [isResizingSplit, setIsResizingSplit] = useState(false);
   const [focusedPane, setFocusedPane] = useState<'primary' | 'split'>('primary');
@@ -244,7 +249,7 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
     const prevKey = prevWorkspaceKeyRef.current;
     if (prevKey !== activeWorkspaceKey) {
       // Save outgoing project's split session before swapping view
-      splitSessionByWsRef.current[prevKey] = splitSessionId;
+      splitSessionByWsRef.current[prevKey] = splitSessionIdRef.current;
       prevWorkspaceKeyRef.current = activeWorkspaceKey;
       setRenamingId(null);
       setSessionMenu(null);
@@ -282,7 +287,7 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
         ? rememberedActive
         : existingForWs[0].id;
     activeSessionByWsRef.current[activeWorkspaceKey] = targetActive;
-    if (prevKey !== activeWorkspaceKey || !existingForWs.some((s) => s.id === activeSessionId)) {
+    if (prevKey !== activeWorkspaceKey || !existingForWs.some((s) => s.id === activeSessionIdRef.current)) {
       setActiveSessionId(targetActive);
     }
 
@@ -296,7 +301,7 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
     if (prevKey !== activeWorkspaceKey) {
       setSplitSessionId(validSplit);
     }
-  }, [activeWorkspaceKey, terminalCwd, effectiveDefaultProfile, activeSessionId, splitSessionId]);
+  }, [activeWorkspaceKey, terminalCwd, effectiveDefaultProfile]);
 
   useEffect(() => {
     setAppConfig(SESSIONS_STORAGE_KEY, sessions);
@@ -304,11 +309,14 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
 
   useEffect(() => {
     if (visibleSessions.some((s) => s.id === activeSessionId)) {
+      delete activeSessionByWsRef.current[activeWorkspaceKey];
       activeSessionByWsRef.current[activeWorkspaceKey] = activeSessionId;
     }
+    const boundedByWs = pruneWorkspaceRecord(activeSessionByWsRef.current);
+    activeSessionByWsRef.current = boundedByWs;
     setAppConfig(PREFS_STORAGE_KEY, {
       activeSessionId,
-      activeSessionByWorkspace: activeSessionByWsRef.current,
+      activeSessionByWorkspace: boundedByWs,
       panelHeight,
       sessionsOpen,
       sessionsWidth,

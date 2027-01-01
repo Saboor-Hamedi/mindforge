@@ -13,7 +13,7 @@
  *
  * @calledBy src/App.tsx
  */
-import React, { useCallback, useDeferredValue, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { ConfirmDialogHost } from '../components/ui/ConfirmDialogHost';
 import {
   AiMessage,
@@ -41,6 +41,10 @@ import { FileSnapshot, loadFileHistory } from '../utils/fileHistory';
 import { formatKeyComboDisplay } from '../utils/vscodeImport';
 import { createInitialVimState, VimState } from '../utils/vimEngine';
 import { setEditorSelectionSnapshot } from '../features/agent/editorSelectionStore';
+import {
+  loadTerminalOpenForWorkspace,
+  saveTerminalOpenForWorkspace,
+} from '../features/terminal/terminalHelpers';
 import {
   loadActiveFileId,
   loadActivity,
@@ -312,7 +316,20 @@ export function AppContainer() {
     showToast,
   });
 
+  const terminalOpenControlRef = useRef<{
+    open: boolean;
+    setOpen: (next: boolean) => void;
+    wsRoot: string | null;
+  }>({ open: false, setOpen: () => {}, wsRoot: null });
+
   const handleCrossProjectSwitch = useCallback((nextRootPath: string) => {
+    const outgoingRoot = terminalOpenControlRef.current.wsRoot;
+    if (outgoingRoot) {
+      saveTerminalOpenForWorkspace(outgoingRoot, terminalOpenControlRef.current.open);
+    }
+    const nextTerminalOpen = loadTerminalOpenForWorkspace(nextRootPath);
+    terminalOpenControlRef.current.setOpen(nextTerminalOpen);
+
     setClosedTabsHistory([]);
     setReferencesPeek(null);
     navHistoryRef.current = [];
@@ -516,6 +533,22 @@ export function AppContainer() {
     executeCommandRef,
     showToast,
   });
+
+  terminalOpenControlRef.current = {
+    open: terminalHook.terminalOpen,
+    setOpen: terminalHook.setTerminalOpen,
+    wsRoot: workspaceRootPath,
+  };
+
+  const prevTerminalWsRef = useRef<string | null>(workspaceRootPath);
+  useEffect(() => {
+    if (isWorkspaceLoading) return;
+    if (prevTerminalWsRef.current !== workspaceRootPath) {
+      prevTerminalWsRef.current = workspaceRootPath;
+      return;
+    }
+    saveTerminalOpenForWorkspace(workspaceRootPath, terminalHook.terminalOpen);
+  }, [workspaceRootPath, isWorkspaceLoading, terminalHook.terminalOpen]);
 
   const executeCommand = useCommandExecutor({
     nodes,
