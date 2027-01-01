@@ -7,6 +7,7 @@ import {
   Download,
   EyeOff,
   FileCode2,
+  Folder,
   Github,
   KeyRound,
   Loader2,
@@ -47,6 +48,7 @@ import {
   LiveReleaseInfo,
   UPDATE_AVAILABLE_EVENT,
 } from '../features/updater/releaseClient';
+import { resolveTitleBarCenterLabel } from '../utils/workspacePath';
 
 const TITLEBAR_INTERACTIVE_SELECTOR =
   'button, input, textarea, a, [role="button"], [role="tab"], [role="listbox"], [role="option"], [data-tab-item], [data-dropdown], [data-no-drag], [draggable="true"]';
@@ -57,6 +59,7 @@ interface AppTitleBarProps {
   appMode: AppMode;
   files: FileWithPath[];
   activeFileId: string | null;
+  workspaceRootPath?: string | null;
   rightPaneOpen: boolean;
   rightPaneTab: RightPaneTab;
   terminalOpen: boolean;
@@ -93,6 +96,7 @@ const AppTitleBarInner: React.FC<AppTitleBarProps> = ({
   appMode,
   files,
   activeFileId,
+  workspaceRootPath,
   rightPaneOpen,
   rightPaneTab,
   terminalOpen,
@@ -322,15 +326,31 @@ const AppTitleBarInner: React.FC<AppTitleBarProps> = ({
               : 'inset 0 1px 0 rgba(255,255,255,0.03)',
           }}
         >
-          <span className="flex min-w-0 flex-1 items-center justify-center gap-1.5">
-            <Search
-              className="h-3 w-3 shrink-0 opacity-60 transition-opacity group-hover:opacity-95"
-              style={{ color: palette.accent }}
-            />
-            <span className="truncate font-normal opacity-85 group-hover:opacity-100">
-              {activeFileId ? files.find((f) => f.id === activeFileId)?.name ?? 'Search MindForge' : 'Search MindForge'}
-            </span>
-          </span>
+          {(() => {
+            const titleInfo = resolveTitleBarCenterLabel({
+              activeFileId,
+              files,
+              workspaceRootPath,
+            });
+            return (
+              <span className="flex min-w-0 flex-1 items-center justify-center gap-1.5">
+                {titleInfo.isProjectName ? (
+                  <Folder
+                    className="h-3 w-3 shrink-0 opacity-65 transition-opacity group-hover:opacity-95"
+                    style={{ color: palette.accent }}
+                  />
+                ) : (
+                  <Search
+                    className="h-3 w-3 shrink-0 opacity-60 transition-opacity group-hover:opacity-95"
+                    style={{ color: palette.accent }}
+                  />
+                )}
+                <span className="truncate font-normal opacity-85 group-hover:opacity-100">
+                  {titleInfo.label}
+                </span>
+              </span>
+            );
+          })()}
           <kbd
             className="hidden shrink-0 bg-transparent px-0 font-mono text-[10px] font-normal opacity-55 transition-opacity group-hover:opacity-90 sm:inline-block"
             style={{ color: palette.muted }}

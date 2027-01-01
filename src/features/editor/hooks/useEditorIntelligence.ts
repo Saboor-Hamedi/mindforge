@@ -1,7 +1,8 @@
 /**
  * @file src/features/editor/hooks/useEditorIntelligence.ts
- * @description Manages native Rust / Mason LSP diagnostics, hover cards, Go-to-Definition,
- * instant local + live LSP autocomplete merging, and Ctrl+. Quick Fix actions for CodeEditor.
+ * @description Manages instantaneous live diagnostics, rich JSDoc/docstring/JSON/module hover cards,
+ * live LSP push diagnostics, instant local + LSP autocomplete merging, and Ctrl+. Quick Fix actions.
+ * LSP Go-to-Definition and Symbol Rename live in `useEditorLspActions.ts` to keep both files <= 700 lines.
  * @calledBy src/components/CodeEditor.tsx
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -11,7 +12,6 @@ import {
   AppSettings,
   CodeDiagnostic,
   CompletionItem,
-  CompletionKind,
   FileWithPath,
   LuaDiagnostic,
 } from '../../../types';
@@ -26,22 +26,23 @@ import {
 } from '../../../utils/completionEngine';
 import { analyzePythonCode } from '../../../utils/pythonEngine';
 import { analyzeSqlCode } from '../../../utils/sqlEngine';
-import { getIdentifierAtOffset, SymbolLocation } from '../../../utils/symbolNav';
-import { fsReadTextFile, fsWriteTextFile } from '../../../utils/tauriBridge';
+import { SymbolLocation } from '../../../utils/symbolNav';
 import {
   LspCompletionResultItem,
   requestLspCompletion,
-  requestLspDefinition,
   requestLspHover,
-  requestLspRename,
   subscribeLspDiagnostics,
   syncLspDocument,
 } from '../../lsp/lspClient';
 import { offsetToLspPosition } from '../cm6/editorHelpers';
-import { applyLspTextEdits, computeMinimalChange } from '../cm6/editorDiff';
-import { getBuiltinHoverInfo } from '../utils/builtinHover';
+import { computeMinimalChange } from '../cm6/editorDiff';
 import { getEditorPerfProfile } from '../cm6/largeFileGuard';
 import { analyzeUniversalCode } from '../utils/universalDiagnostics';
+import { resolveRichHoverInfo } from '../utils/symbolHoverDocs';
+import type { LspHoverCardState } from '../components/EditorHoverCard';
+import { mergeLspAndLocalCompletions, useEditorLspActions } from './useEditorLspActions';
+
+export type { LspHoverCardState };
 
 export interface RenameSymbolState {
   oldName: string;
@@ -65,13 +66,6 @@ export interface AutocompleteState {
 export interface QuickFixMenuState {
   actions: QuickFixAction[];
   selectedIdx: number;
-  left: number;
-  top: number;
-}
-
-export interface LspHoverCardState {
-  text: string;
-  serverId?: string;
   left: number;
   top: number;
 }
@@ -100,7 +94,13 @@ interface UseEditorIntelligenceArgs {
   onStatusToastRef: React.MutableRefObject<(msg: string) => void>;
   onGoToDefinition?: (symbolName: string) => void;
   onJumpToSymbolLocation?: (loc: SymbolLocation) => void;
-  onOpenDiskFile?: (absPath: string, relPath: string, content: string, line1Based: number, col1Based: number) => void;
+  onOpenDiskFile?: (
+    absPath: string,
+    relPath: string,
+    content: string,
+    line1Based: number,
+    col1Based: number
+  ) => void;
   onApplyFileContent?: (fileId: string, nextContent: string) => void;
   getCoordsRelativeToContainer: (pos: number) => { left: number; top: number };
 }
@@ -140,9 +140,13 @@ export function useEditorIntelligence({
   const [autocompletePos, setAutocompletePos] = useState<{ left: number; top: number }>({ left: 24, top: 60 });
   const [quickFixMenu, setQuickFixMenu] = useState<QuickFixMenuState | null>(null);
   const [renameState, setRenameState] = useState<RenameSymbolState | null>(null);
+  // Fast-path live document text updated ~80ms after keystrokes so inline squiggles feel instantaneous
+  const [liveDiagContent, setLiveDiagContent] = useState<string | null>(null);
   const autocompleteListRef = useRef<HTMLDivElement | null>(null);
   const autocompleteRef = useRef(autocomplete);
   autocompleteRef.current = autocomplete;
+  const hoverSeqRef = useRef(0);
+  const hoverHideTimerRef = useRef<number | null>(null);
 
   // Reset per-file transient overlays on tab switch
   useEffect(() => {
@@ -152,7 +156,47 @@ export function useEditorIntelligence({
     setAutocomplete(null);
     setQuickFixMenu(null);
     setRenameState(null);
+    setLiveDiagContent(null);
+    hoverSeqRef.current += 1;
   }, [file.id, file.language]);
+
+  // Once React state catches up with the active file content, clear fast-path override
+  useEffect(() => {
+    if (liveDiagContent !== null && liveDiagContent === deferredContent) {
+      setLiveDiagContent(null);
+    }
+  }, [deferredContent, liveDiagContent]);
+
+  useEffect(() => {
+    return () => {
+      if (hoverHideTimerRef.current !== null) {
+        window.clearTimeout(hoverHideTimerRef.current);
+        hoverHideTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const cancelHideHoverCard = useCallback(() => {
+    if (hoverHideTimerRef.current !== null) {
+      window.clearTimeout(hoverHideTimerRef.current);
+      hoverHideTimerRef.current = null;
+    }
+  }, []);
+
+  const scheduleHideHoverCard = useCallback(() => {
+    cancelHideHoverCard();
+    hoverHideTimerRef.current = window.setTimeout(() => {
+      hoverHideTimerRef.current = null;
+      setLspHoverCard(null);
+    }, 150);
+  }, [cancelHideHoverCard]);
+
+  /** Invoked ~80ms after keystrokes by CM6 so JSON/syntax errors appear instantaneously. */
+  const notifyLiveDocForDiagnostics = useCallback((nextText: string) => {
+    if (getEditorPerfProfile(nextText).enableLiveDiagnostics) {
+      setLiveDiagContent(nextText);
+    }
+  }, []);
 
   // Subscribe to native Rust LSP push diagnostics
   useEffect(() => {
@@ -166,12 +210,14 @@ export function useEditorIntelligence({
     });
   }, [file.path, isLspSupportedLang]);
 
+  const effectiveDiagContent = liveDiagContent ?? deferredContent;
+
   const liveDiagnosticsEnabled = useMemo(
-    () => getEditorPerfProfile(deferredContent).enableLiveDiagnostics,
-    [deferredContent]
+    () => getEditorPerfProfile(effectiveDiagContent).enableLiveDiagnostics,
+    [effectiveDiagContent]
   );
 
-  // Debounced document sync with LSP server
+  // Debounced document sync with native LSP server
   useEffect(() => {
     if (!isLspSupportedLang || !liveDiagnosticsEnabled) return;
     let cancelled = false;
@@ -179,28 +225,28 @@ export function useEditorIntelligence({
       void syncLspDocument({
         language: file.language,
         filePath: file.path,
-        content: deferredContent,
+        content: effectiveDiagContent,
         workspaceRoot: workspaceRootPath,
       }).then((res) => {
         if (!cancelled && res.ok) setLspDiagnostics(res.diagnostics);
       });
-    }, 450);
+    }, 260);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [file.id, file.path, file.language, deferredContent, isLspSupportedLang, liveDiagnosticsEnabled, workspaceRootPath]);
+  }, [file.id, file.path, file.language, effectiveDiagContent, isLspSupportedLang, liveDiagnosticsEnabled, workspaceRootPath]);
 
   const builtinDiagnostics: CodeDiagnostic[] = useMemo(() => {
     if (!liveDiagnosticsEnabled) return [];
     if (isPythonFile) {
-      return analyzePythonCode(deferredContent, activePlugins.has('charliermarsh.ruff'));
+      return analyzePythonCode(effectiveDiagContent, activePlugins.has('charliermarsh.ruff'));
     }
     if (isSqlFile && sqlToolsActive) {
-      return analyzeSqlCode(deferredContent, settings.sqlDialect);
+      return analyzeSqlCode(effectiveDiagContent, settings.sqlDialect);
     }
     if (isLuaConfig) {
-      const liveLua = analyzeUniversalCode(deferredContent, file.path, file.language, files);
+      const liveLua = analyzeUniversalCode(effectiveDiagContent, file.path, file.language, files);
       const lowerName = file.name.toLowerCase();
       const lowerPath = file.path.toLowerCase();
       const savedScoped: CodeDiagnostic[] =
@@ -227,8 +273,22 @@ export function useEditorIntelligence({
       }
       return out.sort((a, b) => a.line - b.line);
     }
-    return analyzeUniversalCode(deferredContent, file.path, file.language, files);
-  }, [isPythonFile, isSqlFile, sqlToolsActive, isLuaConfig, deferredContent, activePlugins, luaDiagnostics, settings.sqlDialect, file.name, file.path, file.language, files, liveDiagnosticsEnabled]);
+    return analyzeUniversalCode(effectiveDiagContent, file.path, file.language, files);
+  }, [
+    isPythonFile,
+    isSqlFile,
+    sqlToolsActive,
+    isLuaConfig,
+    effectiveDiagContent,
+    activePlugins,
+    luaDiagnostics,
+    settings.sqlDialect,
+    file.name,
+    file.path,
+    file.language,
+    files,
+    liveDiagnosticsEnabled,
+  ]);
 
   const diagnostics: CodeDiagnostic[] = useMemo(() => {
     if (lspDiagnostics.length === 0) return builtinDiagnostics;
@@ -255,329 +315,108 @@ export function useEditorIntelligence({
   const warnCount = useMemo(() => diagnostics.filter((d) => d.severity === 'warning').length, [diagnostics]);
   const infoCount = useMemo(() => diagnostics.filter((d) => d.severity === 'info').length, [diagnostics]);
 
-  const handleLspJumpToDefinition = useCallback(
-    async (realOffset: number, fallbackSymbol?: string) => {
-      if (!isLspSupportedLang) {
-        if (fallbackSymbol && onGoToDefinition) onGoToDefinition(fallbackSymbol);
-        return;
-      }
-      const pos = offsetToLspPosition(contentRef.current, realOffset);
-      const res = await requestLspDefinition({
-        language: file.language,
-        filePath: file.path,
-        content: contentRef.current,
-        line: pos.line,
-        character: pos.character,
-        workspaceRoot: workspaceRootPath,
-      });
-      if (res.ok && res.locations.length > 0 && onJumpToSymbolLocation) {
-        const loc = res.locations[0];
-        let decodedPath = loc.filePath;
-        try {
-          decodedPath = decodeURIComponent(decodedPath);
-        } catch {
-          // keep original path
-        }
-        const normTarget = decodedPath
-          .replace(/^file:\/\/\/?/i, '')
-          .replace(/^\/([a-zA-Z]:\/)/, '$1')
-          .replace(/\\/g, '/')
-          .toLowerCase();
-        const normRoot = (workspaceRootPath ?? '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
-        const relTarget =
-          normRoot && normTarget.startsWith(`${normRoot}/`)
-            ? normTarget.slice(normRoot.length + 1)
-            : normTarget;
-        const matchedFile = filesRef.current.find((f) => {
-          const fp = f.path.replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase();
-          return fp === relTarget || fp === normTarget || normTarget.endsWith(`/${fp}`);
-        });
-        if (matchedFile) {
-          const targetLines = matchedFile.content.split('\n');
-          const lineIdx = Math.max(0, Math.min(loc.line - 1, targetLines.length - 1));
-          let off = 0;
-          for (let i = 0; i < lineIdx; i++) off += (targetLines[i]?.length ?? 0) + 1;
-          off += Math.max(0, loc.col - 1);
-          // Avoid jumping to the exact same offset the cursor is already on
-          const sameSpot = matchedFile.id === file.id && Math.abs(off - realOffset) <= 2;
-          if (!sameSpot) {
-            onJumpToSymbolLocation({
-              fileId: matchedFile.id,
-              filePath: matchedFile.path,
-              fileName: matchedFile.name,
-              line: loc.line,
-              col: loc.col,
-              offset: off,
-              preview: (targetLines[lineIdx] ?? '').trim(),
-              kind: 'reference',
-              isDefinition: true,
-            });
-            return;
-          }
-        } else if (onOpenDiskFile) {
-          // Cross-file disk-read fallback for symbols outside currently loaded files[]
-          const diskPath = decodedPath
-            .replace(/^file:\/\/\/?/i, '')
-            .replace(/^\/([a-zA-Z]:\/)/, '$1');
-          const diskContent = await fsReadTextFile(diskPath, workspaceRootPath);
-          if (diskContent !== null) {
-            const relClean =
-              normRoot && normTarget.startsWith(`${normRoot}/`)
-                ? diskPath.replace(/\\/g, '/').slice(normRoot.length + 1)
-                : diskPath.split(/[\\/]/).pop() || relTarget;
-            onOpenDiskFile(diskPath, relClean, diskContent, loc.line, loc.col);
-            return;
-          }
-        }
-      }
-      if (fallbackSymbol && onGoToDefinition) {
-        onGoToDefinition(fallbackSymbol);
-      }
-    },
-    [
-      isLspSupportedLang,
-      file.id,
-      file.language,
-      file.path,
-      workspaceRootPath,
-      onJumpToSymbolLocation,
-      onOpenDiskFile,
-      onGoToDefinition,
-      contentRef,
-      filesRef,
-    ]
-  );
-
-  const openRenameAtCursor = useCallback(() => {
-    const view = viewRef.current;
-    if (!view) return;
-    const head = view.state.selection.main.head;
-    const ident = getIdentifierAtOffset(view.state.doc.toString(), head);
-    if (!ident) {
-      onStatusToastRef.current('Place cursor on a symbol to rename');
-      return;
-    }
-    const pos = offsetToLspPosition(view.state.doc.toString(), head);
-    const coords = getCoordsRelativeToContainer(ident.start);
-    setAutocomplete(null);
-    setQuickFixMenu(null);
-    setLspHoverCard(null);
-    setRenameState({
-      oldName: ident.name,
-      newName: ident.name,
-      offset: head,
-      line: pos.line,
-      character: pos.character,
-      left: coords.left,
-      top: coords.top,
-      submitting: false,
-      error: null,
-    });
-  }, [viewRef, getCoordsRelativeToContainer, onStatusToastRef]);
-
-  const submitRename = useCallback(
-    async (rawNextName: string) => {
-      const state = renameState;
-      const view = viewRef.current;
-      if (!state || !view) return;
-      const nextName = rawNextName.trim();
-      if (!nextName) {
-        setRenameState((p) => (p ? { ...p, error: 'Symbol name cannot be empty' } : null));
-        return;
-      }
-      if (!/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(nextName)) {
-        setRenameState((p) => (p ? { ...p, error: 'Invalid identifier name' } : null));
-        return;
-      }
-      if (nextName === state.oldName) {
-        setRenameState(null);
-        view.focus();
-        return;
-      }
-
-      setRenameState((p) => (p ? { ...p, submitting: true, error: null } : null));
-
-      const applyLocalWordBoundaryFallback = () => {
-        const doc = view.state.doc.toString();
-        const escaped = state.oldName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        const re = new RegExp(`\\b${escaped}\\b`, 'g');
-        let count = 0;
-        const nextDoc = doc.replace(re, () => {
-          count++;
-          return nextName;
-        });
-        if (nextDoc !== doc && count > 0) {
-          const diff = computeMinimalChange(doc, nextDoc);
-          if (diff) {
-            view.dispatch({ changes: diff });
-          }
-          onStatusToastRef.current(`Renamed ${count} ${count === 1 ? 'occurrence' : 'occurrences'} in ${file.name}`);
-        } else {
-          onStatusToastRef.current(`No occurrences of "${state.oldName}" found`);
-        }
-        setRenameState(null);
-        view.focus();
-      };
-
-      if (!isLspSupportedLang) {
-        applyLocalWordBoundaryFallback();
-        return;
-      }
-
-      const res = await requestLspRename({
-        language: file.language,
-        filePath: file.path,
-        content: contentRef.current,
-        line: state.line,
-        character: state.character,
-        newName: nextName,
-        workspaceRoot: workspaceRootPath,
-      });
-
-      if (!res.ok || res.files.length === 0) {
-        // Gracefully fall back to safe in-file identifier rename when LSP isn't active (e.g. web preview)
-        applyLocalWordBoundaryFallback();
-        return;
-      }
-
-      const normRoot = (workspaceRootPath ?? '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
-      let totalEdits = 0;
-      let filesChanged = 0;
-
-      for (const fileEdit of res.files) {
-        if (!fileEdit.edits || fileEdit.edits.length === 0) continue;
-        let decoded = fileEdit.filePath;
-        try {
-          decoded = decodeURIComponent(decoded);
-        } catch {
-          // keep original path
-        }
-        const diskPath = decoded
-          .replace(/^file:\/\/\/?/i, '')
-          .replace(/^\/([a-zA-Z]:\/)/, '$1');
-        const normTarget = diskPath.replace(/\\/g, '/').toLowerCase();
-        const relTarget =
-          normRoot && normTarget.startsWith(`${normRoot}/`)
-            ? normTarget.slice(normRoot.length + 1)
-            : normTarget;
-        const matched = filesRef.current.find((f) => {
-          const fp = f.path.replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase();
-          return fp === relTarget || fp === normTarget || normTarget.endsWith(`/${fp}`);
-        });
-
-        const edits = fileEdit.edits.map((e) => ({
-          startLine: e.startLine,
-          startCol: e.startCol,
-          endLine: e.endLine,
-          endCol: e.endCol,
-          newText: e.newText,
-        }));
-
-        if (matched) {
-          const base = matched.id === file.id ? view.state.doc.toString() : matched.content;
-          const patched = applyLspTextEdits(base, edits);
-          if (patched !== base) {
-            filesChanged++;
-            totalEdits += edits.length;
-            if (matched.id === file.id) {
-              const diff = computeMinimalChange(base, patched);
-              if (diff) view.dispatch({ changes: diff });
-            } else if (onApplyFileContent) {
-              onApplyFileContent(matched.id, patched);
-            }
-          }
-        } else {
-          // Unloaded workspace file on disk
-          const diskContent = await fsReadTextFile(diskPath, workspaceRootPath);
-          if (diskContent !== null) {
-            const patched = applyLspTextEdits(diskContent, edits);
-            if (patched !== diskContent) {
-              await fsWriteTextFile(diskPath, patched);
-              filesChanged++;
-              totalEdits += edits.length;
-            }
-          }
-        }
-      }
-
-      setRenameState(null);
-      view.focus();
-      onStatusToastRef.current(
-        filesChanged > 0
-          ? `Renamed ${state.oldName} → ${nextName} (${totalEdits} ${totalEdits === 1 ? 'edit' : 'edits'} in ${filesChanged} ${filesChanged === 1 ? 'file' : 'files'})`
-          : `No edits applied for "${state.oldName}"`
-      );
-    },
-    [
-      renameState,
-      viewRef,
-      isLspSupportedLang,
-      file.id,
-      file.language,
-      file.name,
-      file.path,
-      contentRef,
-      workspaceRootPath,
-      filesRef,
-      onApplyFileContent,
-      onStatusToastRef,
-    ]
-  );
-
-  // Listen for :rn / :renamesymbol (and init.lua mappings) on the focused editor view
-  useEffect(() => {
-    const handler = () => {
-      const view = viewRef.current;
-      if (!view) return;
-      if (view.hasFocus || document.activeElement?.closest('.cm-editor') === view.dom) {
-        openRenameAtCursor();
-      }
-    };
-    window.addEventListener('mindforge:rename-symbol', handler);
-    return () => window.removeEventListener('mindforge:rename-symbol', handler);
-  }, [viewRef, openRenameAtCursor]);
+  const { handleLspJumpToDefinition, openRenameAtCursor, submitRename } = useEditorLspActions({
+    file,
+    isLspSupportedLang,
+    workspaceRootPath,
+    viewRef,
+    contentRef,
+    filesRef,
+    onStatusToastRef,
+    onGoToDefinition,
+    onJumpToSymbolLocation,
+    onOpenDiskFile,
+    onApplyFileContent,
+    getCoordsRelativeToContainer,
+    renameState,
+    setRenameState,
+    setAutocomplete,
+    setQuickFixMenu,
+    setLspHoverCard,
+  });
 
   const handleTriggerLspHover = useCallback(
     async (realOffset: number, screenLeft: number, screenTop: number, quiet = false) => {
-      const showHoverCard = (text: string, serverId?: string) => {
+      cancelHideHoverCard();
+      const seq = ++hoverSeqRef.current;
+      const liveText = viewRef.current?.state.doc.toString() ?? contentRef.current;
+
+      const placeCard = (card: Omit<LspHoverCardState, 'left' | 'top'>) => {
         const cRect = containerRef.current?.getBoundingClientRect();
         const maxW = cRect ? cRect.width : 900;
         const maxH = cRect ? cRect.height : 600;
+        // Prefer below cursor, flip above if near bottom edge of viewport
+        const estimatedHeight = 230;
+        const clampedTop =
+          screenTop + estimatedHeight > maxH && screenTop > estimatedHeight + 30
+            ? Math.max(8, screenTop - estimatedHeight - 24)
+            : Math.max(8, Math.min(screenTop, maxH - 180));
         setLspHoverCard({
-          text: text.length > 900 ? `${text.slice(0, 900)}…` : text,
-          serverId,
-          left: Math.max(12, Math.min(screenLeft, maxW - 390)),
-          top: Math.max(8, Math.min(screenTop, maxH - 180)),
+          ...card,
+          left: Math.max(12, Math.min(screenLeft, Math.max(12, maxW - 436))),
+          top: clampedTop,
         });
       };
 
+      // 1. Instant local JSDoc / docstring / Rustdoc / JSON schema / module import hover (0ms!)
+      const richLocal = resolveRichHoverInfo({
+        content: liveText,
+        offset: realOffset,
+        language: file.language,
+        filePath: file.path,
+        fileId: file.id,
+        files: filesRef.current,
+      });
+
+      if (richLocal) {
+        placeCard({
+          text: richLocal.rawText,
+          serverId: richLocal.serverId,
+          rich: richLocal,
+        });
+      }
+
+      // 2. If native LSP is available, query in background and enrich if it returns richer info
       if (isLspSupportedLang) {
-        const pos = offsetToLspPosition(contentRef.current, realOffset);
+        const pos = offsetToLspPosition(liveText, realOffset);
         const res = await requestLspHover({
           language: file.language,
           filePath: file.path,
-          content: contentRef.current,
+          content: liveText,
           line: pos.line,
           character: pos.character,
           workspaceRoot: workspaceRootPath,
         });
+        if (seq !== hoverSeqRef.current) return Boolean(richLocal);
         if (res.ok && res.contents) {
-          showHoverCard(res.contents, res.serverId);
+          // Keep structured local JSDoc/file hover when richLocal already has full docs,
+          // otherwise show the LSP hover directly.
+          if (!richLocal || richLocal.kind === 'builtin') {
+            placeCard({
+              text: res.contents.length > 1400 ? `${res.contents.slice(0, 1400)}…` : res.contents,
+              serverId: res.serverId,
+            });
+          }
           return true;
         }
       }
 
-      // Instant built-in hover fallback for HTML tags/attrs, CSS props, JS Web APIs, Python builtins
-      const builtin = getBuiltinHoverInfo(contentRef.current, realOffset, file.language);
-      if (builtin) {
-        showHoverCard(builtin.text, builtin.serverId);
-        return true;
-      }
-
+      if (richLocal) return true;
       if (!quiet) setLspHoverCard(null);
       return false;
     },
-    [isLspSupportedLang, file.language, file.path, workspaceRootPath, contentRef, containerRef]
+    [
+      cancelHideHoverCard,
+      isLspSupportedLang,
+      file.id,
+      file.language,
+      file.path,
+      workspaceRootPath,
+      contentRef,
+      containerRef,
+      filesRef,
+      viewRef,
+    ]
   );
 
   // Trigger autocomplete helper (Insert mode typing or Ctrl+Space)
@@ -639,12 +478,13 @@ export function useEditorIntelligence({
     const seq = ++lspCompletionSeqRef.current;
     let cancelled = false;
     const timer = window.setTimeout(() => {
+      const liveText = viewRef.current?.state.doc.toString() ?? contentRef.current;
       const targetOffset = autocomplete.triggerOffset + autocomplete.query.length;
-      const pos = offsetToLspPosition(contentRef.current, targetOffset);
+      const pos = offsetToLspPosition(liveText, targetOffset);
       void requestLspCompletion({
         language: file.language,
         filePath: file.path,
-        content: contentRef.current,
+        content: liveText,
         line: pos.line,
         character: pos.character,
         workspaceRoot: workspaceRootPath,
@@ -653,7 +493,7 @@ export function useEditorIntelligence({
           setLspCompletions(items);
         }
       });
-    }, 110);
+    }, 95);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
@@ -667,6 +507,7 @@ export function useEditorIntelligence({
     file.path,
     workspaceRootPath,
     contentRef,
+    viewRef,
   ]);
 
   const autocompleteItems: CompletionItem[] = useMemo(() => {
@@ -702,9 +543,11 @@ export function useEditorIntelligence({
       return matched;
     }
 
+    // Use live CM6 buffer so autocomplete never lags behind the debounced React file.content prop!
+    const liveDocText = viewRef.current?.state.doc.toString() ?? file.content;
     const res = getCodeCompletions(
-      file.content,
-      autocomplete.triggerOffset + autocomplete.query.length,
+      liveDocText,
+      Math.min(liveDocText.length, autocomplete.triggerOffset + autocomplete.query.length),
       file.language,
       files,
       activePlugins,
@@ -712,60 +555,8 @@ export function useEditorIntelligence({
       settings.sqlDialect,
       file.path
     );
-    const localItems = res?.items ?? [];
-    if (lspCompletions.length === 0) return localItems;
-
-    const queryLower = autocomplete.query.trim().toLowerCase();
-    const rankLabel = (label: string, isLsp: boolean): number => {
-      const low = label.toLowerCase();
-      if (!queryLower) return isLsp ? 10 : 5;
-      if (low === queryLower) return 100 + (isLsp ? 2 : 0);
-      if (low.startsWith(queryLower)) return 80 + (isLsp ? 2 : 0) - Math.min(20, low.length - queryLower.length) * 0.1;
-      const idx = low.indexOf(queryLower);
-      if (idx !== -1) return 40 + (isLsp ? 2 : 0) - Math.min(20, idx) * 0.2;
-      return 0;
-    };
-
-    const seen = new Set(localItems.map((i) => i.label));
-    const validKinds = new Set<CompletionKind>([
-      'keyword', 'function', 'class', 'method', 'module',
-      'variable', 'type', 'snippet', 'property', 'wikilink',
-    ]);
-    const mappedLsp: CompletionItem[] = [];
-    for (const item of lspCompletions) {
-      if (seen.has(item.label)) continue;
-      if (queryLower && !item.label.toLowerCase().includes(queryLower)) continue;
-      seen.add(item.label);
-      const kind: CompletionKind = validKinds.has(item.kind as CompletionKind)
-        ? (item.kind as CompletionKind)
-        : item.kind === 'interface' || item.kind === 'constructor'
-          ? 'type'
-          : item.kind === 'field' || item.kind === 'constant'
-            ? 'property'
-            : 'variable';
-      mappedLsp.push({
-        id: `lsp_${item.label}_${item.kind}`,
-        label: item.label,
-        insertText: item.insertText || item.label,
-        kind,
-        detail: item.detail || 'LSP',
-        documentation: item.documentation,
-      });
-      if (mappedLsp.length >= 32) break;
-    }
-
-    const combined = [...mappedLsp, ...localItems];
-    if (queryLower) {
-      combined.sort((a, b) => {
-        const scoreDiff =
-          rankLabel(b.label, b.id.startsWith('lsp_')) -
-          rankLabel(a.label, a.id.startsWith('lsp_'));
-        if (scoreDiff !== 0) return scoreDiff;
-        return a.label.length - b.label.length;
-      });
-    }
-    return combined.slice(0, 40);
-  }, [autocomplete, files, file.content, file.language, file.path, activePlugins, settings.sqlDialect, lspCompletions]);
+    return mergeLspAndLocalCompletions(res?.items ?? [], lspCompletions, autocomplete.query);
+  }, [autocomplete, files, file.content, file.language, file.path, activePlugins, settings.sqlDialect, lspCompletions, viewRef]);
 
   const applyAutocompleteItem = useCallback(
     (item: CompletionItem) => {
@@ -781,7 +572,6 @@ export function useEditorIntelligence({
       const lineIndent = lineObj.text.match(/^\s*/)?.[0] ?? '';
       const isPyImport = file.language === 'python' && isPythonImportLine(lineBefore);
       const rawInsert = isPyImport ? item.insertText.replace(/\(\)$/, '') : item.insertText;
-      // Preserve current line indentation on lines 2..N of multi-line Emmet/snippet insertions (e.g. link*2, div*2)
       const insertText =
         lineIndent && rawInsert.includes('\n')
           ? rawInsert.replace(/\n/g, `\n${lineIndent}`)
@@ -828,7 +618,7 @@ export function useEditorIntelligence({
       setAutocomplete(null);
       view.focus();
     },
-    [file.language, viewRef, isApplyingExternalRef, onChangeContentRef, updateAutocompleteAt]
+    [file.language, viewRef, contentRef, isApplyingExternalRef, onChangeContentRef, updateAutocompleteAt]
   );
 
   const applyQuickFix = useCallback(
@@ -844,12 +634,13 @@ export function useEditorIntelligence({
           ...(diff ? { changes: diff } : {}),
           selection: EditorSelection.cursor(curPos),
         });
+        notifyLiveDocForDiagnostics(res.nextText);
         onStatusToastRef.current(res.toast || `Applied: ${action.title}`);
       }
       setQuickFixMenu(null);
       view.focus();
     },
-    [viewRef, onStatusToastRef]
+    [viewRef, onStatusToastRef, notifyLiveDocForDiagnostics]
   );
 
   // Keep selected autocomplete item scrolled into view
@@ -867,6 +658,9 @@ export function useEditorIntelligence({
     infoCount,
     lspHoverCard,
     setLspHoverCard,
+    cancelHideHoverCard,
+    scheduleHideHoverCard,
+    notifyLiveDocForDiagnostics,
     autocomplete,
     setAutocomplete,
     autocompletePos,

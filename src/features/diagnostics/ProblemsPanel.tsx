@@ -60,7 +60,7 @@ export const ProblemsPanel: React.FC<ProblemsPanelProps> = ({
       void scanWorkspaceDiagnosticsAsync(files, { enableRuff, sqlDialect }).then((next) => {
         if (reqSeqRef.current === seq) setReport(next);
       });
-    }, 90);
+    }, 45);
     return () => window.clearTimeout(timer);
   }, [open, files, enableRuff, sqlDialect]);
 

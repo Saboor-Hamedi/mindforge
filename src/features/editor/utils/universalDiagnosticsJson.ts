@@ -6,6 +6,7 @@
  */
 import type { CodeDiagnostic } from '../../../types';
 import { pushDiag } from './universalDiagnosticsCommon';
+import { TSCONFIG_COMPILER_OPTIONS } from './jsonIntelligence';
 
 interface JsonToken {
   type:
@@ -273,7 +274,13 @@ export function analyzeJsonCode(source: string, filePath = 'file.json'): CodeDia
   let pos = 0;
   const peek = () => tokens[pos];
   const next = () => tokens[pos++];
-  const isPackageJson = filePath.replace(/\\/g, '/').toLowerCase().endsWith('package.json');
+  const normalizedPath = filePath.replace(/\\/g, '/').toLowerCase();
+  const baseName = normalizedPath.split('/').pop() ?? normalizedPath;
+  const isPackageJson = baseName === 'package.json';
+  const isTsConfigJson =
+    baseName === 'tsconfig.json' ||
+    baseName === 'jsconfig.json' ||
+    (baseName.startsWith('tsconfig.') && baseName.endsWith('.json'));
 
   const parseValue = (depth: number): void => {
     const tok = peek();
@@ -302,19 +309,24 @@ export function analyzeJsonCode(source: string, filePath = 'file.json'): CodeDia
     ) {
       next();
     } else if (tok.type === 'word') {
-      const hint = tok.value.startsWith('t')
-        ? ' Did you mean "true"?'
-        : tok.value.startsWith('f')
-          ? ' Did you mean "false"?'
-          : tok.value.startsWith('n')
-            ? ' Did you mean "null"?'
-            : '';
+      const lowerVal = tok.value.toLowerCase();
+      const typoHint =
+        lowerVal === 'true' || lowerVal === 'tru' || lowerVal === 'ture'
+          ? 'true'
+          : lowerVal === 'false' || lowerVal === 'flase' || lowerVal === 'fale' || lowerVal === 'fals'
+            ? 'false'
+            : lowerVal === 'none' || lowerVal === 'nil' || lowerVal === 'nul' || lowerVal === 'undefined'
+              ? 'null'
+              : '';
+      const hint = typoHint ? ` Did you mean "${typoHint}"?` : '';
       pushDiag(diags, {
         line: tok.line,
         col: tok.col,
         endCol: tok.endCol,
         severity: 'error',
         source: 'json',
+        code: typoHint ? 'JSON-BOOL-TYPO' : undefined,
+        symbol: typoHint ? tok.value : undefined,
         message: `Unexpected token "${tok.value}".${hint} Strings must be wrapped in double quotes.`,
       });
       next();
@@ -402,6 +414,7 @@ export function analyzeJsonCode(source: string, filePath = 'file.json'): CodeDia
           severity: 'error',
           source: 'json',
           code: 'JSON-KEY-QUOTE',
+          symbol: keyTok.value,
           message: `Property key "${keyTok.value}" must be double-quoted ("${keyTok.value}").`,
         });
       } else if (tok.type === 'comma') {
@@ -626,6 +639,49 @@ export function analyzeJsonCode(source: string, filePath = 'file.json'): CodeDia
       }
     } catch {
       // Syntax errors were already reported with exact positions above
+    }
+  }
+
+  // Semantic checks for valid tsconfig.json / jsconfig.json compilerOptions
+  if (isTsConfigJson && !diags.some((d) => d.severity === 'error')) {
+    try {
+      // Strip JSONC comments and trailing commas safely outside string literals before parsing
+      const stripped = source
+        .replace(/"(?:\\.|[^"\\])*"|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, (m) => (m.startsWith('"') ? m : ''))
+        .replace(/,\s*([}\]])/g, '$1');
+      const cfg = JSON.parse(stripped) as Record<string, unknown>;
+      const opts = cfg?.compilerOptions;
+      if (opts && typeof opts === 'object' && !Array.isArray(opts)) {
+        const schemaByKey = new Map(TSCONFIG_COMPILER_OPTIONS.map((f) => [f.key, f]));
+        for (const [k, v] of Object.entries(opts as Record<string, unknown>)) {
+          const schema = schemaByKey.get(k);
+          if (!schema) continue;
+          if (schema.type === 'boolean' && typeof v !== 'boolean') {
+            pushDiag(diags, {
+              line: findJsonKeyLine(source, k),
+              severity: 'warning',
+              source: 'json',
+              code: 'TSCONFIG-TYPE',
+              symbol: k,
+              message: `compilerOptions.${k} expects a boolean (true or false).`,
+            });
+          } else if (schema.type === 'string' && schema.enumValues && typeof v === 'string') {
+            const ok = schema.enumValues.some((allowed) => allowed.toLowerCase() === v.toLowerCase());
+            if (!ok) {
+              pushDiag(diags, {
+                line: findJsonKeyLine(source, k),
+                severity: 'warning',
+                source: 'json',
+                code: 'TSCONFIG-ENUM',
+                symbol: k,
+                message: `Unknown compilerOptions.${k} value "${v}". Expected one of: ${schema.enumValues.join(', ')}.`,
+              });
+            }
+          }
+        }
+      }
+    } catch {
+      // Syntax errors were already reported above
     }
   }
 

@@ -7,7 +7,6 @@
 import { CodeLanguage, CompletionItem, FileWithPath, SqlDialect } from '../../../types';
 import { fuzzyScore } from '../../../utils/wikilinks';
 import { getSqlCompletions } from '../../../utils/sqlEngine';
-import { getSettingSchemaByKey, SETTINGS_SCHEMA_DOCS } from '../../../utils/vscodeImport';
 import {
   CSS_COMPLETIONS,
   LUA_COMPLETIONS,
@@ -18,6 +17,8 @@ import {
   PYTHON_PLUGIN_SNIPPETS,
   PYTHON_STDLIB_MODULES,
   PYTHON_TYPE_MEMBERS,
+  RUST_COMPLETIONS,
+  RUST_MEMBER_POOLS,
   TS_JS_COMPLETIONS,
   TS_JS_MEMBER_POOLS,
 } from './completionCatalogs';
@@ -25,10 +26,12 @@ import {
   classMembersToCompletions,
   extractBufferSymbols,
   extractSqlSchemaAndAliases,
+  extractTsJsObjectProperties,
   findEnclosingPythonClass,
   inferPythonVarTypes,
   parsePythonClasses,
 } from './completionSymbols';
+import { getJsonCompletions } from './jsonIntelligence';
 import {
   computeRelativeModulePath,
   getEmmetCompletion,
@@ -303,99 +306,9 @@ export function getCodeCompletions(
     };
   }
 
-  // 0. JSON settings.json IntelliSense (keys + enum/boolean value completions like VS Code!)
+  // 0. Schema-aware JSON / JSONC IntelliSense (`package.json`, `tsconfig.json`, `settings.json`)
   if (language === 'json') {
-    // 0a. Enum / boolean value completion after `"setting.key": "` or `"setting.key": `
-    const valQuoteMatch = lineBefore.match(/"([A-Za-z0-9_.]+)"\s*:\s*"([^"]*)$/);
-    if (valQuoteMatch) {
-      const settingKey = valQuoteMatch[1];
-      const prefix = valQuoteMatch[2];
-      const schema = getSettingSchemaByKey(settingKey);
-      if (schema?.enumValues && schema.enumValues.length > 0) {
-        const triggerStart = cursor - prefix.length;
-        const pool: CompletionItem[] = schema.enumValues.map((val) => ({
-          id: `json_val_${settingKey}_${val}`,
-          label: val,
-          insertText: val,
-          kind: 'property',
-          detail: `${schema.label}`,
-          documentation: schema.description,
-        }));
-        const scored = pool
-          .map((item) => ({ item, score: scoreCompletion(prefix, item, true) }))
-          .filter((x): x is { item: CompletionItem; score: number } => x.score !== null)
-          .sort((a, b) => b.score - a.score)
-          .slice(0, 14)
-          .map((x) => x.item);
-        if (scored.length > 0) {
-          return { triggerStart, query: prefix, items: scored, isMemberAccess: true };
-        }
-      }
-      return null;
-    }
-
-    const valBareMatch = lineBefore.match(/"([A-Za-z0-9_.]+)"\s*:\s*([A-Za-z0-9_-]*)$/);
-    if (valBareMatch) {
-      const settingKey = valBareMatch[1];
-      const prefix = valBareMatch[2];
-      const schema = getSettingSchemaByKey(settingKey);
-      if (schema && (prefix.length >= 1 || forceManual)) {
-        const triggerStart = cursor - prefix.length;
-        let pool: CompletionItem[] = [];
-        if (schema.type === 'boolean') {
-          pool = [
-            { id: `json_bool_t_${settingKey}`, label: 'true', insertText: 'true', kind: 'keyword', detail: 'boolean', documentation: schema.description },
-            { id: `json_bool_f_${settingKey}`, label: 'false', insertText: 'false', kind: 'keyword', detail: 'boolean', documentation: schema.description },
-          ];
-        } else if (schema.enumValues) {
-          pool = schema.enumValues.map((val) => ({
-            id: `json_eval_${settingKey}_${val}`,
-            label: `"${val}"`,
-            insertText: `"${val}"`,
-            kind: 'property',
-            detail: schema.label,
-            documentation: schema.description,
-          }));
-        }
-        const scored = pool
-          .map((item) => ({ item, score: scoreCompletion(prefix, item, true) }))
-          .filter((x): x is { item: CompletionItem; score: number } => x.score !== null)
-          .sort((a, b) => b.score - a.score)
-          .slice(0, 12)
-          .map((x) => x.item);
-        if (scored.length > 0) {
-          return { triggerStart, query: prefix, items: scored, isMemberAccess: true };
-        }
-      }
-      return null;
-    }
-
-    // 0b. Setting key completion inside leading quotes `"editor.fo` or Ctrl+Space on empty line
-    const keyMatch = lineBefore.match(/^\s*"([A-Za-z0-9_.]*)$/);
-    if (keyMatch && (keyMatch[1].length >= 1 || forceManual)) {
-      const prefix = keyMatch[1];
-      const triggerStart = cursor - prefix.length;
-      const afterCursor = content.slice(cursor, cursor + 2);
-      const hasClosingQuote = afterCursor.startsWith('"');
-      const pool: CompletionItem[] = SETTINGS_SCHEMA_DOCS.map((doc) => ({
-        id: `json_key_${doc.key}`,
-        label: doc.key,
-        insertText: hasClosingQuote ? doc.key : `${doc.key}": ${doc.defaultValue}`,
-        kind: 'property',
-        detail: `${doc.category} · ${doc.defaultValue}`,
-        documentation: `${doc.description} (Lua: ${doc.luaKey})`,
-      }));
-      const scored = pool
-        .map((item) => ({ item, score: scoreCompletion(prefix, item, true) }))
-        .filter((x): x is { item: CompletionItem; score: number } => x.score !== null)
-        .sort((a, b) => b.score - a.score)
-        .slice(0, 14)
-        .map((x) => x.item);
-      if (scored.length > 0) {
-        return { triggerStart, query: prefix, items: scored, isMemberAccess: true };
-      }
-    }
-    return null;
+    return getJsonCompletions(content, lineBefore, cursor, currentFilePath, forceManual);
   }
 
   // 1. Python import-statement completions ("import ma" or "from collections import Co")
@@ -544,8 +457,17 @@ export function getCodeCompletions(
       language === 'javascript' ||
       (language === 'html' && detectHtmlEmbeddedContext(content, cursor) === 'script')
     ) {
+      const ownerLastRaw = rawOwner.split('.').pop() ?? '';
+      const ownerBase = ownerLastRaw.toLowerCase();
+      const localObjProps = extractTsJsObjectProperties(content, ownerLastRaw);
+      if (localObjProps.length > 0) {
+        pool = [...localObjProps, ...(TS_JS_MEMBER_POOLS[ownerBase] ?? [])];
+      } else {
+        pool = TS_JS_MEMBER_POOLS[ownerBase] ?? TS_JS_MEMBER_POOLS.default;
+      }
+    } else if (language === 'rust') {
       const ownerBase = owner.split('.').pop() ?? '';
-      pool = TS_JS_MEMBER_POOLS[ownerBase] ?? TS_JS_MEMBER_POOLS.default;
+      pool = RUST_MEMBER_POOLS[ownerBase] ?? RUST_MEMBER_POOLS.default;
     } else if (language === 'sql') {
       const { tables, aliases } = extractSqlSchemaAndAliases(content, files);
       const resolvedTable = aliases[owner] ?? owner;
@@ -572,30 +494,19 @@ export function getCodeCompletions(
     }
   }
 
-  // 2.4 Full-fledged HTML & CSS IntelliSense (tags, attributes, values, <style>, style="...", CSS properties/values/pseudos/at-rules, Emmet)
+  // 2.4 Full-fledged HTML & CSS IntelliSense
   if (language === 'css') {
     const cssRes = getCssContextCompletions(lineBefore, cursor, forceManual, false);
     if (cssRes) return cssRes;
   }
-  if (language === 'html') {
-    const embedded = detectHtmlEmbeddedContext(content, cursor);
-    if (embedded !== 'script') {
-      const htmlRes = getHtmlCompletions(content, lineBefore, cursor, forceManual);
-      if (htmlRes) return htmlRes;
-      return null;
-    }
-    // Inside <script>...</script>: fall through to JS/TS completion!
+  if (language === 'html' && detectHtmlEmbeddedContext(content, cursor) !== 'script') {
+    return getHtmlCompletions(content, lineBefore, cursor, forceManual) ?? null;
   }
 
   // 2.5 Emmet abbreviation expansion for JSX / TSX
   const emmet = getEmmetCompletion(lineBefore, cursor, language);
   if (emmet && /[.#>+*:{[\]]/.test(emmet.query)) {
-    return {
-      triggerStart: emmet.triggerStart,
-      query: emmet.query,
-      items: [emmet.item],
-      isMemberAccess: false,
-    };
+    return { triggerStart: emmet.triggerStart, query: emmet.query, items: [emmet.item], isMemberAccess: false };
   }
 
   // 3. Word token completion
@@ -732,8 +643,18 @@ export function getCodeCompletions(
       }
     }
     pool = [...bufferSyms, ...workspaceSyms, ...TS_JS_COMPLETIONS];
+  } else if (language === 'rust') {
+    const bufferSyms = extractBufferSymbols(content, 'rust');
+    const workspaceSyms: CompletionItem[] = [];
+    for (const f of files) {
+      if (f.language === 'rust' && f.content !== content) {
+        workspaceSyms.push(...extractBufferSymbols(f.content, 'rust', f.path));
+      }
+    }
+    pool = [...bufferSyms, ...workspaceSyms, ...RUST_COMPLETIONS];
   } else if (language === 'lua') {
-    pool = LUA_COMPLETIONS;
+    const bufferSyms = extractBufferSymbols(content, 'lua');
+    pool = [...bufferSyms, ...LUA_COMPLETIONS];
   } else if (language === 'css') {
     pool = CSS_COMPLETIONS;
   } else if (language === 'sql') {

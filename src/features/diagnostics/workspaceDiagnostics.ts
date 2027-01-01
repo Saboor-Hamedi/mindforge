@@ -37,15 +37,30 @@ const SEVERITY_ORDER: Record<'error' | 'warning' | 'info', number> = {
   info: 2,
 };
 
+const MAX_DIAG_CACHE_ENTRIES = 1500;
+const FILE_DIAG_CACHE = new Map<string, { content: string; diags: CodeDiagnostic[] }>();
+
+/** Clears the per-file workspace diagnostic cache (useful for tests or full workspace reloads). */
+export function clearWorkspaceDiagnosticsCache(): void {
+  FILE_DIAG_CACHE.clear();
+}
+
 export function scanWorkspaceDiagnostics(
   files: ReadonlyArray<FileWithPath>,
   opts: { enableRuff?: boolean; sqlDialect?: 'postgresql' | 'mysql' | 'mariadb' | 'sqlite'; maxPerFile?: number } = {}
 ): WorkspaceProblemsReport {
   const enableRuff = opts.enableRuff ?? true;
+  const sqlDialect = opts.sqlDialect ?? 'postgresql';
   const maxPerFile = opts.maxPerFile ?? 25;
   const luaCtx = files
     .filter((f) => f.language === 'lua' || f.path.toLowerCase().endsWith('.lua'))
     .map((f) => ({ path: f.path, content: f.content }));
+
+  // Lightweight fingerprint so cross-file Lua require() diagnostics invalidate if any Lua file changes
+  const luaFingerprint =
+    luaCtx.length === 0
+      ? '0'
+      : `${luaCtx.length}:${luaCtx.reduce((acc, f) => acc + f.path.length + f.content.length, 0)}`;
 
   const problems: WorkspaceProblem[] = [];
   const groupMap = new Map<string, { fileId: string; fileName: string; filePath: string; items: WorkspaceProblem[] }>();
@@ -57,13 +72,27 @@ export function scanWorkspaceDiagnostics(
   for (const file of files) {
     if (!getEditorPerfProfile(file.content).enableLiveDiagnostics) continue;
 
-    let diags: CodeDiagnostic[] = [];
-    if (file.language === 'python') {
-      diags = analyzePythonCode(file.content, enableRuff);
-    } else if (file.language === 'sql') {
-      diags = analyzeSqlCode(file.content, opts.sqlDialect ?? 'postgresql');
+    const isLua = file.language === 'lua' || file.path.toLowerCase().endsWith('.lua');
+    const cacheKey = isLua
+      ? `${file.path}|${file.language}|lua:${luaFingerprint}`
+      : `${file.path}|${file.language}|r:${enableRuff ? 1 : 0}|sql:${sqlDialect}`;
+
+    const cached = FILE_DIAG_CACHE.get(cacheKey);
+    let diags: CodeDiagnostic[];
+    if (cached && cached.content === file.content) {
+      diags = cached.diags;
     } else {
-      diags = analyzeUniversalCode(file.content, file.path, file.language, luaCtx);
+      if (file.language === 'python') {
+        diags = analyzePythonCode(file.content, enableRuff);
+      } else if (file.language === 'sql') {
+        diags = analyzeSqlCode(file.content, sqlDialect);
+      } else {
+        diags = analyzeUniversalCode(file.content, file.path, file.language, luaCtx);
+      }
+      if (FILE_DIAG_CACHE.size >= MAX_DIAG_CACHE_ENTRIES) {
+        FILE_DIAG_CACHE.clear();
+      }
+      FILE_DIAG_CACHE.set(cacheKey, { content: file.content, diags });
     }
 
     if (diags.length === 0) continue;

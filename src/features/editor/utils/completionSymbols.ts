@@ -200,6 +200,141 @@ export function classMembersToCompletions(cls: ParsedPythonClass, ownerLabel: st
   return items;
 }
 
+/**
+ * Extracts a concise single-sentence doc summary immediately above (JSDoc/Rustdoc/LuaDoc)
+ * or inside (Python triple-quoted docstring) a symbol declaration.
+ */
+function extractShortDocSummary(lines: string[], declIdx: number, language: CodeLanguage): string | undefined {
+  if (language === 'python') {
+    for (let j = declIdx + 1; j < Math.min(lines.length, declIdx + 4); j++) {
+      const t = lines[j].trim();
+      if (!t) continue;
+      const m = t.match(/^(?:[rRuUfF]?"""|[rRuUfF]?''')(.*)$/);
+      if (!m) break;
+      const quote = t.includes('"""') ? '"""' : "'''";
+      const rest = m[1];
+      if (rest.includes(quote)) {
+        const inline = rest.slice(0, rest.indexOf(quote)).trim();
+        return inline || undefined;
+      }
+      if (rest.trim()) return rest.trim();
+      const next = lines[j + 1]?.trim();
+      return next && !next.startsWith(quote) ? next : undefined;
+    }
+    return undefined;
+  }
+
+  let idx = declIdx - 1;
+  while (idx >= 0 && /^\s*(?:@|\[|#\[)/.test(lines[idx])) idx--;
+  if (idx < 0) return undefined;
+
+  const prev = lines[idx].trim();
+  // Leading JSDoc `/** ... */`
+  if (prev.endsWith('*/')) {
+    const collected: string[] = [];
+    let j = idx;
+    while (j >= 0 && idx - j < 25) {
+      const cur = lines[j].trim();
+      collected.unshift(cur);
+      if (cur.startsWith('/**')) {
+        const cleaned = collected
+          .join('\n')
+          .replace(/^\/\*\*/, '')
+          .replace(/\*\/$/, '')
+          .split('\n')
+          .map((l) => l.replace(/^\s*\*\s?/, '').trim())
+          .filter((l) => l && !l.startsWith('@'));
+        return cleaned[0]?.slice(0, 140) || undefined;
+      }
+      if (cur.startsWith('/*')) return undefined;
+      j--;
+    }
+  }
+
+  // Rustdoc `///` or LuaDoc `---`
+  if (language === 'rust' && prev.startsWith('///')) {
+    const collected: string[] = [];
+    let j = idx;
+    while (j >= 0 && lines[j].trim().startsWith('///') && idx - j < 12) {
+      const text = lines[j].trim().replace(/^\/\/\/\s?/, '');
+      if (text) collected.unshift(text);
+      j--;
+    }
+    return collected[0]?.slice(0, 140);
+  }
+  if (language === 'lua' && prev.startsWith('---')) {
+    const collected: string[] = [];
+    let j = idx;
+    while (j >= 0 && lines[j].trim().startsWith('---') && idx - j < 12) {
+      const text = lines[j].trim().replace(/^---+\s?/, '');
+      if (text && !text.startsWith('@')) collected.unshift(text);
+      j--;
+    }
+    return collected[0]?.slice(0, 140);
+  }
+
+  return undefined;
+}
+
+/**
+ * Extracts known property names from a local JS/TS object literal declaration
+ * (e.g. `const config = { host: 'localhost', port: 3000 }`) for dot-completion.
+ */
+export function extractTsJsObjectProperties(content: string, ownerName: string): CompletionItem[] {
+  if (!ownerName || !/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(ownerName)) return [];
+  const escaped = ownerName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const declRe = new RegExp(`\\b(?:const|let|var)\\s+${escaped}(?:\\s*:[^=]+)?\\s*=\\s*\\{`);
+  const match = declRe.exec(content);
+  if (!match) return [];
+
+  const start = match.index + match[0].length;
+  let depth = 1;
+  let end = start;
+  const maxScan = Math.min(content.length, start + 2400);
+  for (let i = start; i < maxScan; i++) {
+    const ch = content[i];
+    if (ch === '{') depth++;
+    else if (ch === '}') {
+      depth--;
+      if (depth === 0) {
+        end = i;
+        break;
+      }
+    }
+  }
+  if (end <= start) return [];
+
+  const body = content.slice(start, end);
+  const items: CompletionItem[] = [];
+  const seen = new Set<string>();
+  // Only collect top-level keys inside the object literal
+  let nested = 0;
+  for (const rawLine of body.split('\n')) {
+    const trimmed = rawLine.trim();
+    if (nested === 0 && trimmed && !trimmed.startsWith('//') && !trimmed.startsWith('/*')) {
+      const prop = trimmed.match(/^([A-Za-z_$][A-Za-z0-9_$]*)\s*(?::|\(|,|$)/);
+      if (prop && !seen.has(prop[1]) && !['return', 'const', 'let', 'var', 'if', 'else'].includes(prop[1])) {
+        seen.add(prop[1]);
+        const isMethod = trimmed.startsWith(`${prop[1]}(`) || /:\s*(?:async\s*)?\([^)]*\)\s*=>/.test(trimmed);
+        items.push({
+          id: `obj_prop_${ownerName}_${prop[1]}`,
+          label: prop[1],
+          insertText: isMethod ? `${prop[1]}()` : prop[1],
+          cursorBack: isMethod ? 1 : 0,
+          kind: isMethod ? 'method' : 'property',
+          detail: `${ownerName}.${prop[1]}`,
+          documentation: `Member on local object \`${ownerName}\`.`,
+        });
+      }
+    }
+    for (const ch of trimmed) {
+      if (ch === '{' || ch === '[' || ch === '(') nested++;
+      else if (ch === '}' || ch === ']' || ch === ')') nested = Math.max(0, nested - 1);
+    }
+  }
+  return items;
+}
+
 export function extractBufferSymbols(content: string, language: CodeLanguage, sourceTag?: string): CompletionItem[] {
   const cacheKey = `${language}:${sourceTag ?? 'cur'}:${content.length}:${content.slice(0, 48)}`;
   const cached = BUFFER_SYMBOL_CACHE.get(cacheKey);
@@ -230,19 +365,21 @@ export function extractBufferSymbols(content: string, language: CodeLanguage, so
   };
 
   const lines = content.split('\n');
-  for (const line of lines) {
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
     if (language === 'python') {
       const fn = line.match(/^\s*(?:async\s+)?def\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)(?:\s*->\s*([^:]+))?/);
       if (fn && !fn[1].startsWith('__')) {
         const cleanParams = fn[2].replace(/\bself\s*,?\s*/, '').trim();
         const ret = fn[3]?.trim() ?? 'Any';
+        const doc = extractShortDocSummary(lines, i, 'python');
         add(
           fn[1],
           'function',
           `def ${fn[1]}(${cleanParams.slice(0, 30)}) -> ${ret}`,
           `${fn[1]}()`,
           cleanParams ? 1 : 0,
-          sourceTag ? `Workspace Python function from ${sourceTag}.` : 'Function defined in current buffer.'
+          doc ?? (sourceTag ? `Workspace Python function from ${sourceTag}.` : 'Function defined in current buffer.')
         );
       }
       // Extract function parameters as local variables inside the active buffer
@@ -257,13 +394,14 @@ export function extractBufferSymbols(content: string, language: CodeLanguage, so
       }
       const cls = line.match(/^\s*class\s+([A-Za-z_][A-Za-z0-9_]*)/);
       if (cls) {
+        const doc = extractShortDocSummary(lines, i, 'python');
         add(
           cls[1],
           'class',
           `class ${cls[1]}`,
           `${cls[1]}()`,
           1,
-          sourceTag ? `Workspace Python class from ${sourceTag}.` : 'Class defined in current buffer.'
+          doc ?? (sourceTag ? `Workspace Python class from ${sourceTag}.` : 'Class defined in current buffer.')
         );
         continue;
       }
@@ -323,24 +461,136 @@ export function extractBufferSymbols(content: string, language: CodeLanguage, so
         }
       }
     } else if (language === 'typescript' || language === 'javascript') {
-      const fn = line.match(/(?:export\s+)?(?:async\s+)?function\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)/);
+      const isExported = /^\s*export\s+/.test(line);
+      if (sourceTag && !isExported) continue;
+
+      const fn = line.match(/^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*(?:<[^>]*>)?\s*\(([^)]*)\)/);
       if (fn) {
+        const doc = extractShortDocSummary(lines, i, language);
         add(
           fn[1],
           'function',
           `function ${fn[1]}(${fn[2].slice(0, 28)})`,
           `${fn[1]}()`,
           fn[2].trim() ? 1 : 0,
-          sourceTag ? `Exported function from ${sourceTag}.` : 'Function in current module.'
+          doc ?? (sourceTag ? `Exported function from ${sourceTag}.` : 'Function in current module.')
+        );
+        continue;
+      }
+
+      const arrowFn = line.match(/^\s*(?:export\s+)?const\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:async\s+)?(?:<[^>]*>\s*)?\(([^)]*)\)\s*(?::\s*[^=]+)?=>/);
+      if (arrowFn) {
+        const doc = extractShortDocSummary(lines, i, language);
+        add(
+          arrowFn[1],
+          'function',
+          `const ${arrowFn[1]} = (${arrowFn[2].slice(0, 24)}) =>`,
+          `${arrowFn[1]}()`,
+          arrowFn[2].trim() ? 1 : 0,
+          doc ?? (sourceTag ? `Exported arrow function from ${sourceTag}.` : 'Arrow function in current module.')
+        );
+        continue;
+      }
+
+      const cls = line.match(/^\s*(?:export\s+)?(?:default\s+)?(?:abstract\s+)?class\s+([A-Za-z_$][A-Za-z0-9_$]*)/);
+      if (cls) {
+        const doc = extractShortDocSummary(lines, i, language);
+        add(
+          cls[1],
+          'class',
+          `class ${cls[1]}`,
+          cls[1],
+          0,
+          doc ?? (sourceTag ? `Exported class from ${sourceTag}.` : 'Class in current module.')
+        );
+        continue;
+      }
+
+      const iface = line.match(/^\s*(?:export\s+)?(?:interface|type|enum)\s+([A-Za-z_$][A-Za-z0-9_$]*)/);
+      if (iface) {
+        const doc = extractShortDocSummary(lines, i, language);
+        add(
+          iface[1],
+          'type',
+          `type ${iface[1]}`,
+          iface[1],
+          0,
+          doc ?? (sourceTag ? `Type from ${sourceTag}.` : 'Type definition.')
+        );
+        continue;
+      }
+
+      const v = line.match(/^\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)/);
+      if (v) {
+        const doc = extractShortDocSummary(lines, i, language);
+        add(
+          v[1],
+          'variable',
+          sourceTag ? 'Exported binding' : 'Local binding',
+          v[1],
+          0,
+          doc
         );
       }
-      const v = line.match(/(?:export\s+)?(?:const|let|var)\s+([A-Za-z_][A-Za-z0-9_]*)/);
-      if (v && (!sourceTag || line.includes('export '))) {
-        add(v[1], 'variable', sourceTag ? 'Exported binding' : 'Local binding');
+    } else if (language === 'rust') {
+      const isPub = /^\s*pub(?:\([^)]*\))?\s+/.test(line);
+      if (sourceTag && !isPub) continue;
+
+      const fn = line.match(/^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:<[^>]*>)?\s*\(([^)]*)\)(?:\s*->\s*([^{]+))?/);
+      if (fn) {
+        const doc = extractShortDocSummary(lines, i, 'rust');
+        const ret = fn[3]?.trim();
+        add(
+          fn[1],
+          'function',
+          `fn ${fn[1]}(${fn[2].slice(0, 26)})${ret ? ` -> ${ret}` : ''}`,
+          `${fn[1]}()`,
+          fn[2].trim() ? 1 : 0,
+          doc ?? (sourceTag ? `Public Rust function from ${sourceTag}.` : 'Rust function in current buffer.')
+        );
+        continue;
       }
-      const iface = line.match(/(?:export\s+)?(?:interface|type)\s+([A-Za-z_][A-Za-z0-9_]*)/);
-      if (iface) {
-        add(iface[1], 'type', `type ${iface[1]}`, iface[1], 0, sourceTag ? `Type from ${sourceTag}.` : 'Type definition.');
+
+      const typeDecl = line.match(/^\s*(?:pub(?:\([^)]*\))?\s+)?(struct|enum|trait|type)\s+([A-Za-z_][A-Za-z0-9_]*)/);
+      if (typeDecl) {
+        const doc = extractShortDocSummary(lines, i, 'rust');
+        add(
+          typeDecl[2],
+          typeDecl[1] === 'struct' ? 'class' : 'type',
+          `${typeDecl[1]} ${typeDecl[2]}`,
+          typeDecl[2],
+          0,
+          doc ?? (sourceTag ? `Rust ${typeDecl[1]} from ${sourceTag}.` : `Rust ${typeDecl[1]}.`)
+        );
+        continue;
+      }
+
+      if (!sourceTag) {
+        const binding = line.match(/^\s*(?:let\s+(?:mut\s+)?|const\s+)([A-Za-z_][A-Za-z0-9_]*)/);
+        if (binding) {
+          add(binding[1], 'variable', 'Rust binding');
+        }
+      }
+    } else if (language === 'lua') {
+      const fn = line.match(/^\s*(?:local\s+)?function\s+([A-Za-z_][A-Za-z0-9_.:]*)\s*\(([^)]*)\)/);
+      if (fn) {
+        const doc = extractShortDocSummary(lines, i, 'lua');
+        add(
+          fn[1],
+          'function',
+          `function ${fn[1]}(${fn[2].slice(0, 26)})`,
+          `${fn[1]}()`,
+          fn[2].trim() ? 1 : 0,
+          doc ?? 'Lua function in current buffer.'
+        );
+        continue;
+      }
+      if (!sourceTag) {
+        const localVar = line.match(/^\s*local\s+([A-Za-z_][A-Za-z0-9_]*)\s*=/);
+        if (localVar) {
+          const doc = extractShortDocSummary(lines, i, 'lua');
+          add(localVar[1], 'variable', 'Lua local', localVar[1], 0, doc);
+        }
       }
     }
   }

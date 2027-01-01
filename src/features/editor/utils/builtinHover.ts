@@ -121,16 +121,42 @@ const CSS_PROPS: Record<string, string> = {
 
 const JS_GLOBALS: Record<string, string> = {
   document: 'DOM `Document` representing the loaded HTML page.',
-  window: 'Global browser window object.',
-  console: 'Debugging interface (`log`, `warn`, `error`, `table`, `time`).',
-  fetch: 'Promise-based HTTP client: `fetch(url, options) => Promise<Response>`.',
-  querySelector: 'Returns the first Element matching a CSS selector.',
-  querySelectorAll: 'Returns a static NodeList of all Elements matching a CSS selector.',
-  addEventListener: 'Registers an event listener callback on an EventTarget.',
-  setTimeout: 'Schedules a callback after a delay in milliseconds.',
-  setInterval: 'Repeatedly invokes a callback at a fixed interval in milliseconds.',
-  Promise: 'Represents the eventual completion or failure of an async operation.',
+  window: 'Global browser window object (`addEventListener`, `location`, `localStorage`).',
+  console: 'Debugging interface (`log`, `warn`, `error`, `table`, `time`, `group`).',
+  fetch: '`fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>`\nPromise-based HTTP client for network requests.',
+  querySelector: '`querySelector<E extends Element>(selectors: string): E | null`\nReturns the first element matching a CSS selector.',
+  querySelectorAll: '`querySelectorAll<E extends Element>(selectors: string): NodeListOf<E>`\nReturns a static NodeList of all elements matching a CSS selector.',
+  addEventListener: '`addEventListener(type: string, listener: EventListener, options?)`\nRegisters an event listener callback on an EventTarget.',
+  setTimeout: '`setTimeout(handler: () => void, timeout?: number): number`\nSchedules a one-shot callback after a delay in milliseconds.',
+  setInterval: '`setInterval(handler: () => void, timeout?: number): number`\nRepeatedly invokes a callback at a fixed interval in milliseconds.',
+  requestAnimationFrame: '`requestAnimationFrame(callback: FrameRequestCallback): number`\nSchedules a callback right before the browser repaints.',
+  Promise: '`Promise<T>` — Represents the eventual completion or failure of an async operation (`all`, `allSettled`, `race`, `resolve`).',
   JSON: 'Built-in JSON parser and serializer (`JSON.parse`, `JSON.stringify`).',
+  Object: 'Static helpers for plain objects (`keys`, `values`, `entries`, `fromEntries`, `assign`).',
+  Array: 'Indexed collection (`isArray`, `from`, `map`, `filter`, `reduce`, `flatMap`).',
+  Map: '`Map<K, V>` — Insertion-ordered key-value collection supporting arbitrary key types.',
+  Set: '`Set<T>` — Collection of unique values with O(1) membership checks.',
+  Math: 'Mathematical constants and functions (`floor`, `ceil`, `round`, `min`, `max`, `hypot`, `clamp`).',
+  localStorage: 'Persistent key-value browser storage scoped to the current origin.',
+  // React hooks & helpers
+  useState: '`useState<S>(initialState: S | (() => S)): [S, Dispatch<SetStateAction<S>>]`\nDeclares reactive local state inside a React function component.',
+  useEffect: '`useEffect(effect: EffectCallback, deps?: DependencyList): void`\nSynchronizes a component with external side effects after commit.',
+  useMemo: '`useMemo<T>(factory: () => T, deps: DependencyList): T`\nMemoizes an expensive derived computation between renders.',
+  useCallback: '`useCallback<T extends Function>(callback: T, deps: DependencyList): T`\nPreserves a stable function reference across re-renders.',
+  useRef: '`useRef<T>(initialValue: T): MutableRefObject<T>`\nHolds a mutable value or DOM node reference without triggering re-renders.',
+  useDeferredValue: '`useDeferredValue<T>(value: T): T`\nDefers updating a non-urgent UI subtree while keeping typing responsive.',
+  useContext: '`useContext<T>(context: Context<T>): T`\nReads and subscribes to the nearest matching React Context provider.',
+  // TypeScript utility types
+  Partial: '`Partial<T>` — Makes every property in `T` optional.',
+  Required: '`Required<T>` — Makes every property in `T` required.',
+  Readonly: '`Readonly<T>` — Marks every property in `T` as readonly.',
+  ReadonlyArray: '`ReadonlyArray<T>` — Immutable array interface disallowing in-place mutations.',
+  Pick: '`Pick<T, K>` — Constructs a type by picking keys `K` from `T`.',
+  Omit: '`Omit<T, K>` — Constructs a type from `T` with keys `K` removed.',
+  Record: '`Record<K, T>` — Constructs an object map with keys `K` and values `T`.',
+  ReturnType: '`ReturnType<T>` — Extracts the return type of function type `T`.',
+  Parameters: '`Parameters<T>` — Extracts the parameter tuple type of function type `T`.',
+  Awaited: '`Awaited<T>` — Recursively unwraps the resolved value type of a `Promise`.',
 };
 
 const PYTHON_BUILTINS: Record<string, string> = {
@@ -149,9 +175,31 @@ const PYTHON_BUILTINS: Record<string, string> = {
   sorted: '`sorted(iterable, key=None, reverse=False)` — Returns a new sorted list.',
 };
 
+const RUST_BUILTINS: Record<string, string> = {
+  Vec: '`Vec<T>` — Contiguous growable heap-allocated array type.',
+  Option: '`enum Option<T> { None, Some(T) }` — Represents an optional value.',
+  Result: '`enum Result<T, E> { Ok(T), Err(E) }` — Error-handling return type.',
+  String: '`String` — UTF-8 encoded, growable owned string.',
+  HashMap: '`std::collections::HashMap<K, V>` — Hash table key-value map.',
+  HashSet: '`std::collections::HashSet<T>` — Hash set of unique elements.',
+  Arc: '`std::sync::Arc<T>` — Thread-safe reference-counting smart pointer.',
+  Mutex: '`std::sync::Mutex<T>` — Mutual exclusion primitive protecting shared data.',
+  println: '`println!(fmt, ...)` — Prints formatted text to stdout with a trailing newline.',
+  format: '`format!(fmt, ...) -> String` — Creates a formatted owned `String`.',
+};
+
+const LUA_BUILTINS: Record<string, string> = {
+  mindforge: 'MindForge Lua configuration API (`setup`, `ui`, `editor`, `terminal`, `plugin`, `keymap`, `theme`, `lunaline`).',
+  vim: 'Neovim-compatible configuration table (`vim.opt`, `vim.g`, `vim.keymap.set`, `vim.cmd.colorscheme`).',
+  require: '`require(modname)` — Loads and caches a Lua module from `.mindforge/lua/`.',
+  pcall: '`pcall(fn, ...)` — Calls a function in protected mode, catching runtime errors.',
+  ipairs: '`ipairs(t)` — Iterates sequentially over integer array indices `1..#t`.',
+  pairs: '`pairs(t)` — Iterates over all key-value pairs in a Lua table.',
+};
+
 /**
  * Returns instant hover documentation for HTML tags/attributes, CSS properties,
- * JS/TS globals, or Python builtins at `offset`, or `null` if unknown.
+ * JS/TS/React/Rust/Lua/Python built-ins at `offset`, or `null` if unknown.
  */
 export function getBuiltinHoverInfo(
   content: string,
@@ -223,6 +271,16 @@ export function getBuiltinHoverInfo(
   if (language === 'python') {
     const desc = PYTHON_BUILTINS[raw];
     if (desc) return { text: `${raw} — Python Built-in\n${desc}`, serverId: 'built-in python' };
+  }
+
+  if (language === 'rust') {
+    const desc = RUST_BUILTINS[raw];
+    if (desc) return { text: `${raw} — Rust Standard Library\n${desc}`, serverId: 'built-in rust' };
+  }
+
+  if (language === 'lua') {
+    const desc = LUA_BUILTINS[raw];
+    if (desc) return { text: `${raw} — Lua / MindForge API\n${desc}`, serverId: 'built-in lua' };
   }
 
   return null;

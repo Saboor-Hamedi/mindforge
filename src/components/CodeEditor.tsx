@@ -300,6 +300,9 @@ export const CodeEditor: React.FC<CodeEditorProps> = React.memo(({
     infoCount,
     lspHoverCard,
     setLspHoverCard,
+    cancelHideHoverCard,
+    scheduleHideHoverCard,
+    notifyLiveDocForDiagnostics,
     autocomplete,
     setAutocomplete,
     autocompletePos,
@@ -349,10 +352,39 @@ export const CodeEditor: React.FC<CodeEditorProps> = React.memo(({
   const triggerHoverRef = useRef(handleTriggerLspHover);
   const showPopoverRef = useRef(showPopoverAt);
   const wikilinksRef = useRef(allWikilinks);
+  const fastDocChangeRef = useRef(notifyLiveDocForDiagnostics);
   jumpToDefRef.current = handleLspJumpToDefinition;
   triggerHoverRef.current = handleTriggerLspHover;
   showPopoverRef.current = showPopoverAt;
   wikilinksRef.current = allWikilinks;
+  fastDocChangeRef.current = notifyLiveDocForDiagnostics;
+
+  const handleJumpToHoverTarget = useCallback(
+    (targetFileId: string, targetOffset: number, line1Based: number) => {
+      const target = filesRef.current.find((f) => f.id === targetFileId);
+      if (!target) return;
+      if (target.id === file.id) {
+        jumpToLine(Math.max(0, line1Based - 1));
+        return;
+      }
+      if (onJumpToSymbolLocation) {
+        onJumpToSymbolLocation({
+          fileId: target.id,
+          filePath: target.path,
+          fileName: target.name,
+          line: line1Based,
+          col: 1,
+          offset: targetOffset,
+          preview: target.name,
+          kind: 'reference',
+          isDefinition: true,
+        });
+      } else {
+        onOpenFileById?.(target.id);
+      }
+    },
+    [file.id, filesRef, jumpToLine, onJumpToSymbolLocation, onOpenFileById]
+  );
 
   const editorConfigRules = useMemo(
     () => resolveEditorConfigForPath(file.path, files),
@@ -407,9 +439,11 @@ export const CodeEditor: React.FC<CodeEditorProps> = React.memo(({
     onToggleBreakpointRef,
     onRunSingleTestRef,
     onFocusPaneRef,
+    onFastDocChangeRef: fastDocChangeRef,
     setLspHoverCard,
     setMatchStats,
     scheduleHidePopover,
+    scheduleHideHoverCard,
   });
 
   const stickyScopes = useEditorWindowEvents({
@@ -628,6 +662,9 @@ export const CodeEditor: React.FC<CodeEditorProps> = React.memo(({
         onCloseRename={() => setRenameState(null)}
         lspHoverCard={lspHoverCard}
         onCloseLspHover={() => setLspHoverCard(null)}
+        onHoverCardMouseEnter={cancelHideHoverCard}
+        onHoverCardMouseLeave={scheduleHideHoverCard}
+        onJumpToHoverTarget={handleJumpToHoverTarget}
         popover={popover}
         onCancelHidePopover={cancelHidePopover}
         onScheduleHidePopover={scheduleHidePopover}

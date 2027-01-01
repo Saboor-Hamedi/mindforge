@@ -124,9 +124,11 @@ interface UseCodeMirrorViewArgs {
   onToggleBreakpointRef: React.MutableRefObject<((line1Based: number) => void) | undefined>;
   onRunSingleTestRef: React.MutableRefObject<((testId: string) => void) | undefined>;
   onFocusPaneRef: React.MutableRefObject<(() => void) | undefined>;
+  onFastDocChangeRef?: React.MutableRefObject<(nextText: string) => void>;
   setLspHoverCard: React.Dispatch<React.SetStateAction<LspHoverCardState | null>>;
   setMatchStats: React.Dispatch<React.SetStateAction<{ count: number; active: number; error: string | null }>>;
   scheduleHidePopover: () => void;
+  scheduleHideHoverCard?: () => void;
 }
 
 export function useCodeMirrorView({
@@ -177,9 +179,11 @@ export function useCodeMirrorView({
   onToggleBreakpointRef,
   onRunSingleTestRef,
   onFocusPaneRef,
+  onFastDocChangeRef,
   setLspHoverCard,
   setMatchStats,
   scheduleHidePopover,
+  scheduleHideHoverCard,
 }: UseCodeMirrorViewArgs) {
   const activeFilePathRef = useRef(file.path);
   activeFilePathRef.current = file.path;
@@ -198,6 +202,7 @@ export function useCodeMirrorView({
   const bracketColorComp = useRef(new Compartment()).current;
   const scheduleCursorSyncRef = useRef<((pos: number) => void) | null>(null);
   const contentSyncTimerRef = useRef<number | null>(null);
+  const fastDiagTimerRef = useRef<number | null>(null);
   const metricsRafRef = useRef<number | null>(null);
   const pendingContentSyncRef = useRef<{ cursor: number } | null>(null);
   // Only treat an actual cursor prop change as an external navigation request.
@@ -300,13 +305,26 @@ export function useCodeMirrorView({
   const scheduleContentSync = (nextCursor: number) => {
     // Only record cursor flag on the hot keystroke path — NEVER call doc.toString() per keystroke!
     pendingContentSyncRef.current = { cursor: nextCursor };
+
+    // Fast 80ms diagnostic snapshot so JSON/syntax squiggles feel truly instantaneous while typing
+    if (fastDiagTimerRef.current !== null) {
+      window.clearTimeout(fastDiagTimerRef.current);
+    }
+    fastDiagTimerRef.current = window.setTimeout(() => {
+      fastDiagTimerRef.current = null;
+      const liveView = viewRef.current;
+      if (liveView && onFastDocChangeRef?.current) {
+        onFastDocChangeRef.current(liveView.state.doc.toString());
+      }
+    }, 80);
+
     if (contentSyncTimerRef.current !== null) {
       window.clearTimeout(contentSyncTimerRef.current);
     }
     contentSyncTimerRef.current = window.setTimeout(() => {
       contentSyncTimerRef.current = null;
       flushContentSync();
-    }, 450);
+    }, 200);
   };
 
   // Mount CodeMirror 6 EditorView ONCE per mounted editor pane
@@ -520,13 +538,18 @@ export function useCodeMirrorView({
                 return;
               }
               const line = view.state.doc.lineAt(pos);
-              const ident = getIdentifierAtOffset(line.text, pos - line.from);
-              if (!ident) return;
+              const rel = pos - line.from;
+              const ch = line.text[rel] ?? line.text[rel - 1] ?? '';
+              // Trigger rich hover for identifiers, CSS hyphenated tokens, JSON keys, and quoted import paths
+              const isHoverableToken =
+                Boolean(getIdentifierAtOffset(line.text, rel)) ||
+                /[A-Za-z0-9_./"'`-]/i.test(ch);
+              if (!isHoverableToken) return;
               const cRect = containerRef.current?.getBoundingClientRect();
               const left = cRect ? clientX - cRect.left : 60;
               const top = cRect ? clientY - cRect.top + 22 : 60;
               void triggerHoverRef.current(pos, left, top, true);
-            }, 650);
+            }, 260);
             return false;
           },
           mouseleave: (e) => {
@@ -536,7 +559,8 @@ export function useCodeMirrorView({
             }
             const rel = e.relatedTarget as HTMLElement | null;
             if (!rel?.closest?.('[data-lsp-hover-card="true"]')) {
-              setLspHoverCard(null);
+              if (scheduleHideHoverCard) scheduleHideHoverCard();
+              else setLspHoverCard(null);
             }
             scheduleHidePopover();
             return false;
@@ -573,6 +597,10 @@ export function useCodeMirrorView({
       if (contentSyncTimerRef.current !== null) {
         window.clearTimeout(contentSyncTimerRef.current);
         contentSyncTimerRef.current = null;
+      }
+      if (fastDiagTimerRef.current !== null) {
+        window.clearTimeout(fastDiagTimerRef.current);
+        fastDiagTimerRef.current = null;
       }
       if (metricsRafRef.current !== null) {
         window.cancelAnimationFrame(metricsRafRef.current);

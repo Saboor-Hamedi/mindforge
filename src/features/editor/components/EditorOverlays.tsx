@@ -17,10 +17,10 @@ import { ActivePopoverState, WikilinkPopover } from '../../../components/Wikilin
 import { DiffHistoryPanel } from '../../../components/DiffHistoryPanel';
 import {
   AutocompleteState,
-  LspHoverCardState,
   QuickFixMenuState,
   RenameSymbolState,
 } from '../hooks/useEditorIntelligence';
+import { EditorHoverCard, LspHoverCardState } from './EditorHoverCard';
 import { formatKeyComboDisplay } from '../../../utils/vscodeImport';
 import { getTokenColor, tokenizeDocument } from '../../../utils/syntaxHighlighter';
 
@@ -44,6 +44,9 @@ interface EditorOverlaysProps {
   onCloseRename: () => void;
   lspHoverCard: LspHoverCardState | null;
   onCloseLspHover: () => void;
+  onHoverCardMouseEnter?: () => void;
+  onHoverCardMouseLeave?: () => void;
+  onJumpToHoverTarget?: (targetFileId: string, targetOffset: number, line1Based: number) => void;
   popover: ActivePopoverState | null;
   onCancelHidePopover: () => void;
   onScheduleHidePopover: () => void;
@@ -61,28 +64,6 @@ interface EditorOverlaysProps {
   onFocusEditor: () => void;
 }
 
-function parseHoverSegments(raw: string): Array<{ kind: 'code' | 'text'; lang?: string; content: string }> {
-  const segments: Array<{ kind: 'code' | 'text'; lang?: string; content: string }> = [];
-  const fenceRe = /```([a-zA-Z0-9_+-]*)\n([\s\S]*?)```/g;
-  let lastIdx = 0;
-  let match: RegExpExecArray | null;
-  while ((match = fenceRe.exec(raw)) !== null) {
-    if (match.index > lastIdx) {
-      const prose = raw.slice(lastIdx, match.index).trim();
-      if (prose) segments.push({ kind: 'text', content: prose });
-    }
-    const code = match[2].trim();
-    if (code) {
-      segments.push({ kind: 'code', lang: match[1] || undefined, content: code });
-    }
-    lastIdx = match.index + match[0].length;
-  }
-  if (lastIdx < raw.length) {
-    const tail = raw.slice(lastIdx).trim();
-    if (tail) segments.push({ kind: 'text', content: tail });
-  }
-  return segments.length > 0 ? segments : [{ kind: 'code', content: raw.trim() }];
-}
 
 const COMPLETION_KIND_META: Record<
   CompletionItem['kind'],
@@ -146,6 +127,9 @@ export const EditorOverlays: React.FC<EditorOverlaysProps> = ({
   onCloseRename,
   lspHoverCard,
   onCloseLspHover,
+  onHoverCardMouseEnter,
+  onHoverCardMouseLeave,
+  onJumpToHoverTarget,
   popover,
   onCancelHidePopover,
   onScheduleHidePopover,
@@ -163,32 +147,10 @@ export const EditorOverlays: React.FC<EditorOverlaysProps> = ({
   onFocusEditor,
 }) => {
   const renameInputRef = React.useRef<HTMLInputElement | null>(null);
-  const hoverCardRef = React.useRef<HTMLDivElement | null>(null);
   const renameKeyLabel = React.useMemo(() => {
     const found = settings.keybindings.find((k) => k.id === 'renameSymbol');
     return found?.keys ? formatKeyComboDisplay(found.keys) : 'F2';
   }, [settings.keybindings]);
-
-  // Dismiss LSP hover card cleanly on Escape or clicking anywhere outside the card
-  React.useEffect(() => {
-    if (!lspHoverCard) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        onCloseLspHover();
-      }
-    };
-    const onMouseDown = (e: MouseEvent) => {
-      if (hoverCardRef.current && !hoverCardRef.current.contains(e.target as Node)) {
-        onCloseLspHover();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown, true);
-    window.addEventListener('mousedown', onMouseDown, true);
-    return () => {
-      window.removeEventListener('keydown', onKeyDown, true);
-      window.removeEventListener('mousedown', onMouseDown, true);
-    };
-  }, [lspHoverCard, onCloseLspHover]);
 
   React.useEffect(() => {
     if (!renameState) return;
@@ -501,66 +463,17 @@ export const EditorOverlays: React.FC<EditorOverlaysProps> = ({
         </form>
       )}
 
-      {/* Sleek Flat LSP Hover Card (K / mouse hover) */}
+      {/* Rich JSDoc / Docstring / JSON Schema / Module / LSP Hover Card */}
       {lspHoverCard && (
-        <div
-          ref={hoverCardRef}
-          data-lsp-hover-card="true"
-          className="mf-tooltip-pop absolute z-35 max-h-[210px] max-w-[380px] overflow-y-auto rounded-[6px] px-3 py-2 text-[11.5px] leading-relaxed"
-          style={{
-            left: `${lspHoverCard.left}px`,
-            top: `${lspHoverCard.top}px`,
-            backgroundColor: palette.sidebarBg,
-            border: `1px solid ${hexWithAlpha(palette.border, 0.72)}`,
-            boxShadow: palette.isLight
-              ? '0 10px 28px rgba(15, 23, 42, 0.14)'
-              : '0 12px 32px rgba(0, 0, 0, 0.5)',
-            color: palette.text,
-          }}
-        >
-          <div className="mb-1 flex items-center justify-between gap-3">
-            <span className="font-mono text-[9.5px] uppercase tracking-wider" style={{ color: palette.muted }}>
-              {lspHoverCard.serverId || 'LSP'}
-            </span>
-            <button
-              type="button"
-              onClick={onCloseLspHover}
-              className="flex h-4 w-4 cursor-pointer items-center justify-center rounded opacity-60 hover:opacity-100"
-              style={{ color: palette.muted }}
-              aria-label="Close hover"
-            >
-              <X className="h-3 w-3" />
-            </button>
-          </div>
-          <div className="space-y-1.5">
-            {parseHoverSegments(lspHoverCard.text).map((seg, i) =>
-              seg.kind === 'code' ? (
-                <pre
-                  key={i}
-                  className="overflow-x-auto whitespace-pre-wrap break-words rounded-[4px] px-2 py-1.5 font-mono text-[11px] leading-[1.45]"
-                  style={{
-                    backgroundColor: hexWithAlpha(palette.bg, 0.72),
-                    border: `1px solid ${hexWithAlpha(palette.border, 0.45)}`,
-                    color: palette.highlight,
-                  }}
-                >
-                  {seg.content}
-                </pre>
-              ) : (
-                <p
-                  key={i}
-                  className="whitespace-pre-wrap break-words text-[11.5px] leading-[1.45]"
-                  style={{
-                    color: hexWithAlpha(palette.text, 0.88),
-                    fontFamily: "'Plus Jakarta Sans', system-ui, sans-serif",
-                  }}
-                >
-                  {seg.content.replace(/`([^`]+)`/g, '$1')}
-                </p>
-              )
-            )}
-          </div>
-        </div>
+        <EditorHoverCard
+          card={lspHoverCard}
+          palette={palette}
+          defaultLanguage={file.language}
+          onClose={onCloseLspHover}
+          onMouseEnter={onHoverCardMouseEnter}
+          onMouseLeave={onHoverCardMouseLeave}
+          onJumpToTarget={onJumpToHoverTarget}
+        />
       )}
 
       {/* Floating Comment & Markdown Wikilink Preview Popover */}

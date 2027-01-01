@@ -139,6 +139,7 @@ export function buildAppWorkbenchProps(a: BuildAppWorkbenchPropsArgs): AppWorkbe
       appMode: a.appMode,
       files: a.files,
       activeFileId: a.activeFileId,
+      workspaceRootPath: a.workspaceRootPath,
       rightPaneOpen: a.rightPaneOpen,
       rightPaneTab: a.rightPaneTab,
       terminalOpen: terminalHook.terminalOpen,
