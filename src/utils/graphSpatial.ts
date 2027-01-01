@@ -282,6 +282,16 @@ export class BarnesHutEngine {
 }
 
 /**
+ * Computes a node's rendered solid-disc radius in CSS pixels for a given camera scale.
+ * Uses a sub-linear zoom curve with a 7.5px minimum radius (15px diameter) so nodes stay
+ * unmistakably round, legible, and easy to click even when zoomed far out on large repos.
+ */
+export function computeNodeScreenRadius(baseRadius: number, scale: number): number {
+  const safeScale = Math.max(0.05, scale);
+  return Math.max(7.5, Math.min(44, baseRadius * Math.pow(safeScale, 0.56) * 1.18));
+}
+
+/**
  * O(1) Spatial Hash Grid for instant pointer hit-testing on graphs of any size.
  */
 export class SpatialHashGrid {
@@ -326,24 +336,26 @@ export class SpatialHashGrid {
   ): number {
     const inv = this.invCell;
     const safeScale = Math.max(0.02, scale);
-    const padWorld = 14 / safeScale;
-    const maxHitWorld = Math.max(20, 20 / safeScale) + padWorld;
+    const padWorld = 10 / safeScale;
+    const maxVisualWorldR = computeNodeScreenRadius(24, safeScale) / safeScale;
+    const maxHitWorld = maxVisualWorldR + padWorld;
     const searchCells = Math.max(1, Math.ceil(maxHitWorld * inv));
 
-    // When zoomed far out, a linear typed-array scan beats scanning hundreds of hash buckets.
+    // When zoomed out, a flat typed-array scan beats inspecting dozens of hash buckets
+    // and guarantees 100% hit accuracy for every visible node.
     const count = Math.min(px.length, py.length, radii.length);
-    if (searchCells >= 4 && count <= 1500) {
+    if (searchCells >= 3 && count <= 2500) {
       let best = -1;
       let bestScore = Infinity;
       for (let i = 0; i < count; i++) {
         const dx = px[i] - wx;
         const dy = py[i] - wy;
-        const visualWorldR = Math.max(radii[i] * 0.72, 4.0 / safeScale);
+        const visualWorldR = computeNodeScreenRadius(radii[i], safeScale) / safeScale;
         const hitR = visualWorldR + padWorld;
         if (Math.abs(dx) > hitR || Math.abs(dy) > hitR) continue;
         const d2 = dx * dx + dy * dy;
         if (d2 <= hitR * hitR) {
-          const score = Math.sqrt(d2) - visualWorldR * 0.35;
+          const score = Math.sqrt(d2) - visualWorldR * 0.4;
           if (score < bestScore) {
             best = i;
             bestScore = score;
@@ -353,7 +365,7 @@ export class SpatialHashGrid {
       return best;
     }
 
-    const clampedCells = Math.min(6, searchCells);
+    const clampedCells = Math.min(8, searchCells);
     const cgx = Math.floor(wx * inv);
     const cgy = Math.floor(wy * inv);
 
@@ -369,11 +381,10 @@ export class SpatialHashGrid {
           const dx = px[i] - wx;
           const dy = py[i] - wy;
           const d2 = dx * dx + dy * dy;
-          const visualWorldR = Math.max(radii[i] * 0.72, 4.0 / safeScale);
+          const visualWorldR = computeNodeScreenRadius(radii[i], safeScale) / safeScale;
           const hitR = visualWorldR + padWorld;
           if (d2 <= hitR * hitR) {
-            // Prefer nodes whose visual center is closest relative to their radius.
-            const score = Math.sqrt(d2) - visualWorldR * 0.35;
+            const score = Math.sqrt(d2) - visualWorldR * 0.4;
             if (score < bestScore) {
               best = i;
               bestScore = score;

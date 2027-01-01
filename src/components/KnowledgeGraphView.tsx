@@ -309,22 +309,32 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
     if (activeFileIdRef.current) focusNodeById(activeFileIdRef.current);
   }, [focusNodeById]);
 
-  const handleMinimapClick = useCallback((e: React.MouseEvent<HTMLCanvasElement>) => {
-    const mm = minimapCanvasRef.current;
-    if (!mm) return;
-    const rect = mm.getBoundingClientRect();
-    const sim = simRef.current;
-    const b = sim.worldBounds;
-    const spanX = Math.max(120, b.maxX - b.minX);
-    const spanY = Math.max(100, b.maxY - b.minY);
-    const mScale = Math.min((rect.width - 16) / spanX, (rect.height - 16) / spanY);
-    const ox = (rect.width - spanX * mScale) * 0.5;
-    const oy = (rect.height - spanY * mScale) * 0.5;
-    sim.targetCamX = (e.clientX - rect.left - ox) / mScale + b.minX;
-    sim.targetCamY = (e.clientY - rect.top - oy) / mScale + b.minY;
-    wakeLoop();
-    schedulePersistPrefs();
-  }, [schedulePersistPrefs, wakeLoop]);
+  const handleMinimapPan = useCallback(
+    (clientX: number, clientY: number, commit: boolean) => {
+      const mm = minimapCanvasRef.current;
+      if (!mm) return;
+      const rect = mm.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      const sim = simRef.current;
+      const b = sim.worldBounds;
+      const spanX = Math.max(120, b.maxX - b.minX);
+      const spanY = Math.max(100, b.maxY - b.minY);
+      const mScale = Math.min((rect.width - 14) / spanX, (rect.height - 14) / spanY);
+      const ox = (rect.width - spanX * mScale) * 0.5;
+      const oy = (rect.height - spanY * mScale) * 0.5;
+      const nextX = (clientX - rect.left - ox) / mScale + b.minX;
+      const nextY = (clientY - rect.top - oy) / mScale + b.minY;
+      sim.targetCamX = nextX;
+      sim.targetCamY = nextY;
+      if (!commit) {
+        sim.camX = nextX;
+        sim.camY = nextY;
+      }
+      wakeLoop();
+      if (commit) schedulePersistPrefs();
+    },
+    [schedulePersistPrefs, wakeLoop]
+  );
 
   const pointer = useGraphPointerInteraction({
     isActive, selectedId, pathStartId, pathEndId, containerRef, searchInputRef,
@@ -507,7 +517,7 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
             onSetHopDepth={setHopDepth}
             onExportPng={handleExportPng}
             onExportSvg={handleExportSvg}
-            onMinimapClick={handleMinimapClick}
+            onMinimapPan={handleMinimapPan}
             onFocusActiveFile={handleFocusActiveFile}
             onZoomIn={handleZoomIn}
             onZoomOut={handleZoomOut}

@@ -11,6 +11,7 @@
  * 4. Cycle highlights ONLY activate in the explicit `cycles` filter — never on hover.
  */
 import { ActiveGraph, computeControlPoint, evalQuadBezier } from './graphTopology';
+import { computeNodeScreenRadius } from '../../utils/graphSpatial';
 import {
   buildFolderColorMap,
   GraphColorBy,
@@ -62,6 +63,7 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): GraphRender
   if (!edgeCtx || !labelCtx) return { dispose: () => {}, wake: () => {} };
 
   const glRes = gl ? initGraphGlResources(gl) : null;
+  const canDrawGlNodes = Boolean(gl && !gl.isContextLost() && glRes && glRes.maxPointSize >= 96);
   const minimap = createMinimapDrawer(minimapCanvasRef);
 
   let nodeCap = 256;
@@ -280,7 +282,7 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): GraphRender
       gl.drawArrays(gl.POINTS, 0, pulseCount);
     }
 
-    if (uploadedNodeCount > 0) {
+    if (canDrawGlNodes && uploadedNodeCount > 0) {
       gl.useProgram(glRes.nodeProg);
       gl.uniform2f(glRes.uNodeRes, w, h);
       gl.uniform2f(glRes.uNodeCam, sim.camX, sim.camY);
@@ -503,7 +505,7 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): GraphRender
         cachedHulls = buildCachedHulls(edgeCtx, g, sim, fontFamilyRef.current);
       }
 
-      const canBatchGpu = Boolean(gl && glRes);
+      const canBatchGpu = canDrawGlNodes;
       if (canBatchGpu) ensureEdgeScratch(g.edges.length);
 
       const packed = packEdgeAndFlowBuffers({
@@ -515,6 +517,16 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): GraphRender
       accentEdges = packed.accentEdges;
       flowEdgeCache = packed.flowEdgeCache;
 
+      if (count > 0 && sim.px.length === count) {
+        ensureNodeScratch(count);
+        packNodeBuffers({
+          g, sim, activeId: activeFileIdRef.current, focusIdx, directNeighbors, focusNeighbors,
+          hasPathHighlight, pathNodes, blastOn, blastNodes, nodeFilter, cycleNodes, hotspots,
+          orphans, pinned, searchMatchMask, dirtyGitMask, resolvedRgb, nodePosScratch,
+          nodeSizeScratch, nodeColScratch, nodeGlowScratch, nodePinScratch,
+        });
+      }
+
       if (gl && glRes) {
         uploadedEdgeCount = packed.gpuEdgeCount;
         if (packed.gpuEdgeCount > 0) {
@@ -522,14 +534,7 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): GraphRender
           glEdgeColCap = uploadFloatBuffer(gl, glRes.edgeColBuf, edgeColScratch.subarray(0, packed.gpuEdgeCount * 8), glEdgeColCap);
         }
         uploadedNodeCount = 0;
-        if (count > 0 && sim.px.length === count) {
-          ensureNodeScratch(count);
-          packNodeBuffers({
-            g, sim, activeId: activeFileIdRef.current, focusIdx, directNeighbors, focusNeighbors,
-            hasPathHighlight, pathNodes, blastOn, blastNodes, nodeFilter, cycleNodes, hotspots,
-            orphans, pinned, searchMatchMask, dirtyGitMask, resolvedRgb, nodePosScratch,
-            nodeSizeScratch, nodeColScratch, nodeGlowScratch, nodePinScratch,
-          });
+        if (canDrawGlNodes && count > 0 && sim.px.length === count) {
           uploadedNodeCount = count;
           glNodePosCap = uploadFloatBuffer(gl, glRes.nodePosBuf, nodePosScratch.subarray(0, count * 2), glNodePosCap);
           glNodeSizeCap = uploadFloatBuffer(gl, glRes.nodeSizeBuf, nodeSizeScratch.subarray(0, count), glNodeSizeCap);
@@ -562,18 +567,46 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): GraphRender
       toScreenX, toScreenY,
     });
 
-    if (gl && glRes) {
+    if (canDrawGlNodes && gl && glRes) {
       drawGlScene(w, h, dpr, sim, flowOn ? buildPulses(sim, nowMs * 0.001) : 0);
-    } else {
+    }
+
+    // Crisp full-fidelity 2D round circles when WebGL is unavailable or caps point sprites.
+    if (!canDrawGlNodes && count > 0 && sim.px.length === count) {
       for (let i = 0; i < count; i++) {
         const sx = toScreenX(sim.px[i]);
         const sy = toScreenY(sim.py[i]);
-        if (sx < -24 || sx > w + 24 || sy < -24 || sy > h + 24) continue;
-        edgeCtx.fillStyle = g.nodes[i].color;
+        const rad = computeNodeScreenRadius(nodeSizeScratch[i] || g.nodes[i].radius, sim.scale);
+        if (sx < -rad - 12 || sx > w + rad + 12 || sy < -rad - 12 || sy > h + rad + 12) continue;
+        const r = Math.round(nodeColScratch[i * 4] * 255);
+        const gr = Math.round(nodeColScratch[i * 4 + 1] * 255);
+        const b = Math.round(nodeColScratch[i * 4 + 2] * 255);
+        const a = nodeColScratch[i * 4 + 3];
+        const glow = nodeGlowScratch[i];
+        const isPinned = nodePinScratch[i] > 0.5;
+        edgeCtx.globalAlpha = a;
+        edgeCtx.fillStyle = `rgb(${r}, ${gr}, ${b})`;
         edgeCtx.beginPath();
-        edgeCtx.arc(sx, sy, Math.max(4, g.nodes[i].radius * sim.scale * 0.72), 0, Math.PI * 2);
+        edgeCtx.arc(sx, sy, rad, 0, Math.PI * 2);
         edgeCtx.fill();
+        edgeCtx.strokeStyle = `rgba(255, 255, 255, ${(0.34 + glow * 0.4).toFixed(2)})`;
+        edgeCtx.lineWidth = glow > 0.6 ? 1.8 : 1.15;
+        edgeCtx.stroke();
+        if (glow > 0.45 || isPinned) {
+          edgeCtx.strokeStyle = `rgba(255, 255, 255, ${(Math.max(glow, isPinned ? 0.85 : 0) * 0.72).toFixed(2)})`;
+          edgeCtx.lineWidth = 1.4;
+          edgeCtx.beginPath();
+          edgeCtx.arc(sx, sy, rad + 3.5, 0, Math.PI * 2);
+          edgeCtx.stroke();
+        }
+        if (isPinned) {
+          edgeCtx.fillStyle = '#FFFFFF';
+          edgeCtx.beginPath();
+          edgeCtx.arc(sx, sy, Math.max(2, rad * 0.25), 0, Math.PI * 2);
+          edgeCtx.fill();
+        }
       }
+      edgeCtx.globalAlpha = 1;
     }
 
     drawLabelPass({

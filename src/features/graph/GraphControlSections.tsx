@@ -1,6 +1,8 @@
 /**
  * @file src/features/graph/GraphControlSections.tsx
- * @description Strictly memoized control leaf sections for the floating GraphSidebar.
+ * @description Strictly memoized, uniform two-column control leaf sections for
+ * the compact floating GraphSidebar. Every control group uses a crisp `grid-cols-2`
+ * spine so the 224px overlay stays clean, scannable, and zero-clutter.
  */
 import React from 'react';
 import {
@@ -29,8 +31,8 @@ export const SectionLabel: React.FC<{ title: string; right?: React.ReactNode; pa
   right,
   palette,
 }) => (
-  <div className="mb-1.5 flex items-center justify-between gap-2">
-    <span className="text-[11px] font-medium" style={{ color: palette.muted }}>
+  <div className="mb-1 flex items-center justify-between gap-2">
+    <span className="text-[10.5px] font-medium" style={{ color: palette.muted }}>
       {title}
     </span>
     {right}
@@ -55,13 +57,13 @@ export const SidebarSearchSection = React.memo<SidebarSearchProps>(({
   onSearchSubmit,
 }) => (
   <div
-    className="flex items-center gap-1.5 rounded-[5px] px-2.5 py-1.5"
+    className="flex items-center gap-1.5 rounded-[5px] px-2 py-1"
     style={{
-      backgroundColor: hexWithAlpha(palette.bg, 0.72),
+      backgroundColor: hexWithAlpha(palette.bg, 0.74),
       border: `1px solid ${hexWithAlpha(palette.border, 0.45)}`,
     }}
   >
-    <Search className="h-3.5 w-3.5 shrink-0" style={{ color: palette.muted }} />
+    <Search className="h-3 w-3 shrink-0" style={{ color: palette.muted }} />
     <input
       ref={searchInputRef}
       value={search}
@@ -69,14 +71,14 @@ export const SidebarSearchSection = React.memo<SidebarSearchProps>(({
       onKeyDown={(e) => {
         if (e.key === 'Enter') onSearchSubmit();
       }}
-      placeholder="Locate file or folder ( / )"
+      placeholder="Locate node ( / )"
       aria-label="Locate file or folder in graph"
-      className="min-w-0 flex-1 bg-transparent text-[11.5px] outline-none"
+      className="min-w-0 flex-1 bg-transparent text-[11px] outline-none"
       style={{ color: palette.text }}
     />
     {search.trim().length > 0 && (
       <span
-        className="shrink-0 font-mono text-[10px] tabular-nums"
+        className="shrink-0 font-mono text-[9.5px] tabular-nums"
         style={{ color: matchCount > 0 ? palette.muted : palette.isLight ? '#B91C1C' : '#F87171' }}
       >
         {matchCount}
@@ -108,6 +110,7 @@ interface LayoutFilterColorProps {
   onSetLayoutMode: (mode: GraphLayoutMode) => void;
   onSetNodeFilter: (filter: GraphNodeFilter) => void;
   onSetColorBy: (mode: GraphColorBy) => void;
+  onResetLayout: () => void;
 }
 
 const LAYOUT_OPTIONS = [
@@ -117,7 +120,7 @@ const LAYOUT_OPTIONS = [
 ] as const;
 
 const COLOR_OPTIONS = [
-  { id: 'language', label: 'Lang' },
+  { id: 'language', label: 'Language' },
   { id: 'folder', label: 'Folder' },
   { id: 'size', label: 'Size' },
   { id: 'git', label: 'Git' },
@@ -134,6 +137,7 @@ export const LayoutFilterColorSection = React.memo<LayoutFilterColorProps>(({
   onSetLayoutMode,
   onSetNodeFilter,
   onSetColorBy,
+  onResetLayout,
 }) => {
   const amberTone = palette.isLight ? '#B45309' : '#FBBF24';
   const skyTone = palette.isLight ? '#0369A1' : '#38BDF8';
@@ -147,16 +151,10 @@ export const LayoutFilterColorSection = React.memo<LayoutFilterColorProps>(({
   ];
 
   return (
-    <div className="space-y-3.5">
+    <div className="space-y-2.5">
       <div>
         <SectionLabel title="Layout" palette={palette} />
-        <div
-          className="grid grid-cols-3 gap-0.5 rounded-[5px] p-0.5 text-[11px]"
-          style={{
-            backgroundColor: hexWithAlpha(palette.bg, 0.65),
-            border: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
-          }}
-        >
+        <div className="grid grid-cols-2 gap-1 text-[10.5px]">
           {LAYOUT_OPTIONS.map((m) => {
             const Icon = m.icon;
             const active = layoutMode === m.id;
@@ -167,9 +165,10 @@ export const LayoutFilterColorSection = React.memo<LayoutFilterColorProps>(({
                 onClick={() => onSetLayoutMode(m.id)}
                 data-tooltip={`${m.label} layout`}
                 data-shortcut={m.key}
-                className="flex cursor-pointer items-center justify-center gap-1 rounded-[4px] px-1.5 py-1.5 font-medium whitespace-nowrap transition-colors"
+                className="flex cursor-pointer items-center justify-center gap-1 rounded-[5px] px-2 py-1 font-medium whitespace-nowrap transition-colors hover:bg-[var(--mf-hover)]"
                 style={{
-                  backgroundColor: active ? hexWithAlpha(palette.accent, 0.16) : 'transparent',
+                  backgroundColor: active ? hexWithAlpha(palette.accent, 0.16) : hexWithAlpha(palette.bg, 0.55),
+                  border: `1px solid ${hexWithAlpha(active ? palette.accent : palette.border, active ? 0.5 : 0.32)}`,
                   color: active ? palette.accent : palette.muted,
                 }}
               >
@@ -178,12 +177,26 @@ export const LayoutFilterColorSection = React.memo<LayoutFilterColorProps>(({
               </button>
             );
           })}
+          <button
+            type="button"
+            onClick={onResetLayout}
+            data-tooltip="Reset layout, pins & folders"
+            className="flex cursor-pointer items-center justify-center gap-1 rounded-[5px] px-2 py-1 font-medium whitespace-nowrap transition-colors hover:bg-[var(--mf-hover)]"
+            style={{
+              backgroundColor: hexWithAlpha(palette.bg, 0.55),
+              border: `1px solid ${hexWithAlpha(palette.border, 0.32)}`,
+              color: palette.muted,
+            }}
+          >
+            <RotateCcw className="h-3 w-3 shrink-0" />
+            <span>Reset</span>
+          </button>
         </div>
       </div>
 
       <div>
         <SectionLabel title="Focus Filter" palette={palette} />
-        <div className="grid grid-cols-2 gap-1 text-[11px]">
+        <div className="grid grid-cols-2 gap-1 text-[10.5px]">
           {filters.map((f) => {
             const active = nodeFilter === f.id;
             return (
@@ -191,15 +204,15 @@ export const LayoutFilterColorSection = React.memo<LayoutFilterColorProps>(({
                 key={f.id}
                 type="button"
                 onClick={() => onSetNodeFilter(active && f.id !== 'all' ? 'all' : f.id)}
-                className="flex cursor-pointer items-center justify-between gap-1.5 rounded-[5px] px-2.5 py-1.5 font-medium whitespace-nowrap transition-colors hover:bg-[var(--mf-hover)]"
+                className="flex cursor-pointer items-center justify-between gap-1 rounded-[5px] px-2 py-1 font-medium whitespace-nowrap transition-colors hover:bg-[var(--mf-hover)]"
                 style={{
-                  backgroundColor: active ? hexWithAlpha(f.tone, 0.15) : hexWithAlpha(palette.bg, 0.5),
+                  backgroundColor: active ? hexWithAlpha(f.tone, 0.15) : hexWithAlpha(palette.bg, 0.55),
                   border: `1px solid ${hexWithAlpha(active ? f.tone : palette.border, active ? 0.48 : 0.32)}`,
                   color: active ? f.tone : f.id === 'cycles' && cycleCount > 0 ? amberTone : palette.text,
                 }}
               >
-                <span>{f.label}</span>
-                {f.count > 0 && <span className="font-mono text-[10px] tabular-nums opacity-80">{f.count}</span>}
+                <span className="truncate">{f.label}</span>
+                {f.count > 0 && <span className="font-mono text-[9.5px] tabular-nums opacity-80">{f.count}</span>}
               </button>
             );
           })}
@@ -207,14 +220,8 @@ export const LayoutFilterColorSection = React.memo<LayoutFilterColorProps>(({
       </div>
 
       <div>
-        <SectionLabel title="Color Nodes By" palette={palette} />
-        <div
-          className="grid grid-cols-4 gap-0.5 rounded-[5px] p-0.5 text-[11px]"
-          style={{
-            backgroundColor: hexWithAlpha(palette.bg, 0.65),
-            border: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
-          }}
-        >
+        <SectionLabel title="Color Nodes" palette={palette} />
+        <div className="grid grid-cols-2 gap-1 text-[10.5px]">
           {COLOR_OPTIONS.map((c) => {
             const active = colorBy === c.id;
             return (
@@ -222,9 +229,10 @@ export const LayoutFilterColorSection = React.memo<LayoutFilterColorProps>(({
                 key={c.id}
                 type="button"
                 onClick={() => onSetColorBy(c.id)}
-                className="cursor-pointer rounded-[4px] px-1.5 py-1 font-medium whitespace-nowrap transition-colors"
+                className="cursor-pointer rounded-[5px] px-2 py-1 text-center font-medium whitespace-nowrap transition-colors hover:bg-[var(--mf-hover)]"
                 style={{
-                  backgroundColor: active ? hexWithAlpha(palette.surface, 0.96) : 'transparent',
+                  backgroundColor: active ? hexWithAlpha(palette.surface, 0.96) : hexWithAlpha(palette.bg, 0.55),
+                  border: `1px solid ${hexWithAlpha(active ? palette.accent : palette.border, active ? 0.45 : 0.32)}`,
                   color: active ? palette.text : palette.muted,
                 }}
               >
@@ -270,11 +278,11 @@ export const LayersDisplaySection = React.memo<LayersDisplayProps>(({
   onSetHopDepth,
   onExpandAllFolders,
 }) => (
-  <div className="space-y-3.5">
+  <div className="space-y-2.5">
     {availableLayerOrder.length > 0 && (
       <div>
         <SectionLabel title="Edge Layers" palette={palette} />
-        <div className="flex flex-wrap gap-1 text-[11px]">
+        <div className="grid grid-cols-2 gap-1 text-[10.5px]">
           {availableLayerOrder.map((kind) => {
             const active = !disabledLayers.has(kind);
             const [r, g, b] = EDGE_COLORS[kind];
@@ -289,11 +297,11 @@ export const LayersDisplaySection = React.memo<LayersDisplayProps>(({
                   backgroundColor: active ? hexWithAlpha(palette.surface, 0.92) : 'transparent',
                   border: `1px solid ${hexWithAlpha(palette.border, active ? 0.5 : 0.28)}`,
                   color: active ? palette.text : palette.muted,
-                  opacity: active ? 1 : 0.58,
+                  opacity: active ? 1 : 0.55,
                 }}
               >
                 <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ backgroundColor: dotColor }} />
-                <span>{EDGE_LABELS[kind]}</span>
+                <span className="truncate">{EDGE_LABELS[kind]}</span>
               </button>
             );
           })}
@@ -302,38 +310,14 @@ export const LayersDisplaySection = React.memo<LayersDisplayProps>(({
     )}
 
     <div>
-      <SectionLabel
-        title="Display"
-        palette={palette}
-        right={
-          <div
-            className="flex items-center rounded-[4px] p-0.5 text-[10px]"
-            style={{ backgroundColor: hexWithAlpha(palette.bg, 0.72) }}
-          >
-            {([1, 2] as const).map((d) => (
-              <button
-                key={d}
-                type="button"
-                onClick={() => onSetHopDepth(d)}
-                className="cursor-pointer rounded-[3px] px-1.5 py-0.5 font-medium whitespace-nowrap transition-colors"
-                style={{
-                  backgroundColor: hopDepth === d ? hexWithAlpha(palette.accent, 0.2) : 'transparent',
-                  color: hopDepth === d ? palette.accent : palette.muted,
-                }}
-              >
-                {d}-hop
-              </button>
-            ))}
-          </div>
-        }
-      />
-      <div className="grid grid-cols-2 gap-1 text-[11px]">
+      <SectionLabel title="Display & Hops" palette={palette} />
+      <div className="grid grid-cols-2 gap-1 text-[10.5px]">
         <button
           type="button"
           onClick={onToggleFlow}
-          className="flex cursor-pointer items-center justify-center gap-1.5 rounded-[5px] px-2 py-1.5 font-medium whitespace-nowrap transition-colors"
+          className="flex cursor-pointer items-center justify-center gap-1 rounded-[5px] px-2 py-1 font-medium whitespace-nowrap transition-colors"
           style={{
-            backgroundColor: flowEnabled ? hexWithAlpha(palette.accent, 0.16) : hexWithAlpha(palette.bg, 0.5),
+            backgroundColor: flowEnabled ? hexWithAlpha(palette.accent, 0.16) : hexWithAlpha(palette.bg, 0.55),
             border: `1px solid ${hexWithAlpha(flowEnabled ? palette.accent : palette.border, flowEnabled ? 0.45 : 0.32)}`,
             color: flowEnabled ? palette.accent : palette.muted,
           }}
@@ -345,9 +329,9 @@ export const LayersDisplaySection = React.memo<LayersDisplayProps>(({
           type="button"
           onClick={onToggleHulls}
           disabled={layoutMode !== 'force'}
-          className="flex cursor-pointer items-center justify-center gap-1.5 rounded-[5px] px-2 py-1.5 font-medium whitespace-nowrap transition-colors disabled:cursor-not-allowed disabled:opacity-40"
+          className="flex cursor-pointer items-center justify-center gap-1 rounded-[5px] px-2 py-1 font-medium whitespace-nowrap transition-colors disabled:cursor-not-allowed disabled:opacity-40"
           style={{
-            backgroundColor: showHulls && layoutMode === 'force' ? hexWithAlpha('#0D9488', 0.14) : hexWithAlpha(palette.bg, 0.5),
+            backgroundColor: showHulls && layoutMode === 'force' ? hexWithAlpha('#0D9488', 0.14) : hexWithAlpha(palette.bg, 0.55),
             border: `1px solid ${hexWithAlpha(showHulls && layoutMode === 'force' ? '#0D9488' : palette.border, 0.42)}`,
             color: showHulls && layoutMode === 'force' ? (palette.isLight ? '#0F766E' : '#5EEAD4') : palette.muted,
           }}
@@ -355,21 +339,36 @@ export const LayersDisplaySection = React.memo<LayersDisplayProps>(({
           <Layers className="h-3 w-3 shrink-0" />
           <span>Clusters</span>
         </button>
+        {([1, 2] as const).map((d) => (
+          <button
+            key={d}
+            type="button"
+            onClick={() => onSetHopDepth(d)}
+            className="cursor-pointer rounded-[5px] px-2 py-1 text-center font-medium whitespace-nowrap transition-colors"
+            style={{
+              backgroundColor: hopDepth === d ? hexWithAlpha(palette.accent, 0.16) : hexWithAlpha(palette.bg, 0.55),
+              border: `1px solid ${hexWithAlpha(hopDepth === d ? palette.accent : palette.border, hopDepth === d ? 0.45 : 0.32)}`,
+              color: hopDepth === d ? palette.accent : palette.muted,
+            }}
+          >
+            {d}-Hop
+          </button>
+        ))}
       </div>
 
       {collapsedCount > 0 && (
         <button
           type="button"
           onClick={onExpandAllFolders}
-          className="mt-1.5 flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-[5px] px-2.5 py-1.5 text-[11px] font-medium whitespace-nowrap transition-colors"
+          className="mt-1.5 flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-[5px] px-2 py-1 text-[10.5px] font-medium whitespace-nowrap transition-colors"
           style={{
             backgroundColor: hexWithAlpha('#0284C7', 0.14),
             border: `1px solid ${hexWithAlpha('#0284C7', 0.38)}`,
             color: palette.isLight ? '#0369A1' : '#7DD3FC',
           }}
         >
-          <FolderOpen className="h-3.5 w-3.5 shrink-0" />
-          <span>Expand folded folders ({collapsedCount})</span>
+          <FolderOpen className="h-3 w-3 shrink-0" />
+          <span>Expand folded ({collapsedCount})</span>
         </button>
       )}
     </div>
@@ -378,136 +377,101 @@ export const LayersDisplaySection = React.memo<LayersDisplayProps>(({
 LayersDisplaySection.displayName = 'LayersDisplaySection';
 
 interface CameraExportProps {
-  nodeCount: number;
   hasActiveFileNode: boolean;
-  minimapCanvasRef: React.RefObject<HTMLCanvasElement | null>;
-  zoomLabelRef: React.RefObject<HTMLButtonElement | null>;
   palette: ThemePalette;
-  onMinimapClick: (e: React.MouseEvent<HTMLCanvasElement>) => void;
   onFocusActiveFile: () => void;
   onZoomOut: () => void;
   onZoomIn: () => void;
   onFitCamera: () => void;
-  onResetLayout: () => void;
   onExportPng: () => void;
   onExportSvg: () => void;
 }
 
 export const CameraExportSection = React.memo<CameraExportProps>(({
-  nodeCount,
   hasActiveFileNode,
-  minimapCanvasRef,
-  zoomLabelRef,
   palette,
-  onMinimapClick,
   onFocusActiveFile,
   onZoomOut,
   onZoomIn,
   onFitCamera,
-  onResetLayout,
   onExportPng,
   onExportSvg,
 }) => (
-  <div className="space-y-3">
+  <div className="space-y-2.5">
     <div>
-      <SectionLabel title="Overview & Camera" palette={palette} />
-      {nodeCount > 0 && (
-        <div
-          className="mb-2 overflow-hidden rounded-[5px]"
-          style={{
-            backgroundColor: hexWithAlpha(palette.bg, 0.8),
-            border: `1px solid ${hexWithAlpha(palette.border, 0.38)}`,
-          }}
-        >
-          <canvas
-            ref={minimapCanvasRef}
-            onClick={onMinimapClick}
-            data-tooltip="Click minimap to pan camera"
-            className="block w-full cursor-crosshair"
-            style={{ width: '236px', height: '104px' }}
-          />
-        </div>
-      )}
-
-      <div
-        className="flex items-center justify-between gap-0.5 rounded-[5px] p-1"
-        style={{
-          backgroundColor: hexWithAlpha(palette.bg, 0.65),
-          border: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
-        }}
-      >
-        {hasActiveFileNode && (
-          <button
-            type="button"
-            onClick={onFocusActiveFile}
-            data-tooltip="Focus active editor file"
-            className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[4px] transition-colors hover:bg-[var(--mf-hover)]"
-            style={{ color: palette.accent }}
-          >
-            <Crosshair className="h-3.5 w-3.5" />
-          </button>
-        )}
+      <SectionLabel title="Camera" palette={palette} />
+      <div className="grid grid-cols-2 gap-1 text-[10.5px]">
         <button
           type="button"
           onClick={onZoomOut}
           data-tooltip="Zoom out"
-          className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[4px] transition-colors hover:bg-[var(--mf-hover)]"
-          style={{ color: palette.muted }}
+          className="flex cursor-pointer items-center justify-center gap-1 rounded-[5px] px-2 py-1 font-medium whitespace-nowrap transition-colors hover:bg-[var(--mf-hover)]"
+          style={{
+            backgroundColor: hexWithAlpha(palette.bg, 0.55),
+            border: `1px solid ${hexWithAlpha(palette.border, 0.34)}`,
+            color: palette.text,
+          }}
         >
-          <ZoomOut className="h-3.5 w-3.5" />
-        </button>
-        <button
-          ref={zoomLabelRef}
-          type="button"
-          onClick={onFitCamera}
-          data-tooltip="Zoom level — click to fit"
-          data-shortcut="F"
-          className="min-w-[44px] flex-1 cursor-pointer rounded-[4px] px-1.5 py-1 text-center font-mono text-[10.5px] font-medium tabular-nums transition-colors hover:bg-[var(--mf-hover)]"
-          style={{ color: palette.text }}
-        >
-          100%
+          <ZoomOut className="h-3 w-3 shrink-0" />
+          <span>Zoom Out</span>
         </button>
         <button
           type="button"
           onClick={onZoomIn}
           data-tooltip="Zoom in"
-          className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[4px] transition-colors hover:bg-[var(--mf-hover)]"
-          style={{ color: palette.muted }}
+          className="flex cursor-pointer items-center justify-center gap-1 rounded-[5px] px-2 py-1 font-medium whitespace-nowrap transition-colors hover:bg-[var(--mf-hover)]"
+          style={{
+            backgroundColor: hexWithAlpha(palette.bg, 0.55),
+            border: `1px solid ${hexWithAlpha(palette.border, 0.34)}`,
+            color: palette.text,
+          }}
         >
-          <ZoomIn className="h-3.5 w-3.5" />
+          <ZoomIn className="h-3 w-3 shrink-0" />
+          <span>Zoom In</span>
         </button>
         <button
           type="button"
           onClick={onFitCamera}
-          data-tooltip="Fit graph"
+          data-tooltip="Fit entire graph"
           data-shortcut="F"
-          className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[4px] transition-colors hover:bg-[var(--mf-hover)]"
-          style={{ color: palette.muted }}
+          className="flex cursor-pointer items-center justify-center gap-1 rounded-[5px] px-2 py-1 font-medium whitespace-nowrap transition-colors hover:bg-[var(--mf-hover)]"
+          style={{
+            backgroundColor: hexWithAlpha(palette.bg, 0.55),
+            border: `1px solid ${hexWithAlpha(palette.border, 0.34)}`,
+            color: palette.text,
+          }}
         >
-          <Maximize2 className="h-3.5 w-3.5" />
+          <Maximize2 className="h-3 w-3 shrink-0" />
+          <span>Fit View</span>
         </button>
         <button
           type="button"
-          onClick={onResetLayout}
-          data-tooltip="Reset layout, pins & folders"
-          className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[4px] transition-colors hover:bg-[var(--mf-hover)]"
-          style={{ color: palette.muted }}
+          onClick={onFocusActiveFile}
+          disabled={!hasActiveFileNode}
+          data-tooltip="Focus active editor file"
+          className="flex cursor-pointer items-center justify-center gap-1 rounded-[5px] px-2 py-1 font-medium whitespace-nowrap transition-colors hover:bg-[var(--mf-hover)] disabled:cursor-not-allowed disabled:opacity-40"
+          style={{
+            backgroundColor: hexWithAlpha(palette.bg, 0.55),
+            border: `1px solid ${hexWithAlpha(palette.border, 0.34)}`,
+            color: hasActiveFileNode ? palette.accent : palette.muted,
+          }}
         >
-          <RotateCcw className="h-3.5 w-3.5" />
+          <Crosshair className="h-3 w-3 shrink-0" />
+          <span>Active</span>
         </button>
       </div>
     </div>
 
     <div>
-      <SectionLabel title="Export Snapshot" palette={palette} />
-      <div className="grid grid-cols-2 gap-1 text-[11px]">
+      <SectionLabel title="Export" palette={palette} />
+      <div className="grid grid-cols-2 gap-1 text-[10.5px]">
         <button
           type="button"
           onClick={onExportPng}
-          className="flex cursor-pointer items-center justify-center gap-1.5 rounded-[5px] px-2 py-1.5 font-medium whitespace-nowrap transition-colors hover:bg-[var(--mf-hover)]"
+          className="flex cursor-pointer items-center justify-center gap-1 rounded-[5px] px-2 py-1 font-medium whitespace-nowrap transition-colors hover:bg-[var(--mf-hover)]"
           style={{
             backgroundColor: hexWithAlpha(palette.bg, 0.55),
-            border: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
+            border: `1px solid ${hexWithAlpha(palette.border, 0.34)}`,
             color: palette.text,
           }}
         >
@@ -517,10 +481,10 @@ export const CameraExportSection = React.memo<CameraExportProps>(({
         <button
           type="button"
           onClick={onExportSvg}
-          className="flex cursor-pointer items-center justify-center gap-1.5 rounded-[5px] px-2 py-1.5 font-medium whitespace-nowrap transition-colors hover:bg-[var(--mf-hover)]"
+          className="flex cursor-pointer items-center justify-center gap-1 rounded-[5px] px-2 py-1 font-medium whitespace-nowrap transition-colors hover:bg-[var(--mf-hover)]"
           style={{
             backgroundColor: hexWithAlpha(palette.bg, 0.55),
-            border: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
+            border: `1px solid ${hexWithAlpha(palette.border, 0.34)}`,
             color: palette.text,
           }}
         >

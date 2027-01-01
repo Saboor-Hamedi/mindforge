@@ -329,7 +329,7 @@ export function useGraphLayoutState(params: UseGraphLayoutStateParams) {
     setNodeFilter,
   ]);
 
-  const fitBounds = useCallback((xs: Float32Array, ys: Float32Array, instant: boolean, extraPad = 140) => {
+  const fitBounds = useCallback((xs: Float32Array, ys: Float32Array, instant: boolean, extraPad = 84) => {
     const count = xs.length;
     const container = containerRef.current;
     if (count === 0 || !container) {
@@ -353,9 +353,9 @@ export function useGraphLayoutState(params: UseGraphLayoutStateParams) {
     }
     const sim = simRef.current;
     sim.worldBounds = { minX: minX - 80, maxX: maxX + 80, minY: minY - 80, maxY: maxY + 80 };
-    const spanX = Math.max(260, maxX - minX + extraPad * 2);
-    const spanY = Math.max(220, maxY - minY + extraPad * 2);
-    const fitScale = Math.max(GRAPH_MIN_SCALE, Math.min(1.25, Math.min(rect.width / spanX, rect.height / spanY)));
+    const spanX = Math.max(220, maxX - minX + extraPad * 2);
+    const spanY = Math.max(180, maxY - minY + extraPad * 2);
+    const fitScale = Math.max(GRAPH_MIN_SCALE, Math.min(1.35, Math.min(rect.width / spanX, rect.height / spanY)));
     sim.targetCamX = (minX + maxX) / 2;
     sim.targetCamY = (minY + maxY) / 2;
     sim.targetScale = fitScale;
@@ -521,14 +521,14 @@ export function useGraphLayoutState(params: UseGraphLayoutStateParams) {
       needsFitRef.current = false;
       wakeLoop();
     } else {
-      fitBounds(actPx, actPy, true, 120);
+      fitBounds(actPx, actPy, true, 84);
     }
   }, [fullTopology, resetTick, barnesHutRef, spatialHashRef, layoutModeRef, simRef, fitBounds, wakeLoop]);
 
   useEffect(() => {
     if (!isActive || !needsFitRef.current) return;
     const sim = simRef.current;
-    if (sim.px.length > 0) fitBounds(sim.px, sim.py, true, 120);
+    if (sim.px.length > 0) fitBounds(sim.px, sim.py, true, 84);
   }, [isActive, simRef, fitBounds]);
 
   // Project layer toggles & folder collapses onto existing coordinates cleanly.

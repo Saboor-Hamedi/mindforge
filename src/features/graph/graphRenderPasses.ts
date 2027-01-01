@@ -7,7 +7,7 @@
 import { MutableRefObject } from 'react';
 import { ThemePalette } from '../../types';
 import { hexWithAlpha } from '../../data/themes';
-import { LabelOccupancyGrid } from '../../utils/graphSpatial';
+import { computeNodeScreenRadius, LabelOccupancyGrid } from '../../utils/graphSpatial';
 import {
   ActiveGraph,
   computeControlPoint,
@@ -423,7 +423,7 @@ export function drawLabelPass(params: {
     const padX = withPill ? 7 : 2;
     const boxW = textW + padX * 2;
     const boxH = labelFontSize + (withPill ? 7 : 4);
-    const nodeScreenR = Math.max(7, n.radius * sim.scale * (isFocus ? 1.1 : 0.85));
+    const nodeScreenR = computeNodeScreenRadius(n.radius * (isFocus ? 1.24 : 1.0), sim.scale);
     const cyLabel = isFocus ? sy - nodeScreenR - boxH * 0.5 - 6 : sy + nodeScreenR + boxH * 0.5 + 5;
 
     if (!isFocus && !labelGrid.tryPlace(sx - boxW * 0.5, cyLabel - boxH * 0.5, sx + boxW * 0.5, cyLabel + boxH * 0.5)) {
@@ -558,8 +558,8 @@ export function createMinimapDrawer(minimapCanvasRef: MutableRefObject<HTMLCanva
     const count = g.nodes.length;
     if (!mm || count === 0 || sim.px.length !== count) return;
 
-    const mw = 236;
-    const mh = 104;
+    const mw = Math.max(140, Math.round(mm.clientWidth || 204));
+    const mh = Math.max(72, Math.round(mm.clientHeight || 88));
     const targetW = Math.floor(mw * dpr);
     const targetH = Math.floor(mh * dpr);
     let sizeChanged = mm !== lastMinimapEl;
@@ -570,21 +570,21 @@ export function createMinimapDrawer(minimapCanvasRef: MutableRefObject<HTMLCanva
       sizeChanged = true;
     }
 
-    const frameSig = `${Math.round(sim.camX)}|${Math.round(sim.camY)}|${Math.round(sim.scale * 200)}|${focusIdx}|${pal.bg}|${targetW}`;
+    const frameSig = `${Math.round(sim.camX)}|${Math.round(sim.camY)}|${Math.round(sim.scale * 200)}|${focusIdx}|${pal.bg}|${targetW}|${targetH}`;
     if (!forceStaticRedraw && !sizeChanged && frameSig === lastMinimapFrameSig) return;
     lastMinimapFrameSig = frameSig;
 
     const b = sim.worldBounds;
     const spanX = Math.max(120, b.maxX - b.minX);
     const spanY = Math.max(100, b.maxY - b.minY);
-    const mScale = Math.min((mw - 16) / spanX, (mh - 16) / spanY);
+    const mScale = Math.min((mw - 14) / spanX, (mh - 14) / spanY);
     const ox = (mw - spanX * mScale) * 0.5;
     const oy = (mh - spanY * mScale) * 0.5;
     const mx = (wx: number) => ox + (wx - b.minX) * mScale;
     const my = (wy: number) => oy + (wy - b.minY) * mScale;
 
-    const staticSig = `${count}|${g.edges.length}|${pal.bg}|${Math.round(b.minX)}|${Math.round(b.maxX)}|${targetW}`;
-    if (forceStaticRedraw || minimapCacheSig !== staticSig || minimapCacheCanvas.width !== targetW) {
+    const staticSig = `${count}|${g.edges.length}|${pal.bg}|${Math.round(b.minX)}|${Math.round(b.maxX)}|${targetW}|${targetH}`;
+    if (forceStaticRedraw || minimapCacheSig !== staticSig || minimapCacheCanvas.width !== targetW || minimapCacheCanvas.height !== targetH) {
       minimapCacheSig = staticSig;
       minimapCacheCanvas.width = targetW;
       minimapCacheCanvas.height = targetH;
@@ -594,8 +594,8 @@ export function createMinimapDrawer(minimapCanvasRef: MutableRefObject<HTMLCanva
         sctx.clearRect(0, 0, mw, mh);
 
         const edgeStride = Math.max(1, Math.floor(g.edges.length / 600));
-        sctx.strokeStyle = hexWithAlpha(pal.border, 0.34);
-        sctx.lineWidth = 0.6;
+        sctx.strokeStyle = hexWithAlpha(pal.border, 0.36);
+        sctx.lineWidth = 0.65;
         sctx.beginPath();
         for (let ei = 0; ei < g.edges.length; ei += edgeStride) {
           const e = g.edges[ei];
@@ -606,9 +606,12 @@ export function createMinimapDrawer(minimapCanvasRef: MutableRefObject<HTMLCanva
         sctx.stroke();
 
         const nodeStride = Math.max(1, Math.floor(count / 900));
+        const dotR = count > 220 ? 1.7 : 2.2;
         for (let i = 0; i < count; i += nodeStride) {
           sctx.fillStyle = g.nodes[i].color;
-          sctx.fillRect(mx(sim.px[i]) - 1.2, my(sim.py[i]) - 1.2, 2.4, 2.4);
+          sctx.beginPath();
+          sctx.arc(mx(sim.px[i]), my(sim.py[i]), dotR, 0, Math.PI * 2);
+          sctx.fill();
         }
       }
     }

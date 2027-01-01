@@ -22,6 +22,7 @@ import { INIT_LUA_RECIPES } from '../src/components/setting/tabs/initLuaRecipes'
 import { evaluateLuaConfig } from '../src/utils/luaEngine';
 import { analyzeUniversalCode } from '../src/features/editor/utils/universalDiagnostics';
 import { buildGraphTopology } from '../src/features/graph/graphTopology';
+import { computeNodeScreenRadius, SpatialHashGrid } from '../src/utils/graphSpatial';
 
 function makeFileNode(id: string, name: string, parentId: string | null, content = 'hello'): WorkspaceNode {
   return {
@@ -194,4 +195,25 @@ test('buildGraphTopology extracts Rust mod/use links and pub symbols cleanly', (
   );
   assert.ok(importEdge, 'Expected an import edge between main.rs and engine.rs');
   assert.ok(topo.availableKinds.has('import'));
+});
+
+test('computeNodeScreenRadius and SpatialHashGrid keep nodes visibly round and clickable at any zoom', () => {
+  // Even at extreme zoom-out, nodes must stay >= 7.5px radius (15px diameter)
+  assert.ok(computeNodeScreenRadius(9, 0.05) >= 7.5);
+  assert.ok(computeNodeScreenRadius(10, 0.15) >= 7.5);
+  assert.ok(computeNodeScreenRadius(14, 1.0) > computeNodeScreenRadius(10, 1.0));
+  assert.ok(computeNodeScreenRadius(10, 1.8) > computeNodeScreenRadius(10, 0.5));
+
+  // Clicking on the outer edge of a zoomed-out rendered node must still hit it reliably
+  const px = new Float32Array([0, 420]);
+  const py = new Float32Array([0, 0]);
+  const radii = new Float32Array([10, 12]);
+  const grid = new SpatialHashGrid(84);
+  grid.rebuild(px, py, 2);
+
+  const scale = 0.15;
+  const edgeOffsetWorld = (computeNodeScreenRadius(10, scale) - 1) / scale;
+  assert.equal(grid.pickNearest(edgeOffsetWorld, 0, px, py, radii, scale), 0);
+  assert.equal(grid.pickNearest(420, 0, px, py, radii, scale), 1);
+  assert.equal(grid.pickNearest(200, 300, px, py, radii, scale), -1);
 });

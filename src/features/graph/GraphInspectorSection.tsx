@@ -150,85 +150,91 @@ export const NodeInspectorSection = React.memo<NodeInspectorSectionProps>(({
         </div>
       )}
 
-      {selectedNode.file && (
+      <div className="grid grid-cols-2 gap-1 text-[10.5px]">
+        {selectedNode.file && (
+          <button
+            type="button"
+            onClick={() => onOpenFile(selectedNode.file!.id)}
+            className="flex cursor-pointer items-center justify-center gap-1 rounded-[5px] px-2 py-1 font-semibold whitespace-nowrap transition-opacity hover:opacity-90"
+            style={{ backgroundColor: palette.accent, color: palette.isLight ? '#FFFFFF' : '#0D1117' }}
+          >
+            <span className="truncate">Open Tab</span>
+            <ArrowUpRight className="h-3 w-3 shrink-0" />
+          </button>
+        )}
+        {selectedNode.kind === 'folder' && (
+          <button
+            type="button"
+            onClick={() => onToggleCollapseFolder(selectedNode.id)}
+            className="flex cursor-pointer items-center justify-center gap-1 rounded-[5px] px-2 py-1 font-medium whitespace-nowrap transition-colors hover:bg-[var(--mf-hover)]"
+            style={{
+              backgroundColor: hexWithAlpha(palette.surface, 0.85),
+              border: `1px solid ${hexWithAlpha(palette.border, 0.45)}`,
+              color: palette.text,
+            }}
+          >
+            {isFolderCollapsed ? <FolderOpen className="h-3 w-3 shrink-0" /> : <FolderClosed className="h-3 w-3 shrink-0" />}
+            <span className="truncate">{isFolderCollapsed ? `Expand (${selectedNode.collapsedChildCount ?? 0})` : 'Collapse'}</span>
+          </button>
+        )}
         <button
           type="button"
-          onClick={() => onOpenFile(selectedNode.file!.id)}
-          className="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-[5px] py-1.5 text-[11.5px] font-semibold transition-opacity hover:opacity-90"
-          style={{ backgroundColor: palette.accent, color: palette.isLight ? '#FFFFFF' : '#0D1117' }}
-        >
-          <span>Switch to Editor Tab</span>
-          <ArrowUpRight className="h-3.5 w-3.5" />
-        </button>
-      )}
-
-      {selectedNode.kind === 'folder' && (
-        <button
-          type="button"
-          onClick={() => onToggleCollapseFolder(selectedNode.id)}
-          className="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-[5px] py-1.5 text-[11.5px] font-medium transition-colors hover:bg-[var(--mf-hover)]"
+          onClick={() => onTogglePin(selectedNode.id)}
+          className="flex cursor-pointer items-center justify-center gap-1 rounded-[5px] px-2 py-1 font-medium whitespace-nowrap transition-colors hover:bg-[var(--mf-hover)]"
           style={{
-            backgroundColor: hexWithAlpha(palette.surface, 0.85),
-            border: `1px solid ${hexWithAlpha(palette.border, 0.45)}`,
-            color: palette.text,
+            backgroundColor: isSelectedPinned ? hexWithAlpha(palette.accent, 0.16) : hexWithAlpha(palette.bg, 0.58),
+            border: `1px solid ${hexWithAlpha(isSelectedPinned ? palette.accent : palette.border, 0.42)}`,
+            color: isSelectedPinned ? palette.accent : palette.text,
           }}
         >
-          {isFolderCollapsed ? <FolderOpen className="h-3.5 w-3.5" /> : <FolderClosed className="h-3.5 w-3.5" />}
-          <span>
-            {isFolderCollapsed
-              ? `Expand (${selectedNode.collapsedChildCount ?? 0} hidden)`
-              : 'Collapse folder'}
-          </span>
+          {isSelectedPinned ? <PinOff className="h-3 w-3 shrink-0" /> : <Pin className="h-3 w-3 shrink-0" />}
+          <span>{isSelectedPinned ? 'Unpin' : 'Pin'}</span>
         </button>
-      )}
-
-      <div className="grid grid-cols-2 gap-1.5">
         <button
           type="button"
           onClick={onToggleBlastMode}
-          className="flex cursor-pointer items-center justify-center gap-1.5 rounded-[5px] px-2 py-1.5 text-[10.5px] font-medium whitespace-nowrap transition-colors"
+          className="flex cursor-pointer items-center justify-center gap-1 rounded-[5px] px-2 py-1 font-medium whitespace-nowrap transition-colors"
           style={{
-            backgroundColor: blastMode ? hexWithAlpha('#F59E0B', 0.16) : hexWithAlpha(palette.bg, 0.6),
+            backgroundColor: blastMode ? hexWithAlpha('#F59E0B', 0.16) : hexWithAlpha(palette.bg, 0.58),
             border: `1px solid ${hexWithAlpha(blastMode ? '#F59E0B' : palette.border, 0.42)}`,
             color: blastMode ? (palette.isLight ? '#B45309' : '#FBBF24') : palette.text,
           }}
         >
           <Radar className="h-3 w-3 shrink-0" />
-          <span className="truncate">{blastMode ? `Impact (${blastCount})` : 'Blast radius'}</span>
+          <span className="truncate">{blastMode ? `Impact (${blastCount})` : 'Blast'}</span>
         </button>
         <button
           type="button"
           onClick={onStartPathFromSelected}
-          className="flex cursor-pointer items-center justify-center gap-1.5 rounded-[5px] px-2 py-1.5 text-[10.5px] font-medium whitespace-nowrap transition-colors"
+          className="flex cursor-pointer items-center justify-center gap-1 rounded-[5px] px-2 py-1 font-medium whitespace-nowrap transition-colors"
           style={{
-            backgroundColor: isPathStart ? hexWithAlpha('#0891B2', 0.16) : hexWithAlpha(palette.bg, 0.6),
+            backgroundColor: isPathStart ? hexWithAlpha('#0891B2', 0.16) : hexWithAlpha(palette.bg, 0.58),
             border: `1px solid ${hexWithAlpha(isPathStart ? '#0891B2' : palette.border, 0.42)}`,
             color: isPathStart ? (palette.isLight ? '#0E7490' : '#67E8F9') : palette.text,
           }}
         >
           <Route className="h-3 w-3 shrink-0" />
-          <span className="truncate">{isPathStart ? 'Pick target…' : 'Find path'}</span>
+          <span className="truncate">{isPathStart ? 'Target…' : 'Path'}</span>
         </button>
+        {onExcludePath && selectedNode.path && (
+          <button
+            type="button"
+            onClick={() => {
+              onExcludePath(selectedNode.path);
+              onClearSelection();
+            }}
+            className="col-span-2 flex cursor-pointer items-center justify-center gap-1.5 rounded-[5px] px-2 py-1 font-medium whitespace-nowrap transition-colors hover:bg-[var(--mf-hover)]"
+            style={{
+              backgroundColor: hexWithAlpha(palette.bg, 0.55),
+              border: `1px solid ${hexWithAlpha(palette.border, 0.36)}`,
+              color: palette.muted,
+            }}
+          >
+            <EyeOff className="h-3 w-3 shrink-0" />
+            <span>Hide from Graph & Search</span>
+          </button>
+        )}
       </div>
-
-      {onExcludePath && selectedNode.path && (
-        <button
-          type="button"
-          onClick={() => {
-            onExcludePath(selectedNode.path);
-            onClearSelection();
-          }}
-          className="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-[5px] px-2.5 py-1.5 text-[11px] font-medium transition-colors hover:bg-[var(--mf-hover)]"
-          style={{
-            backgroundColor: hexWithAlpha(palette.bg, 0.55),
-            border: `1px solid ${hexWithAlpha(palette.border, 0.36)}`,
-            color: palette.muted,
-          }}
-        >
-          <EyeOff className="h-3.5 w-3.5 shrink-0" />
-          <span>Hide from Graph & Search</span>
-        </button>
-      )}
 
       {outgoing.length > 0 && (
         <div>

@@ -21,7 +21,10 @@ export const NODE_VERT = `
     vec2 screen = (a_pos - u_cam) * u_scale + u_res * 0.5;
     vec2 clip = (screen / u_res) * 2.0 - 1.0;
     gl_Position = vec4(clip.x, -clip.y, 0.0, 1.0);
-    gl_PointSize = clamp(a_size * u_scale * u_dpr * 2.8, 6.0, 168.0);
+    // Match computeNodeScreenRadius(a_size, u_scale): solid disc fills d <= 0.34 of sprite.
+    float safeScale = max(0.05, u_scale);
+    float discRadiusCss = clamp(a_size * pow(safeScale, 0.56) * 1.18, 7.5, 44.0);
+    gl_PointSize = clamp((discRadiusCss / 0.34) * u_dpr, 22.0 * u_dpr, 156.0 * u_dpr);
     v_color = a_color;
     v_glow = a_glow;
     v_pinned = a_pinned;
@@ -38,14 +41,18 @@ export const NODE_FRAG = `
     float d = length(p);
     if (d > 0.5) discard;
 
-    float halo = smoothstep(0.5, 0.14, d) * (0.10 + 0.34 * v_glow);
-    float core = 1.0 - smoothstep(0.22, 0.255, d);
+    // Solid anti-aliased round disc with subtle spherical depth and crisp perimeter rim.
+    float disc = 1.0 - smoothstep(0.325, 0.355, d);
+    float shade = clamp(1.0 + (-p.x - p.y) * 0.52, 0.85, 1.15);
+    float rim = smoothstep(0.29, 0.32, d) * (1.0 - smoothstep(0.345, 0.375, d));
+    float halo = smoothstep(0.5, 0.30, d) * (0.14 + 0.36 * v_glow);
     float ringBoost = max(v_glow, v_pinned * 0.92);
-    float ring = smoothstep(0.295, 0.32, d) * (1.0 - smoothstep(0.35, 0.38, d)) * ringBoost * 0.95;
-    float innerDot = (1.0 - smoothstep(0.06, 0.095, d)) * v_pinned * 0.88;
+    float outerRing = smoothstep(0.395, 0.42, d) * (1.0 - smoothstep(0.455, 0.485, d)) * ringBoost * 0.96;
+    float innerDot = (1.0 - smoothstep(0.08, 0.125, d)) * v_pinned * 0.92;
 
-    float alpha = clamp((halo + core + ring) * v_color.a, 0.0, 1.0);
-    vec3 rgb = mix(v_color.rgb, vec3(1.0), ring * 0.58 + core * 0.16 * v_glow + innerDot * 0.85);
+    vec3 baseRgb = clamp(v_color.rgb * shade, 0.0, 1.0);
+    vec3 rgb = mix(baseRgb, vec3(1.0), rim * (0.30 + 0.24 * v_glow) + outerRing * 0.72 + innerDot * 0.88);
+    float alpha = clamp(max(disc, max(rim * 0.95, max(outerRing, halo))) * v_color.a, 0.0, 1.0);
     gl_FragColor = vec4(rgb, alpha);
   }
 `;
@@ -140,6 +147,7 @@ export interface GraphGlResources {
   uEdgeScale: WebGLUniformLocation | null;
   aEdgePos: number;
   aEdgeCol: number;
+  maxPointSize: number;
 }
 
 function compileShader(gl: WebGLRenderingContext, type: number, source: string): WebGLShader | null {
@@ -195,7 +203,9 @@ export function initGraphGlResources(gl: WebGLRenderingContext): GraphGlResource
   }
 
   gl.enable(gl.BLEND);
-  gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+  gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+  const ptRange = gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE) as Float32Array | number[] | null;
+  const maxPointSize = ptRange && ptRange.length >= 2 && Number.isFinite(ptRange[1]) ? Number(ptRange[1]) : 64;
 
   return {
     nodeProg,
@@ -232,5 +242,6 @@ export function initGraphGlResources(gl: WebGLRenderingContext): GraphGlResource
     uEdgeScale: gl.getUniformLocation(edgeProg, 'u_scale'),
     aEdgePos: gl.getAttribLocation(edgeProg, 'a_pos'),
     aEdgeCol: gl.getAttribLocation(edgeProg, 'a_color'),
+    maxPointSize,
   };
 }

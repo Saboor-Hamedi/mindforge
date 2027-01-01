@@ -1,11 +1,12 @@
 /**
  * @file src/features/graph/GraphSidebar.tsx
- * @description Floating right-side overlay panel inside KnowledgeGraphView.
- * Uses absolute positioning so opening or closing NEVER pushes, shifts, or resizes
- * the graph canvas. Closing unmounts it completely.
+ * @description Compact floating right-side overlay panel inside KnowledgeGraphView.
+ * Uses absolute positioning so opening or closing NEVER pushes or resizes the graph
+ * canvas, arranges all controls in clean two-column grids, and pins the interactive
+ * drag-to-pan minimap at the very bottom across both Controls and Inspect tabs.
  */
-import React, { useEffect } from 'react';
-import { ArrowLeft, ArrowUpRight, Columns2, PanelRightClose } from 'lucide-react';
+import React, { useCallback, useEffect, useRef } from 'react';
+import { ArrowLeft, ArrowUpRight, Columns2, Maximize2, PanelRightClose } from 'lucide-react';
 import { ThemePalette } from '../../types';
 import { hexWithAlpha } from '../../data/themes';
 import { GraphColorBy, GraphNodeFilter } from './graphAnalysis';
@@ -73,7 +74,7 @@ export interface GraphSidebarProps {
   onSetHopDepth: (depth: 1 | 2) => void;
   onExportPng: () => void;
   onExportSvg: () => void;
-  onMinimapClick: (e: React.MouseEvent<HTMLCanvasElement>) => void;
+  onMinimapPan: (clientX: number, clientY: number, commit: boolean) => void;
   onFocusActiveFile: () => void;
   onZoomIn: () => void;
   onZoomOut: () => void;
@@ -143,7 +144,7 @@ export const GraphSidebar: React.FC<GraphSidebarProps> = React.memo(({
   onSetHopDepth,
   onExportPng,
   onExportSvg,
-  onMinimapClick,
+  onMinimapPan,
   onFocusActiveFile,
   onZoomIn,
   onZoomOut,
@@ -159,9 +160,41 @@ export const GraphSidebar: React.FC<GraphSidebarProps> = React.memo(({
   onExcludePath,
   onSidebarBodyChange,
 }) => {
+  const minimapDraggingRef = useRef(false);
+
   useEffect(() => {
-    if (activeTab === 'controls') onSidebarBodyChange?.();
-  }, [activeTab, onSidebarBodyChange]);
+    onSidebarBodyChange?.();
+  }, [activeTab, nodeCount, onSidebarBodyChange]);
+
+  const handleMinimapPointerDown = useCallback(
+    (e: React.PointerEvent<HTMLCanvasElement>) => {
+      if (e.button !== 0) return;
+      e.stopPropagation();
+      minimapDraggingRef.current = true;
+      e.currentTarget.setPointerCapture(e.pointerId);
+      onMinimapPan(e.clientX, e.clientY, false);
+    },
+    [onMinimapPan]
+  );
+
+  const handleMinimapPointerMove = useCallback(
+    (e: React.PointerEvent<HTMLCanvasElement>) => {
+      if (!minimapDraggingRef.current) return;
+      e.stopPropagation();
+      onMinimapPan(e.clientX, e.clientY, false);
+    },
+    [onMinimapPan]
+  );
+
+  const handleMinimapPointerUp = useCallback(
+    (e: React.PointerEvent<HTMLCanvasElement>) => {
+      if (!minimapDraggingRef.current) return;
+      e.stopPropagation();
+      minimapDraggingRef.current = false;
+      onMinimapPan(e.clientX, e.clientY, true);
+    },
+    [onMinimapPan]
+  );
 
   return (
     <aside
@@ -169,9 +202,9 @@ export const GraphSidebar: React.FC<GraphSidebarProps> = React.memo(({
       onPointerDown={(e) => e.stopPropagation()}
       onWheel={(e) => e.stopPropagation()}
       onContextMenu={(e) => e.stopPropagation()}
-      className="absolute top-3 right-3 bottom-3 z-20 flex w-[272px] max-w-[calc(100%-24px)] flex-col overflow-hidden rounded-[8px]"
+      className="absolute top-2.5 right-2.5 bottom-2.5 z-20 flex w-[224px] max-w-[calc(100%-20px)] flex-col overflow-hidden rounded-[8px]"
       style={{
-        backgroundColor: hexWithAlpha(palette.sidebarBg, palette.isLight ? 0.96 : 0.95),
+        backgroundColor: hexWithAlpha(palette.sidebarBg, palette.isLight ? 0.96 : 0.94),
         border: `1px solid ${hexWithAlpha(palette.border, 0.55)}`,
         boxShadow: palette.isLight
           ? '0 14px 36px -8px rgba(15, 23, 42, 0.16), 0 4px 12px rgba(15, 23, 42, 0.08)'
@@ -180,9 +213,9 @@ export const GraphSidebar: React.FC<GraphSidebarProps> = React.memo(({
         contain: 'layout style',
       }}
     >
-      {/* Top Header */}
+      {/* Compact Header */}
       <div
-        className="flex items-center justify-between gap-2 px-3 py-2.5"
+        className="flex shrink-0 items-center justify-between gap-1.5 px-2.5 py-2"
         style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.35)}` }}
       >
         <div className="flex min-w-0 items-center gap-1.5">
@@ -197,11 +230,11 @@ export const GraphSidebar: React.FC<GraphSidebarProps> = React.memo(({
             <ArrowLeft className="h-3.5 w-3.5" />
           </button>
           <div className="min-w-0 leading-tight">
-            <div className="truncate text-[12px] font-semibold tracking-tight" style={{ color: palette.text }}>
+            <div className="truncate text-[11.5px] font-semibold tracking-tight" style={{ color: palette.text }}>
               {projectProfile.title}
             </div>
-            <div className="truncate font-mono text-[10px] tabular-nums" style={{ color: palette.muted }}>
-              {nodeCount} nodes · {edgeCount} links{excludedCount > 0 ? ` · ${excludedCount} excluded` : ''}
+            <div className="truncate font-mono text-[9.5px] tabular-nums" style={{ color: palette.muted }}>
+              {nodeCount} nodes · {edgeCount} links{excludedCount > 0 ? ` · ${excludedCount} hidden` : ''}
             </div>
           </div>
         </div>
@@ -233,13 +266,13 @@ export const GraphSidebar: React.FC<GraphSidebarProps> = React.memo(({
         </div>
       </div>
 
-      {/* Segmented Sidebar View Switcher */}
+      {/* Two-Column Tab Switcher */}
       <div
-        className="px-3 py-2"
+        className="shrink-0 px-2.5 py-1.5"
         style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.3)}` }}
       >
         <div
-          className="grid grid-cols-2 gap-0.5 rounded-[5px] p-0.5 text-[11px]"
+          className="grid grid-cols-2 gap-0.5 rounded-[5px] p-0.5 text-[10.5px]"
           style={{
             backgroundColor: hexWithAlpha(palette.bg, 0.65),
             border: `1px solid ${hexWithAlpha(palette.border, 0.32)}`,
@@ -259,7 +292,7 @@ export const GraphSidebar: React.FC<GraphSidebarProps> = React.memo(({
           <button
             type="button"
             onClick={() => onSetActiveTab('inspect')}
-            className="flex cursor-pointer items-center justify-center gap-1.5 rounded-[4px] px-2 py-1 font-medium whitespace-nowrap transition-colors"
+            className="flex cursor-pointer items-center justify-center gap-1 rounded-[4px] px-2 py-1 font-medium whitespace-nowrap transition-colors"
             style={{
               backgroundColor: activeTab === 'inspect' ? hexWithAlpha(palette.surface, 0.96) : 'transparent',
               color: activeTab === 'inspect' ? palette.text : palette.muted,
@@ -277,9 +310,9 @@ export const GraphSidebar: React.FC<GraphSidebarProps> = React.memo(({
       </div>
 
       {/* Scrollable Body */}
-      <div className="mf-no-scrollbar flex-1 overflow-y-auto px-3 py-3">
+      <div className="mf-no-scrollbar min-h-0 flex-1 overflow-y-auto px-2.5 py-2.5">
         {activeTab === 'controls' ? (
-          <div className="space-y-4">
+          <div className="space-y-3">
             <SidebarSearchSection
               search={search}
               matchCount={searchMatchCount}
@@ -291,7 +324,7 @@ export const GraphSidebar: React.FC<GraphSidebarProps> = React.memo(({
 
             {selectedNode && (
               <div
-                className="flex items-center justify-between gap-2 rounded-[5px] px-2.5 py-1.5"
+                className="flex items-center justify-between gap-1.5 rounded-[5px] px-2 py-1"
                 style={{
                   backgroundColor: hexWithAlpha(palette.bg, 0.62),
                   border: `1px solid ${hexWithAlpha(palette.border, 0.4)}`,
@@ -306,7 +339,7 @@ export const GraphSidebar: React.FC<GraphSidebarProps> = React.memo(({
                     className="h-2 w-2 shrink-0 rounded-full"
                     style={{ backgroundColor: selectedNode.color }}
                   />
-                  <span className="truncate text-[11px] font-medium" style={{ color: palette.text }}>
+                  <span className="truncate text-[10.5px] font-medium" style={{ color: palette.text }}>
                     {selectedNode.label}
                   </span>
                 </button>
@@ -335,9 +368,10 @@ export const GraphSidebar: React.FC<GraphSidebarProps> = React.memo(({
               onSetLayoutMode={onSetLayoutMode}
               onSetNodeFilter={onSetNodeFilter}
               onSetColorBy={onSetColorBy}
+              onResetLayout={onResetLayout}
             />
 
-            <div style={{ borderTop: `1px solid ${hexWithAlpha(palette.border, 0.28)}` }} />
+            <div style={{ borderTop: `1px solid ${hexWithAlpha(palette.border, 0.26)}` }} />
 
             <LayersDisplaySection
               availableLayerOrder={availableLayerOrder}
@@ -355,20 +389,15 @@ export const GraphSidebar: React.FC<GraphSidebarProps> = React.memo(({
               onExpandAllFolders={onExpandAllFolders}
             />
 
-            <div style={{ borderTop: `1px solid ${hexWithAlpha(palette.border, 0.28)}` }} />
+            <div style={{ borderTop: `1px solid ${hexWithAlpha(palette.border, 0.26)}` }} />
 
             <CameraExportSection
-              nodeCount={nodeCount}
               hasActiveFileNode={hasActiveFileNode}
-              minimapCanvasRef={minimapCanvasRef}
-              zoomLabelRef={zoomLabelRef}
               palette={palette}
-              onMinimapClick={onMinimapClick}
               onFocusActiveFile={onFocusActiveFile}
               onZoomOut={onZoomOut}
               onZoomIn={onZoomIn}
               onFitCamera={onFitCamera}
-              onResetLayout={onResetLayout}
               onExportPng={onExportPng}
               onExportSvg={onExportSvg}
             />
@@ -398,6 +427,63 @@ export const GraphSidebar: React.FC<GraphSidebarProps> = React.memo(({
           />
         )}
       </div>
+
+      {/* Always-Mounted Interactive Minimap Docked at the Very Bottom */}
+      {nodeCount > 0 && (
+        <div
+          className="shrink-0 px-2.5 pt-2 pb-2.5"
+          style={{
+            borderTop: `1px solid ${hexWithAlpha(palette.border, 0.38)}`,
+            backgroundColor: hexWithAlpha(palette.bg, 0.42),
+          }}
+        >
+          <div className="mb-1 flex items-center justify-between gap-2">
+            <span className="text-[10px] font-medium" style={{ color: palette.muted }}>
+              Minimap
+            </span>
+            <div className="flex items-center gap-1">
+              <button
+                ref={zoomLabelRef}
+                type="button"
+                onClick={onFitCamera}
+                data-tooltip="Current zoom — click to fit"
+                data-shortcut="F"
+                className="cursor-pointer rounded-[3px] px-1 py-0.5 font-mono text-[10px] font-medium tabular-nums transition-colors hover:bg-[var(--mf-hover)]"
+                style={{ color: palette.text }}
+              >
+                100%
+              </button>
+              <button
+                type="button"
+                onClick={onFitCamera}
+                data-tooltip="Fit entire graph"
+                data-shortcut="F"
+                className="flex h-4 w-4 cursor-pointer items-center justify-center rounded-[3px] transition-colors hover:bg-[var(--mf-hover)]"
+                style={{ color: palette.muted }}
+              >
+                <Maximize2 className="h-2.5 w-2.5" />
+              </button>
+            </div>
+          </div>
+          <div
+            className="overflow-hidden rounded-[5px]"
+            style={{
+              backgroundColor: hexWithAlpha(palette.bg, 0.86),
+              border: `1px solid ${hexWithAlpha(palette.border, 0.42)}`,
+            }}
+          >
+            <canvas
+              ref={minimapCanvasRef}
+              onPointerDown={handleMinimapPointerDown}
+              onPointerMove={handleMinimapPointerMove}
+              onPointerUp={handleMinimapPointerUp}
+              onPointerCancel={handleMinimapPointerUp}
+              data-tooltip="Click or drag minimap to pan camera"
+              className="block h-[88px] w-full cursor-crosshair touch-none"
+            />
+          </div>
+        </div>
+      )}
     </aside>
   );
 });
