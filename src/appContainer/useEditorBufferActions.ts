@@ -291,12 +291,13 @@ export function useEditorBufferActions({
 
   const handleToggleExcludePath = useCallback(
     (relPath: string, isCurrentlyExcluded: boolean) => {
-      const norm = relPath.replace(/\\/g, '/').replace(/^\/+/, '').replace(/\/+$/, '');
+      const norm = relPath.trim().replace(/\\/g, '/').replace(/^(?:\.\/)+/, '').replace(/^\/+/, '').replace(/\/+$/, '');
+      if (!norm) return;
       const current = settings.excludePatterns ?? [];
       if (isCurrentlyExcluded) {
         const next = current.filter(
           (p) =>
-            p.replace(/\\/g, '/').replace(/^\/+/, '').replace(/\/+$/, '').toLowerCase() !==
+            p.trim().replace(/\\/g, '/').replace(/^(?:\.\/)+/, '').replace(/^\/+/, '').replace(/\/+$/, '').toLowerCase() !==
             norm.toLowerCase()
         );
         if (next.length === current.length) {
@@ -304,13 +305,17 @@ export function useEditorBufferActions({
           return;
         }
         updateSettings({ excludePatterns: next });
-        showToast(`Visible again in Search & AI: ${norm}`);
+        showToast(`Visible again in Search, Graph & AI: ${norm}`);
       } else {
-        const next = current.some((p) => p.toLowerCase() === norm.toLowerCase())
+        const next = current.some(
+          (p) =>
+            p.trim().replace(/\\/g, '/').replace(/^(?:\.\/)+/, '').replace(/^\/+/, '').replace(/\/+$/, '').toLowerCase() ===
+            norm.toLowerCase()
+        )
           ? current
           : [...current, norm];
         updateSettings({ excludePatterns: next });
-        showToast(`Hidden from Search & AI: ${norm}`);
+        showToast(`Hidden from Search, Graph & AI: ${norm}`);
       }
     },
     [settings.excludePatterns, updateSettings, showToast]

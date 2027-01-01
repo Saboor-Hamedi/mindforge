@@ -53,6 +53,7 @@ const SectionLabel: React.FC<{ title: string; right?: React.ReactNode; palette: 
 
 interface SidebarSearchProps {
   search: string;
+  matchCount: number;
   searchInputRef: React.RefObject<HTMLInputElement | null>;
   palette: ThemePalette;
   onSearchChange: (val: string) => void;
@@ -61,6 +62,7 @@ interface SidebarSearchProps {
 
 export const SidebarSearchSection = React.memo<SidebarSearchProps>(({
   search,
+  matchCount,
   searchInputRef,
   palette,
   onSearchChange,
@@ -82,9 +84,18 @@ export const SidebarSearchSection = React.memo<SidebarSearchProps>(({
         if (e.key === 'Enter') onSearchSubmit();
       }}
       placeholder="Locate file or folder ( / )"
+      aria-label="Locate file or folder in graph"
       className="min-w-0 flex-1 bg-transparent text-[11.5px] outline-none"
       style={{ color: palette.text }}
     />
+    {search.trim().length > 0 && (
+      <span
+        className="shrink-0 font-mono text-[10px] tabular-nums"
+        style={{ color: matchCount > 0 ? palette.muted : palette.isLight ? '#B91C1C' : '#F87171' }}
+      >
+        {matchCount}
+      </span>
+    )}
     {search && (
       <button
         type="button"
@@ -138,11 +149,15 @@ export const LayoutFilterColorSection = React.memo<LayoutFilterColorProps>(({
   onSetNodeFilter,
   onSetColorBy,
 }) => {
+  const amberTone = palette.isLight ? '#B45309' : '#FBBF24';
+  const skyTone = palette.isLight ? '#0369A1' : '#38BDF8';
+  const slateTone = palette.isLight ? '#475569' : '#94A3B8';
+
   const filters = [
     { id: 'all' as const, label: 'All', count: 0, tone: palette.accent },
-    { id: 'hotspots' as const, label: 'Hotspots', count: hotspotCount, tone: '#38BDF8' },
-    { id: 'orphans' as const, label: 'Orphans', count: orphanCount, tone: '#94A3B8' },
-    { id: 'cycles' as const, label: 'Cycles', count: cycleCount, tone: '#FBBF24' },
+    { id: 'hotspots' as const, label: 'Hotspots', count: hotspotCount, tone: skyTone },
+    { id: 'orphans' as const, label: 'Orphans', count: orphanCount, tone: slateTone },
+    { id: 'cycles' as const, label: 'Cycles', count: cycleCount, tone: amberTone },
   ];
 
   return (
@@ -194,7 +209,7 @@ export const LayoutFilterColorSection = React.memo<LayoutFilterColorProps>(({
                 style={{
                   backgroundColor: active ? hexWithAlpha(f.tone, 0.15) : hexWithAlpha(palette.bg, 0.5),
                   border: `1px solid ${hexWithAlpha(active ? f.tone : palette.border, active ? 0.48 : 0.32)}`,
-                  color: active ? f.tone : f.id === 'cycles' && cycleCount > 0 ? '#FBBF24' : palette.text,
+                  color: active ? f.tone : f.id === 'cycles' && cycleCount > 0 ? amberTone : palette.text,
                 }}
               >
                 <span>{f.label}</span>
@@ -346,9 +361,9 @@ export const LayersDisplaySection = React.memo<LayersDisplayProps>(({
           disabled={layoutMode !== 'force'}
           className="flex cursor-pointer items-center justify-center gap-1.5 rounded-[5px] px-2 py-1.5 font-medium whitespace-nowrap transition-colors disabled:cursor-not-allowed disabled:opacity-40"
           style={{
-            backgroundColor: showHulls && layoutMode === 'force' ? hexWithAlpha('#2DD4BF', 0.14) : hexWithAlpha(palette.bg, 0.5),
-            border: `1px solid ${hexWithAlpha(showHulls && layoutMode === 'force' ? '#2DD4BF' : palette.border, 0.38)}`,
-            color: showHulls && layoutMode === 'force' ? '#5EEAD4' : palette.muted,
+            backgroundColor: showHulls && layoutMode === 'force' ? hexWithAlpha('#0D9488', 0.14) : hexWithAlpha(palette.bg, 0.5),
+            border: `1px solid ${hexWithAlpha(showHulls && layoutMode === 'force' ? '#0D9488' : palette.border, 0.42)}`,
+            color: showHulls && layoutMode === 'force' ? (palette.isLight ? '#0F766E' : '#5EEAD4') : palette.muted,
           }}
         >
           <Layers className="h-3 w-3 shrink-0" />
@@ -362,9 +377,9 @@ export const LayersDisplaySection = React.memo<LayersDisplayProps>(({
           onClick={onExpandAllFolders}
           className="mt-1.5 flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-[5px] px-2.5 py-1.5 text-[11px] font-medium whitespace-nowrap transition-colors"
           style={{
-            backgroundColor: hexWithAlpha('#38BDF8', 0.14),
-            border: `1px solid ${hexWithAlpha('#38BDF8', 0.35)}`,
-            color: '#7DD3FC',
+            backgroundColor: hexWithAlpha('#0284C7', 0.14),
+            border: `1px solid ${hexWithAlpha('#0284C7', 0.38)}`,
+            color: palette.isLight ? '#0369A1' : '#7DD3FC',
           }}
         >
           <FolderOpen className="h-3.5 w-3.5 shrink-0" />
@@ -644,8 +659,8 @@ export const NodeInspectorSection = React.memo<NodeInspectorSectionProps>(({
           className="flex items-center gap-2 rounded-[5px] px-2.5 py-1.5 text-[11px]"
           style={{
             backgroundColor: hexWithAlpha('#F59E0B', 0.12),
-            border: `1px solid ${hexWithAlpha('#F59E0B', 0.32)}`,
-            color: '#FBBF24',
+            border: `1px solid ${hexWithAlpha('#F59E0B', 0.36)}`,
+            color: palette.isLight ? '#B45309' : '#FBBF24',
           }}
         >
           <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
@@ -658,7 +673,7 @@ export const NodeInspectorSection = React.memo<NodeInspectorSectionProps>(({
           type="button"
           onClick={() => onOpenFile(selectedNode.file!.id)}
           className="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-[5px] py-1.5 text-[11.5px] font-semibold transition-opacity hover:opacity-90"
-          style={{ backgroundColor: palette.accent, color: '#0D1117' }}
+          style={{ backgroundColor: palette.accent, color: palette.isLight ? '#FFFFFF' : '#0D1117' }}
         >
           <span>Switch to Editor Tab</span>
           <ArrowUpRight className="h-3.5 w-3.5" />
@@ -693,7 +708,7 @@ export const NodeInspectorSection = React.memo<NodeInspectorSectionProps>(({
           style={{
             backgroundColor: blastMode ? hexWithAlpha('#F59E0B', 0.16) : hexWithAlpha(palette.bg, 0.6),
             border: `1px solid ${hexWithAlpha(blastMode ? '#F59E0B' : palette.border, 0.42)}`,
-            color: blastMode ? '#FBBF24' : palette.text,
+            color: blastMode ? (palette.isLight ? '#B45309' : '#FBBF24') : palette.text,
           }}
         >
           <Radar className="h-3 w-3 shrink-0" />
@@ -704,9 +719,9 @@ export const NodeInspectorSection = React.memo<NodeInspectorSectionProps>(({
           onClick={onStartPathFromSelected}
           className="flex cursor-pointer items-center justify-center gap-1.5 rounded-[5px] px-2 py-1.5 text-[10.5px] font-medium whitespace-nowrap transition-colors"
           style={{
-            backgroundColor: isPathStart ? hexWithAlpha('#22D3EE', 0.16) : hexWithAlpha(palette.bg, 0.6),
-            border: `1px solid ${hexWithAlpha(isPathStart ? '#22D3EE' : palette.border, 0.42)}`,
-            color: isPathStart ? '#67E8F9' : palette.text,
+            backgroundColor: isPathStart ? hexWithAlpha('#0891B2', 0.16) : hexWithAlpha(palette.bg, 0.6),
+            border: `1px solid ${hexWithAlpha(isPathStart ? '#0891B2' : palette.border, 0.42)}`,
+            color: isPathStart ? (palette.isLight ? '#0E7490' : '#67E8F9') : palette.text,
           }}
         >
           <Route className="h-3 w-3 shrink-0" />

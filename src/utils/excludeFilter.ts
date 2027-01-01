@@ -32,23 +32,28 @@ export const DEFAULT_EXCLUDE_PATTERNS: string[] = [
 interface CompiledPattern {
   isSegment: boolean;
   re: RegExp;
-  prefixLower: string;
+  descendantRe?: RegExp;
 }
 
 const compiledPatternCache = new Map<string, CompiledPattern[]>();
 
-function globToRegex(pattern: string): RegExp {
-  const cleaned = pattern
+/** Normalize user-entered exclude pattern or workspace path cleanly. */
+export function normalizeExcludePattern(raw: string): string {
+  return raw
     .trim()
+    .replace(/\\/g, '/')
+    .replace(/^(?:\.\/)+/, '')
     .replace(/^\/+/, '')
-    .replace(/\/+$/, '')
-    .replace(/^\*\*\//, '');
-  const escaped = cleaned.replace(/[.+^${}()|[\]\\]/g, '\\$&');
-  const regexStr = escaped
+    .replace(/\/+$/, '');
+}
+
+function globBodyToRegexSource(cleaned: string): string {
+  const escaped = cleaned.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return escaped
+    .replace(/\\\*\\\*\//g, '(?:.*/)?')
     .replace(/\\\*\\\*/g, '.*')
     .replace(/\\\*/g, '[^/]*')
     .replace(/\\\?/g, '[^/]');
-  return new RegExp(`^${regexStr}$`, 'i');
 }
 
 function getCompiledPatterns(patterns: string[]): CompiledPattern[] {
@@ -57,15 +62,35 @@ function getCompiledPatterns(patterns: string[]): CompiledPattern[] {
   if (cached) return cached;
   const compiled: CompiledPattern[] = [];
   for (const rawPattern of patterns) {
-    const pat = rawPattern.trim();
-    if (!pat) continue;
-    const stripped = pat.replace(/^\*\*\//, '').replace(/\/\*\*$/, '').replace(/^\/+/, '').replace(/\/+$/, '');
+    const normalized = normalizeExcludePattern(rawPattern);
+    if (!normalized) continue;
+    const hasLeadingDoubleStar = normalized.startsWith('**/');
+    const stripped = normalized
+      .replace(/^(?:\*\*\/)+/, '')
+      .replace(/(?:\/\*\*)+$/, '')
+      .replace(/^\/+/, '')
+      .replace(/\/+$/, '');
     if (!stripped) continue;
-    compiled.push({
-      isSegment: !stripped.includes('/'),
-      re: globToRegex(stripped),
-      prefixLower: `${stripped.toLowerCase()}/`,
-    });
+
+    const isSegment = !stripped.includes('/');
+    const body = globBodyToRegexSource(stripped);
+    try {
+      if (isSegment) {
+        compiled.push({
+          isSegment: true,
+          re: new RegExp(`^${body}$`, 'i'),
+        });
+      } else {
+        const prefix = hasLeadingDoubleStar ? '(?:.*/)?' : '';
+        compiled.push({
+          isSegment: false,
+          re: new RegExp(`^${prefix}${body}$`, 'i'),
+          descendantRe: new RegExp(`^${prefix}${body}/`, 'i'),
+        });
+      }
+    } catch {
+      // Skip malformed pattern cleanly without disrupting workspace rendering
+    }
   }
   if (compiledPatternCache.size > 64) compiledPatternCache.clear();
   compiledPatternCache.set(key, compiled);
@@ -74,10 +99,9 @@ function getCompiledPatterns(patterns: string[]): CompiledPattern[] {
 
 function matchesCompiled(rawPath: string, compiled: CompiledPattern[]): boolean {
   if (compiled.length === 0) return false;
-  const normalized = rawPath.replace(/\\/g, '/').replace(/^\/+/, '').replace(/\/+$/, '');
+  const normalized = normalizeExcludePattern(rawPath);
   if (!normalized) return false;
   const segments = normalized.split('/');
-  const normLower = normalized.toLowerCase();
 
   for (let i = 0; i < compiled.length; i++) {
     const pat = compiled[i];
@@ -86,7 +110,9 @@ function matchesCompiled(rawPath: string, compiled: CompiledPattern[]): boolean 
         if (pat.re.test(segments[s])) return true;
       }
     } else {
-      if (pat.re.test(normalized) || normLower.startsWith(pat.prefixLower)) return true;
+      if (pat.re.test(normalized) || (pat.descendantRe && pat.descendantRe.test(normalized))) {
+        return true;
+      }
     }
   }
   return false;
@@ -94,7 +120,7 @@ function matchesCompiled(rawPath: string, compiled: CompiledPattern[]): boolean 
 
 /**
  * Matches a workspace path against VS Code-style exclude patterns
- * (e.g. `node_modules`, `.git`, `.gitignore`, `**\/node_modules`, `*.lock`, `.env*`).
+ * (e.g. `node_modules`, `.git`, `.gitignore`, `**\/node_modules`, `packages/*\/dist`, `*.lock`, `.env*`).
  */
 export function isPathExcluded(rawPath: string, patterns: string[]): boolean {
   if (!patterns || patterns.length === 0) return false;
@@ -117,7 +143,31 @@ export function filterVisibleNodes(
   const compiled = getCompiledPatterns(excludePatterns);
   if (compiled.length === 0) return nodes;
   const pathMap = precomputedPathMap ?? buildNodePathMap(nodes);
-  return nodes.filter((n) => !matchesCompiled(pathMap.get(n.id) ?? n.name, compiled));
+  const nodeById = new Map<string, WorkspaceNode>();
+  for (let i = 0; i < nodes.length; i++) nodeById.set(nodes[i].id, nodes[i]);
+
+  // Enforce strict ancestor-chain exclusion so no child leaks if any parent folder is excluded
+  const excludedMemo = new Map<string, boolean>();
+  const isNodeExcluded = (id: string, depth = 0): boolean => {
+    const cached = excludedMemo.get(id);
+    if (cached !== undefined) return cached;
+    if (depth > 64) return false;
+    const node = nodeById.get(id);
+    if (!node) return false;
+    const fullPath = pathMap.get(id) ?? node.name;
+    if (matchesCompiled(fullPath, compiled) || matchesCompiled(node.name, compiled)) {
+      excludedMemo.set(id, true);
+      return true;
+    }
+    if (node.parentId && isNodeExcluded(node.parentId, depth + 1)) {
+      excludedMemo.set(id, true);
+      return true;
+    }
+    excludedMemo.set(id, false);
+    return false;
+  };
+
+  return nodes.filter((n) => !isNodeExcluded(n.id));
 }
 
 const LEGACY_INTERNAL_DOC_IDS = new Set([
@@ -212,13 +262,14 @@ export function countExcludedNodes(
   }
   const pathMap = precomputedPathMap ?? buildNodePathMap(nodes);
   const userNodes = filterWorkspaceUserNodes(nodes, pathMap);
+  const visibleIds = new Set(filterVisibleNodes(userNodes, excludePatterns, pathMap).map((n) => n.id));
   let hiddenFolders = 0;
   let hiddenFiles = 0;
   const hiddenPaths: string[] = [];
   for (let i = 0; i < userNodes.length; i++) {
     const n = userNodes[i];
-    const p = pathMap.get(n.id) ?? n.name;
-    if (matchesCompiled(p, compiled)) {
+    if (!visibleIds.has(n.id)) {
+      const p = pathMap.get(n.id) ?? n.name;
       if (n.kind === 'folder') hiddenFolders++;
       else hiddenFiles++;
       hiddenPaths.push(p);

@@ -462,15 +462,20 @@ export function AppContainer() {
           const moved = prevTabs[existingIdx];
           const without = [...prevTabs.slice(0, existingIdx), ...prevTabs.slice(existingIdx + 1)];
           const nextGIdx = Math.max(0, gIdx - 1);
+          const nextTabs = [...without.slice(0, nextGIdx), moved, ...without.slice(nextGIdx)];
+          graphTabIndexRef.current = nextGIdx;
+          tabsRefForGraph.current = nextTabs;
           setGraphTabIndex(nextGIdx);
-          setTabs([...without.slice(0, nextGIdx), moved, ...without.slice(nextGIdx)]);
+          setTabs(nextTabs);
         }
       } else {
         const newTab: OpenTab = { fileId, title: found.name, path: found.path, isDirty: false };
         setTabs((prev) => {
           if (prev.some((t) => t.fileId === fileId)) return prev;
           const insertAt = isGraphPinned ? Math.max(0, Math.min(graphTabIndexRef.current, prev.length)) : prev.length;
-          return [...prev.slice(0, insertAt), newTab, ...prev.slice(insertAt)];
+          const nextTabs = [...prev.slice(0, insertAt), newTab, ...prev.slice(insertAt)];
+          tabsRefForGraph.current = nextTabs;
+          return nextTabs;
         });
       }
 

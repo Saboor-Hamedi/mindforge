@@ -17,6 +17,15 @@ import {
   resolveNodeColor,
 } from '../src/features/graph/graphAnalysis';
 import { SpatialHashGrid } from '../src/utils/graphSpatial';
+import {
+  countExcludedNodes,
+  filterVisibleFiles,
+  filterVisibleNodes,
+  filterWorkspaceUserFiles,
+  filterWorkspaceUserNodes,
+  isPathExcluded,
+} from '../src/utils/excludeFilter';
+import { buildNodePathMap } from '../src/utils/workspace';
 import { FileWithPath, WorkspaceNode } from '../src/types';
 
 function makeSyntheticWorkspace(fileCount: number): { nodes: WorkspaceNode[]; files: FileWithPath[] } {
@@ -220,4 +229,103 @@ test('resolveNodeColor supports size, git, and folder modes; extractCodePeek ret
 
   const binaryPeek = extractCodePeek({ ...files[0], content: 'data:image/png;base64,iVBORw0KGgo=' });
   assert.deepEqual(binaryPeek, ['[Binary / image asset]']);
+});
+
+test('excludeFilter handles ./, backslashes, **/ globs, and descendants inside wildcard folders', () => {
+  const patterns = ['./dist', 'packages/*/generated', 'src\\secrets.ts', '**/__fixtures__/**', '*.lock'];
+  assert.equal(isPathExcluded('dist/bundle.js', patterns), true);
+  assert.equal(isPathExcluded('./dist/nested/app.js', patterns), true);
+  assert.equal(isPathExcluded('packages/web/generated', patterns), true);
+  assert.equal(isPathExcluded('packages/web/generated/schema.ts', patterns), true);
+  assert.equal(isPathExcluded('packages/web/src/app.ts', patterns), false);
+  assert.equal(isPathExcluded('src/secrets.ts', patterns), true);
+  assert.equal(isPathExcluded('src/secrets.ts.bak', patterns), false);
+  assert.equal(isPathExcluded('apps/api/tests/__fixtures__/seed.sql', patterns), true);
+  assert.equal(isPathExcluded('yarn.lock', patterns), true);
+});
+
+test('excluded folders, wildcard descendants, and emptied folders never appear or form hulls in graph', () => {
+  const now = new Date().toISOString();
+  const nodes: WorkspaceNode[] = [
+    { id: 'd_src', name: 'src', kind: 'folder', parentId: null, createdAt: now, updatedAt: now },
+    { id: 'd_pkg', name: 'packages', kind: 'folder', parentId: null, createdAt: now, updatedAt: now },
+    { id: 'd_web', name: 'web', kind: 'folder', parentId: 'd_pkg', createdAt: now, updatedAt: now },
+    { id: 'd_gen', name: 'generated', kind: 'folder', parentId: 'd_web', createdAt: now, updatedAt: now },
+    { id: 'd_secret_only', name: 'secrets', kind: 'folder', parentId: null, createdAt: now, updatedAt: now },
+    {
+      id: 'f_app',
+      name: 'app.ts',
+      kind: 'file',
+      language: 'typescript',
+      parentId: 'd_src',
+      content: "import { gen } from '../packages/web/generated/api';\nexport const run = () => gen();\n",
+      createdAt: now,
+      updatedAt: now,
+    },
+    {
+      id: 'f_gen',
+      name: 'api.ts',
+      kind: 'file',
+      language: 'typescript',
+      parentId: 'd_gen',
+      content: 'export const gen = () => 1;\n',
+      createdAt: now,
+      updatedAt: now,
+    },
+    {
+      id: 'f_env',
+      name: '.env.local',
+      kind: 'file',
+      language: 'text',
+      parentId: 'd_secret_only',
+      content: 'API_KEY=secret\n',
+      createdAt: now,
+      updatedAt: now,
+    },
+  ];
+  const files: FileWithPath[] = [
+    { ...nodes[5], path: 'src/app.ts', content: nodes[5].content! } as FileWithPath,
+    { ...nodes[6], path: 'packages/web/generated/api.ts', content: nodes[6].content! } as FileWithPath,
+    { ...nodes[7], path: 'secrets/.env.local', content: nodes[7].content! } as FileWithPath,
+  ];
+
+  const patterns = ['packages/*/generated', '.env*'];
+  const pathMap = buildNodePathMap(nodes);
+  const userNodes = filterWorkspaceUserNodes(nodes, pathMap);
+  const visibleNodes = filterVisibleNodes(userNodes, patterns, pathMap);
+  const visibleIds = new Set(visibleNodes.map((n) => n.id));
+  const visibleFiles = filterVisibleFiles(filterWorkspaceUserFiles(files), patterns).filter((f) =>
+    visibleIds.has(f.id)
+  );
+
+  // Prune folders without any visible file descendants (matching KnowledgeGraphView)
+  const keepIds = new Set<string>();
+  const nodeById = new Map(visibleNodes.map((n) => [n.id, n]));
+  for (const f of visibleFiles) {
+    keepIds.add(f.id);
+    let pid = f.parentId ?? null;
+    while (pid) {
+      if (keepIds.has(pid)) break;
+      const parent = nodeById.get(pid);
+      if (!parent) break;
+      keepIds.add(pid);
+      pid = parent.parentId ?? null;
+    }
+  }
+  const prunedNodes = visibleNodes.filter((n) => n.kind !== 'folder' || keepIds.has(n.id));
+  const topo = buildGraphTopology(prunedNodes, visibleFiles, prunedNodes, '#7AA2F7', pathMap);
+  const active = buildActiveGraph(topo, new Set());
+
+  assert.ok(active.idxMap.has('f_app'));
+  assert.ok(active.idxMap.has('d_src'));
+  assert.ok(!active.idxMap.has('d_gen'), 'excluded wildcard folder must not appear');
+  assert.ok(!active.idxMap.has('f_gen'), 'file inside excluded wildcard folder must not appear');
+  assert.ok(!active.idxMap.has('f_env'), 'excluded file must not appear');
+  assert.ok(!active.idxMap.has('d_secret_only'), 'folder with only excluded files must not linger or draw a hull');
+  assert.ok(!active.idxMap.has('d_web'), 'parent folder emptied by exclusion must not linger');
+  assert.ok(!active.clusters.some((c) => c.label === 'generated' || c.label === 'secrets'));
+
+  const counts = countExcludedNodes(nodes, patterns, pathMap);
+  assert.equal(counts.hiddenFolders, 1);
+  assert.equal(counts.hiddenFiles, 2);
 });

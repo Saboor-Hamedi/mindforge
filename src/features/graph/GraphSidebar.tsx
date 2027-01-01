@@ -4,7 +4,7 @@
  * Consolidates all graph controls, search, minimap, camera, export, and node
  * inspection into a single collapsible panel with zero canvas crowding.
  */
-import React, { useEffect, useState } from 'react';
+import React, { useEffect } from 'react';
 import { ArrowLeft, ArrowUpRight, PanelRightClose } from 'lucide-react';
 import { ThemePalette } from '../../types';
 import { hexWithAlpha } from '../../data/themes';
@@ -23,13 +23,17 @@ export type GraphSidebarTab = 'controls' | 'inspect';
 
 export interface GraphSidebarProps {
   projectProfile: { title: string; subtitle: string };
+  activeTab: GraphSidebarTab;
+  onSetActiveTab: (tab: GraphSidebarTab) => void;
   nodeCount: number;
   edgeCount: number;
+  excludedCount: number;
   cycleCount: number;
   hotspotCount: number;
   orphanCount: number;
   collapsedCount: number;
   search: string;
+  searchMatchCount: number;
   searchInputRef: React.RefObject<HTMLInputElement | null>;
   minimapCanvasRef: React.RefObject<HTMLCanvasElement | null>;
   zoomLabelRef: React.RefObject<HTMLButtonElement | null>;
@@ -86,13 +90,17 @@ export interface GraphSidebarProps {
 
 export const GraphSidebar: React.FC<GraphSidebarProps> = React.memo(({
   projectProfile,
+  activeTab,
+  onSetActiveTab,
   nodeCount,
   edgeCount,
+  excludedCount,
   cycleCount,
   hotspotCount,
   orphanCount,
   collapsedCount,
   search,
+  searchMatchCount,
   searchInputRef,
   minimapCanvasRef,
   zoomLabelRef,
@@ -146,8 +154,6 @@ export const GraphSidebar: React.FC<GraphSidebarProps> = React.memo(({
   onFocusNode,
   onSidebarBodyChange,
 }) => {
-  const [activeTab, setActiveTab] = useState<GraphSidebarTab>('controls');
-
   // Wake canvas minimap & zoom label immediately whenever Controls tab mounts
   useEffect(() => {
     if (activeTab === 'controls') onSidebarBodyChange?.();
@@ -184,7 +190,7 @@ export const GraphSidebar: React.FC<GraphSidebarProps> = React.memo(({
               {projectProfile.title}
             </div>
             <div className="truncate font-mono text-[10px] tabular-nums" style={{ color: palette.muted }}>
-              {nodeCount} nodes · {edgeCount} links
+              {nodeCount} nodes · {edgeCount} links{excludedCount > 0 ? ` · ${excludedCount} excluded` : ''}
             </div>
           </div>
         </div>
@@ -214,7 +220,7 @@ export const GraphSidebar: React.FC<GraphSidebarProps> = React.memo(({
         >
           <button
             type="button"
-            onClick={() => setActiveTab('controls')}
+            onClick={() => onSetActiveTab('controls')}
             className="cursor-pointer rounded-[4px] px-2 py-1 font-medium whitespace-nowrap transition-colors"
             style={{
               backgroundColor: activeTab === 'controls' ? hexWithAlpha(palette.surface, 0.96) : 'transparent',
@@ -225,7 +231,7 @@ export const GraphSidebar: React.FC<GraphSidebarProps> = React.memo(({
           </button>
           <button
             type="button"
-            onClick={() => setActiveTab('inspect')}
+            onClick={() => onSetActiveTab('inspect')}
             className="flex cursor-pointer items-center justify-center gap-1.5 rounded-[4px] px-2 py-1 font-medium whitespace-nowrap transition-colors"
             style={{
               backgroundColor: activeTab === 'inspect' ? hexWithAlpha(palette.surface, 0.96) : 'transparent',
@@ -249,6 +255,7 @@ export const GraphSidebar: React.FC<GraphSidebarProps> = React.memo(({
           <div className="space-y-4">
             <SidebarSearchSection
               search={search}
+              matchCount={searchMatchCount}
               searchInputRef={searchInputRef}
               palette={palette}
               onSearchChange={onSearchChange}
@@ -265,7 +272,7 @@ export const GraphSidebar: React.FC<GraphSidebarProps> = React.memo(({
               >
                 <button
                   type="button"
-                  onClick={() => setActiveTab('inspect')}
+                  onClick={() => onSetActiveTab('inspect')}
                   className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left"
                 >
                   <span

@@ -345,7 +345,7 @@ export const Setting: React.FC<SettingProps> = React.memo(({
   };
 
   const normalizeExcludePath = (raw: string) =>
-    raw.trim().replace(/\\/g, '/').replace(/^\/+/, '').replace(/\/+$/, '');
+    raw.trim().replace(/\\/g, '/').replace(/^(?:\.\/)+/, '').replace(/^\/+/, '').replace(/\/+$/, '');
 
   const toggleExcludePattern = (pattern: string) => {
     const norm = normalizeExcludePath(pattern);
@@ -371,13 +371,13 @@ export const Setting: React.FC<SettingProps> = React.memo(({
         return;
       }
       onUpdateSettings({ excludePatterns: next });
-      onStatusToast?.(`Visible again in Search & AI: ${norm}`);
+      onStatusToast?.(`Visible again in Search, Graph & AI: ${norm}`);
     } else {
       const next = current.some((p) => normalizeExcludePath(p).toLowerCase() === norm.toLowerCase())
         ? current
         : [...current, norm];
       onUpdateSettings({ excludePatterns: next });
-      onStatusToast?.(`Hidden from Search & AI: ${norm}`);
+      onStatusToast?.(`Hidden from Search, Graph & AI: ${norm}`);
     }
   };
 
@@ -387,7 +387,7 @@ export const Setting: React.FC<SettingProps> = React.memo(({
     const current = settings.excludePatterns ?? [];
     if (!current.some((p) => normalizeExcludePath(p).toLowerCase() === cleaned.toLowerCase())) {
       onUpdateSettings({ excludePatterns: [...current, cleaned] });
-      onStatusToast?.(`Hidden from Search & AI: ${cleaned}`);
+      onStatusToast?.(`Hidden from Search, Graph & AI: ${cleaned}`);
     }
     setCustomExcludeDraft('');
   };

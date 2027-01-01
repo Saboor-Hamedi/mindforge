@@ -15,6 +15,7 @@ import {
   filterVisibleNodes,
   filterWorkspaceUserFiles,
   filterWorkspaceUserNodes,
+  isPathExcluded,
 } from '../utils/excludeFilter';
 import { isBinaryOrDataUriFile } from '../features/agent/mentorMemory';
 import { BarnesHutEngine, LabelOccupancyGrid, SpatialHashGrid } from '../utils/graphSpatial';
@@ -49,7 +50,7 @@ import {
   GraphSimState,
   startGraphRenderLoop,
 } from '../features/graph/graphRenderLoop';
-import { GraphSidebar } from '../features/graph/GraphSidebar';
+import { GraphSidebar, GraphSidebarTab } from '../features/graph/GraphSidebar';
 
 interface KnowledgeGraphViewProps {
   isActive?: boolean;
@@ -117,6 +118,7 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
   const initialPrefs = useMemo(() => loadGraphPrefs(workspaceRootPath), [workspaceRootPath]);
 
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(() => initialPrefs?.sidebarOpen ?? false);
+  const [sidebarTab, setSidebarTab] = useState<GraphSidebarTab>('controls');
   const [search, setSearch] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [disabledLayers, setDisabledLayers] = useState<Set<GraphEdgeKind>>(new Set());
@@ -169,18 +171,27 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
   const activeExcludeInput = frozenInputRef.current.excludePatterns;
   const initialHighlightRef = useRef(palette.highlight);
 
-  const { visibleFiles, fullTopology } = useMemo(() => {
+  const { visibleFiles, fullTopology, excludedCount } = useMemo(() => {
     const pathMap = buildNodePathMap(activeNodesInput);
     const userNodes = filterWorkspaceUserNodes(activeNodesInput, pathMap);
     const filteredNodes = filterVisibleNodes(userNodes, activeExcludeInput, pathMap);
-    const userFiles = filterWorkspaceUserFiles(activeFilesInput);
-    const textVisibleFiles = filterVisibleFiles(userFiles, activeExcludeInput).filter(
-      (f) => !isBinaryOrDataUriFile(f.path, f.content)
-    );
-
-    const keepIds = new Set<string>();
+    const visibleNodeIdSet = new Set<string>();
     const nodeById = new Map<string, WorkspaceNode>();
-    for (const n of filteredNodes) nodeById.set(n.id, n);
+    for (const n of filteredNodes) {
+      visibleNodeIdSet.add(n.id);
+      nodeById.set(n.id, n);
+    }
+
+    const userFiles = filterWorkspaceUserFiles(activeFilesInput);
+    const textVisibleFiles = filterVisibleFiles(userFiles, activeExcludeInput).filter((f) => {
+      if (!visibleNodeIdSet.has(f.id)) return false;
+      const mappedPath = pathMap.get(f.id);
+      if (mappedPath && isPathExcluded(mappedPath, activeExcludeInput)) return false;
+      return !isBinaryOrDataUriFile(f.path, f.content);
+    });
+
+    // Keep ONLY non-excluded folders that have at least one visible, non-excluded file descendant
+    const keepIds = new Set<string>();
     for (const f of textVisibleFiles) {
       keepIds.add(f.id);
       let pid = f.parentId ?? null;
@@ -195,8 +206,12 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
       }
     }
     const prunedNodes = filteredNodes.filter((n) => n.kind !== 'folder' || keepIds.has(n.id));
-    const topo = buildGraphTopology(prunedNodes, textVisibleFiles, activeNodesInput, initialHighlightRef.current, pathMap);
-    return { visibleFiles: textVisibleFiles, fullTopology: topo };
+    const topo = buildGraphTopology(prunedNodes, textVisibleFiles, prunedNodes, initialHighlightRef.current, pathMap);
+    return {
+      visibleFiles: textVisibleFiles,
+      fullTopology: topo,
+      excludedCount: Math.max(0, userNodes.length - filteredNodes.length),
+    };
   }, [activeNodesInput, activeFilesInput, activeExcludeInput]);
 
   const projectProfile = useMemo(() => summarizeProjectProfile(visibleFiles), [visibleFiles]);
@@ -431,6 +446,20 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
     simRef.current.selectedIdx = selectedId ? (graph.idxMap.get(selectedId) ?? -1) : -1;
     wakeLoop();
   }, [selectedId, graph.idxMap, wakeLoop]);
+
+  // Clear stale selection or path endpoints whenever excluded/deleted nodes leave the graph.
+  useEffect(() => {
+    if (selectedId && !fullTopology.nodeIndex.has(selectedId)) {
+      setSelectedId(null);
+      setBlastMode(false);
+    }
+    if (pathStartId && !fullTopology.nodeIndex.has(pathStartId)) {
+      setPathStartId(null);
+      setPathEndId(null);
+    } else if (pathEndId && !fullTopology.nodeIndex.has(pathEndId)) {
+      setPathEndId(null);
+    }
+  }, [fullTopology.nodeIndex, selectedId, pathStartId, pathEndId]);
 
   // Pre-warm layout ONLY when workspace topology or resetTick changes.
   useEffect(() => {
@@ -776,12 +805,26 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
     });
   }, []);
 
-  const handleSearchSubmit = useCallback(() => {
-    const q = searchRef.current.trim().toLowerCase();
-    if (!q) return;
-    const hit = graphRef.current.nodes.find(
+  const searchMatches = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return [] as GraphNode[];
+    return graph.nodes.filter(
       (n) => n.label.toLowerCase().includes(q) || n.path.toLowerCase().includes(q)
     );
+  }, [search, graph.nodes]);
+
+  const searchMatchesRef = useRef<GraphNode[]>(searchMatches);
+  searchMatchesRef.current = searchMatches;
+  const searchCycleIdxRef = useRef(0);
+  useEffect(() => {
+    searchCycleIdxRef.current = 0;
+  }, [search]);
+
+  const handleSearchSubmit = useCallback(() => {
+    const matches = searchMatchesRef.current;
+    if (matches.length === 0) return;
+    const hit = matches[searchCycleIdxRef.current % matches.length];
+    searchCycleIdxRef.current = (searchCycleIdxRef.current + 1) % matches.length;
     if (hit) focusNodeById(hit.id);
   }, [focusNodeById]);
 
@@ -833,6 +876,7 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
       if (e.key === '/') {
         e.preventDefault();
         setSidebarOpen(true);
+        setSidebarTab('controls');
         window.requestAnimationFrame(() => searchInputRef.current?.focus());
       } else if (e.key.toLowerCase() === 'f') {
         e.preventDefault();
@@ -1076,23 +1120,39 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
     }
   };
 
-  const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    const rect = getPointerRect();
-    if (!rect) return;
+  const handlePointerCancel = () => {
     const sim = simRef.current;
-    const zoomFactor = Math.exp(-Math.max(-240, Math.min(240, e.deltaY)) * 0.0016);
-    const nextScale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, sim.targetScale * zoomFactor));
-    const mx = e.clientX - rect.left - rect.width * 0.5;
-    const my = e.clientY - rect.top - rect.height * 0.5;
-    const worldX = mx / sim.targetScale + sim.targetCamX;
-    const worldY = my / sim.targetScale + sim.targetCamY;
-    sim.targetScale = nextScale;
-    sim.targetCamX = worldX - mx / nextScale;
-    sim.targetCamY = worldY - my / nextScale;
-    wakeLoop();
-    schedulePersistPrefs();
+    if (sim.isPanning || sim.dragIdx !== -1) {
+      sim.isPanning = false;
+      sim.dragIdx = -1;
+      wakeLoop();
+    }
   };
+
+  // Attach native non-passive wheel listener so preventDefault never triggers passive listener warnings.
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+    const onNativeWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const rect = cachedPointerRectRef.current ?? container.getBoundingClientRect();
+      cachedPointerRectRef.current = rect;
+      const sim = simRef.current;
+      const zoomFactor = Math.exp(-Math.max(-240, Math.min(240, e.deltaY)) * 0.0016);
+      const nextScale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, sim.targetScale * zoomFactor));
+      const mx = e.clientX - rect.left - rect.width * 0.5;
+      const my = e.clientY - rect.top - rect.height * 0.5;
+      const worldX = mx / sim.targetScale + sim.targetCamX;
+      const worldY = my / sim.targetScale + sim.targetCamY;
+      sim.targetScale = nextScale;
+      sim.targetCamX = worldX - mx / nextScale;
+      sim.targetCamY = worldY - my / nextScale;
+      wakeLoop();
+      schedulePersistPrefs();
+    };
+    container.addEventListener('wheel', onNativeWheel, { passive: false });
+    return () => container.removeEventListener('wheel', onNativeWheel);
+  }, [schedulePersistPrefs, wakeLoop]);
 
   const selectedNode = useMemo(
     () => (selectedId ? graph.nodes.find((n) => n.id === selectedId) ?? null : null),
@@ -1158,10 +1218,10 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerCancel}
           onPointerLeave={handlePointerLeave}
           onContextMenu={handleContextMenu}
           onDoubleClick={handleDoubleClick}
-          onWheel={handleWheel}
           className="relative h-full w-full flex-1 cursor-grab active:cursor-grabbing"
           style={{
             backgroundImage: `radial-gradient(${hexWithAlpha(palette.border, 0.28)} 1px, transparent 1px)`,
@@ -1171,6 +1231,21 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
           <canvas ref={edgeCanvasRef} className="pointer-events-none absolute inset-0" />
           <canvas ref={glCanvasRef} className="pointer-events-none absolute inset-0" />
           <canvas ref={labelCanvasRef} className="pointer-events-none absolute inset-0" />
+
+          {graph.nodes.length === 0 && (
+            <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-6">
+              <div className="max-w-xs text-center">
+                <div className="text-[13px] font-semibold" style={{ color: palette.text }}>
+                  {excludedCount > 0 ? 'All workspace files are excluded' : 'No files to graph yet'}
+                </div>
+                <p className="mt-1 text-[11.5px] leading-relaxed" style={{ color: palette.muted }}>
+                  {excludedCount > 0
+                    ? `${excludedCount} hidden item${excludedCount === 1 ? '' : 's'} skipped by your Exclusions rules.`
+                    : 'Create or open a workspace with source files to explore its architecture.'}
+                </p>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Active Shortest-Path Banner (shown only while path finder is armed) */}
@@ -1179,8 +1254,8 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
             className="pointer-events-auto absolute top-3 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2 rounded-[5px] px-3 py-1.5 text-[11px] font-medium"
             style={{
               backgroundColor: hexWithAlpha(palette.sidebarBg, 0.94),
-              border: `1px solid ${hexWithAlpha('#22D3EE', 0.45)}`,
-              color: '#67E8F9',
+              border: `1px solid ${hexWithAlpha('#0891B2', 0.48)}`,
+              color: palette.isLight ? '#0E7490' : '#67E8F9',
             }}
           >
             <Route className="h-3.5 w-3.5 shrink-0" />
@@ -1220,13 +1295,17 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
       {sidebarOpen && (
         <GraphSidebar
           projectProfile={projectProfile}
+          activeTab={sidebarTab}
+          onSetActiveTab={setSidebarTab}
           nodeCount={graph.nodes.length}
           edgeCount={graph.edges.length}
+          excludedCount={excludedCount}
           cycleCount={cycleInfo.cycleCount}
           hotspotCount={depMetrics.hotspotIds.size}
           orphanCount={depMetrics.orphanIds.size}
           collapsedCount={collapsedFolderIds.size}
           search={search}
+          searchMatchCount={searchMatches.length}
           searchInputRef={searchInputRef}
           minimapCanvasRef={minimapCanvasRef}
           zoomLabelRef={zoomLabelRef}

@@ -412,6 +412,8 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): GraphRender
   let prevScale = simRef.current.scale;
   let prevGraphRef = graphRef.current;
   let wasMovingCamera = false;
+  let lastDragTick = '';
+  let wasDragging = false;
 
   const scheduleNextFrame = () => {
     if (disposed || rafId !== 0) return;
@@ -618,8 +620,10 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): GraphRender
     mctx.drawImage(minimapCacheCanvas, 0, 0);
 
     mctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const accentStroke = pal.isLight ? 'rgba(2, 132, 199, 0.9)' : 'rgba(121, 192, 255, 0.85)';
+    const accentFill = pal.isLight ? 'rgba(2, 132, 199, 0.12)' : 'rgba(121, 192, 255, 0.08)';
     if (focusIdx >= 0 && focusIdx < count) {
-      mctx.fillStyle = '#79C0FF';
+      mctx.fillStyle = pal.isLight ? '#0284C7' : '#79C0FF';
       mctx.beginPath();
       mctx.arc(mx(sim.px[focusIdx]), my(sim.py[focusIdx]), 2.8, 0, Math.PI * 2);
       mctx.fill();
@@ -627,8 +631,8 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): GraphRender
 
     const viewW = w / Math.max(0.015, sim.scale);
     const viewH = h / Math.max(0.015, sim.scale);
-    mctx.strokeStyle = 'rgba(121, 192, 255, 0.85)';
-    mctx.fillStyle = 'rgba(121, 192, 255, 0.08)';
+    mctx.strokeStyle = accentStroke;
+    mctx.fillStyle = accentFill;
     mctx.lineWidth = 1;
     mctx.fillRect(mx(sim.camX - viewW * 0.5), my(sim.camY - viewH * 0.5), viewW * mScale, viewH * mScale);
     mctx.strokeRect(mx(sim.camX - viewW * 0.5), my(sim.camY - viewH * 0.5), viewW * mScale, viewH * mScale);
@@ -835,6 +839,28 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): GraphRender
 
     const dragTick =
       sim.dragIdx !== -1 ? `${Math.round(sim.px[sim.dragIdx] ?? 0)}:${Math.round(sim.py[sim.dragIdx] ?? 0)}` : '';
+    const nodeDragged = dragTick !== '' && dragTick !== lastDragTick;
+    const dragJustEnded = wasDragging && sim.dragIdx === -1;
+    lastDragTick = dragTick;
+    wasDragging = sim.dragIdx !== -1;
+
+    if ((nodeDragged || dragJustEnded) && count > 0 && sim.px.length === count) {
+      hullsDirty = true;
+      if (dragJustEnded) {
+        let minX = Infinity;
+        let maxX = -Infinity;
+        let minY = Infinity;
+        let maxY = -Infinity;
+        for (let i = 0; i < count; i++) {
+          if (sim.px[i] < minX) minX = sim.px[i];
+          if (sim.px[i] > maxX) maxX = sim.px[i];
+          if (sim.py[i] < minY) minY = sim.py[i];
+          if (sim.py[i] > maxY) maxY = sim.py[i];
+        }
+        sim.worldBounds = { minX: minX - 80, maxX: maxX + 80, minY: minY - 80, maxY: maxY + 80 };
+      }
+    }
+
     const isMovingCamera = sim.isPanning || isZooming || sim.dragIdx !== -1;
     const movementJustStopped = wasMovingCamera && !isMovingCamera;
     wasMovingCamera = isMovingCamera;
@@ -1418,7 +1444,7 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): GraphRender
     labelCtx.globalAlpha = 1;
 
     // Pass 4: Fast cached minimap (only draws if sidebar minimap is mounted)
-    drawMinimap(sim, g, pal, w, h, dpr, focusIdx, graphReplaced || positionsChanged);
+    drawMinimap(sim, g, pal, w, h, dpr, focusIdx, graphReplaced || positionsChanged || dragJustEnded);
 
     // Keep animating ONLY while physics/camera are actively moving or flow pulses are enabled
     if (sim.energy > 0.003 || camSettling || sim.isPanning || sim.dragIdx !== -1 || (flowOn && flowEdgeCache.length > 0)) {
