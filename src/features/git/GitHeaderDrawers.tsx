@@ -38,6 +38,7 @@ interface GitHeaderDrawersProps {
   branchFilter: string;
   setBranchFilter: (v: string) => void;
   filteredBranches: string[];
+  filteredRemoteBranches?: string[];
   newBranchName: string;
   setNewBranchName: (v: string) => void;
   onCreateBranchSubmit: () => void;
@@ -85,6 +86,7 @@ export const GitHeaderDrawers: React.FC<GitHeaderDrawersProps> = (props) => {
     branchFilter,
     setBranchFilter,
     filteredBranches,
+    filteredRemoteBranches = [],
     newBranchName,
     setNewBranchName,
     onCreateBranchSubmit,
@@ -203,10 +205,10 @@ export const GitHeaderDrawers: React.FC<GitHeaderDrawersProps> = (props) => {
           header={
             <div className="space-y-1.5 px-2 py-1.5">
               <div className="flex items-center justify-between text-[10.5px] font-medium tabular-nums" style={{ color: palette.muted }}>
-                <span>Branches ({gitState.branches.length})</span>
+                <span>Branches ({gitState.branches.length + (gitState.remoteBranches?.length ?? 0)})</span>
                 <span>HEAD → {gitState.branch}</span>
               </div>
-              {gitState.branches.length > 4 && (
+              {gitState.branches.length + (gitState.remoteBranches?.length ?? 0) > 4 && (
                 <input
                   value={branchFilter}
                   onChange={(e) => setBranchFilter(e.target.value)}
@@ -302,6 +304,52 @@ export const GitHeaderDrawers: React.FC<GitHeaderDrawersProps> = (props) => {
               </div>
             );
           })}
+          {filteredRemoteBranches.length > 0 && (
+            <div className="mt-1 pt-1" style={{ borderTop: `1px solid ${hexWithAlpha(palette.border, 0.25)}` }}>
+              <div className="px-2 py-0.5 text-[9.5px] font-medium uppercase tracking-wider opacity-60" style={{ color: palette.muted }}>
+                Remote ({filteredRemoteBranches.length})
+              </div>
+              {filteredRemoteBranches.map((b) => (
+                <div
+                  key={`remote_${b}`}
+                  className="mf-menu-row group flex items-center justify-between gap-1 rounded-[4px] px-2 py-1 font-mono text-[11px]"
+                  style={{ color: hexWithAlpha(palette.text, 0.8) }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onSwitchBranch(b);
+                      setBranchMenuOpen(false);
+                    }}
+                    title={`Checkout remote branch '${b}' as a local tracking branch`}
+                    className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left"
+                  >
+                    <Globe className="h-3 w-3 shrink-0 opacity-65" style={{ color: palette.muted }} />
+                    <span className="truncate">{b}</span>
+                  </button>
+                  {onMergeBranch && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void onMergeBranch(b);
+                        setBranchMenuOpen(false);
+                      }}
+                      title={`Merge '${b}' into '${gitState.branch}'`}
+                      className="shrink-0 cursor-pointer rounded-[3px] p-0.5 opacity-0 transition-opacity group-hover:opacity-100 hover:bg-[var(--mf-hover-strong)]"
+                      style={{ color: palette.accent }}
+                    >
+                      <GitMerge className="h-3 w-3" />
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+          {filteredBranches.length === 0 && filteredRemoteBranches.length === 0 && (
+            <div className="px-2 py-2 text-center text-[10.5px] opacity-65" style={{ color: palette.muted }}>
+              No matching branches
+            </div>
+          )}
         </DropdownContainer>
       </div>
 

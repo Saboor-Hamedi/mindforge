@@ -30,6 +30,7 @@ export interface LocalGitState {
   visibility: 'private' | 'public';
   branch: string;
   branches: string[];
+  remoteBranches?: string[];
   branchHeads?: Record<string, Record<string, string>>;
   conflictPaths?: string[];
   pendingMergeSource?: string | null;
@@ -138,6 +139,7 @@ export function initLocalRepo(
     visibility: opts.visibility ?? 'private',
     branch,
     branches: [branch],
+    remoteBranches: [],
     branchHeads: { [branch]: { ...snap } },
     conflictPaths: [],
     pendingMergeSource: null,
@@ -165,6 +167,7 @@ export function loadLocalGitState(initialFiles: FileWithPath[]): LocalGitState {
       visibility: parsed.visibility === 'public' ? 'public' : 'private',
       branch,
       branches: Array.isArray(parsed.branches) && parsed.branches.length > 0 ? parsed.branches : [branch],
+      remoteBranches: Array.isArray(parsed.remoteBranches) ? parsed.remoteBranches : [],
       branchHeads:
         parsed.branchHeads && typeof parsed.branchHeads === 'object'
           ? parsed.branchHeads

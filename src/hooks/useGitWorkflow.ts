@@ -23,9 +23,11 @@ import {
   AheadBehindCount,
   CommitFileStat,
   DiskGitCommit,
+  getLocalNameFromRemoteBranch,
   GIT_LOG_FORMAT,
   parseAheadBehind,
   parseDiskGitLog,
+  parseGitBranchesOutput,
   parseGitNumstat,
 } from '../features/git/gitCommitGraph';
 
@@ -141,9 +143,9 @@ export function useGitWorkflow({
       const limit = limitOverride ?? diskCommitsLimit;
       setDiskCommitsLoading(true);
       try {
-        const [branchRes, branchesRes, remoteRes, logRes, abRes, conflictRes] = await Promise.all([
+        const [branchRes, refsRes, remoteRes, logRes, abRes, conflictRes] = await Promise.all([
           runNativeGit(['rev-parse', '--abbrev-ref', 'HEAD'], true),
-          runNativeGit(['branch', '--format=%(refname:short)'], true),
+          runNativeGit(['for-each-ref', '--format=%(refname)', 'refs/heads', 'refs/remotes'], true),
           runNativeGit(['remote', 'get-url', 'origin'], true),
           runNativeGit(
             ['log', '--all', '--date-order', `--max-count=${limit + 1}`, `--pretty=format:${GIT_LOG_FORMAT}`],
@@ -165,36 +167,30 @@ export function useGitWorkflow({
 
         const diskBranch =
           branchRes.ok && branchRes.stdout && branchRes.stdout !== 'HEAD' ? branchRes.stdout : null;
-        const diskBranches = branchesRes.ok && branchesRes.stdout
-          ? Array.from(
-              new Set(
-                branchesRes.stdout
-                  .split(/\r?\n/)
-                  .map((b) => b.trim())
-                  .filter(Boolean)
-              )
-            )
-          : null;
+        const parsedRefs =
+          refsRes.ok && refsRes.stdout
+            ? parseGitBranchesOutput(refsRes.stdout, diskBranch)
+            : null;
         const diskRemote = remoteRes.ok && remoteRes.stdout ? remoteRes.stdout : null;
 
-        if (diskBranch || diskBranches || diskRemote !== null) {
+        if (diskBranch || parsedRefs || diskRemote !== null) {
           setGitState((prev) => {
             const nextBranch = diskBranch ?? prev.branch;
-            // Authoritative branch list from disk — eliminates phantom 'main' when repo uses master/custom branches!
-            let nextBranches: string[];
-            if (diskBranches && diskBranches.length > 0) {
-              nextBranches = diskBranches.includes(nextBranch)
-                ? diskBranches
-                : [nextBranch, ...diskBranches];
-            } else {
-              nextBranches = prev.branches.includes(nextBranch)
-                ? prev.branches
-                : [nextBranch, ...prev.branches];
-            }
+            // Authoritative local + remote branch lists from disk — eliminates phantom 'main' and includes origin/* branches.
+            const nextBranches =
+              parsedRefs && parsedRefs.localBranches.length > 0
+                ? parsedRefs.localBranches.includes(nextBranch)
+                  ? parsedRefs.localBranches
+                  : [nextBranch, ...parsedRefs.localBranches]
+                : prev.branches.includes(nextBranch)
+                  ? prev.branches
+                  : [nextBranch, ...prev.branches];
+            const nextRemoteBranches = parsedRefs ? parsedRefs.remoteBranches : (prev.remoteBranches ?? []);
             return {
               ...prev,
               branch: nextBranch,
               branches: nextBranches,
+              remoteBranches: nextRemoteBranches,
               remoteUrl: diskRemote ?? prev.remoteUrl,
               conflictPaths: diskConflicts !== null ? diskConflicts : prev.conflictPaths,
             };
@@ -225,6 +221,7 @@ export function useGitWorkflow({
     setCommitStatsCache({});
     setGitFeedback(null);
     setDiskCommitsLimit(DISK_LOG_PAGE_SIZE);
+    setGitState((prev) => (prev.remoteBranches?.length ? { ...prev, remoteBranches: [] } : prev));
     if (!isTauriRuntime() || !workspaceRootPath) {
       setDiskCommitsLoading(false);
       return;
@@ -407,12 +404,15 @@ export function useGitWorkflow({
         }
       }
       setGitState((prev) => ({ ...prev, lastSyncedAt: new Date().toISOString() }));
+      if (isTauriRuntime()) {
+        await refreshDiskGitInfo();
+      }
       setGitFeedback({ kind: 'success', message: `Synced ${pulledBranch} with ${remote}` });
       showToast(`Pulled latest on ${pulledBranch}`);
     } finally {
       setGitBusy(false);
     }
-  }, [gitState.remoteName, gitState.branch, resolveActiveDiskBranch, runNativeGit, setTerminalOpen, showToast]);
+  }, [gitState.remoteName, gitState.branch, resolveActiveDiskBranch, refreshDiskGitInfo, runNativeGit, setTerminalOpen, showToast]);
 
   const handleFetchGit = useCallback(async () => {
     setGitBusy(true);
@@ -424,7 +424,7 @@ export function useGitWorkflow({
           setGitFeedback({ kind: 'error', message: res.output || 'git fetch failed.' });
           return;
         }
-        await resolveActiveDiskBranch(gitState.branch);
+        await refreshDiskGitInfo();
       }
       setGitState((prev) => ({ ...prev, lastSyncedAt: new Date().toISOString() }));
       setGitFeedback({ kind: 'info', message: 'Fetched latest remote refs.' });
@@ -432,7 +432,7 @@ export function useGitWorkflow({
     } finally {
       setGitBusy(false);
     }
-  }, [gitState.branch, resolveActiveDiskBranch, runNativeGit, showToast]);
+  }, [refreshDiskGitInfo, runNativeGit, showToast]);
 
   const handleCommitGit = useCallback(
     async (message: string, opts?: { amend?: boolean; pushAfter?: boolean }) => {
@@ -583,12 +583,18 @@ export function useGitWorkflow({
         },
       }));
       if (isTauriRuntime()) {
-        void runNativeGit(['checkout', '-b', clean]);
+        void runNativeGit(['checkout', '-b', clean]).then((res) => {
+          if (!res.ok) {
+            setGitFeedback({ kind: 'error', message: res.output || `Failed to create '${clean}'.` });
+            showToast(`Failed to create '${clean}'`);
+          }
+          void refreshDiskGitInfo();
+        });
       }
       setGitFeedback({ kind: 'info', message: `Created & switched to branch '${clean}'` });
       showToast(`Switched to new branch '${clean}'`);
     },
-    [visibleFiles, runNativeGit, showToast]
+    [visibleFiles, runNativeGit, refreshDiskGitInfo, showToast]
   );
 
   const handleSwitchBranch = useCallback(
@@ -598,22 +604,59 @@ export function useGitWorkflow({
         showToast('Resolve merge conflicts first');
         return;
       }
+      const isRemote = (gitState.remoteBranches ?? []).includes(branchName);
+      const localTarget = isRemote ? getLocalNameFromRemoteBranch(branchName) : branchName;
+
+      if (isTauriRuntime()) {
+        setGitBusy(true);
+        const args = isRemote && !gitState.branches.includes(localTarget)
+          ? ['checkout', '--track', branchName]
+          : ['checkout', localTarget];
+        void runNativeGit(args)
+          .then(async (res) => {
+            if (!res.ok) {
+              setGitFeedback({ kind: 'error', message: res.output || `Failed to checkout '${branchName}'.` });
+              showToast(`Checkout failed: ${branchName}`);
+              return;
+            }
+            const snap = buildSnapshotFromFiles(visibleFiles);
+            setGitState((prev) => ({
+              ...prev,
+              branch: localTarget,
+              branches: prev.branches.includes(localTarget) ? prev.branches : [localTarget, ...prev.branches],
+              remoteBranches: isRemote
+                ? (prev.remoteBranches ?? []).filter((r) => r !== branchName)
+                : prev.remoteBranches,
+              branchHeads: {
+                ...(prev.branchHeads ?? {}),
+                [prev.branch]: snap,
+              },
+            }));
+            await refreshDiskGitInfo();
+            setGitFeedback({
+              kind: 'success',
+              message: isRemote ? `Tracking '${branchName}' on '${localTarget}'` : `Switched to '${localTarget}'`,
+            });
+            showToast(`Branch: ${localTarget}`);
+          })
+          .finally(() => setGitBusy(false));
+        return;
+      }
+
       const snap = buildSnapshotFromFiles(visibleFiles);
       setGitState((prev) => ({
         ...prev,
-        branch: branchName,
+        branch: localTarget,
+        branches: prev.branches.includes(localTarget) ? prev.branches : [localTarget, ...prev.branches],
         branchHeads: {
           ...(prev.branchHeads ?? {}),
           [prev.branch]: snap,
         },
       }));
-      if (isTauriRuntime()) {
-        void runNativeGit(['checkout', branchName]);
-      }
-      setGitFeedback({ kind: 'info', message: `Switched to '${branchName}'` });
-      showToast(`Branch: ${branchName}`);
+      setGitFeedback({ kind: 'info', message: `Switched to '${localTarget}'` });
+      showToast(`Branch: ${localTarget}`);
     },
-    [gitState.conflictPaths, visibleFiles, runNativeGit, showToast]
+    [gitState.conflictPaths, gitState.remoteBranches, gitState.branches, visibleFiles, runNativeGit, refreshDiskGitInfo, showToast]
   );
 
   const handleMergeBranch = useCallback(
@@ -701,14 +744,18 @@ export function useGitWorkflow({
 
   const handleDeleteBranch = useCallback(
     (branchName: string) => {
+      if ((gitState.remoteBranches ?? []).includes(branchName)) {
+        showToast('Remote tracking branches cannot be deleted locally');
+        return;
+      }
       setGitState((prev) => deleteLocalBranch(prev, branchName));
       if (isTauriRuntime()) {
-        void runNativeGit(['branch', '-d', branchName]);
+        void runNativeGit(['branch', '-d', branchName]).then(() => void refreshDiskGitInfo());
       }
       setGitFeedback({ kind: 'info', message: `Deleted branch '${branchName}'` });
       showToast(`Deleted branch '${branchName}'`);
     },
-    [runNativeGit, showToast]
+    [gitState.remoteBranches, runNativeGit, refreshDiskGitInfo, showToast]
   );
 
   return {

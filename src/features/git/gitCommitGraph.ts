@@ -64,6 +64,80 @@ export function parseAheadBehind(stdout: string): AheadBehindCount | null {
   return { ahead, behind };
 }
 
+export interface ParsedGitBranches {
+  localBranches: string[];
+  remoteBranches: string[];
+}
+
+/** Extract the local branch name from a remote tracking ref (e.g. `origin/feature/x` -> `feature/x`). */
+export function getLocalNameFromRemoteBranch(remoteRef: string): string {
+  const clean = remoteRef.trim().replace(/^refs\/remotes\//, '').replace(/^remotes\//, '');
+  const slash = clean.indexOf('/');
+  return slash !== -1 ? clean.slice(slash + 1) : clean;
+}
+
+/**
+ * Parse either `git for-each-ref --format=%(refname) refs/heads refs/remotes`
+ * or `git branch -a` output into deduplicated local and remote branch lists.
+ * Filters out symbolic `HEAD` pointers and hides remote branches whose local
+ * counterpart already exists on the default remote so users see clean entries.
+ */
+export function parseGitBranchesOutput(
+  stdout: string,
+  currentBranch?: string | null,
+  defaultRemote = 'origin'
+): ParsedGitBranches {
+  const localSet = new Set<string>();
+  const rawRemoteSet = new Set<string>();
+
+  for (const rawLine of stdout.split(/\r?\n/)) {
+    let line = rawLine.trim();
+    if (!line || line.includes('->')) continue;
+    // Strip active marker (`* `) or worktree marker (`+ `) from `git branch -a` output
+    line = line.replace(/^[*+]\s+/, '').trim();
+    if (!line || line.startsWith('(')) continue;
+
+    if (line.startsWith('refs/heads/')) {
+      const name = line.slice('refs/heads/'.length).trim();
+      if (name && name !== 'HEAD') localSet.add(name);
+    } else if (line.startsWith('refs/remotes/')) {
+      const ref = line.slice('refs/remotes/'.length).trim();
+      if (!ref || ref.endsWith('/HEAD') || ref === defaultRemote) continue;
+      rawRemoteSet.add(ref);
+    } else if (line.startsWith('remotes/')) {
+      const ref = line.slice('remotes/'.length).trim();
+      if (!ref || ref.endsWith('/HEAD') || ref === defaultRemote) continue;
+      rawRemoteSet.add(ref);
+    } else if (line !== 'HEAD') {
+      localSet.add(line);
+    }
+  }
+
+  if (currentBranch && currentBranch !== 'HEAD') {
+    localSet.add(currentBranch);
+  }
+
+  const localBranches = Array.from(localSet);
+  const remotePrefix = `${defaultRemote}/`;
+  const remoteBranches = Array.from(rawRemoteSet).filter((ref) => {
+    if (ref.endsWith('/HEAD')) return false;
+    if (ref.startsWith(remotePrefix)) {
+      const shortName = ref.slice(remotePrefix.length);
+      if (localSet.has(shortName)) return false;
+    }
+    return true;
+  });
+
+  localBranches.sort((a, b) => {
+    if (currentBranch && a === currentBranch) return -1;
+    if (currentBranch && b === currentBranch) return 1;
+    return a.localeCompare(b);
+  });
+  remoteBranches.sort((a, b) => a.localeCompare(b));
+
+  return { localBranches, remoteBranches };
+}
+
 export function parseGitStatusPorcelain(stdout: string): PorcelainStatusEntry[] {
   if (!stdout) return [];
   const tokens = stdout.split('\0').filter(Boolean);

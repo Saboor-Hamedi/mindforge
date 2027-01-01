@@ -198,9 +198,11 @@ export const GitPanel: React.FC<GitPanelProps> = ({
   }, [activeTab, hasMoreChanges, visibleStaged.length, filteredStaged.length, visibleUnstaged.length, filteredUnstaged.length]);
   const unpushedCount = useMemo(() => getUnpushedCommitCount(gitState), [gitState]);
   const conflictPaths = gitState.conflictPaths ?? [];
+  const remoteBranches = gitState.remoteBranches ?? [];
+  const totalBranchCount = gitState.branches.length + remoteBranches.length;
   const otherBranches = useMemo(
-    () => gitState.branches.filter((b) => b !== gitState.branch),
-    [gitState.branches, gitState.branch]
+    () => [...gitState.branches.filter((b) => b !== gitState.branch), ...remoteBranches],
+    [gitState.branches, gitState.branch, remoteBranches]
   );
 
   const filteredCommits = useMemo(() => {
@@ -220,6 +222,12 @@ export const GitPanel: React.FC<GitPanelProps> = ({
     if (!q) return gitState.branches;
     return gitState.branches.filter((b) => b.toLowerCase().includes(q));
   }, [gitState.branches, branchFilter]);
+
+  const filteredRemoteBranches = useMemo(() => {
+    const q = branchFilter.trim().toLowerCase();
+    if (!q) return remoteBranches;
+    return remoteBranches.filter((b) => b.toLowerCase().includes(q));
+  }, [remoteBranches, branchFilter]);
 
   const activeDiffFile = useMemo(
     () => (diffPath ? statuses.find((s) => s.path === diffPath) ?? null : null),
@@ -272,7 +280,7 @@ export const GitPanel: React.FC<GitPanelProps> = ({
   const tabs: Array<{ id: GitTab; label: string; count?: string | number }> = [
     { id: 'changes', label: 'Changes', count: statuses.length },
     { id: 'history', label: 'History', count: historyCount > 0 ? (hasMoreDiskCommits ? `${historyCount}+` : historyCount) : 0 },
-    { id: 'branches', label: 'Branches', count: gitState.branches.length },
+    { id: 'branches', label: 'Branches', count: totalBranchCount },
     { id: 'profile', label: 'Profile' },
   ];
 
@@ -291,6 +299,7 @@ export const GitPanel: React.FC<GitPanelProps> = ({
         branchFilter={branchFilter}
         setBranchFilter={setBranchFilter}
         filteredBranches={filteredBranches}
+        filteredRemoteBranches={filteredRemoteBranches}
         newBranchName={newBranchName}
         setNewBranchName={setNewBranchName}
         onCreateBranchSubmit={handleCreateBranchSubmit}
@@ -600,6 +609,7 @@ export const GitPanel: React.FC<GitPanelProps> = ({
         <GitBranchesTab
           gitState={gitState}
           otherBranches={otherBranches}
+          remoteBranches={remoteBranches}
           newBranchName={newBranchName}
           onNewBranchNameChange={setNewBranchName}
           onCreateBranchSubmit={handleCreateBranchSubmit}

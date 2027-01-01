@@ -8,6 +8,7 @@ import {
   Copy,
   GitBranch,
   GitMerge,
+  Globe,
   History,
   Loader2,
   Search,
@@ -347,19 +348,22 @@ export const GitHistoryTab: React.FC<GitHistoryTabProps> = React.memo(
                             {c.refs.slice(0, 2).map((ref) => {
                               const isHead = ref.startsWith('HEAD ->');
                               const label = isHead ? ref.replace('HEAD -> ', '') : ref;
-                              const isLocalBranch = gitState.branches.includes(label) && !isHead;
+                              const isSwitchableBranch =
+                                !isHead &&
+                                (gitState.branches.includes(label) ||
+                                  (gitState.remoteBranches?.includes(label) ?? false));
                               return (
                                 <span
                                   key={ref}
-                                  title={isLocalBranch ? `Click to checkout ${label}` : label}
+                                  title={isSwitchableBranch ? `Click to checkout ${label}` : label}
                                   onClick={(e) => {
-                                    if (isLocalBranch && onSwitchBranch) {
+                                    if (isSwitchableBranch && onSwitchBranch) {
                                       e.stopPropagation();
                                       onSwitchBranch(label);
                                     }
                                   }}
                                   className={`max-w-[110px] truncate rounded-[3px] px-1 py-px text-[9px] font-semibold ${
-                                    isLocalBranch ? 'hover:underline' : ''
+                                    isSwitchableBranch ? 'hover:underline' : ''
                                   }`}
                                   style={{
                                     backgroundColor: isHead
@@ -552,6 +556,7 @@ GitHistoryTab.displayName = 'GitHistoryTab';
 interface GitBranchesTabProps {
   gitState: LocalGitState;
   otherBranches: string[];
+  remoteBranches?: string[];
   newBranchName: string;
   onNewBranchNameChange: (val: string) => void;
   onCreateBranchSubmit: () => void;
@@ -567,6 +572,7 @@ export const GitBranchesTab: React.FC<GitBranchesTabProps> = React.memo(
   ({
     gitState,
     otherBranches,
+    remoteBranches = [],
     newBranchName,
     onNewBranchNameChange,
     onCreateBranchSubmit,
@@ -673,6 +679,56 @@ export const GitBranchesTab: React.FC<GitBranchesTabProps> = React.memo(
             );
           })}
         </div>
+
+        {remoteBranches.length > 0 && (
+          <div className="mt-3 space-y-1">
+            <div className="px-0.5 pb-0.5 text-[10px] font-medium uppercase tracking-wider opacity-65" style={{ color: palette.muted }}>
+              Remote ({remoteBranches.length})
+            </div>
+            {remoteBranches.map((b) => (
+              <div
+                key={`remote_${b}`}
+                className="flex items-center justify-between gap-2 rounded-[5px] px-2 py-2 transition-colors"
+                style={{
+                  backgroundColor: hexWithAlpha(palette.bg, 0.25),
+                  border: `1px solid ${hexWithAlpha(palette.border, 0.24)}`,
+                }}
+              >
+                <button
+                  type="button"
+                  disabled={gitBusy}
+                  onClick={() => onSwitchBranch(b)}
+                  title={`Checkout '${b}' as a local tracking branch`}
+                  className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left disabled:opacity-50"
+                >
+                  <Globe className="h-3.5 w-3.5 shrink-0 opacity-70" style={{ color: palette.muted }} />
+                  <div className="min-w-0">
+                    <div className="truncate font-mono text-[11.5px] font-medium" style={{ color: palette.text }}>
+                      {b}
+                    </div>
+                    <div className="font-mono text-[9.5px]" style={{ color: palette.muted }}>
+                      remote · click to track
+                    </div>
+                  </div>
+                </button>
+
+                {onMergeBranch && (
+                  <button
+                    type="button"
+                    disabled={gitBusy}
+                    onClick={() => void onMergeBranch(b)}
+                    title={`Merge '${b}' into '${gitState.branch}'`}
+                    className="flex shrink-0 cursor-pointer items-center gap-1 rounded-[4px] px-1.5 py-1 text-[10px] font-medium transition-colors hover:bg-[var(--mf-hover-strong)] disabled:opacity-40"
+                    style={{ color: palette.accent, border: `1px solid ${hexWithAlpha(palette.accent, 0.25)}` }}
+                  >
+                    <GitMerge className="h-3 w-3" />
+                    <span>Merge</span>
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
 
         {otherBranches.length === 0 && (
           <p className="mt-3 px-1 text-[11px] leading-relaxed" style={{ color: palette.muted }}>
