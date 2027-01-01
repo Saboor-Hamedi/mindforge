@@ -94,8 +94,6 @@ export function getShellBadge(profileIdOrShell?: string): ShellBadgeInfo {
       return { short: 'WSL', label: 'WSL', color: '#FBBF24' };
     case 'nu':
       return { short: 'nu', label: 'Nushell', color: '#2DD4BF' };
-    case 'sql':
-      return { short: 'SQL', label: 'SQL', color: '#F472B6' };
     case 'python':
       return { short: 'py', label: 'Python', color: '#FACC15' };
     default:

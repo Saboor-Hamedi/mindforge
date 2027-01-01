@@ -37,7 +37,7 @@ import {
   saveAgentMessageApi,
 } from './agentSessionsClient';
 
-const STREAM_FLUSH_MS = 140;
+const STREAM_FLUSH_MS = 64;
 
 interface UseAgentChatControllerArgs {
   open: boolean;
@@ -282,6 +282,7 @@ export function useAgentChatController({
 
     let accumulated = '';
     let lastFlushAt = 0;
+    let flushTimer: number | null = null;
     let usedDirectFallback = false;
     const savedApiKey = (activeProviderEntry?.apiKey || '').trim();
     const requestHeaders: Record<string, string> = {
@@ -290,9 +291,28 @@ export function useAgentChatController({
     };
     if (savedApiKey) requestHeaders['X-Agent-Api-Key'] = savedApiKey;
 
+    const clearFlushTimer = () => {
+      if (flushTimer !== null) {
+        window.clearTimeout(flushTimer);
+        flushTimer = null;
+      }
+    };
+
     const flushDelta = (force = false) => {
       const now = performance.now();
-      if (!force && now - lastFlushAt < STREAM_FLUSH_MS) return;
+      const elapsed = now - lastFlushAt;
+      if (!force && elapsed < STREAM_FLUSH_MS) {
+        if (flushTimer === null) {
+          flushTimer = window.setTimeout(() => {
+            flushTimer = null;
+            lastFlushAt = performance.now();
+            const snap = accumulated;
+            React.startTransition(() => setStreamingContent(snap));
+          }, Math.max(12, STREAM_FLUSH_MS - elapsed));
+        }
+        return;
+      }
+      clearFlushTimer();
       lastFlushAt = now;
       const snap = accumulated;
       React.startTransition(() => setStreamingContent(snap));
@@ -489,6 +509,7 @@ export function useAgentChatController({
         setError(err instanceof Error ? err.message : 'Unable to reach AI Mentor endpoint');
       }
     } finally {
+      clearFlushTimer();
       abortControllerRef.current = null;
       setStreamingContent(null);
       setLoading(false);

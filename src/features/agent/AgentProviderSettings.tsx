@@ -93,29 +93,36 @@ export const AgentProviderSettings: React.FC<AgentProviderSettingsProps> = ({
   };
 
   const fieldStyle: React.CSSProperties = {
-    backgroundColor: hexWithAlpha(palette.surface, 0.58),
+    backgroundColor: hexWithAlpha(palette.text, palette.isLight ? 0.035 : 0.045),
+    border: `1px solid ${hexWithAlpha(palette.border, palette.isLight ? 0.36 : 0.24)}`,
     color: palette.text,
   };
 
-  const pillBtnStyle: React.CSSProperties = {
-    backgroundColor: hexWithAlpha(palette.surface, 0.62),
+  const neutralBtnStyle: React.CSSProperties = {
+    backgroundColor: hexWithAlpha(palette.text, palette.isLight ? 0.045 : 0.06),
+    border: `1px solid ${hexWithAlpha(palette.border, palette.isLight ? 0.38 : 0.26)}`,
     color: palette.text,
   };
 
   return (
-    <div className="space-y-4 pt-3 pb-6">
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-[11px]" style={{ color: palette.muted }}>
+    <div className="space-y-4 pb-6">
+      <div
+        className="flex items-center justify-between gap-2 pb-2"
+        style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.18)}` }}
+      >
+        <span
+          className="text-[11px] font-semibold tracking-[0.05em] uppercase"
+          style={{ color: hexWithAlpha(palette.muted, 0.92) }}
+        >
           Providers
         </span>
-        <span className="truncate font-mono text-[10.5px]" style={{ color: palette.muted }}>
+        <span className="truncate font-mono text-[10.5px] opacity-65" style={{ color: palette.muted }}>
           {appJsonPath}
         </span>
       </div>
 
-      {/* Seamless Two-Column Explorer-Style Layout (Zero Card Borders) */}
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-        {/* Left: Flat Sidebar-Style Provider List */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        {/* Left: Clean Provider List */}
         <div className="space-y-0.5 lg:col-span-4">
           {AGENT_PROVIDERS.map((p) => {
             const selected = p.id === selectedId;
@@ -129,39 +136,29 @@ export const AgentProviderSettings: React.FC<AgentProviderSettingsProps> = ({
                   setSelectedId(p.id);
                   setShowKey(false);
                 }}
-                className="relative flex w-full cursor-pointer items-center justify-between gap-2 rounded-[5px] px-3 py-2 text-left transition-colors hover:bg-[var(--mf-hover)]"
+                className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-[6px] px-3 py-2 text-left transition-colors hover:bg-[var(--mf-hover)]"
                 style={{
-                  backgroundColor: selected ? hexWithAlpha(palette.surface, 0.72) : 'transparent',
+                  backgroundColor: selected
+                    ? hexWithAlpha(palette.text, palette.isLight ? 0.06 : 0.07)
+                    : 'transparent',
                 }}
               >
-                {selected && (
-                  <span
-                    className="absolute top-1.5 bottom-1.5 left-0 w-[2px] rounded-r-full"
-                    style={{ backgroundColor: palette.accent }}
-                  />
-                )}
                 <div className="flex min-w-0 items-center gap-2">
                   <span
                     className="h-1.5 w-1.5 shrink-0 rounded-full"
                     style={{
-                      backgroundColor: configured ? '#34D399' : hexWithAlpha(palette.muted, 0.4),
+                      backgroundColor: configured ? '#10B981' : hexWithAlpha(palette.muted, 0.35),
                     }}
                   />
                   <span
-                    className="truncate text-[12px] font-medium"
-                    style={{ color: selected ? palette.text : hexWithAlpha(palette.text, 0.8) }}
+                    className="truncate text-[12.5px] font-medium"
+                    style={{ color: selected ? palette.text : hexWithAlpha(palette.text, 0.78) }}
                   >
                     {p.label}
                   </span>
                 </div>
                 {active && (
-                  <span
-                    className="shrink-0 rounded-[4px] px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase"
-                    style={{
-                      backgroundColor: hexWithAlpha(palette.accent, 0.16),
-                      color: palette.accent,
-                    }}
-                  >
+                  <span className="shrink-0 text-[10.5px] font-medium" style={{ color: palette.muted }}>
                     Active
                   </span>
                 )}
@@ -170,33 +167,33 @@ export const AgentProviderSettings: React.FC<AgentProviderSettingsProps> = ({
           })}
         </div>
 
-        {/* Right: Clean Borderless Provider Form */}
-        <div className="space-y-3.5 lg:col-span-8">
+        {/* Right: Clean Provider Form */}
+        <div className="space-y-4 lg:col-span-8">
           <div className="flex items-center justify-between gap-2">
-            <div className="flex min-w-0 items-center gap-2">
-              <KeyRound className="h-3.5 w-3.5 shrink-0" style={{ color: palette.accent }} />
-              <span className="truncate text-[13px] font-semibold" style={{ color: palette.text }}>
+            <div className="flex min-w-0 items-baseline gap-2">
+              <KeyRound className="h-3.5 w-3.5 shrink-0 self-center opacity-60" style={{ color: palette.muted }} />
+              <span className="truncate text-[13.5px] font-semibold" style={{ color: palette.text }}>
                 {meta.label}
               </span>
-              <span className="truncate text-[11px]" style={{ color: palette.muted }}>
-                · {meta.keyUrlHint}
+              <span className="truncate text-[11px] opacity-70" style={{ color: palette.muted }}>
+                {meta.keyUrlHint}
               </span>
             </div>
             {!isActiveProvider && (
               <button
                 type="button"
                 onClick={() => void handleSave(true)}
-                className="cursor-pointer rounded-[5px] px-2.5 py-1 text-[11px] font-medium transition-colors hover:bg-[var(--mf-hover-strong)]"
-                style={pillBtnStyle}
+                className="shrink-0 cursor-pointer rounded-[5px] px-2.5 py-1 text-[11px] font-medium transition-colors hover:bg-[var(--mf-hover-strong)]"
+                style={neutralBtnStyle}
               >
-                Use Provider
+                Set Active
               </button>
             )}
           </div>
 
           {/* API Key */}
-          <div className="space-y-1">
-            <label className="block text-[10.5px] font-medium" style={{ color: palette.muted }}>
+          <div className="space-y-1.5">
+            <label className="block text-[11.5px] font-medium" style={{ color: hexWithAlpha(palette.text, 0.78) }}>
               API Key
             </label>
             <div className="flex items-center gap-1.5">
@@ -205,15 +202,15 @@ export const AgentProviderSettings: React.FC<AgentProviderSettingsProps> = ({
                 value={entry.apiKey}
                 onChange={(e) => updateSelected({ apiKey: e.target.value })}
                 placeholder={meta.keyPlaceholder}
-                className="min-w-0 flex-1 rounded-[5px] px-2.5 py-1.5 font-mono text-[11.5px] outline-none"
+                className="h-8 min-w-0 flex-1 rounded-[6px] px-3 font-mono text-[11.5px] outline-none"
                 style={fieldStyle}
               />
               <button
                 type="button"
                 onClick={() => setShowKey((v) => !v)}
                 data-tooltip={showKey ? 'Hide key' : 'Show key'}
-                className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-[5px] opacity-75 transition-opacity hover:opacity-100"
-                style={pillBtnStyle}
+                className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-[6px] opacity-75 transition-colors hover:bg-[var(--mf-hover-strong)] hover:opacity-100"
+                style={neutralBtnStyle}
               >
                 {showKey ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
               </button>
@@ -222,8 +219,8 @@ export const AgentProviderSettings: React.FC<AgentProviderSettingsProps> = ({
                   type="button"
                   onClick={() => void handleClearKey()}
                   data-tooltip="Clear key"
-                  className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-[5px] text-rose-400 opacity-75 transition-opacity hover:opacity-100"
-                  style={{ backgroundColor: hexWithAlpha('#F43F5E', 0.12) }}
+                  className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-[6px] opacity-75 transition-colors hover:bg-rose-500/12 hover:text-rose-400 hover:opacity-100"
+                  style={neutralBtnStyle}
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                 </button>
@@ -232,8 +229,8 @@ export const AgentProviderSettings: React.FC<AgentProviderSettingsProps> = ({
           </div>
 
           {/* Model */}
-          <div className="space-y-1">
-            <label className="block text-[10.5px] font-medium" style={{ color: palette.muted }}>
+          <div className="space-y-1.5">
+            <label className="block text-[11.5px] font-medium" style={{ color: hexWithAlpha(palette.text, 0.78) }}>
               Model
             </label>
             <input
@@ -241,7 +238,7 @@ export const AgentProviderSettings: React.FC<AgentProviderSettingsProps> = ({
               value={entry.model}
               onChange={(e) => updateSelected({ model: e.target.value })}
               placeholder={meta.defaultModel}
-              className="w-full rounded-[5px] px-2.5 py-1.5 font-mono text-[11.5px] outline-none"
+              className="h-8 w-full rounded-[6px] px-3 font-mono text-[11.5px] outline-none"
               style={fieldStyle}
             />
             <div className="flex flex-wrap gap-1 pt-0.5">
@@ -252,12 +249,14 @@ export const AgentProviderSettings: React.FC<AgentProviderSettingsProps> = ({
                     key={m}
                     type="button"
                     onClick={() => updateSelected({ model: m })}
-                    className="cursor-pointer rounded-[4px] px-2 py-0.5 font-mono text-[10px] transition-colors hover:bg-[var(--mf-hover)]"
+                    className={`cursor-pointer rounded-[4px] px-2 py-0.5 font-mono text-[10.5px] transition-colors hover:bg-[var(--mf-hover)] ${
+                      active ? 'font-medium' : 'font-normal opacity-65'
+                    }`}
                     style={{
                       backgroundColor: active
-                        ? hexWithAlpha(palette.accent, 0.16)
-                        : hexWithAlpha(palette.surface, 0.45),
-                      color: active ? palette.accent : palette.muted,
+                        ? hexWithAlpha(palette.text, palette.isLight ? 0.08 : 0.09)
+                        : 'transparent',
+                      color: active ? palette.text : palette.muted,
                     }}
                   >
                     {m}
@@ -269,8 +268,8 @@ export const AgentProviderSettings: React.FC<AgentProviderSettingsProps> = ({
 
           {/* Custom Base URL */}
           {meta.supportsCustomBaseUrl && (
-            <div className="space-y-1">
-              <label className="block text-[10.5px] font-medium" style={{ color: palette.muted }}>
+            <div className="space-y-1.5">
+              <label className="block text-[11.5px] font-medium" style={{ color: hexWithAlpha(palette.text, 0.78) }}>
                 Base URL
               </label>
               <input
@@ -278,23 +277,29 @@ export const AgentProviderSettings: React.FC<AgentProviderSettingsProps> = ({
                 value={entry.baseUrl ?? meta.defaultBaseUrl ?? ''}
                 onChange={(e) => updateSelected({ baseUrl: e.target.value })}
                 placeholder={meta.defaultBaseUrl}
-                className="w-full rounded-[5px] px-2.5 py-1.5 font-mono text-[11.5px] outline-none"
+                className="h-8 w-full rounded-[6px] px-3 font-mono text-[11.5px] outline-none"
                 style={fieldStyle}
               />
             </div>
           )}
 
           {/* Save Footer */}
-          <div className="flex items-center justify-between gap-2 pt-1">
-            <span className="text-[10.5px]" style={{ color: hexWithAlpha(palette.muted, 0.8) }}>
-              Stored in AppData <code className="font-mono">app.json</code> outside your repo.
+          <div
+            className="flex items-center justify-between gap-2 pt-3"
+            style={{ borderTop: `1px solid ${hexWithAlpha(palette.border, 0.16)}` }}
+          >
+            <span className="text-[11px]" style={{ color: hexWithAlpha(palette.muted, 0.78) }}>
+              Stored privately in <code className="font-mono">app.json</code> outside your repo.
             </span>
             <button
               type="button"
               disabled={saving}
               onClick={() => void handleSave(true)}
-              className="flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-[5px] px-3 text-[11.5px] font-semibold transition-opacity hover:opacity-90 disabled:opacity-60"
-              style={{ backgroundColor: palette.accent, color: palette.bg }}
+              className="flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-[6px] px-3 text-[11.5px] font-medium transition-colors hover:opacity-90 disabled:opacity-60"
+              style={{
+                backgroundColor: hexWithAlpha(palette.text, palette.isLight ? 0.1 : 0.12),
+                color: palette.text,
+              }}
             >
               {saving ? <Loader2 className="h-3 w-3 animate-spin" /> : <Check className="h-3 w-3" />}
               <span>Save &amp; Use {meta.shortLabel}</span>

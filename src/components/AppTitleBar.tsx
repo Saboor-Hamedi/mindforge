@@ -332,12 +332,8 @@ const AppTitleBarInner: React.FC<AppTitleBarProps> = ({
             </span>
           </span>
           <kbd
-            className="hidden shrink-0 rounded-[4px] px-1.5 py-[1px] font-mono text-[9.5px] font-medium opacity-60 transition-opacity group-hover:opacity-95 sm:inline-block"
-            style={{
-              backgroundColor: hexWithAlpha(palette.surface, 0.8),
-              color: palette.muted,
-              border: `1px solid ${hexWithAlpha(palette.border, 0.3)}`,
-            }}
+            className="hidden shrink-0 bg-transparent px-0 font-mono text-[10px] font-normal opacity-55 transition-opacity group-hover:opacity-90 sm:inline-block"
+            style={{ color: palette.muted }}
           >
             {getShortcutLabel('quickOpen') ?? 'Ctrl+P'}
           </kbd>

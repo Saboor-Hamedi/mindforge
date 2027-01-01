@@ -66,8 +66,12 @@ export interface MenuContainerProps {
 export const MenuSeparator: React.FC<{ palette: ThemePalette }> = ({ palette }) => (
   <div
     role="separator"
-    className="mx-1.5 my-[3px] h-px"
-    style={{ backgroundColor: hexWithAlpha(palette.border, palette.isLight ? 0.3 : 0.22) }}
+    className="mx-2 my-1 h-px"
+    style={{
+      backgroundColor: palette.isLight
+        ? 'rgba(15, 23, 42, 0.07)'
+        : hexWithAlpha(palette.border, 0.22),
+    }}
   />
 );
 
@@ -77,10 +81,10 @@ export const MenuLabel: React.FC<{
   icon?: React.ReactNode;
 }> = ({ palette, children, icon }) => (
   <div
-    className="flex items-center gap-1.5 px-2 pt-1 pb-0.5 text-[10px] font-medium tracking-[0.01em] select-none"
+    className="flex items-center gap-1.5 px-2.5 pt-1.5 pb-1 text-[10.5px] font-medium tracking-[0.01em] select-none"
     style={{ color: hexWithAlpha(palette.muted, 0.72) }}
   >
-    {icon && <span className="shrink-0 opacity-75">{icon}</span>}
+    {icon && <span className="shrink-0 opacity-70">{icon}</span>}
     <span className="truncate">{children}</span>
   </div>
 );
@@ -114,21 +118,21 @@ export const MenuItem: React.FC<MenuItemProps> = ({
   onMouseEnter,
   onClick,
 }) => {
-  const dangerColor = palette.isLight ? '#BE3A4A' : '#D47B84';
+  const dangerColor = palette.isLight ? '#BE3A4A' : '#E0828D';
   const textColor = danger
     ? dangerColor
     : active
       ? palette.text
-      : hexWithAlpha(palette.text, 0.9);
+      : hexWithAlpha(palette.text, 0.88);
   const iconColor = danger
     ? dangerColor
     : active
-      ? palette.accent
-      : hexWithAlpha(palette.muted, 0.85);
+      ? palette.text
+      : hexWithAlpha(palette.muted, 0.82);
 
   const activeBg = danger
-    ? hexWithAlpha(dangerColor, 0.12)
-    : hexWithAlpha(palette.accent, palette.isLight ? 0.1 : 0.13);
+    ? hexWithAlpha(dangerColor, palette.isLight ? 0.09 : 0.12)
+    : hexWithAlpha(palette.text, palette.isLight ? 0.055 : 0.07);
 
   return (
     <button
@@ -138,7 +142,7 @@ export const MenuItem: React.FC<MenuItemProps> = ({
       onMouseEnter={onMouseEnter}
       onMouseDown={(e) => e.preventDefault()}
       onClick={onClick}
-      className={`group flex min-h-[24px] w-full cursor-pointer items-center justify-between gap-2.5 rounded-[4px] px-2 py-[3px] text-left text-[11.5px] font-normal disabled:cursor-default disabled:opacity-38 ${
+      className={`group flex min-h-[28px] w-full cursor-pointer items-center justify-between gap-3 rounded-[6px] px-2.5 py-1 text-left text-[12px] font-normal disabled:cursor-default disabled:opacity-35 ${
         danger ? 'mf-menu-row mf-menu-row-danger' : 'mf-menu-row'
       }`}
       style={{
@@ -146,7 +150,7 @@ export const MenuItem: React.FC<MenuItemProps> = ({
         color: textColor,
       }}
     >
-      <span className="flex min-w-0 items-center gap-2">
+      <span className="flex min-w-0 items-center gap-2.5">
         {icon !== undefined && (
           <span
             className="flex h-3.5 w-3.5 shrink-0 items-center justify-center transition-colors"
@@ -155,13 +159,13 @@ export const MenuItem: React.FC<MenuItemProps> = ({
             {icon}
           </span>
         )}
-        <span className="truncate leading-[16px]">{label}</span>
+        <span className="truncate leading-[17px]">{label}</span>
       </span>
 
       <span className="flex shrink-0 items-center gap-2">
         {hint && (
           <span
-            className="max-w-[116px] truncate text-[10px] opacity-55"
+            className="max-w-[116px] truncate text-[10.5px] opacity-50"
             style={{ color: palette.muted }}
           >
             {hint}
@@ -169,7 +173,7 @@ export const MenuItem: React.FC<MenuItemProps> = ({
         )}
         {shortcut && (
           <span
-            className="font-mono text-[10px] tracking-tight opacity-50"
+            className="font-mono text-[10.5px] tracking-tight opacity-45"
             style={{ color: palette.muted }}
           >
             {shortcut}
@@ -177,14 +181,14 @@ export const MenuItem: React.FC<MenuItemProps> = ({
         )}
         {checked && (
           <Check
-            className="h-3 w-3 shrink-0"
+            className="h-3.5 w-3.5 shrink-0"
             strokeWidth={2.2}
-            style={{ color: palette.accent }}
+            style={{ color: palette.text }}
           />
         )}
         {hasSubmenu && (
           <ChevronRight
-            className="h-3 w-3 shrink-0 opacity-65"
+            className="h-3.5 w-3.5 shrink-0 opacity-45"
             style={{ color: palette.muted }}
           />
         )}
@@ -199,9 +203,9 @@ export const MenuContainer: React.FC<MenuContainerProps> = ({
   anchorRef,
   point,
   placement = 'bottom-start',
-  width = 204,
+  width = 196,
   maxHeight = 420,
-  offset = 4,
+  offset = 6,
   items,
   children,
   header,
@@ -323,7 +327,7 @@ export const MenuContainer: React.FC<MenuContainerProps> = ({
                 onMouseEnter={clearSubmenuCloseTimer}
                 onMouseLeave={scheduleCloseSubmenu}
                 onMouseDown={(e) => e.stopPropagation()}
-                className="mf-popover-down fixed z-[10050] overflow-y-auto rounded-[6px] p-[3px]"
+                className="mf-popover-down fixed z-[10050] overflow-y-auto rounded-[10px] p-1.5"
                 style={{
                   ...getDropdownSurfaceStyle(palette),
                   left,
@@ -383,7 +387,7 @@ export const MenuContainer: React.FC<MenuContainerProps> = ({
       offset={offset}
       role="menu"
       className={className}
-      bodyClassName="p-[3px]"
+      bodyClassName="p-1.5"
       header={header}
       footer={footer}
       onClose={onClose}

@@ -37,13 +37,12 @@ export const AgentHeaderMenu: React.FC<AgentHeaderMenuProps> = ({
   onClose,
 }) => {
   const items = useMemo<MenuEntry[]>(() => {
-    const list: MenuEntry[] = [
-      { kind: 'label', id: 'agent_lbl', label: `Agent · ${providerLabel}` },
-    ];
+    const list: MenuEntry[] = [];
     if (onOpenAgentSettings) {
       list.push({
         id: 'keys',
         label: 'Keys & Models',
+        hint: providerLabel || undefined,
         icon: <KeyRound className="h-3.5 w-3.5" />,
         onSelect: onOpenAgentSettings,
       });
@@ -56,7 +55,9 @@ export const AgentHeaderMenu: React.FC<AgentHeaderMenuProps> = ({
         onSelect: onOpenExcludeSettings,
       });
     }
-    list.push({ kind: 'separator', id: 'sep_danger' });
+    if (list.length > 0) {
+      list.push({ kind: 'separator', id: 'sep_danger' });
+    }
     list.push({
       id: 'delete_session',
       label: 'Delete Session',
@@ -74,7 +75,7 @@ export const AgentHeaderMenu: React.FC<AgentHeaderMenuProps> = ({
       anchorRef={anchorRef}
       palette={palette}
       placement="bottom-end"
-      width={216}
+      width={204}
       items={items}
       onClose={onClose}
     />

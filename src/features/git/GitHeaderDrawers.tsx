@@ -153,8 +153,10 @@ export const GitHeaderDrawers: React.FC<GitHeaderDrawersProps> = (props) => {
             data-tooltip="Init / Create Repository"
             className="flex h-6 cursor-pointer items-center gap-1 rounded-[5px] px-1.5 text-[10.5px] font-medium transition-colors hover:bg-[var(--mf-hover)]"
             style={{
-              color: createRepoOpen ? palette.accent : palette.muted,
-              backgroundColor: createRepoOpen ? hexWithAlpha(palette.accent, 0.14) : 'transparent',
+              color: createRepoOpen ? palette.text : palette.muted,
+              backgroundColor: createRepoOpen
+                ? hexWithAlpha(palette.text, palette.isLight ? 0.08 : 0.09)
+                : 'transparent',
             }}
           >
             <FolderGit2 className="h-3.5 w-3.5" />
@@ -169,8 +171,10 @@ export const GitHeaderDrawers: React.FC<GitHeaderDrawersProps> = (props) => {
             data-tooltip={gitState.remoteUrl ? `Remote: ${gitState.remoteUrl}` : 'Connect Git Remote'}
             className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[5px] transition-colors hover:bg-[var(--mf-hover)]"
             style={{
-              color: remoteEditorOpen || gitState.remoteUrl ? palette.accent : palette.muted,
-              backgroundColor: remoteEditorOpen ? hexWithAlpha(palette.accent, 0.14) : 'transparent',
+              color: remoteEditorOpen ? palette.text : palette.muted,
+              backgroundColor: remoteEditorOpen
+                ? hexWithAlpha(palette.text, palette.isLight ? 0.08 : 0.09)
+                : 'transparent',
             }}
           >
             <Globe className="h-3.5 w-3.5" />
@@ -252,7 +256,9 @@ export const GitHeaderDrawers: React.FC<GitHeaderDrawersProps> = (props) => {
                 className="mf-menu-row group flex items-center justify-between gap-1 rounded-[4px] px-2 py-1 font-mono text-[11px]"
                 style={{
                   color: isCurrent ? palette.text : hexWithAlpha(palette.text, 0.85),
-                  backgroundColor: isCurrent ? hexWithAlpha(palette.accent, 0.12) : 'transparent',
+                  backgroundColor: isCurrent
+                    ? hexWithAlpha(palette.text, palette.isLight ? 0.065 : 0.075)
+                    : 'transparent',
                 }}
               >
                 <button
@@ -302,7 +308,9 @@ export const GitHeaderDrawers: React.FC<GitHeaderDrawersProps> = (props) => {
       {/* Remote Sync Strip */}
       <div
         className="flex items-center justify-between gap-1.5 rounded-[5px] px-2 py-1 text-[10.5px]"
-        style={{ backgroundColor: hexWithAlpha(palette.bg, 0.48), border: `1px solid ${hexWithAlpha(palette.border, 0.3)}` }}
+        style={{
+          backgroundColor: hexWithAlpha(palette.text, palette.isLight ? 0.03 : 0.035),
+        }}
       >
         <button
           type="button"
@@ -314,19 +322,19 @@ export const GitHeaderDrawers: React.FC<GitHeaderDrawersProps> = (props) => {
           style={{ color: remoteSlug ? palette.text : palette.muted }}
           title={gitState.remoteUrl || 'Connect a GitHub or Git remote'}
         >
-          <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ backgroundColor: remoteSlug ? '#10B981' : hexWithAlpha(palette.muted, 0.5) }} />
+          <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ backgroundColor: remoteSlug ? '#10B981' : hexWithAlpha(palette.muted, 0.45) }} />
           <span className="truncate font-mono text-[10.5px]">{remoteSlug || `${gitState.repoName} · local`}</span>
         </button>
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="flex shrink-0 items-center gap-0.5">
           <button
             type="button"
             disabled={gitBusy}
             onClick={() => void onPull()}
             data-tooltip={isNativeDesktop ? `git pull ${gitState.remoteName} ${gitState.branch}` : 'Pull from remote'}
-            className="flex cursor-pointer items-center gap-1 rounded-[4px] px-1.5 py-0.5 text-[10.5px] font-medium transition-colors hover:bg-[var(--mf-hover)] disabled:opacity-40"
-            style={{ color: palette.text }}
+            className="flex cursor-pointer items-center gap-1 rounded-[4px] px-1.5 py-0.5 text-[10.5px] font-medium transition-colors hover:bg-[var(--mf-hover-strong)] disabled:opacity-40"
+            style={{ color: palette.muted }}
           >
-            <ArrowDownToLine className="h-3 w-3" style={{ color: palette.muted }} />
+            <ArrowDownToLine className="h-3 w-3" />
             <span>Pull</span>
           </button>
           <button
@@ -342,10 +350,12 @@ export const GitHeaderDrawers: React.FC<GitHeaderDrawersProps> = (props) => {
               void onPush();
             }}
             data-tooltip={isNativeDesktop ? `git push -u ${gitState.remoteName} ${gitState.branch}` : 'Push commits to remote'}
-            className="flex cursor-pointer items-center gap-1 rounded-[4px] px-2 py-0.5 text-[10.5px] font-medium transition-opacity hover:opacity-90 disabled:opacity-40"
+            className="flex cursor-pointer items-center gap-1 rounded-[4px] px-2 py-0.5 text-[10.5px] font-medium transition-colors hover:bg-[var(--mf-hover-strong)] disabled:opacity-40"
             style={{
-              backgroundColor: unpushedCount > 0 ? palette.accent : hexWithAlpha(palette.accent, 0.14),
-              color: unpushedCount > 0 ? palette.bg : palette.accent,
+              backgroundColor: unpushedCount > 0
+                ? hexWithAlpha(palette.text, palette.isLight ? 0.09 : 0.11)
+                : 'transparent',
+              color: unpushedCount > 0 ? palette.text : palette.muted,
             }}
           >
             {gitBusy ? <Loader2 className="h-3 w-3 animate-spin" /> : <ArrowUpFromLine className="h-3 w-3" />}

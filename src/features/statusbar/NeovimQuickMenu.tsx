@@ -8,7 +8,7 @@
  *  - src/data/themes.ts (hexWithAlpha)
  */
 import React, { useMemo } from 'react';
-import { Blocks, Settings, TerminalSquare } from 'lucide-react';
+import { Blocks, Settings } from 'lucide-react';
 import { ThemePalette } from '../../types';
 import { MenuContainer, MenuEntry } from '../../components/ui';
 
@@ -30,21 +30,16 @@ export const NeovimQuickMenu: React.FC<NeovimQuickMenuProps> = ({
   const items = useMemo<MenuEntry[]>(
     () => [
       {
-        kind: 'label',
-        id: 'nvim_lbl',
-        label: 'Neovim Engine',
-        icon: <TerminalSquare className="h-3 w-3" />,
-      },
-      { kind: 'separator', id: 'nvim_sep' },
-      {
         id: 'settings',
         label: 'Settings',
+        shortcut: 'Ctrl+,',
         icon: <Settings className="h-3.5 w-3.5" />,
         onSelect: onOpenSettings,
       },
       {
         id: 'extensions',
         label: 'Extensions',
+        shortcut: 'Ctrl+Shift+X',
         icon: <Blocks className="h-3.5 w-3.5" />,
         onSelect: () => {
           window.dispatchEvent(new CustomEvent('mindforge:open-marketplace'));
@@ -60,7 +55,7 @@ export const NeovimQuickMenu: React.FC<NeovimQuickMenuProps> = ({
       anchorRef={anchorRef}
       palette={palette}
       placement="top-start"
-      width={212}
+      width={192}
       items={items}
       onClose={onClose}
     />

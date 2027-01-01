@@ -1,6 +1,6 @@
 /**
  * @file src/features/terminal/TerminalHeaderBar.tsx
- * @description Header bar for InteractiveTerminal with session toggle, console/SQL tabs,
+ * @description Header bar for InteractiveTerminal with session toggle, active terminal tab,
  * shell profile badge, workspace metadata, running controls, VS Code-style profile
  * launcher split-button (+ ▾), split toggle, and window actions.
  */
@@ -8,7 +8,6 @@ import React, { useRef, useState } from 'react';
 import {
   ChevronDown,
   Columns2,
-  Database,
   Eraser,
   Loader2,
   Maximize2,
@@ -17,40 +16,29 @@ import {
   Plus,
   Search,
   Square,
-  Table2,
   Terminal as TerminalIcon,
   Trash2,
   X,
 } from 'lucide-react';
 import {
-  DatabaseConnection,
   TerminalSessionConfig,
   TerminalShellProfile,
   ThemePalette,
 } from '../../types';
 import { hexWithAlpha } from '../../data/themes';
 import { RuntimeSessionState } from './terminalHelpers';
-import { getShellBadge } from './terminalProfiles';
 import { TerminalProfileMenu } from './TerminalProfileMenu';
 
 export interface TerminalHeaderBarProps {
   palette: ThemePalette;
   sessionsOpen: boolean;
   onToggleSessions: () => void;
-  activeTab: 'console' | 'sql';
-  onTabChange: (tab: 'console' | 'sql') => void;
   activeSession: TerminalSessionConfig;
   activeProfileId?: string;
   activeRuntime: RuntimeSessionState;
-  sqlResultCount: number;
-  totalSqlRows: number;
   displayCwd: string;
   displayBranch?: string;
   profileSummary: string;
-  activeDatabase: DatabaseConnection | null;
-  dialectColor: string;
-  dialectLabel: string;
-  dialectShortLabel: string;
   isRunningPython: boolean;
   onStopActive: () => void;
   nativePtyMode: boolean;
@@ -65,7 +53,6 @@ export interface TerminalHeaderBarProps {
   onResetDefaultProfile: () => void;
   onResetActiveProfileClean: () => void;
   onRefreshProfiles: () => void;
-  onNewSqlSession: () => void;
   onOpenTerminalSettings?: () => void;
   onOpenSearch: () => void;
   onClearSession: () => void;
@@ -80,20 +67,12 @@ export const TerminalHeaderBar: React.FC<TerminalHeaderBarProps> = ({
   palette,
   sessionsOpen,
   onToggleSessions,
-  activeTab,
-  onTabChange,
   activeSession,
-  activeProfileId,
+  activeProfileId: _activeProfileId,
   activeRuntime,
-  sqlResultCount,
-  totalSqlRows,
   displayCwd,
   displayBranch,
   profileSummary,
-  activeDatabase,
-  dialectColor,
-  dialectLabel,
-  dialectShortLabel,
   isRunningPython,
   onStopActive,
   nativePtyMode,
@@ -108,7 +87,6 @@ export const TerminalHeaderBar: React.FC<TerminalHeaderBarProps> = ({
   onResetDefaultProfile,
   onResetActiveProfileClean,
   onRefreshProfiles,
-  onNewSqlSession,
   onOpenTerminalSettings,
   onOpenSearch,
   onClearSession,
@@ -121,8 +99,6 @@ export const TerminalHeaderBar: React.FC<TerminalHeaderBarProps> = ({
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const [menuAnchorRect, setMenuAnchorRect] = useState<DOMRect | null>(null);
   const chevronBtnRef = useRef<HTMLButtonElement | null>(null);
-
-  const shellBadge = getShellBadge(activeProfileId || activeSession.profileId || activeSession.shell);
 
   const toggleProfileMenu = () => {
     if (profileMenuOpen) {
@@ -157,55 +133,20 @@ export const TerminalHeaderBar: React.FC<TerminalHeaderBarProps> = ({
           <PanelLeft className="h-3.5 w-3.5" />
         </button>
 
-        <button
-          type="button"
-          onClick={() => onTabChange('console')}
-          className="relative flex h-8 cursor-pointer items-center gap-1.5 px-2.5 font-medium transition-colors"
-          style={{ color: activeTab === 'console' ? palette.text : palette.muted }}
+        <div
+          className="relative flex h-8 items-center gap-1.5 px-2.5 font-medium"
+          style={{ color: palette.text }}
         >
           <TerminalIcon
             className="h-3 w-3 opacity-80"
-            style={{ color: activeTab === 'console' ? activeSession.color : palette.muted }}
+            style={{ color: activeSession.color }}
           />
           <span className="truncate">{activeSession.name}</span>
           <span
-            className="rounded px-1 py-px font-mono text-[9px] font-semibold"
-            style={{
-              backgroundColor: hexWithAlpha(shellBadge.color, 0.14),
-              color: shellBadge.color,
-            }}
-          >
-            {shellBadge.short}
-          </span>
-          {activeTab === 'console' && (
-            <span
-              className="absolute right-2 bottom-0 left-2 h-[1.5px] rounded-full"
-              style={{ backgroundColor: activeSession.color }}
-            />
-          )}
-        </button>
-
-        <button
-          type="button"
-          onClick={() => onTabChange('sql')}
-          className="relative flex h-8 cursor-pointer items-center gap-1.5 px-2.5 font-medium transition-colors"
-          style={{ color: activeTab === 'sql' ? palette.text : palette.muted }}
-        >
-          <Table2
-            className="h-3 w-3 opacity-80"
-            style={{ color: activeTab === 'sql' ? palette.accent : palette.muted }}
+            className="absolute right-2 bottom-0 left-2 h-[1.5px] rounded-full"
+            style={{ backgroundColor: activeSession.color }}
           />
-          <span>SQL</span>
-          {sqlResultCount > 0 && (
-            <span className="font-mono text-[10px] tabular-nums opacity-70">{totalSqlRows}</span>
-          )}
-          {activeTab === 'sql' && (
-            <span
-              className="absolute right-2 bottom-0 left-2 h-[1.5px] rounded-full"
-              style={{ backgroundColor: palette.accent }}
-            />
-          )}
-        </button>
+        </div>
 
         <span
           className="mx-2 hidden h-3 w-px sm:inline"
@@ -221,17 +162,10 @@ export const TerminalHeaderBar: React.FC<TerminalHeaderBarProps> = ({
             <span style={{ color: palette.accent, opacity: 0.85 }}>({displayBranch})</span>
           )}
         </span>
-        <span
-          className="hidden items-center gap-1 pl-2 font-mono text-[10px] opacity-65 lg:flex"
-          style={{ color: palette.muted }}
-        >
-          <Database className="h-2.5 w-2.5" style={{ color: dialectColor }} />
-          <span>{activeDatabase ? dialectShortLabel : dialectLabel}</span>
-        </span>
       </div>
 
       <div className="flex shrink-0 items-center gap-1">
-        {!activeRuntime.running && activeRuntime.lastElapsedMs !== undefined && activeTab === 'console' && (
+        {!activeRuntime.running && activeRuntime.lastElapsedMs !== undefined && (
           <span
             className="mr-1 font-mono text-[10px] tabular-nums"
             style={{ color: activeRuntime.lastExitCode ? '#FB7185' : hexWithAlpha(palette.muted, 0.72) }}
@@ -284,7 +218,7 @@ export const TerminalHeaderBar: React.FC<TerminalHeaderBarProps> = ({
           </button>
         </div>
 
-        {activeTab === 'console' && nativePtyMode && (
+        {nativePtyMode && (
           <button
             type="button"
             onClick={onOpenSearch}
@@ -295,7 +229,7 @@ export const TerminalHeaderBar: React.FC<TerminalHeaderBarProps> = ({
             <Search className="h-3 w-3" />
           </button>
         )}
-        {activeTab === 'console' && nativePtyMode && (
+        {nativePtyMode && (
           <button
             type="button"
             onClick={onToggleSplitTerminal}
@@ -306,17 +240,15 @@ export const TerminalHeaderBar: React.FC<TerminalHeaderBarProps> = ({
             <Columns2 className="h-3.5 w-3.5" />
           </button>
         )}
-        {activeTab === 'console' && (
-          <button
-            type="button"
-            onClick={onClearSession}
-            data-tooltip="Clear output (Ctrl+L)"
-            className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[4px] opacity-70 transition-colors hover:bg-[var(--mf-hover)] hover:opacity-100"
-            style={{ color: palette.muted }}
-          >
-            <Eraser className="h-3 w-3" />
-          </button>
-        )}
+        <button
+          type="button"
+          onClick={onClearSession}
+          data-tooltip="Clear output (Ctrl+L)"
+          className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[4px] opacity-70 transition-colors hover:bg-[var(--mf-hover)] hover:opacity-100"
+          style={{ color: palette.muted }}
+        >
+          <Eraser className="h-3 w-3" />
+        </button>
         <button
           type="button"
           onClick={onKillAllTerminals}
@@ -361,7 +293,6 @@ export const TerminalHeaderBar: React.FC<TerminalHeaderBarProps> = ({
         onResetActiveProfileClean={onResetActiveProfileClean}
         onRefreshProfiles={onRefreshProfiles}
         onSplitDefault={onToggleSplitTerminal}
-        onNewSqlSession={onNewSqlSession}
         onOpenTerminalSettings={onOpenTerminalSettings}
       />
     </div>

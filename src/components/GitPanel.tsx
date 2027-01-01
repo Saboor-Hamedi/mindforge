@@ -372,7 +372,7 @@ export const GitPanel: React.FC<GitPanelProps> = ({
       )}
 
       {/* Segmented Underline Tabs */}
-      <div className="flex shrink-0 items-center px-2 text-[11px]" style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.3)}` }}>
+      <div className="flex shrink-0 items-center px-2 text-[11px]" style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.18)}` }}>
         {tabs.map((tab) => {
           const active = activeTab === tab.id;
           return (
@@ -385,11 +385,11 @@ export const GitPanel: React.FC<GitPanelProps> = ({
             >
               <span>{tab.label}</span>
               {tab.count !== undefined && tab.count !== 0 && tab.count !== '0' && (
-                <span className="font-mono text-[10px] tabular-nums" style={{ color: active ? palette.accent : hexWithAlpha(palette.muted, 0.7) }}>
+                <span className="font-mono text-[10px] opacity-60 tabular-nums">
                   {tab.count}
                 </span>
               )}
-              {active && <span className="absolute right-1.5 bottom-0 left-1.5 h-[1.5px] rounded-full" style={{ backgroundColor: palette.accent }} />}
+              {active && <span className="absolute right-2 bottom-0 left-2 h-[1.5px] rounded-full" style={{ backgroundColor: palette.text }} />}
             </button>
           );
         })}
@@ -397,7 +397,7 @@ export const GitPanel: React.FC<GitPanelProps> = ({
           <span
             className="ml-auto shrink-0 pr-1 font-mono text-[9.5px] tabular-nums"
             title={`${aheadBehind.ahead} ahead, ${aheadBehind.behind} behind upstream`}
-            style={{ color: palette.accent }}
+            style={{ color: palette.muted }}
           >
             {aheadBehind.ahead > 0 ? `↑${aheadBehind.ahead}` : ''}
             {aheadBehind.ahead > 0 && aheadBehind.behind > 0 ? ' ' : ''}
@@ -463,7 +463,7 @@ export const GitPanel: React.FC<GitPanelProps> = ({
             <div className="mb-3">
               <div className="mb-1 flex items-center justify-between px-1 text-[10.5px] font-medium" style={{ color: palette.muted }}>
                 <span>Staged ({filteredStaged.length.toLocaleString()})</span>
-                <button type="button" onClick={onUnstageAll} className="cursor-pointer text-[10px] hover:underline" style={{ color: palette.accent }}>
+                <button type="button" onClick={onUnstageAll} className="cursor-pointer text-[10px] opacity-80 hover:opacity-100 hover:underline" style={{ color: palette.text }}>
                   Unstage all
                 </button>
               </div>
@@ -499,7 +499,7 @@ export const GitPanel: React.FC<GitPanelProps> = ({
             <div className="mb-1 flex items-center justify-between px-1 text-[10.5px] font-medium" style={{ color: palette.muted }}>
               <span>Changes ({filteredUnstaged.length.toLocaleString()})</span>
               {filteredUnstaged.length > 0 && (
-                <button type="button" onClick={() => onStageAll(filteredUnstaged.map((u) => u.path))} className="cursor-pointer text-[10px] hover:underline" style={{ color: palette.accent }}>
+                <button type="button" onClick={() => onStageAll(filteredUnstaged.map((u) => u.path))} className="cursor-pointer text-[10px] opacity-80 hover:opacity-100 hover:underline" style={{ color: palette.text }}>
                   Stage all
                 </button>
               )}
@@ -521,7 +521,7 @@ export const GitPanel: React.FC<GitPanelProps> = ({
                       <span className="truncate text-[11.5px]" style={{ color: palette.text }}>{item.name}</span>
                       <span className="shrink-0 font-mono text-[10px] tabular-nums" style={{ color: palette.muted }}>+{item.additions} -{item.deletions}</span>
                     </button>
-                    <div className="flex shrink-0 items-center gap-0.5 opacity-70 group-hover:opacity-100">
+                    <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
                       <button type="button" onClick={() => setDiffPath(item.path)} title="Inspect diff & hunks" className="cursor-pointer rounded p-0.5 hover:bg-[var(--mf-hover-strong)]" style={{ color: palette.muted }}><FileDiff className="h-3 w-3" /></button>
                       <button type="button" onClick={() => onRevertFile(item)} title="Discard file changes" className="cursor-pointer rounded p-0.5 hover:bg-[var(--mf-hover-strong)]" style={{ color: '#FB7185' }}><RotateCcw className="h-3 w-3" /></button>
                       <button type="button" onClick={() => onStagePath(item.path)} title="Stage file" className="cursor-pointer rounded p-0.5 hover:bg-[var(--mf-hover-strong)]" style={{ color: '#10B981' }}><Plus className="h-3 w-3" /></button>

@@ -754,8 +754,6 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
                 workspaceRootPath={workspaceRootPath}
                 palette={palette}
                 onChooseProjectFolder={onChooseProjectFolder}
-                onStartInlineCreate={startInlineCreate}
-                onOpenInitLua={onOpenInitLua}
               />
             ) : (
               <ExplorerTree

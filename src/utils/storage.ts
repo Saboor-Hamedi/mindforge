@@ -11,7 +11,7 @@ import { SEED_WORKSPACE } from '../data/seedWorkspace';
 import { DEFAULT_INSTALLED_PLUGINS, normalizePluginId } from '../data/plugins';
 import { deduplicateWorkspaceNodes, getAllFilesWithPaths } from './workspace';
 import { DEFAULT_KEYBINDINGS } from './vscodeImport';
-import { DEFAULT_EXCLUDE_PATTERNS } from './excludeFilter';
+import { DEFAULT_EXCLUDE_PATTERNS, isInternalIdePath } from './excludeFilter';
 import { getAppConfig, getAppConfigString, persistAppConfigNow, removeAppConfig, setAppConfig } from './appConfigStore';
 import { writeStandaloneInitLua, writeWorkspaceStorage } from './workspaceStorage';
 
@@ -414,14 +414,16 @@ export function saveSettings(settings: AppSettings): void {
 export function loadTabs(nodes: WorkspaceNode[]): OpenTab[] {
   const files = getAllFilesWithPaths(nodes);
   const byId = new Map(files.map((f) => [f.id, f]));
+  const hasProject = Boolean(loadWorkspaceRootPath());
   const stored = safeRead<OpenTab[] | null>(scopedKey(KEYS.tabs), null);
   if (Array.isArray(stored)) {
     const seen = new Set<string>();
     const deduped: OpenTab[] = [];
     for (const t of stored) {
       if (!byId.has(t.fileId) || seen.has(t.fileId)) continue;
-      seen.add(t.fileId);
       const f = byId.get(t.fileId)!;
+      if (!hasProject && (f.id === 'file_init_lua' || isInternalIdePath(f.path))) continue;
+      seen.add(t.fileId);
       deduped.push({ fileId: f.id, title: f.name, path: f.path, isDirty: false });
     }
     return deduped;
@@ -434,8 +436,7 @@ export function loadTabs(nodes: WorkspaceNode[]): OpenTab[] {
   const defaults = ['file_workspace_tsx', 'file_python_indexer', 'file_sql_analytics']
     .map((id) => byId.get(id))
     .filter((f): f is NonNullable<typeof f> => Boolean(f));
-  const initial = defaults.length > 0 ? defaults : files.slice(0, 2);
-  return initial.map((f) => ({ fileId: f.id, title: f.name, path: f.path, isDirty: false }));
+  return defaults.map((f) => ({ fileId: f.id, title: f.name, path: f.path, isDirty: false }));
 }
 
 export function saveTabs(tabs: OpenTab[]): void {

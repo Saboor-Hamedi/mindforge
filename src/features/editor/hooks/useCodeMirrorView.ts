@@ -188,13 +188,38 @@ export function useCodeMirrorView({
   // The parent may re-render for diagnostics, streaming, or other state while the
   // throttled cursor report is pending; replaying that unchanged prop snaps CM6 back.
   const previousCursorPropRef = useRef(cursor);
+  // Exact self-emitted cursor positions (never wiped out by out-of-order FIFO splice)
+  // so delayed React commits or auto-save re-renders never yank the caret backwards.
+  const selfEmittedCursorsRef = useRef<Map<number, number>>(new Map());
+  const SELF_CURSOR_TTL_MS = 15000;
+
+  const markSelfCursor = (cur: number) => {
+    const now = Date.now();
+    const map = selfEmittedCursorsRef.current;
+    map.set(cur, now);
+    if (map.size > 128) {
+      for (const [k, ts] of map) {
+        if (now - ts > SELF_CURSOR_TTL_MS) map.delete(k);
+      }
+    }
+  };
+
+  const consumeSelfCursor = (cur: number): boolean => {
+    const map = selfEmittedCursorsRef.current;
+    const ts = map.get(cur);
+    if (ts === undefined) return false;
+    map.delete(cur);
+    return Date.now() - ts <= SELF_CURSOR_TTL_MS;
+  };
 
   const recordEchoDoc = (text: string, cur: number) => {
     recordDocEchoEntry(pendingDocEchoesRef.current, pendingCursorEchoesRef.current, text, cur);
+    markSelfCursor(cur);
   };
 
   const recordEchoCursor = (cur: number) => {
     recordCursorEchoEntry(pendingCursorEchoesRef.current, cur);
+    markSelfCursor(cur);
   };
 
   const scheduleCursorMetrics = useCallback(() => {
@@ -642,6 +667,7 @@ export function useCodeMirrorView({
     if (fileSwitched) {
       pendingDocEchoesRef.current = [];
       pendingCursorEchoesRef.current = [];
+      selfEmittedCursorsRef.current.clear();
     } else {
       if (contentRef.current === file.content && view.state.doc.length === file.content.length) {
         consumeMatchingDocEcho(pendingDocEchoesRef.current, file.content);
@@ -652,17 +678,22 @@ export function useCodeMirrorView({
       if (consumeMatchingDocEcho(pendingDocEchoesRef.current, file.content)) {
         return;
       }
-      // Also guard while a rAF flush from CM6 is still waiting to land.
+      // Also guard while a debounced flush from CM6 is still waiting to land.
       if (pendingContentSyncRef.current) {
         return;
       }
+    }
+    const currentDoc = view.state.doc.toString();
+    if (!fileSwitched && currentDoc === file.content) {
+      // Live CM6 document already matches React state — never cancel timers or touch selection.
+      contentRef.current = file.content;
+      return;
     }
     if (contentSyncTimerRef.current !== null) {
       window.clearTimeout(contentSyncTimerRef.current);
       contentSyncTimerRef.current = null;
     }
     pendingContentSyncRef.current = null;
-    const currentDoc = view.state.doc.toString();
     if (currentDoc !== file.content || fileSwitched) {
       const clampedCur = Math.max(0, Math.min(cursorRef.current, file.content.length));
       const rawChange = fileSwitched
@@ -676,11 +707,29 @@ export function useCodeMirrorView({
           }
         : null;
       if (change && change.to < change.from) change.to = change.from;
+      let nextSelection = EditorSelection.single(clampedCur);
+      let nextHead = clampedCur;
+      if (!fileSwitched) {
+        const liveSel = view.state.selection.main;
+        if (change) {
+          const cs = view.state.changes(change);
+          const mappedAnchor = Math.max(0, Math.min(cs.mapPos(liveSel.anchor), file.content.length));
+          const mappedHead = Math.max(0, Math.min(cs.mapPos(liveSel.head), file.content.length));
+          nextSelection =
+            mappedAnchor === mappedHead
+              ? EditorSelection.single(mappedHead)
+              : EditorSelection.single(mappedAnchor, mappedHead);
+          nextHead = mappedHead;
+        } else {
+          nextHead = Math.max(0, Math.min(liveSel.head, file.content.length));
+          nextSelection = EditorSelection.single(nextHead);
+        }
+      }
       isApplyingExternalRef.current = true;
       try {
         view.dispatch({
           ...(change ? { changes: change } : {}),
-          selection: EditorSelection.cursor(clampedCur),
+          selection: nextSelection,
           effects: setVisualLinesEffect.of(null),
         });
       } catch (err) {
@@ -692,28 +741,30 @@ export function useCodeMirrorView({
         // Safe recovery: replace full doc with valid cursor 0
         view.dispatch({
           changes: { from: 0, to: view.state.doc.length, insert: file.content },
-          selection: EditorSelection.cursor(Math.min(clampedCur, file.content.length)),
+          selection: EditorSelection.cursor(Math.min(nextHead, file.content.length)),
           effects: setVisualLinesEffect.of(null),
         });
       } finally {
         isApplyingExternalRef.current = false;
       }
       contentRef.current = file.content;
-      cursorRef.current = clampedCur;
-      lastReportedCursorRef.current = clampedCur;
+      cursorRef.current = nextHead;
+      lastReportedCursorRef.current = nextHead;
     }
   }, [file.id, file.content, viewRef, lastFileIdRef, isApplyingExternalRef, contentRef, cursorRef, pendingDocEchoesRef, pendingCursorEchoesRef, lastReportedCursorRef]);
 
   // Sync external cursor jumps (Ctrl+G Go to Line, Ctrl+Shift+O Symbols, F12 Go to Definition, etc.)
-  // Ignore echoed cursors emitted by CM6 or Vim keydown so rapid typing, held Backspace, and
-  // held j/k/Arrow keys NEVER snap the caret back or center-jitter the viewport.
+  // Ignore echoed cursors emitted by CM6 or Vim keydown so rapid typing, auto-save, held Backspace,
+  // and held j/k/Arrow keys NEVER snap the caret back or center-jitter the viewport.
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return;
     const cursorPropChanged = cursor !== previousCursorPropRef.current;
     previousCursorPropRef.current = cursor;
     if (!cursorPropChanged) return;
-    if (consumeMatchingCursorEcho(pendingCursorEchoesRef.current, cursor)) {
+    const matchedFifo = consumeMatchingCursorEcho(pendingCursorEchoesRef.current, cursor);
+    const matchedSelf = consumeSelfCursor(cursor);
+    if (matchedFifo || matchedSelf || cursor === lastReportedCursorRef.current) {
       return;
     }
     if (pendingContentSyncRef.current || cursorSyncRafRef.current !== null) {
@@ -814,6 +865,7 @@ export function useCodeMirrorView({
 
   // Sync Find Bar -> native @codemirror/search SearchQuery
   const wasSearchActiveRef = useRef(false);
+  const lastSearchQueryKeyRef = useRef('');
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return;
@@ -821,6 +873,7 @@ export function useCodeMirrorView({
       const sel = view.state.selection.main;
       const shouldCollapse = wasSearchActiveRef.current && sel.from !== sel.to;
       wasSearchActiveRef.current = false;
+      lastSearchQueryKeyRef.current = '';
       view.dispatch({
         effects: setSearchQuery.of(new SearchQuery({ search: '' })),
         ...(shouldCollapse ? { selection: EditorSelection.cursor(sel.from) } : {}),
@@ -828,7 +881,10 @@ export function useCodeMirrorView({
       setMatchStats({ count: 0, active: 0, error: null });
       return;
     }
+    const queryKey = JSON.stringify([searchOpen, searchInput, searchCaseSensitive, searchWholeWord, searchRegex]);
+    const shouldJumpToMatch = !wasSearchActiveRef.current || queryKey !== lastSearchQueryKeyRef.current;
     wasSearchActiveRef.current = true;
+    lastSearchQueryKeyRef.current = queryKey;
     if (searchRegex) {
       try {
         new RegExp(searchInput, searchCaseSensitive ? 'g' : 'gi');
@@ -862,7 +918,7 @@ export function useCodeMirrorView({
       step = cursorIt.next();
     }
     const chosen = targetMatch ?? firstMatch;
-    if (chosen) {
+    if (chosen && shouldJumpToMatch) {
       view.dispatch({
         selection: EditorSelection.single(chosen.from, chosen.to),
         effects: EditorView.scrollIntoView(chosen.from, { y: 'center' }),

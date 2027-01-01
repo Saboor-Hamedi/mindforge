@@ -63,19 +63,19 @@ export const WelcomeDashboard: React.FC<WelcomeDashboardProps> = ({
 
   return (
     <div
-      className="relative flex flex-1 flex-col items-center justify-center overflow-hidden px-6 py-10 select-none"
+      className="relative flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto px-5 py-8 select-none"
       style={{ backgroundColor: palette.bg, fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif" }}
     >
-      {/* Full-canvas huge background watermark behind everything */}
+      {/* Pane-centered watermark behind everything */}
       <img
         src="/icon.png"
         alt=""
         aria-hidden="true"
         draggable={false}
-        className="pointer-events-none fixed top-1/2 left-1/2 z-0 -translate-x-1/2 -translate-y-1/2 object-contain"
+        className="pointer-events-none absolute top-1/2 left-1/2 z-0 -translate-x-1/2 -translate-y-1/2 object-contain"
         style={{
-          width: 'min(78vw, 78vh, 640px)',
-          height: 'min(78vw, 78vh, 640px)',
+          width: 'clamp(160px, 52%, 440px)',
+          height: 'clamp(160px, 52%, 440px)',
           opacity: palette.isLight ? 0.13 : 0.16,
           filter: palette.isLight
             ? 'drop-shadow(0 20px 50px rgba(15, 23, 42, 0.12))'
@@ -83,7 +83,7 @@ export const WelcomeDashboard: React.FC<WelcomeDashboardProps> = ({
         }}
       />
 
-      <div className="relative z-10 flex w-full flex-col items-center">
+      <div className="relative z-10 m-auto flex w-full flex-col items-center">
         <div
           className="mb-1 text-[22px] font-semibold tracking-[-0.03em]"
           style={{ color: palette.text }}

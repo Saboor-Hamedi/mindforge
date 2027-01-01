@@ -4,7 +4,7 @@
  * lists all auto-detected shells (PowerShell 7, Windows PowerShell, Git Bash,
  * Command Prompt, WSL, Zsh, Bash, Fish, Nushell), lets the user launch any
  * profile, set/reset the Default Profile, reset the active shell with a clean
- * profile (-NoProfile / --norc), refresh detected shells, or open SQL console.
+ * profile (-NoProfile / --norc), or refresh detected shells.
  */
 import React from 'react';
 import {
@@ -15,7 +15,6 @@ import {
   SlidersHorizontal,
   Sparkles,
   Star,
-  Table2,
   Terminal as TerminalIcon,
 } from 'lucide-react';
 import { TerminalShellProfile, ThemePalette } from '../../types';
@@ -38,7 +37,6 @@ interface TerminalProfileMenuProps {
   onResetActiveProfileClean: () => void;
   onRefreshProfiles: () => void;
   onSplitDefault: () => void;
-  onNewSqlSession: () => void;
   onOpenTerminalSettings?: () => void;
 }
 
@@ -57,7 +55,6 @@ export const TerminalProfileMenu: React.FC<TerminalProfileMenuProps> = ({
   onResetActiveProfileClean,
   onRefreshProfiles,
   onSplitDefault,
-  onNewSqlSession,
   onOpenTerminalSettings,
 }) => {
   if (!open || !anchorRect) return null;
@@ -185,19 +182,6 @@ export const TerminalProfileMenu: React.FC<TerminalProfileMenuProps> = ({
             <span>Split Terminal</span>
           </button>
         )}
-
-        <button
-          type="button"
-          onClick={() => {
-            onNewSqlSession();
-            onClose();
-          }}
-          className="flex w-full cursor-pointer items-center gap-2 rounded-[5px] px-2 py-1 text-left transition-colors hover:bg-[var(--mf-hover)]"
-          style={{ color: palette.text }}
-        >
-          <Table2 className="h-3.5 w-3.5 opacity-75" style={{ color: '#F472B6' }} />
-          <span>New SQL Console</span>
-        </button>
 
         {nativePtyMode && (
           <button

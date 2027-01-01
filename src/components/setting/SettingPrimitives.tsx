@@ -43,11 +43,11 @@ export const SettingRow: React.FC<{
   children: React.ReactNode;
 }> = ({ label, hint, palette, last, children }) => (
   <div
-    className="flex flex-wrap items-center justify-between gap-4 px-1.5 py-3"
+    className="flex flex-wrap items-center justify-between gap-4 py-3.5"
     style={{
       borderBottom: last
         ? undefined
-        : `1px solid ${hexWithAlpha(palette.border, palette.isLight ? 0.24 : 0.16)}`,
+        : `1px solid ${hexWithAlpha(palette.border, palette.isLight ? 0.2 : 0.14)}`,
     }}
   >
     <div className="min-w-[180px] flex-1">
@@ -109,10 +109,9 @@ export function SettingSegmented<T extends string | number>({
 }) {
   return (
     <div
-      className="inline-flex items-center rounded-[5px] p-0.5"
+      className="inline-flex items-center gap-0.5 rounded-[6px] p-0.5"
       style={{
-        backgroundColor: palette.bg,
-        boxShadow: `inset 0 0 0 1px ${hexWithAlpha(palette.border, 0.56)}`,
+        backgroundColor: hexWithAlpha(palette.text, palette.isLight ? 0.04 : 0.045),
       }}
     >
       {options.map((opt) => {
@@ -124,12 +123,14 @@ export function SettingSegmented<T extends string | number>({
             aria-pressed={active}
             onClick={() => onChange(opt.value)}
             className={`cursor-pointer rounded-[4px] px-2.5 py-1 text-[11.5px] transition-colors duration-100 hover:opacity-100 ${
-              active ? 'font-semibold' : 'font-medium opacity-65'
+              active ? 'font-medium' : 'font-normal opacity-65'
             } ${mono ? 'font-mono tabular-nums' : ''}`}
             style={{
               fontFamily: opt.fontFamily,
-              backgroundColor: 'transparent',
-              color: active ? palette.accent : palette.text,
+              backgroundColor: active
+                ? hexWithAlpha(palette.text, palette.isLight ? 0.09 : 0.11)
+                : 'transparent',
+              color: active ? palette.text : palette.muted,
             }}
           >
             {opt.label}
@@ -150,10 +151,10 @@ export const SettingStepper: React.FC<{
   palette: ThemePalette;
 }> = ({ display, onDec, onInc, onReset, decDisabled, incDisabled, palette }) => (
   <div
-    className="inline-flex items-center rounded-[5px]"
+    className="inline-flex items-center rounded-[6px]"
     style={{
-      backgroundColor: palette.bg,
-      boxShadow: `inset 0 0 0 1px ${hexWithAlpha(palette.border, 0.5)}`,
+      backgroundColor: hexWithAlpha(palette.text, palette.isLight ? 0.04 : 0.045),
+      border: `1px solid ${hexWithAlpha(palette.border, palette.isLight ? 0.38 : 0.28)}`,
     }}
   >
     <button
@@ -192,7 +193,7 @@ export const SettingStepper: React.FC<{
 );
 
 export const settingButtonStyle = (palette: ThemePalette): React.CSSProperties => ({
-  backgroundColor: hexWithAlpha(palette.surface, palette.isLight ? 0.9 : 0.78),
-  border: `1px solid ${hexWithAlpha(palette.border, palette.isLight ? 0.65 : 0.48)}`,
+  backgroundColor: hexWithAlpha(palette.text, palette.isLight ? 0.045 : 0.06),
+  border: `1px solid ${hexWithAlpha(palette.border, palette.isLight ? 0.42 : 0.3)}`,
   color: palette.text,
 });

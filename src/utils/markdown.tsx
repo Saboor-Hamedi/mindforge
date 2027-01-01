@@ -108,19 +108,19 @@ export function renderInlineTokens(
     } else if ((token.startsWith('**') && token.endsWith('**')) || (token.startsWith('__') && token.endsWith('__'))) {
       nodes.push(
         <strong key={`b_${keyIdx++}`} className="font-semibold" style={{ color: palette.text }}>
-          {token.slice(2, -2)}
+          {renderInlineTokens(token.slice(2, -2), { ...opts, wikilinkSet })}
         </strong>
       );
     } else if (token.startsWith('~~') && token.endsWith('~~')) {
       nodes.push(
         <del key={`s_${keyIdx++}`} style={{ color: palette.muted }}>
-          {token.slice(2, -2)}
+          {renderInlineTokens(token.slice(2, -2), { ...opts, wikilinkSet })}
         </del>
       );
     } else if (token.startsWith('*') && token.endsWith('*')) {
       nodes.push(
         <em key={`i_${keyIdx++}`} className="italic" style={{ color: palette.text }}>
-          {token.slice(1, -1)}
+          {renderInlineTokens(token.slice(1, -1), { ...opts, wikilinkSet })}
         </em>
       );
     } else if (token.startsWith('[')) {
@@ -397,8 +397,15 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = React.memo(({
       !lines[i].trim().startsWith('#') &&
       !lines[i].trim().startsWith('```') &&
       !lines[i].trim().startsWith('>') &&
-      !/^([-*+]|\d+\.)\s+/.test(lines[i].trim())
+      !/^(-{3,}|\*{3,}|_{3,})$/.test(lines[i].trim()) &&
+      !/^([-*+]|\d+\.)\s+/.test(lines[i].trim()) &&
+      !(lines[i].trim().includes('|') && i + 1 < lines.length && /^\s*\|?[\s:-]+\|[\s|:-]*$/.test(lines[i + 1]))
     ) {
+      paraLines.push(lines[i]);
+      i++;
+    }
+    if (paraLines.length === 0) {
+      // Defensive guard so an unexpected line never triggers an infinite loop.
       paraLines.push(lines[i]);
       i++;
     }

@@ -46,14 +46,16 @@ export const WorkbenchRightSlot: React.FC<WorkbenchRightSlotProps> = React.memo(
       document.body.style.cursor = 'col-resize';
       document.body.style.userSelect = 'none';
 
+      const maxRightWidth = () => Math.max(260, Math.min(720, Math.floor(window.innerWidth * 0.42)));
+
       const onMove = (ev: PointerEvent) => {
         const delta = startX - ev.clientX;
-        const next = Math.max(260, Math.min(720, Math.round(startW + delta)));
+        const next = Math.max(260, Math.min(maxRightWidth(), Math.round(startW + delta)));
         setRightPaneWidth(next);
       };
       const onUp = (ev: PointerEvent) => {
         const delta = startX - ev.clientX;
-        const finalW = Math.max(260, Math.min(720, Math.round(startW + delta)));
+        const finalW = Math.max(260, Math.min(maxRightWidth(), Math.round(startW + delta)));
         setResizingRight(false);
         document.body.style.cursor = '';
         document.body.style.userSelect = '';
@@ -73,7 +75,11 @@ export const WorkbenchRightSlot: React.FC<WorkbenchRightSlotProps> = React.memo(
   if (!visible || (!debugPaneProps && !rightInspectorProps)) return null;
 
   return (
-    <div data-right-slot="true" className="relative flex h-full shrink-0" style={{ width: rightPaneWidth }}>
+    <div
+      data-right-slot="true"
+      className="relative flex h-full shrink-0"
+      style={{ width: rightPaneWidth, maxWidth: '42vw' }}
+    >
       {/* Smooth 12px Left-Edge Resize Splitter with Visible Pill Handle */}
       <div
         role="separator"

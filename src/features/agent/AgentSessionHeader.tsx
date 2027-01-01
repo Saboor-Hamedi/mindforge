@@ -90,15 +90,17 @@ export const AgentSessionHeader: React.FC<AgentSessionHeaderProps> = React.memo(
           data-tooltip="Switch or search saved sessions"
           className="flex max-w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-left transition-colors hover:bg-[var(--mf-hover)]"
           style={{
-            backgroundColor: sessionDropdownOpen ? hexWithAlpha(palette.accent, 0.12) : 'transparent',
+            backgroundColor: sessionDropdownOpen
+              ? hexWithAlpha(palette.text, palette.isLight ? 0.055 : 0.07)
+              : 'transparent',
             color: palette.text,
           }}
         >
-          <History className="h-3.5 w-3.5 shrink-0" style={{ color: palette.accent }} />
+          <History className="h-3.5 w-3.5 shrink-0 opacity-75" style={{ color: palette.text }} />
           <span className="truncate font-medium">
             {activeSessionMeta?.title || (hasMessages ? 'Current session' : 'New session')}
           </span>
-          <ChevronDown className="h-3 w-3 shrink-0 opacity-60" />
+          <ChevronDown className="h-3 w-3 shrink-0 opacity-50" />
         </button>
 
         <DropdownContainer
@@ -106,9 +108,9 @@ export const AgentSessionHeader: React.FC<AgentSessionHeaderProps> = React.memo(
           anchorRef={sessionDropdownRef}
           palette={palette}
           placement="bottom-start"
-          width={284}
+          width={268}
           maxHeight={260}
-          bodyClassName="py-1"
+          bodyClassName="p-1.5 space-y-0.5"
           onClose={() => onSetSessionDropdownOpen(false)}
           header={
             <div className="flex items-center gap-2 px-2.5 py-2">
@@ -160,9 +162,11 @@ export const AgentSessionHeader: React.FC<AgentSessionHeaderProps> = React.memo(
                       onSelectSession(s.id);
                     }
                   }}
-                  className="mf-menu-row group mx-1 flex cursor-pointer items-start justify-between gap-2 rounded-[4px] px-2 py-1.5"
+                  className="mf-menu-row group flex cursor-pointer items-start justify-between gap-2 rounded-[6px] px-2.5 py-1.5"
                   style={{
-                    backgroundColor: isActive ? hexWithAlpha(palette.accent, 0.12) : 'transparent',
+                    backgroundColor: isActive
+                      ? hexWithAlpha(palette.text, palette.isLight ? 0.055 : 0.07)
+                      : 'transparent',
                   }}
                 >
                   <div className="min-w-0 flex-1">
@@ -270,8 +274,10 @@ export const AgentSessionHeader: React.FC<AgentSessionHeaderProps> = React.memo(
           aria-label="Agent settings"
           className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md opacity-75 transition-all hover:bg-[var(--mf-hover-strong)] hover:opacity-100"
           style={{
-            color: agentMenuOpen ? palette.accent : hasAgentKey ? palette.text : palette.muted,
-            backgroundColor: agentMenuOpen ? hexWithAlpha(palette.accent, 0.14) : 'transparent',
+            color: agentMenuOpen || hasAgentKey ? palette.text : palette.muted,
+            backgroundColor: agentMenuOpen
+              ? hexWithAlpha(palette.text, palette.isLight ? 0.06 : 0.08)
+              : 'transparent',
           }}
         >
           <Settings2 className="h-3.5 w-3.5" />

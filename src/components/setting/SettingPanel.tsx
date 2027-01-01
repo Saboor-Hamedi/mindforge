@@ -63,10 +63,9 @@ export const SettingPanel: React.FC<SettingPanelProps> = ({
 
           {quickSearchMatches.length === 0 ? (
             <div
-              className="rounded-[5px] px-6 py-10 text-center text-[13px]"
+              className="rounded-[6px] px-6 py-10 text-center text-[13px]"
               style={{
-                backgroundColor: hexWithAlpha(palette.sidebarBg, 0.55),
-                border: `1px solid ${hexWithAlpha(palette.border, 0.36)}`,
+                backgroundColor: hexWithAlpha(palette.text, palette.isLight ? 0.025 : 0.03),
                 color: hexWithAlpha(palette.text, 0.72),
               }}
             >
@@ -81,10 +80,10 @@ export const SettingPanel: React.FC<SettingPanelProps> = ({
                       key={term}
                       type="button"
                       onClick={() => onQuickSuggestion(term)}
-                      className="cursor-pointer rounded-[5px] px-2.5 py-1 text-[11px] font-medium transition-colors hover:opacity-100"
+                      className="cursor-pointer rounded-[5px] px-2.5 py-1 text-[11px] font-medium transition-colors hover:bg-[var(--mf-hover-strong)]"
                       style={{
-                        backgroundColor: hexWithAlpha(palette.accent, 0.12),
-                        color: palette.accent,
+                        backgroundColor: hexWithAlpha(palette.text, palette.isLight ? 0.05 : 0.06),
+                        color: palette.text,
                       }}
                     >
                       {term}
@@ -113,7 +112,7 @@ export const SettingPanel: React.FC<SettingPanelProps> = ({
                     <button
                       type="button"
                       onClick={item.onAction}
-                      className="cursor-pointer rounded-[5px] px-3 py-1 text-[11.5px] font-semibold transition-opacity hover:opacity-90"
+                      className="cursor-pointer rounded-[5px] px-3 py-1 text-[11.5px] font-medium transition-colors hover:bg-[var(--mf-hover-strong)]"
                       style={settingButtonStyle(palette)}
                     >
                       {item.actionText ?? 'Open'}
@@ -128,34 +127,24 @@ export const SettingPanel: React.FC<SettingPanelProps> = ({
         <div>
           <header
             className="mb-4 flex items-center justify-between gap-4 pb-3"
-            style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.28)}` }}
+            style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.24)}` }}
           >
             <h2 className="text-[17px] font-semibold tracking-tight" style={{ color: palette.text }}>
               {activeNav.label}
             </h2>
-            <div className="hidden shrink-0 items-center gap-2 sm:flex">
-              {onResetSection && (
-                <button
-                  type="button"
-                  onClick={onResetSection}
-                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-[5px] px-2.5 py-1 text-[11px] font-medium transition-colors hover:bg-[var(--mf-hover)]"
-                  style={{
-                    color: hexWithAlpha(palette.muted, 0.9),
-                    border: `1px solid ${hexWithAlpha(palette.border, 0.28)}`,
-                  }}
-                >
-                  <RotateCcw className="h-3 w-3 opacity-75" />
-                  <span>{resetLabel ?? 'Reset defaults'}</span>
-                </button>
-              )}
-              <span
-                className="inline-flex items-center gap-1.5 text-[10.5px]"
-                style={{ color: hexWithAlpha(palette.muted, 0.78) }}
+            {onResetSection && (
+              <button
+                type="button"
+                onClick={onResetSection}
+                className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-[5px] px-2.5 py-1 text-[11px] font-medium transition-colors hover:bg-[var(--mf-hover)]"
+                style={{
+                  color: palette.muted,
+                }}
               >
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-                Auto-saved
-              </span>
-            </div>
+                <RotateCcw className="h-3 w-3 opacity-75" />
+                <span>{resetLabel ?? 'Reset defaults'}</span>
+              </button>
+            )}
           </header>
 
           {children}

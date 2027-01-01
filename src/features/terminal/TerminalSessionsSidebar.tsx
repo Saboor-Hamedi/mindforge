@@ -131,7 +131,9 @@ export const TerminalSessionsSidebar: React.FC<TerminalSessionsSidebarProps> = R
                       }}
                       className="group flex cursor-pointer items-center justify-between gap-1 rounded-[5px] px-2 py-1 text-[11px] transition-colors hover:bg-[var(--mf-hover)]"
                       style={{
-                        backgroundColor: isActive ? hexWithAlpha(sess.color, 0.14) : 'transparent',
+                        backgroundColor: isActive
+                          ? hexWithAlpha(palette.text, palette.isLight ? 0.065 : 0.075)
+                          : 'transparent',
                         color: isActive ? palette.text : palette.muted,
                       }}
                     >
@@ -174,23 +176,12 @@ export const TerminalSessionsSidebar: React.FC<TerminalSessionsSidebarProps> = R
                             style={{ color: palette.text, boxShadow: `0 0 0 1px ${sess.color}` }}
                           />
                         ) : (
-                          <>
-                            <span
-                              className="truncate font-mono text-[11px]"
-                              title={`${sess.name} (${badge.label}) — double-click to rename`}
-                            >
-                              {sess.name}
-                            </span>
-                            <span
-                              className="shrink-0 rounded px-1 py-px font-mono text-[8.5px] font-semibold opacity-75"
-                              style={{
-                                backgroundColor: hexWithAlpha(badge.color, 0.14),
-                                color: badge.color,
-                              }}
-                            >
-                              {badge.short}
-                            </span>
-                          </>
+                          <span
+                            className="truncate font-mono text-[11px]"
+                            title={`${sess.name} (${badge.label}) — double-click to rename`}
+                          >
+                            {sess.name}
+                          </span>
                         )}
                       </div>
                       {!isRenaming && (

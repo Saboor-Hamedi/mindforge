@@ -44,7 +44,7 @@ export const LearnerWelcomeCard: React.FC<LearnerWelcomeCardProps> = ({
     ...(onOpenFolder
       ? [
           {
-            label: 'Open Folder…',
+            label: 'Open Folder',
             shortcut: 'Ctrl+K O',
             icon: <FolderOpen className="h-3.5 w-3.5" />,
             onClick: onOpenFolder,
@@ -75,7 +75,7 @@ export const LearnerWelcomeCard: React.FC<LearnerWelcomeCardProps> = ({
 
   return (
     <div
-      className="relative flex flex-1 flex-col items-center justify-center overflow-hidden px-6 py-10 select-none"
+      className="@container relative flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto px-4 py-8 select-none @[420px]:px-6"
       style={{
         color: palette.muted,
         fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
@@ -89,13 +89,13 @@ export const LearnerWelcomeCard: React.FC<LearnerWelcomeCardProps> = ({
         draggable={false}
         className="pointer-events-none absolute top-1/2 left-1/2 z-0 -translate-x-1/2 -translate-y-1/2 object-contain"
         style={{
-          width: 'clamp(300px, 56vw, 600px)',
-          height: 'clamp(300px, 56vw, 600px)',
-          opacity: palette.isLight ? 0.095 : 0.125,
+          width: 'clamp(140px, 40cqw, 290px)',
+          height: 'clamp(140px, 40cqw, 290px)',
+          opacity: palette.isLight ? 0.08 : 0.1,
         }}
       />
 
-      <div className={`relative z-10 flex w-full ${hasRecent ? 'max-w-2xl' : 'max-w-xs'} flex-col items-center gap-8`}>
+      <div className={`relative z-10 m-auto flex w-full min-w-0 ${hasRecent ? 'max-w-2xl' : 'max-w-xs'} flex-col items-center gap-7`}>
         {/* Clean typographic wordmark */}
         <span
           className="font-mono text-[12px] font-semibold tracking-[0.26em] uppercase"
@@ -104,10 +104,14 @@ export const LearnerWelcomeCard: React.FC<LearnerWelcomeCardProps> = ({
           MF IDE
         </span>
 
-        {/* VS Code-style Two-Column Start / Recent Grid */}
-        <div className={`grid w-full gap-8 ${hasRecent ? 'md:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)]' : 'grid-cols-1'}`}>
+        {/* Container-responsive Start / Recent Grid: stacks cleanly whenever sidebar + Mentor narrow the canvas */}
+        <div
+          className={`grid w-full min-w-0 gap-7 ${
+            hasRecent ? 'grid-cols-1 @[540px]:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)] @[540px]:gap-8' : 'grid-cols-1'
+          }`}
+        >
           {/* Start Actions */}
-          <div className="space-y-2">
+          <div className="min-w-0 space-y-2">
             <div
               className="px-2.5 text-[10.5px] font-semibold tracking-wider uppercase opacity-70"
               style={{ color: palette.muted }}
@@ -125,23 +129,23 @@ export const LearnerWelcomeCard: React.FC<LearnerWelcomeCardProps> = ({
                     onClick={item.onClick}
                     onMouseEnter={() => setHoveredKey(key)}
                     onMouseLeave={() => setHoveredKey(null)}
-                    className="flex w-full cursor-pointer items-center justify-between gap-4 rounded-lg px-2.5 py-2 text-xs transition-colors"
+                    className="flex w-full min-w-0 cursor-pointer items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-xs transition-colors"
                     style={{
                       color: hexWithAlpha(palette.text, isHov ? 0.98 : 0.82),
                       backgroundColor: isHov ? hoverBg : 'transparent',
                     }}
                   >
-                    <span className="flex items-center gap-2.5">
+                    <span className="flex min-w-0 items-center gap-2.5">
                       <span
-                        className="transition-opacity"
+                        className="shrink-0 transition-opacity"
                         style={{ color: palette.accent, opacity: isHov ? 1 : 0.78 }}
                       >
                         {item.icon}
                       </span>
-                      <span className="font-medium">{item.label}</span>
+                      <span className="whitespace-nowrap font-medium">{item.label}</span>
                     </span>
                     <kbd
-                      className="font-mono text-[10px] opacity-60"
+                      className="hidden shrink-0 font-mono text-[10px] whitespace-nowrap opacity-60 @[260px]:inline"
                       style={{ color: palette.muted }}
                     >
                       {item.shortcut}
@@ -171,7 +175,7 @@ export const LearnerWelcomeCard: React.FC<LearnerWelcomeCardProps> = ({
                       key={projPath}
                       onMouseEnter={() => setHoveredKey(key)}
                       onMouseLeave={() => setHoveredKey(null)}
-                      className="group flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 transition-colors"
+                      className="group flex min-w-0 items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 transition-colors"
                       style={{ backgroundColor: isHov ? hoverBg : 'transparent' }}
                     >
                       <button
@@ -224,14 +228,14 @@ export const LearnerWelcomeCard: React.FC<LearnerWelcomeCardProps> = ({
 
         {/* Quiet Shortcut Footer */}
         <div
-          className="flex items-center gap-3 text-[10.5px] opacity-60"
+          className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[10.5px] opacity-60"
           style={{ color: palette.muted }}
         >
-          <span>
+          <span className="whitespace-nowrap">
             <kbd className="font-mono">Ctrl+P</kbd> Open file
           </span>
-          <span>·</span>
-          <span>
+          <span className="hidden @[260px]:inline">·</span>
+          <span className="whitespace-nowrap">
             <kbd className="font-mono">Ctrl+Shift+P</kbd> Commands
           </span>
         </div>

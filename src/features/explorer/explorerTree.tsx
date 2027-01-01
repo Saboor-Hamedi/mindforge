@@ -10,11 +10,8 @@ import {
   CheckSquare,
   Edit3,
   EyeOff,
-  FileCode2,
   FilePlus2,
-  FolderOpen,
   FolderPlus,
-  HardDrive,
   Minus,
   Plus,
   Square,
@@ -504,89 +501,32 @@ export interface ExplorerEmptyStateProps {
   workspaceRootPath?: string | null;
   palette: ThemePalette;
   onChooseProjectFolder?: () => void;
-  onStartInlineCreate: (kind: 'file' | 'folder', parentId: string | null) => void;
-  onOpenInitLua: () => void;
 }
 
 export const ExplorerEmptyState: React.FC<ExplorerEmptyStateProps> = ({
   workspaceRootPath,
   palette,
   onChooseProjectFolder,
-  onStartInlineCreate,
-  onOpenInitLua,
 }) => (
   <div
-    className="flex flex-col px-3.5 py-6"
+    className="flex h-full min-h-[240px] w-full flex-col items-center justify-center gap-2 px-4 py-10 text-center"
     style={{ fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif" }}
   >
-    <div className="mb-3 flex items-center gap-2">
-      <div
-        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md"
-        style={{
-          backgroundColor: hexWithAlpha(palette.text, 0.055),
-          border: `1px solid ${hexWithAlpha(palette.border, 0.4)}`,
-        }}
-      >
-        {workspaceRootPath ? (
-          <HardDrive className="h-3.5 w-3.5" style={{ color: palette.accent }} />
-        ) : (
-          <FolderOpen className="h-3.5 w-3.5" style={{ color: palette.muted }} />
-        )}
-      </div>
-      <div className="min-w-0">
-        <div className="truncate text-[12px] font-medium tracking-[-0.01em]" style={{ color: palette.text }}>
-          {workspaceRootPath
-            ? workspaceRootPath.split(/[\\/]/).filter(Boolean).pop() || workspaceRootPath
-            : 'No folder open'}
-        </div>
-        <div className="truncate text-[10.5px]" style={{ color: palette.muted }} title={workspaceRootPath || undefined}>
-          {workspaceRootPath || 'Open a local folder to start'}
-        </div>
-      </div>
-    </div>
+    <p
+      className="text-[12.5px] font-normal tracking-[-0.005em]"
+      style={{ color: palette.muted }}
+    >
+      {workspaceRootPath ? 'Folder is empty' : 'No folder open'}
+    </p>
     {onChooseProjectFolder && (
       <button
         type="button"
         onClick={onChooseProjectFolder}
-        className="mb-3 flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-[5px] px-3 py-[6px] text-[11.5px] font-medium transition-colors"
-        style={{
-          backgroundColor: hexWithAlpha(palette.accent, palette.isLight ? 0.14 : 0.16),
-          color: palette.accent,
-          border: `1px solid ${hexWithAlpha(palette.accent, 0.3)}`,
-        }}
+        className="cursor-pointer bg-transparent p-0 text-[12px] font-medium transition-opacity hover:underline hover:opacity-100"
+        style={{ color: palette.accent, opacity: 0.9 }}
       >
-        <FolderOpen className="h-3.5 w-3.5" />
-        <span>{workspaceRootPath ? 'Switch Folder' : 'Open Folder'}</span>
+        {workspaceRootPath ? 'Switch Folder' : 'Open Project'}
       </button>
     )}
-    <div className="flex flex-col pt-2.5" style={{ borderTop: `1px solid ${hexWithAlpha(palette.border, 0.28)}` }}>
-      <button
-        type="button"
-        onClick={() => onStartInlineCreate('file', null)}
-        className="flex cursor-pointer items-center gap-2 rounded-[4px] px-1.5 py-1.5 text-left text-[11.5px] transition-colors hover:bg-[var(--mf-hover)]"
-        style={{ color: hexWithAlpha(palette.text, 0.84) }}
-      >
-        <FilePlus2 className="h-3.5 w-3.5 shrink-0 opacity-75" style={{ color: palette.muted }} />
-        <span>New File</span>
-      </button>
-      <button
-        type="button"
-        onClick={() => onStartInlineCreate('folder', null)}
-        className="flex cursor-pointer items-center gap-2 rounded-[4px] px-1.5 py-1.5 text-left text-[11.5px] transition-colors hover:bg-[var(--mf-hover)]"
-        style={{ color: hexWithAlpha(palette.text, 0.84) }}
-      >
-        <FolderPlus className="h-3.5 w-3.5 shrink-0 opacity-75" style={{ color: palette.muted }} />
-        <span>New Folder</span>
-      </button>
-      <button
-        type="button"
-        onClick={onOpenInitLua}
-        className="flex cursor-pointer items-center gap-2 rounded-[4px] px-1.5 py-1.5 text-left text-[11.5px] transition-colors hover:bg-[var(--mf-hover)]"
-        style={{ color: palette.muted }}
-      >
-        <FileCode2 className="h-3.5 w-3.5 shrink-0 opacity-70" />
-        <span className="truncate font-mono text-[11px]">init.lua</span>
-      </button>
-    </div>
   </div>
 );

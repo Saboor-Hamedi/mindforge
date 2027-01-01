@@ -2,25 +2,21 @@
  * @file src/components/InteractiveTerminal.tsx
  * @description Multi-session interactive terminal panel supporting native Tauri xterm.js PTYs,
  * VS Code-style shell profiles (PowerShell, Git Bash, CMD, WSL, Zsh, Bash, Fish), default
- * profile management, clean profile reset, background execution, SQL result grids, and split panes.
+ * profile management, clean profile reset, background execution, and split panes.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { GripVertical } from 'lucide-react';
 import {
-  DatabaseConnection,
   FileWithPath,
-  SqlDialect,
   TerminalSessionConfig,
   TerminalShellProfile,
   ThemePalette,
 } from '../types';
 import { hexWithAlpha } from '../data/themes';
-import { SQL_DIALECT_META, SqlResultSet } from '../utils/sqlEngine';
 import { getAppConfig, setAppConfig } from '../utils/appConfigStore';
 import { requestConfirmDialog } from '../utils/confirmDialog';
 import { isTauriRuntime } from '../utils/tauriBridge';
-import { SqlResultGrid } from './SqlResultGrid';
 import { TerminalOutputEntry } from '../features/terminal/TerminalOutputEntry';
 import { TerminalHeaderBar } from '../features/terminal/TerminalHeaderBar';
 import { TerminalPromptBar } from '../features/terminal/TerminalPromptBar';
@@ -60,11 +56,6 @@ export type { TerminalEntry };
 
 interface InteractiveTerminalProps {
   entries: TerminalEntry[];
-  activeTab: 'console' | 'sql';
-  onTabChange: (tab: 'console' | 'sql') => void;
-  sqlResultSets: SqlResultSet[];
-  activeDatabase: DatabaseConnection | null;
-  sqlDialect: SqlDialect;
   isRunningPython: boolean;
   onStopPython: () => void;
   terminalCwd?: string;
@@ -79,7 +70,6 @@ interface InteractiveTerminalProps {
   };
   activePythonEnvName?: string | null;
   onExecuteCommand: (rawCmd: string) => void;
-  onRunQuickSql: (sql: string) => void;
   onJumpToFileLine: (filePathOrName: string, line1Based: number) => void;
   onOpenWorkspacePath?: (absPath: string) => Promise<void> | void;
   onAskMentorAboutError?: (errorText: string) => void;
@@ -102,18 +92,12 @@ interface InteractiveTerminalProps {
 
 export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
   entries: externalEntries,
-  activeTab,
-  onTabChange,
-  sqlResultSets,
-  activeDatabase,
-  sqlDialect,
   isRunningPython,
   onStopPython,
   terminalCwd = '',
   terminalProfile,
   activePythonEnvName = null,
   onExecuteCommand,
-  onRunQuickSql,
   onJumpToFileLine,
   onOpenWorkspacePath,
   onAskMentorAboutError,
@@ -221,7 +205,7 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
       if (!nativePtyMode) {
         const ids = new Set<string>([
           ...openedRemoteSessionsRef.current,
-          ...sessionsRef.current.filter((s) => s.shell !== 'sql').map((s) => s.id),
+          ...sessionsRef.current.map((s) => s.id),
         ]);
         for (const id of ids) closeRemoteTerminalSession(id, useBeacon);
         openedRemoteSessionsRef.current.clear();
@@ -337,16 +321,16 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
   });
 
   useEffect(() => {
-    if (activeTab === 'console' && scrollRef.current && autoScrollRef.current) {
+    if (scrollRef.current && autoScrollRef.current) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
-  }, [activeRuntime.entries, activeTab, activeSession.id]);
+  }, [activeRuntime.entries, activeSession.id]);
 
   useEffect(() => {
-    if (activeTab === 'console' && !renamingId && !colorPickerId && !nativePtyMode) {
+    if (!renamingId && !colorPickerId && !nativePtyMode) {
       window.setTimeout(() => inputRef.current?.focus({ preventScroll: true }), 16);
     }
-  }, [activeSession.id, activeTab, renamingId, colorPickerId, nativePtyMode]);
+  }, [activeSession.id, renamingId, colorPickerId, nativePtyMode]);
 
   useEffect(() => {
     if (renamingId) {
@@ -432,9 +416,8 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
       };
       setSessions((prev) => [...prev, next]);
       setActiveSessionId(id);
-      onTabChange('console');
     },
-    [onTabChange]
+    []
   );
 
   const handleAddDefaultSession = useCallback(() => {
@@ -447,17 +430,7 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
     const id = `sess_${Date.now().toString(36)}_${num}`;
     setSessions((prev) => [...prev, { id, name: `shell ${num}`, color, shell: 'bash' }]);
     setActiveSessionId(id);
-    onTabChange('console');
-  }, [effectiveDefaultProfile, handleLaunchProfile, onTabChange]);
-
-  const handleNewSqlSession = useCallback(() => {
-    const num = sessionsRef.current.length + 1;
-    const color = SESSION_COLORS[sessionsRef.current.length % SESSION_COLORS.length].hex;
-    const id = `sess_${Date.now().toString(36)}_sql_${num}`;
-    setSessions((prev) => [...prev, { id, name: `sql ${num}`, color, shell: 'sql', profileId: 'sql' }]);
-    setActiveSessionId(id);
-    onTabChange('sql');
-  }, [onTabChange]);
+  }, [effectiveDefaultProfile, handleLaunchProfile]);
 
   const handleSetDefaultProfile = useCallback(
     (profile: TerminalShellProfile) => {
@@ -566,7 +539,6 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
     ]);
     setSplitSessionId(id);
     setFocusedPane('split');
-    onTabChange('console');
   };
 
   const commitRename = useCallback(() => {
@@ -619,7 +591,7 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
     } else {
       const ids = new Set<string>([
         ...openedRemoteSessionsRef.current,
-        ...sessionsRef.current.filter((s) => s.shell !== 'sql').map((s) => s.id),
+        ...sessionsRef.current.map((s) => s.id),
       ]);
       for (const id of ids) closeRemoteTerminalSession(id, false);
       openedRemoteSessionsRef.current.clear();
@@ -729,7 +701,6 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
     ) {
       return onExecuteCommand(trimmed);
     }
-    if (activeSession.shell === 'sql') return onRunQuickSql(trimmed);
     void runInBashSession(activeSession.id, trimmed);
   };
 
@@ -804,8 +775,6 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
     }
   };
 
-  const dialectMeta = SQL_DIALECT_META[activeDatabase?.dialect ?? sqlDialect];
-  const totalSqlRows = useMemo(() => sqlResultSets.reduce((acc, s) => acc + s.rows.length, 0), [sqlResultSets]);
   const displayCwd = activeRuntime.cwd ? formatShortCwd(activeRuntime.cwd) : terminalCwd ? `~/${terminalCwd}` : '~';
   const displayBranch = activeRuntime.gitBranch || terminalProfile?.gitBranch || '';
   const profileSummary = terminalProfile?.profileFiles?.length
@@ -871,20 +840,12 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
         palette={palette}
         sessionsOpen={sessionsOpen}
         onToggleSessions={() => setSessionsOpen((v) => !v)}
-        activeTab={activeTab}
-        onTabChange={onTabChange}
         activeSession={activeSession}
         activeProfileId={ptyMetaMap[activeSession.id]?.profileId || activeSession.profileId}
         activeRuntime={activeRuntime}
-        sqlResultCount={sqlResultSets.length}
-        totalSqlRows={totalSqlRows}
         displayCwd={displayCwd}
         displayBranch={displayBranch}
         profileSummary={profileSummary}
-        activeDatabase={activeDatabase}
-        dialectColor={dialectMeta.color}
-        dialectLabel={dialectMeta.label}
-        dialectShortLabel={dialectMeta.shortLabel}
         isRunningPython={isRunningPython}
         onStopActive={() => {
           if (activeRuntime.running) void handleRestartSession(activeSession.id);
@@ -905,7 +866,6 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
           onToast(`Reset ${activeSession.name} with clean shell profile`);
         }}
         onRefreshProfiles={handleRefreshProfiles}
-        onNewSqlSession={handleNewSqlSession}
         onOpenTerminalSettings={onOpenTerminalSettings}
         onOpenSearch={() => {
           const targetId = focusedPane === 'split' && splitSessionId ? splitSessionId : activeSession.id;
@@ -935,7 +895,6 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
           onAddDefaultSession={handleAddDefaultSession}
           onSelectSession={(sess) => {
             setActiveSessionId(sess.id);
-            onTabChange(sess.shell === 'sql' ? 'sql' : 'console');
           }}
           onCloseSession={handleCloseSession}
           renamingId={renamingId}
@@ -963,17 +922,13 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
           onSetSessionColor={handleSetSessionColor}
         />
 
-        {activeTab === 'sql' ? (
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-            <SqlResultGrid resultSets={sqlResultSets} activeDatabase={activeDatabase} sqlDialect={sqlDialect} palette={palette} onRunQuickQuery={onRunQuickSql} onToast={onToast} />
-          </div>
-        ) : nativePtyMode ? (
+        {nativePtyMode ? (
           <div ref={splitContainerRef} className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
             {(() => {
               const hasSplit = Boolean(splitSessionId && splitSessionId !== activeSession.id);
               return (
                 <>
-                  {sessions.filter((s) => s.shell !== 'sql').map((sess) => {
+                  {sessions.map((sess) => {
                     const isPrimaryVisible = sess.id === activeSession.id;
                     const isSplitVisible = Boolean(hasSplit && sess.id === splitSessionId);
                     const isVisible = isPrimaryVisible || isSplitVisible;

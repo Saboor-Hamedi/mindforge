@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
   Columns3,
-  Database,
   FilePlus2,
   Loader2,
   Network,
@@ -109,27 +108,25 @@ export const DatabaseExplorerPanel: React.FC<DatabaseExplorerPanelProps> = ({
     >
       {/* Header */}
       <div
-        className="flex shrink-0 items-center justify-between gap-1 px-2.5 py-2"
-        style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.28)}` }}
+        className="flex h-9 shrink-0 items-center justify-between gap-1 px-3"
+        style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.2)}` }}
       >
         <div
-          className="flex items-center gap-1.5 text-[10.5px] font-semibold tracking-wider uppercase"
+          className="flex min-w-0 items-center gap-1.5 text-[10.5px] font-semibold tracking-wider uppercase"
           style={{ color: palette.muted }}
         >
-          <Database className="h-3.5 w-3.5" style={{ color: palette.accent }} />
-          <span>{disconnected || !activeConn ? 'Databases' : SQL_DIALECT_META[activeConn.dialect].label}</span>
+          <span className="truncate">
+            {disconnected || !activeConn ? 'Databases' : SQL_DIALECT_META[activeConn.dialect].label}
+          </span>
         </div>
-        <div className="flex items-center gap-1">
+        <div className="flex shrink-0 items-center gap-0.5">
           {!disconnected && activeConn && onOpenSchemaDiagram && (
             <button
               type="button"
               onClick={() => onOpenSchemaDiagram(activeConn)}
               data-tooltip="View database structure (ER diagram)"
-              className="flex h-6 w-6 cursor-pointer items-center justify-center rounded opacity-80 transition-opacity hover:opacity-100"
-              style={{
-                backgroundColor: hexWithAlpha(palette.accent, 0.12),
-                color: palette.accent,
-              }}
+              className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[5px] opacity-70 transition-colors hover:bg-[var(--mf-hover)] hover:opacity-100"
+              style={{ color: palette.muted }}
             >
               <Network className="h-3.5 w-3.5" />
             </button>
@@ -139,21 +136,17 @@ export const DatabaseExplorerPanel: React.FC<DatabaseExplorerPanelProps> = ({
               type="button"
               onClick={() => handleNewQueryFile(activeConn)}
               data-tooltip="New SQL query editor"
-              className="flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold transition-opacity hover:opacity-100"
-              style={{
-                backgroundColor: hexWithAlpha(palette.accent, 0.16),
-                color: palette.accent,
-              }}
+              className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[5px] opacity-70 transition-colors hover:bg-[var(--mf-hover)] hover:opacity-100"
+              style={{ color: palette.muted }}
             >
-              <FilePlus2 className="h-3 w-3" />
-              <span>Query</span>
+              <FilePlus2 className="h-3.5 w-3.5" />
             </button>
           )}
           <button
             type="button"
             onClick={onOpenDatabaseSettings}
             data-tooltip="Manage database connections"
-            className="cursor-pointer rounded p-1 opacity-75 transition-opacity hover:opacity-100"
+            className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[5px] opacity-70 transition-colors hover:bg-[var(--mf-hover)] hover:opacity-100"
             style={{ color: palette.muted }}
           >
             <Settings className="h-3.5 w-3.5" />
@@ -161,12 +154,12 @@ export const DatabaseExplorerPanel: React.FC<DatabaseExplorerPanelProps> = ({
         </div>
       </div>
 
-      {/* Body: EITHER Active Database ONLY, OR Connection Switcher when disconnected */}
-      <div className="mf-no-scrollbar flex-1 overflow-y-auto p-1.5">
+      {/* Body */}
+      <div className="mf-no-scrollbar flex-1 overflow-y-auto px-2 py-2">
         {disconnected || !activeConn ? (
-          <div className="space-y-1.5">
-            <div className="px-1.5 pt-1 text-[10.5px]" style={{ color: palette.muted }}>
-              Select a database to connect:
+          <div className="space-y-0.5">
+            <div className="px-2 pb-1.5 text-[11px]" style={{ color: palette.muted }}>
+              Select a database
             </div>
             {connections.map((conn) => {
               const meta = SQL_DIALECT_META[conn.dialect];
@@ -175,27 +168,20 @@ export const DatabaseExplorerPanel: React.FC<DatabaseExplorerPanelProps> = ({
                   key={conn.id}
                   type="button"
                   onClick={() => void handleConnect(conn)}
-                  className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-[var(--mf-hover)]"
-                  style={{
-                    backgroundColor: hexWithAlpha(palette.bg, 0.45),
-                    border: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
-                  }}
+                  className="group flex w-full cursor-pointer items-center justify-between gap-2 rounded-[5px] px-2 py-2 text-left transition-colors hover:bg-[var(--mf-hover)]"
                 >
                   <div className="min-w-0">
-                    <div className="truncate text-[11.5px] font-medium" style={{ color: palette.text }}>
+                    <div className="truncate text-[12px] font-medium" style={{ color: palette.text }}>
                       {conn.name}
                     </div>
-                    <div className="truncate font-mono text-[9.5px]" style={{ color: palette.muted }}>
+                    <div className="truncate font-mono text-[10px]" style={{ color: palette.muted }}>
                       {meta.shortLabel} ·{' '}
                       {conn.dialect === 'sqlite' ? conn.filePath || conn.database : `${conn.host}:${conn.port}`}
                     </div>
                   </div>
                   <span
-                    className="shrink-0 rounded px-1.5 py-0.5 text-[9.5px] font-semibold"
-                    style={{
-                      backgroundColor: hexWithAlpha(meta.color, 0.14),
-                      color: meta.color,
-                    }}
+                    className="shrink-0 text-[10.5px] opacity-0 transition-opacity group-hover:opacity-75"
+                    style={{ color: palette.muted }}
                   >
                     Connect
                   </span>
@@ -205,32 +191,30 @@ export const DatabaseExplorerPanel: React.FC<DatabaseExplorerPanelProps> = ({
           </div>
         ) : (
           (() => {
-            const meta = SQL_DIALECT_META[activeConn.dialect];
             const tables = getSqlSchemaTables(activeConn.id);
             const dotColor =
               activeConn.lastStatus === 'connected'
-                ? '#34D399'
+                ? '#10B981'
                 : activeConn.lastStatus === 'error'
-                  ? '#FB7185'
-                  : hexWithAlpha(palette.muted, 0.5);
+                  ? '#F43F5E'
+                  : hexWithAlpha(palette.muted, 0.45);
 
             return (
-              <div className="space-y-1.5">
-                {/* Active Database Header Card */}
+              <div className="space-y-3">
+                {/* Active Database Summary Row */}
                 <div
-                  className="flex items-center justify-between gap-2 rounded-lg px-2.5 py-2"
+                  className="flex items-center justify-between gap-2 rounded-[6px] px-2.5 py-2"
                   style={{
-                    backgroundColor: hexWithAlpha(palette.bg, 0.6),
-                    border: `1px solid ${hexWithAlpha(meta.color, 0.4)}`,
+                    backgroundColor: hexWithAlpha(palette.text, palette.isLight ? 0.04 : 0.045),
                   }}
                 >
                   <div className="flex min-w-0 items-center gap-2">
-                    <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: dotColor }} />
+                    <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ backgroundColor: dotColor }} />
                     <div className="min-w-0">
-                      <div className="truncate text-[11.5px] font-semibold" style={{ color: palette.text }}>
+                      <div className="truncate text-[12px] font-medium" style={{ color: palette.text }}>
                         {activeConn.name}
                       </div>
-                      <div className="truncate font-mono text-[9.5px]" style={{ color: palette.muted }}>
+                      <div className="truncate font-mono text-[10px]" style={{ color: palette.muted }}>
                         {activeConn.dialect === 'sqlite'
                           ? activeConn.filePath || activeConn.database
                           : `${activeConn.host}:${activeConn.port}/${activeConn.database || ''}`}
@@ -243,16 +227,16 @@ export const DatabaseExplorerPanel: React.FC<DatabaseExplorerPanelProps> = ({
                       disabled={loading}
                       onClick={() => void handleConnect(activeConn)}
                       data-tooltip="Refresh schema (Ctrl+R)"
-                      className="flex h-6 w-6 cursor-pointer items-center justify-center rounded opacity-75 transition-opacity hover:opacity-100"
-                      style={{ color: meta.color }}
+                      className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[4px] opacity-70 transition-colors hover:bg-[var(--mf-hover-strong)] hover:opacity-100"
+                      style={{ color: palette.muted }}
                     >
                       {loading ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}
                     </button>
                     <button
                       type="button"
                       onClick={() => setDisconnected(true)}
-                      data-tooltip="Disconnect & switch database"
-                      className="flex h-6 w-6 cursor-pointer items-center justify-center rounded opacity-70 transition-opacity hover:opacity-100"
+                      data-tooltip="Switch database"
+                      className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[4px] opacity-70 transition-colors hover:bg-[var(--mf-hover-strong)] hover:opacity-100"
                       style={{ color: palette.muted }}
                     >
                       <Unplug className="h-3 w-3" />
@@ -261,26 +245,18 @@ export const DatabaseExplorerPanel: React.FC<DatabaseExplorerPanelProps> = ({
                 </div>
 
                 {/* Tables Tree */}
-                <div className="space-y-0.5 px-0.5">
-                  <div className="flex items-center justify-between px-1.5 py-1">
-                    <span className="text-[10px] font-semibold tracking-wider uppercase" style={{ color: palette.muted }}>
-                      Tables ({tables.length})
+                <div className="space-y-0.5">
+                  <div className="flex items-center justify-between px-2 pb-1">
+                    <span className="text-[10.5px] font-semibold tracking-wider uppercase" style={{ color: palette.muted }}>
+                      Tables
                     </span>
-                    {onOpenSchemaDiagram && (
-                      <button
-                        type="button"
-                        onClick={() => onOpenSchemaDiagram(activeConn)}
-                        className="flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[9.5px] font-medium transition-colors hover:bg-[var(--mf-hover)]"
-                        style={{ color: meta.color }}
-                      >
-                        <Network className="h-2.5 w-2.5" />
-                        <span>ER Map</span>
-                      </button>
-                    )}
+                    <span className="font-mono text-[10px] tabular-nums" style={{ color: hexWithAlpha(palette.muted, 0.7) }}>
+                      {tables.length}
+                    </span>
                   </div>
                   {tables.length === 0 ? (
-                    <div className="px-2 py-2 text-[10.5px] italic" style={{ color: palette.muted }}>
-                      No tables loaded. Click Refresh (Ctrl+R).
+                    <div className="px-2 py-3 text-[11.5px]" style={{ color: palette.muted }}>
+                      No tables loaded. Click Refresh.
                     </div>
                   ) : (
                     tables.map((tbl) => {
@@ -289,18 +265,18 @@ export const DatabaseExplorerPanel: React.FC<DatabaseExplorerPanelProps> = ({
                         <div key={tbl.name}>
                           <div
                             onClick={() => toggleTable(tbl.name)}
-                            className="group flex cursor-pointer items-center justify-between gap-1 rounded px-2 py-1 hover:bg-[var(--mf-hover)]"
+                            className="group flex cursor-pointer items-center justify-between gap-1 rounded-[5px] px-2 py-1.5 transition-colors hover:bg-[var(--mf-hover)]"
                           >
-                            <div className="flex min-w-0 items-center gap-1.5">
-                              <Table2 className="h-3 w-3 shrink-0" style={{ color: meta.color }} />
-                              <span className="truncate font-mono text-[11px]" style={{ color: palette.text }}>
+                            <div className="flex min-w-0 items-center gap-2">
+                              <Table2 className="h-3 w-3 shrink-0 opacity-60" style={{ color: palette.muted }} />
+                              <span className="truncate font-mono text-[11.5px]" style={{ color: palette.text }}>
                                 {tbl.name}
-                              </span>
-                              <span className="text-[9.5px] opacity-55" style={{ color: palette.muted }}>
-                                {tbl.columns.length}
                               </span>
                             </div>
                             <div className="flex shrink-0 items-center gap-0.5">
+                              <span className="mr-1 font-mono text-[10px] opacity-45 group-hover:hidden tabular-nums" style={{ color: palette.muted }}>
+                                {tbl.columns.length}
+                              </span>
                               {onCreateSqlEditor && (
                                 <button
                                   type="button"
@@ -309,10 +285,10 @@ export const DatabaseExplorerPanel: React.FC<DatabaseExplorerPanelProps> = ({
                                     handleNewQueryFile(activeConn, tbl.name);
                                   }}
                                   data-tooltip={`Open query editor for ${tbl.name}`}
-                                  className="cursor-pointer rounded p-0.5 opacity-0 transition-opacity group-hover:opacity-85 hover:opacity-100"
+                                  className="hidden cursor-pointer rounded p-0.5 opacity-75 transition-opacity group-hover:flex hover:opacity-100"
                                   style={{ color: palette.muted }}
                                 >
-                                  <FilePlus2 className="h-2.5 w-2.5" />
+                                  <FilePlus2 className="h-3 w-3" />
                                 </button>
                               )}
                               <button
@@ -325,25 +301,25 @@ export const DatabaseExplorerPanel: React.FC<DatabaseExplorerPanelProps> = ({
                                   );
                                 }}
                                 data-tooltip={`Run SELECT * FROM ${tbl.name} LIMIT 50`}
-                                className="cursor-pointer rounded p-0.5 opacity-0 transition-opacity group-hover:opacity-90 hover:opacity-100"
-                                style={{ color: palette.accent }}
+                                className="hidden cursor-pointer rounded p-0.5 opacity-75 transition-opacity group-hover:flex hover:opacity-100"
+                                style={{ color: palette.text }}
                               >
                                 <Play className="h-2.5 w-2.5 fill-current" />
                               </button>
                             </div>
                           </div>
                           {tOpen && (
-                            <div className="space-y-0.5 py-0.5 pl-5">
+                            <div className="space-y-0.5 py-0.5 pl-6">
                               {tbl.columns.map((col) => (
                                 <div
                                   key={`${tbl.name}:${col.name}`}
-                                  className="flex items-center justify-between gap-2 rounded px-1.5 py-0.5 font-mono text-[10px]"
+                                  className="flex items-center justify-between gap-2 rounded px-1.5 py-0.5 font-mono text-[10.5px]"
                                 >
-                                  <span className="flex min-w-0 items-center gap-1 truncate" style={{ color: palette.text }}>
-                                    <Columns3 className="h-2.5 w-2.5 shrink-0 opacity-50" style={{ color: palette.muted }} />
+                                  <span className="flex min-w-0 items-center gap-1.5 truncate" style={{ color: hexWithAlpha(palette.text, 0.85) }}>
+                                    <Columns3 className="h-2.5 w-2.5 shrink-0 opacity-45" style={{ color: palette.muted }} />
                                     <span className="truncate">{col.name}</span>
                                   </span>
-                                  <span className="shrink-0 opacity-60" style={{ color: palette.muted }}>
+                                  <span className="shrink-0 opacity-55" style={{ color: palette.muted }}>
                                     {col.type}
                                   </span>
                                 </div>
@@ -363,13 +339,13 @@ export const DatabaseExplorerPanel: React.FC<DatabaseExplorerPanelProps> = ({
 
       {/* Footer Hint */}
       <div
-        className="shrink-0 px-2.5 py-1.5 text-[10px]"
+        className="shrink-0 px-3 py-1.5 text-[10.5px]"
         style={{
-          color: hexWithAlpha(palette.muted, 0.72),
-          borderTop: `1px solid ${hexWithAlpha(palette.border, 0.22)}`,
+          color: hexWithAlpha(palette.muted, 0.65),
+          borderTop: `1px solid ${hexWithAlpha(palette.border, 0.16)}`,
         }}
       >
-        <span className="font-mono">Ctrl+R</span> refresh · <span className="font-mono">Ctrl+Enter</span> run query
+        <span className="font-mono">Ctrl+R</span> refresh · <span className="font-mono">Ctrl+Enter</span> run
       </div>
     </div>
   );

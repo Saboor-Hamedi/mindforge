@@ -176,7 +176,7 @@ export const ExplorerMenus: React.FC<ExplorerMenusProps> = ({
   if (onChooseProjectFolder) {
     headerItems.push({
       id: 'hdr_open_folder',
-      label: workspaceRootPath ? 'Open Folder…' : 'Open Project Folder…',
+      label: workspaceRootPath ? 'Open Folder' : 'Open Project Folder',
       shortcut: 'Ctrl+O',
       icon: <FolderOpen className="h-3.5 w-3.5" />,
       onSelect: () => onChooseProjectFolder(),
@@ -291,7 +291,7 @@ export const ExplorerMenus: React.FC<ExplorerMenusProps> = ({
   if (onChooseProjectFolder) {
     bodyItems.push({
       id: 'root_open_folder',
-      label: workspaceRootPath ? 'Open Folder…' : 'Open Project Folder…',
+      label: workspaceRootPath ? 'Open Folder' : 'Open Project Folder',
       shortcut: 'Ctrl+O',
       icon: <FolderOpen className="h-3.5 w-3.5" />,
       onSelect: () => onChooseProjectFolder(),

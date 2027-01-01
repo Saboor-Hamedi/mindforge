@@ -94,10 +94,10 @@ export const GitCommitComposer: React.FC<GitCommitComposerProps> = React.memo(
             }
           }}
           placeholder={amendMode ? 'Amend last commit message...' : 'Commit message (Ctrl+Enter)...'}
-          className="w-full resize-none rounded-[5px] px-2.5 py-1.5 text-[11.5px] outline-none placeholder:opacity-50"
+          className="w-full resize-none rounded-[6px] px-2.5 py-1.5 text-[11.5px] outline-none placeholder:opacity-50"
           style={{
-            backgroundColor: hexWithAlpha(palette.bg, 0.55),
-            border: `1px solid ${hexWithAlpha(palette.border, 0.5)}`,
+            backgroundColor: hexWithAlpha(palette.text, palette.isLight ? 0.035 : 0.045),
+            border: `1px solid ${hexWithAlpha(palette.border, palette.isLight ? 0.36 : 0.26)}`,
             color: palette.text,
           }}
         />
@@ -120,7 +120,7 @@ export const GitCommitComposer: React.FC<GitCommitComposerProps> = React.memo(
             />
             <span>Amend</span>
           </label>
-          <span className="font-mono text-[10px] tabular-nums" style={{ color: palette.muted }}>
+          <span className="font-mono text-[10px] tabular-nums opacity-75" style={{ color: palette.muted }}>
             {stagedCount > 0 ? `${stagedCount} staged` : `${changedCount} changed`}
           </span>
         </div>
@@ -130,8 +130,11 @@ export const GitCommitComposer: React.FC<GitCommitComposerProps> = React.memo(
             type="button"
             disabled={disabled}
             onClick={() => handleSubmit(false)}
-            className="flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-[5px] py-1.5 text-[11.5px] font-medium transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
-            style={{ backgroundColor: palette.accent, color: palette.bg }}
+            className="flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-[6px] py-1.5 text-[11.5px] font-medium transition-colors hover:bg-[var(--mf-hover-strong)] disabled:cursor-not-allowed disabled:opacity-40"
+            style={{
+              backgroundColor: hexWithAlpha(palette.text, palette.isLight ? 0.09 : 0.11),
+              color: palette.text,
+            }}
           >
             <Check className="h-3.5 w-3.5" />
             <span>
@@ -147,14 +150,14 @@ export const GitCommitComposer: React.FC<GitCommitComposerProps> = React.memo(
               disabled={disabled}
               onClick={() => handleSubmit(true)}
               data-tooltip="Commit & Push to remote"
-              className="flex cursor-pointer items-center justify-center gap-1 rounded-[5px] px-2.5 py-1.5 text-[11px] font-medium transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+              className="flex cursor-pointer items-center justify-center rounded-[6px] px-2.5 py-1.5 text-[11px] font-medium transition-colors hover:bg-[var(--mf-hover-strong)] disabled:cursor-not-allowed disabled:opacity-40"
               style={{
-                backgroundColor: hexWithAlpha(palette.accent, 0.14),
-                color: palette.accent,
-                border: `1px solid ${hexWithAlpha(palette.accent, 0.25)}`,
+                backgroundColor: hexWithAlpha(palette.text, palette.isLight ? 0.05 : 0.06),
+                color: palette.text,
+                border: `1px solid ${hexWithAlpha(palette.border, palette.isLight ? 0.36 : 0.24)}`,
               }}
             >
-              <ArrowUpFromLine className="h-3.5 w-3.5" />
+              <ArrowUpFromLine className="h-3.5 w-3.5 opacity-80" />
             </button>
           )}
         </div>

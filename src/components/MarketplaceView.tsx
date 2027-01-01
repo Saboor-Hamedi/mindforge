@@ -6,10 +6,11 @@
  * MarketplaceBrowseTab, and MarketplaceDetailPane.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { RefreshCw, Search, X } from 'lucide-react';
+import { ChevronDown, RefreshCw, Search, X } from 'lucide-react';
 import { PluginManifest, ThemePalette } from '../types';
 import { MARKETPLACE_PLUGINS } from '../data/plugins';
 import { hexWithAlpha } from '../data/themes';
+import { MenuContainer } from './ui';
 import { WorkbenchSplitView } from './WorkbenchSplitView';
 import {
   EXTENSIONS_CHANGED_EVENT,
@@ -75,6 +76,8 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = React.memo(({
   const [activeRailTab, setActiveRailTab] = useState<'browse' | 'installed'>('browse');
   const [categoryFilter, setCategoryFilter] = useState<'all' | 'lsp' | 'themes' | 'plugins' | 'disabled'>('all');
   const [sortBy, setSortBy] = useState<OpenVsxSortBy>('downloadCount');
+  const [sortMenuOpen, setSortMenuOpen] = useState(false);
+  const sortBtnRef = useRef<HTMLButtonElement | null>(null);
   const [lspOpen, setLspOpen] = useState(true);
   const [installedOpen, setInstalledOpen] = useState(true);
   const [marketplaceOpen, setMarketplaceOpen] = useState(true);
@@ -858,20 +861,58 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = React.memo(({
               })}
             </div>
             {activeRailTab === 'browse' && showThemesSection && (
-              <select
-                value={sortBy}
-                onChange={(e) => setSortBy(e.target.value as OpenVsxSortBy)}
-                aria-label="Sort marketplace extensions"
-                className="cursor-pointer rounded-[4px] bg-transparent px-1 py-0.5 text-[10px] outline-none"
-                style={{
-                  color: hexWithAlpha(palette.muted, 0.9),
-                  border: `1px solid ${hexWithAlpha(palette.border, 0.28)}`,
-                }}
-              >
-                <option value="downloadCount" style={{ backgroundColor: palette.bg, color: palette.text }}>Popular</option>
-                <option value="averageRating" style={{ backgroundColor: palette.bg, color: palette.text }}>Top Rated</option>
-                <option value="timestamp" style={{ backgroundColor: palette.bg, color: palette.text }}>Recent</option>
-              </select>
+              <>
+                <button
+                  ref={sortBtnRef}
+                  type="button"
+                  onClick={() => setSortMenuOpen((v) => !v)}
+                  aria-label="Sort marketplace extensions"
+                  className="mf-menu-row flex cursor-pointer items-center gap-1 rounded-[5px] px-1.5 py-0.5 text-[10.5px] font-medium outline-none"
+                  style={{
+                    color: hexWithAlpha(palette.text, 0.78),
+                    backgroundColor: sortMenuOpen
+                      ? hexWithAlpha(palette.text, palette.isLight ? 0.06 : 0.08)
+                      : 'transparent',
+                  }}
+                >
+                  <span>
+                    {sortBy === 'downloadCount'
+                      ? 'Popular'
+                      : sortBy === 'averageRating'
+                        ? 'Top Rated'
+                        : 'Recent'}
+                  </span>
+                  <ChevronDown className="h-3 w-3 opacity-55" />
+                </button>
+                <MenuContainer
+                  open={sortMenuOpen}
+                  anchorRef={sortBtnRef}
+                  palette={palette}
+                  placement="bottom-end"
+                  width={148}
+                  onClose={() => setSortMenuOpen(false)}
+                  items={[
+                    {
+                      id: 'sort_popular',
+                      label: 'Popular',
+                      checked: sortBy === 'downloadCount',
+                      onSelect: () => setSortBy('downloadCount'),
+                    },
+                    {
+                      id: 'sort_rating',
+                      label: 'Top Rated',
+                      checked: sortBy === 'averageRating',
+                      onSelect: () => setSortBy('averageRating'),
+                    },
+                    {
+                      id: 'sort_recent',
+                      label: 'Recent',
+                      checked: sortBy === 'timestamp',
+                      onSelect: () => setSortBy('timestamp'),
+                    },
+                  ]}
+                />
+              </>
             )}
           </div>
 

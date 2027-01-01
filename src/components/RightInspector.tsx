@@ -31,6 +31,7 @@ import { AgentFollowUpBar } from '../features/agent/AgentFollowUpBar';
 import { AgentMessageList } from '../features/agent/AgentMessageList';
 import { AgentSessionHeader } from '../features/agent/AgentSessionHeader';
 import { AgentToolActivity } from '../features/agent/AgentToolActivity';
+import { extractInlineToolCalls } from '../features/agent/inlineToolCalls';
 import { useAgentChatController } from '../features/agent/useAgentChatController';
 import { SplitFileViewer } from '../features/inspector/SplitFileViewer';
 import { InspectorPreviewTab } from '../features/inspector/InspectorPreviewTab';
@@ -68,18 +69,18 @@ interface RightInspectorProps {
   onConsumeExternalPrompt?: () => void;
 }
 
-/** Splits streaming text so already-completed paragraphs are parsed once while the active tail stays plain text. */
+/** Splits streaming text at the last blank-line break outside code fences so settled blocks stay memoized while the active tail still renders live Markdown. */
 function splitStreamingMarkdown(text: string): { settled: string; live: string } {
-  const len = text.length;
-  if (len < 160) return { settled: '', live: text };
-  // Scan for the last blank-line break (\n\n) that is NOT inside an open fenced code block.
+  const cleaned = text.includes('<') ? extractInlineToolCalls(text).visibleText : text;
+  const len = cleaned.length;
+  if (len === 0) return { settled: '', live: '' };
   let inFence = false;
   let lastSafeBreak = -1;
   let i = 0;
   while (i < len) {
-    const lineEnd = text.indexOf('\n', i);
+    const lineEnd = cleaned.indexOf('\n', i);
     const end = lineEnd === -1 ? len : lineEnd;
-    const line = text.slice(i, end);
+    const line = cleaned.slice(i, end);
     if (/^\s*```/.test(line)) {
       inFence = !inFence;
     } else if (!inFence && line.trim() === '' && i > 0) {
@@ -88,8 +89,10 @@ function splitStreamingMarkdown(text: string): { settled: string; live: string }
     if (lineEnd === -1) break;
     i = lineEnd + 1;
   }
-  if (lastSafeBreak <= 0) return { settled: '', live: text };
-  return { settled: text.slice(0, lastSafeBreak), live: text.slice(lastSafeBreak) };
+  if (lastSafeBreak <= 0 || lastSafeBreak >= len) {
+    return { settled: '', live: cleaned };
+  }
+  return { settled: cleaned.slice(0, lastSafeBreak), live: cleaned.slice(lastSafeBreak) };
 }
 
 export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
@@ -103,7 +106,7 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
   activeCursorLine = 1,
   files,
   excludePatterns,
-  hiddenNodeCount = 0,
+  hiddenNodeCount: _hiddenNodeCount = 0,
   sqlDialect,
   appDataIndex = null,
   palette,
@@ -195,36 +198,6 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
   const streamingChunks = useMemo(
     () => (agent.loading && agent.streamingContent ? splitStreamingMarkdown(agent.streamingContent) : null),
     [agent.loading, agent.streamingContent]
-  );
-
-  const starterActions = useMemo(
-    () => [
-      {
-        title: activeFileAccessible ? `Explain ${activeFileAccessible.name}` : 'Map project architecture',
-        desc: activeFileAccessible
-          ? `Walk through logic, symbols, and edge cases near line ${deferredActiveCursorLine} without rewriting it`
-          : `Trace how all ${accessibleFiles.length} project files connect together`,
-        prompt: activeFileAccessible
-          ? `Walk me through ${activeFileAccessible.path} around line ${deferredActiveCursorLine}, explain how it interacts with the rest of the project, and point out any tricky spots so I can reason about them myself.`
-          : 'Give me a clear architecture map of this entire project, explaining how all modules, scripts, and docs connect.',
-      },
-      {
-        title: 'Diagnose bugs & edge cases',
-        desc: `Inspect all ${accessibleFiles.length} indexed files for root causes and logic bugs`,
-        prompt: 'Audit the project for real bugs, subtle edge cases, or error-handling gaps. Explain the root cause at exact file paths and line numbers, and guide me step-by-step on how to fix them myself without writing the full code for me.',
-      },
-      {
-        title: `Review ${sqlDialect.toUpperCase()} & data layer`,
-        desc: 'Analyze queries, schema tradeoffs, and indexing opportunities',
-        prompt: `Review the SQL queries and database code in this project for ${sqlDialect.toUpperCase()} compatibility, indexing, and failure modes. Explain what to improve and why.`,
-      },
-      {
-        title: 'Ask about MF IDE docs & workflow',
-        desc: 'Search indexed AppData docs, shortcuts, plugins, and DB drivers',
-        prompt: 'Using the indexed AppData IDE documentation, explain the key workflows for Python, SQL databases, comment wikilinks, and keyboard shortcuts in this IDE.',
-      },
-    ],
-    [activeFileAccessible, deferredActiveCursorLine, accessibleFiles.length, sqlDialect]
   );
 
   // Early return is placed AFTER every hook call to strictly obey Rules of Hooks.
@@ -372,68 +345,13 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
             className="flex-1 overflow-y-auto px-4 py-4"
           >
             {aiMessages.length === 0 ? (
-              <div className="flex min-h-full flex-col justify-between gap-6 py-2">
-                <div className="space-y-2.5">
-                  <div
-                    className="inline-flex h-9 w-9 items-center justify-center rounded-xl"
-                    style={{ backgroundColor: hexWithAlpha(palette.accent, 0.14), color: palette.accent }}
-                  >
-                    <Bot className="h-4.5 w-4.5" />
-                  </div>
-                  <h3 className="text-[15px] font-semibold tracking-tight" style={{ color: palette.text }}>
-                    Engineering Mentor
-                  </h3>
-                  <p className="text-xs leading-relaxed" style={{ color: palette.muted }}>
-                    Checks only the outlines, diagnostics, and lines you need—then guides you step by step with focused snippets so you stay in control.
-                    {excludePatterns.length > 0 && (
-                      <>
-                        {' '}Privacy rules block{' '}
-                        <span className="font-mono text-[11px]" style={{ color: palette.text }}>
-                          {excludePatterns.slice(0, 3).join(', ')}
-                          {excludePatterns.length > 3 ? ` +${excludePatterns.length - 3}` : ''}
-                        </span>
-                        {hiddenNodeCount > 0 ? ` (${hiddenNodeCount} hidden)` : ''}.{' '}
-                        {onOpenExcludeSettings && (
-                          <button
-                            type="button"
-                            onClick={onOpenExcludeSettings}
-                            className="cursor-pointer font-medium underline-offset-2 hover:underline"
-                            style={{ color: palette.accent }}
-                          >
-                            Edit exclusions
-                          </button>
-                        )}
-                      </>
-                    )}
-                  </p>
-                </div>
-
-                <div className="space-y-2">
-                  <div className="text-[11px] font-medium" style={{ color: palette.muted }}>
-                    Suggested for this workspace
-                  </div>
-                  <div className="grid grid-cols-1 gap-2">
-                    {starterActions.map((act) => (
-                      <button
-                        key={act.title}
-                        type="button"
-                        onClick={() => void agent.sendAiPrompt(act.prompt)}
-                        className="group flex w-full cursor-pointer flex-col gap-0.5 rounded-lg px-3.5 py-2.5 text-left transition-colors"
-                        style={{
-                          backgroundColor: hexWithAlpha(palette.surface, 0.65),
-                          border: `1px solid ${hexWithAlpha(palette.border, 0.65)}`,
-                        }}
-                      >
-                        <span className="text-xs font-semibold transition-colors" style={{ color: palette.text }}>
-                          {act.title}
-                        </span>
-                        <span className="text-[11px] leading-snug" style={{ color: palette.muted }}>
-                          {act.desc}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
+              <div className="flex h-full min-h-[200px] items-center justify-center px-4">
+                <p
+                  className="text-center text-[14px] font-medium tracking-[-0.01em]"
+                  style={{ color: hexWithAlpha(palette.muted, 0.78) }}
+                >
+                  What can I do for you?
+                </p>
               </div>
             ) : (
               <div className="space-y-7 pb-2">
@@ -474,7 +392,7 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
                         <span>Stop</span>
                       </button>
                     </div>
-                    <div className="text-[13.5px] leading-[1.7]" style={{ color: hexWithAlpha(palette.text, 0.94) }}>
+                    <div className="space-y-0.5 text-[13.5px] leading-[1.7]" style={{ color: hexWithAlpha(palette.text, 0.94) }}>
                       {streamingChunks.settled && (
                         <MarkdownRenderer
                           content={streamingChunks.settled}
@@ -486,18 +404,14 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
                         />
                       )}
                       {streamingChunks.live && (
-                        streamingChunks.live.includes('```') ? (
-                          <MarkdownRenderer
-                            content={streamingChunks.live}
-                            palette={palette}
-                            files={accessibleFiles}
-                            onOpenWikilink={onOpenWikilink}
-                            onAskFollowUp={(p) => void agent.sendAiPrompt(p)}
-                            fontSize={13.5}
-                          />
-                        ) : (
-                          <div className="mt-2 whitespace-pre-wrap break-words">{streamingChunks.live}</div>
-                        )
+                        <MarkdownRenderer
+                          content={streamingChunks.live}
+                          palette={palette}
+                          files={accessibleFiles}
+                          onOpenWikilink={onOpenWikilink}
+                          onAskFollowUp={(p) => void agent.sendAiPrompt(p)}
+                          fontSize={13.5}
+                        />
                       )}
                     </div>
                   </div>

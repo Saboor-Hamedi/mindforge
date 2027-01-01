@@ -134,26 +134,22 @@ export const SettingKeybindings: React.FC<SettingKeybindingsProps> = ({
       <div
         key={kb.id}
         onClick={() => onStartRecording(kb.id)}
-        className="group flex cursor-pointer items-center justify-between gap-3 px-2 py-2 transition-colors duration-100"
+        className="group flex cursor-pointer items-center justify-between gap-3 py-2.5 transition-colors duration-100 hover:bg-[var(--mf-hover)] px-2 -mx-2 rounded-[5px]"
         style={{
-          backgroundColor: isEditing ? hexWithAlpha(palette.surface, 0.55) : 'transparent',
+          backgroundColor: isEditing
+            ? hexWithAlpha(palette.text, palette.isLight ? 0.055 : 0.065)
+            : undefined,
           borderBottom: isLast
             ? undefined
-            : `1px solid ${hexWithAlpha(palette.border, palette.isLight ? 0.22 : 0.14)}`,
+            : `1px solid ${hexWithAlpha(palette.border, palette.isLight ? 0.18 : 0.12)}`,
         }}
       >
         <div className="flex min-w-0 items-center gap-2">
           <span
-            className="truncate text-[12.5px] font-medium group-hover:opacity-100"
+            className="truncate text-[12.5px] font-medium"
             style={{ color: isEditing ? palette.accent : palette.text }}
           >
             {kb.label}
-          </span>
-          <span
-            className="hidden shrink-0 font-mono text-[10px] opacity-0 transition-opacity group-hover:opacity-55 sm:inline"
-            style={{ color: palette.muted }}
-          >
-            {kb.id}
           </span>
           {isModified && (
             <span
@@ -164,7 +160,7 @@ export const SettingKeybindings: React.FC<SettingKeybindingsProps> = ({
           )}
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1">
           <button
             type="button"
             onClick={(e) => handleCopyLua(kb, e)}
@@ -196,34 +192,26 @@ export const SettingKeybindings: React.FC<SettingKeybindingsProps> = ({
               e.stopPropagation();
               onStartRecording(kb.id);
             }}
-            className="inline-flex cursor-pointer items-center gap-1 rounded-[5px] px-2 py-1 transition-colors"
-            style={{
-              border: `1px solid ${
-                isEditing
-                  ? hexWithAlpha(palette.accent, 0.65)
-                  : hexWithAlpha(palette.border, 0.32)
-              }`,
-              backgroundColor: hexWithAlpha(palette.bg, 0.72),
-            }}
+            className="inline-flex cursor-pointer items-center gap-0.5 rounded-[4px] bg-transparent px-1.5 py-0.5 transition-colors hover:bg-[var(--mf-hover-strong)]"
           >
             {parts.length > 0 ? (
               parts.map((p, pIdx) => (
                 <React.Fragment key={`${p}-${pIdx}`}>
                   {pIdx > 0 && (
-                    <span className="text-[9.5px]" style={{ color: hexWithAlpha(palette.muted, 0.65) }}>
+                    <span className="font-mono text-[10px]" style={{ color: hexWithAlpha(palette.muted, 0.55) }}>
                       +
                     </span>
                   )}
                   <kbd
-                    className="font-mono text-[10.5px] font-semibold leading-none"
-                    style={{ color: isModified ? palette.accent : palette.text }}
+                    className="bg-transparent font-mono text-[11px] font-medium leading-none"
+                    style={{ color: isModified ? palette.accent : hexWithAlpha(palette.text, 0.78) }}
                   >
                     {p}
                   </kbd>
                 </React.Fragment>
               ))
             ) : (
-              <span className="font-mono text-[10.5px] italic" style={{ color: hexWithAlpha(palette.muted, 0.8) }}>
+              <span className="font-mono text-[11px] italic" style={{ color: hexWithAlpha(palette.muted, 0.65) }}>
                 Unbound
               </span>
             )}
@@ -235,17 +223,15 @@ export const SettingKeybindings: React.FC<SettingKeybindingsProps> = ({
 
   return (
     <div>
-      <div className="mb-2.5 flex items-center gap-2">
+      <div className="mb-3 flex items-center gap-2">
         <div
-          className="flex flex-1 items-center gap-2 rounded-[6px] px-3 py-2"
+          className="flex flex-1 items-center gap-2 rounded-[6px] px-3 py-1.5"
           style={{
-            backgroundColor: palette.isLight
-              ? hexWithAlpha('#FFFFFF', 0.9)
-              : hexWithAlpha(palette.sidebarBg, 0.72),
-            border: `1px solid ${hexWithAlpha(palette.border, 0.45)}`,
+            backgroundColor: hexWithAlpha(palette.text, palette.isLight ? 0.035 : 0.045),
+            border: `1px solid ${hexWithAlpha(palette.border, palette.isLight ? 0.36 : 0.24)}`,
           }}
         >
-          <Search className="h-3.5 w-3.5 opacity-60" style={{ color: palette.muted }} />
+          <Search className="h-3.5 w-3.5 opacity-55" style={{ color: palette.muted }} />
           <input
             ref={filterInputRef}
             value={kbFilter}
@@ -259,7 +245,7 @@ export const SettingKeybindings: React.FC<SettingKeybindingsProps> = ({
             }}
             placeholder="Search shortcuts, actions, or keys..."
             aria-label="Search keyboard shortcuts"
-            className="w-full bg-transparent text-[12.5px] outline-none"
+            className="w-full bg-transparent text-[12px] outline-none"
             style={{ color: palette.text }}
           />
           {kbFilter && (
@@ -279,46 +265,44 @@ export const SettingKeybindings: React.FC<SettingKeybindingsProps> = ({
             setScopeFilter('all');
             onResetDefaults(DEFAULT_KEYBINDINGS);
           }}
-          className="flex cursor-pointer items-center gap-1.5 rounded-[6px] px-3 py-2 text-[11.5px] font-semibold transition-opacity hover:opacity-95"
+          className="flex cursor-pointer items-center gap-1.5 rounded-[6px] px-2.5 py-1.5 text-[11.5px] font-medium transition-colors hover:bg-[var(--mf-hover)]"
           style={settingButtonStyle(palette)}
         >
-          <RotateCcw className="h-3 w-3" />
+          <RotateCcw className="h-3 w-3 opacity-75" />
           <span>Reset All</span>
         </button>
       </div>
 
-      <div className="mb-2 flex flex-wrap items-center gap-2">
-        <div
-          className="inline-flex flex-wrap items-center gap-0.5 rounded-[5px] p-0.5"
-          style={{
-            backgroundColor: palette.bg,
-            boxShadow: `inset 0 0 0 1px ${hexWithAlpha(palette.border, 0.42)}`,
-          }}
-        >
-          {[
-            { id: 'all', label: `All (${filteredKeybindings.length})` },
-            ...(modifiedCount > 0 ? [{ id: 'modified', label: `Modified (${modifiedCount})` }] : []),
-            ...categories.map((c) => ({ id: c, label: `${c} (${categoryCounts.get(c) ?? 0})` })),
-          ].map((chip) => {
-            const active = scopeFilter === chip.id;
-            return (
-              <button
-                key={chip.id}
-                type="button"
-                onClick={() => setScopeFilter(chip.id)}
-                className={`cursor-pointer rounded-[4px] px-2 py-1 text-[11px] transition-colors duration-100 hover:opacity-100 ${
-                  active ? 'font-semibold' : 'font-medium opacity-65'
-                }`}
-                style={{
-                  backgroundColor: 'transparent',
-                  color: active ? palette.accent : palette.text,
-                }}
-              >
-                {chip.label}
-              </button>
-            );
-          })}
-        </div>
+      <div
+        className="mb-1 flex flex-wrap items-center gap-1 pb-2"
+        style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.16)}` }}
+      >
+        {[
+          { id: 'all', label: `All`, count: filteredKeybindings.length },
+          ...(modifiedCount > 0 ? [{ id: 'modified', label: 'Modified', count: modifiedCount }] : []),
+          ...categories.map((c) => ({ id: c, label: c, count: categoryCounts.get(c) ?? 0 })),
+        ].map((chip) => {
+          const active = scopeFilter === chip.id;
+          return (
+            <button
+              key={chip.id}
+              type="button"
+              onClick={() => setScopeFilter(chip.id)}
+              className={`cursor-pointer rounded-[5px] px-2 py-1 text-[11.5px] transition-colors duration-100 hover:bg-[var(--mf-hover)] ${
+                active ? 'font-medium' : 'font-normal opacity-65'
+              }`}
+              style={{
+                backgroundColor: active
+                  ? hexWithAlpha(palette.text, palette.isLight ? 0.07 : 0.08)
+                  : 'transparent',
+                color: active ? palette.text : palette.muted,
+              }}
+            >
+              {chip.label}
+              <span className="ml-1 font-mono text-[10px] opacity-55 tabular-nums">{chip.count}</span>
+            </button>
+          );
+        })}
       </div>
 
       {visibleBindings.length === 0 ? (

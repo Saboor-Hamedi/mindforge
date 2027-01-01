@@ -478,7 +478,7 @@ export const XtermPtyPane: React.FC<XtermPtyPaneProps> = React.memo(({
         }>('pty_spawn', {
           sessionId: clientSessionId,
           cwd: cwdRef.current || null,
-          shell: targetShell && targetShell !== 'sql' && targetShell !== 'python' ? targetShell : null,
+          shell: targetShell && targetShell !== 'python' ? targetShell : null,
           cols: initCols,
           rows: initRows,
           cleanProfile: restartCleanProfile,

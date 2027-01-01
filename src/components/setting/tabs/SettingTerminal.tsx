@@ -11,7 +11,6 @@ import { getAppConfig, setAppConfig } from '../../../utils/appConfigStore';
 import {
   fetchShellProfiles,
   getFallbackProfiles,
-  getShellBadge,
   loadDefaultProfileId,
   resolveEffectiveDefaultProfile,
   saveDefaultProfileId,
@@ -115,13 +114,13 @@ export const SettingTerminal: React.FC<SettingTerminalProps> = ({
   return (
     <div>
       <SettingGroup label="Shell Profile" palette={palette}>
-        <div className="px-4 py-3.5">
-          <div className="mb-2.5 flex items-center justify-between gap-2">
+        <div className="py-3.5">
+          <div className="mb-3 flex items-center justify-between gap-2">
             <div>
               <div className="text-[13px] font-medium" style={{ color: palette.text }}>
                 Default shell profile
               </div>
-              <div className="text-[11.5px]" style={{ color: palette.muted }}>
+              <div className="mt-0.5 text-[11.5px]" style={{ color: hexWithAlpha(palette.muted, 0.85) }}>
                 Used whenever you open a new terminal session or split pane.
               </div>
             </div>
@@ -131,10 +130,7 @@ export const SettingTerminal: React.FC<SettingTerminalProps> = ({
                   type="button"
                   onClick={handleResetAuto}
                   className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-[5px] px-2 text-[11px] font-medium transition-colors hover:bg-[var(--mf-hover)]"
-                  style={{
-                    color: palette.muted,
-                    border: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
-                  }}
+                  style={{ color: palette.muted }}
                 >
                   <RotateCcw className="h-3 w-3" />
                   <span>Auto</span>
@@ -146,10 +142,7 @@ export const SettingTerminal: React.FC<SettingTerminalProps> = ({
                 disabled={refreshing}
                 title="Re-scan installed shells"
                 className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-[5px] px-2 text-[11px] font-medium transition-colors hover:bg-[var(--mf-hover)] disabled:opacity-50"
-                style={{
-                  color: palette.muted,
-                  border: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
-                }}
+                style={{ color: palette.muted }}
               >
                 <RefreshCw className={`h-3 w-3 ${refreshing ? 'animate-spin' : ''}`} />
                 <span>Scan</span>
@@ -157,50 +150,36 @@ export const SettingTerminal: React.FC<SettingTerminalProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+          <div className="space-y-0.5">
             {profiles.map((prof) => {
-              const badge = getShellBadge(prof.id);
               const isSelected = effectiveDefault?.id === prof.id;
               return (
                 <button
                   key={prof.id}
                   type="button"
                   onClick={() => handleSelectDefault(prof)}
-                  className="flex cursor-pointer items-center justify-between gap-2 rounded-[6px] px-3 py-2 text-left transition-colors hover:bg-[var(--mf-hover)]"
+                  className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-[6px] px-3 py-2 text-left transition-colors hover:bg-[var(--mf-hover)]"
                   style={{
                     backgroundColor: isSelected
-                      ? hexWithAlpha(palette.accent, palette.isLight ? 0.1 : 0.14)
-                      : hexWithAlpha(palette.bg, 0.45),
-                    border: `1px solid ${
-                      isSelected
-                        ? hexWithAlpha(palette.accent, 0.55)
-                        : hexWithAlpha(palette.border, 0.32)
-                    }`,
+                      ? hexWithAlpha(palette.text, palette.isLight ? 0.06 : 0.07)
+                      : 'transparent',
                   }}
                 >
-                  <div className="flex min-w-0 items-center gap-2.5">
+                  <div className="flex min-w-0 items-baseline gap-2.5">
                     <span
-                      className="inline-flex h-5 min-w-[30px] shrink-0 items-center justify-center rounded px-1 font-mono text-[9.5px] font-semibold"
-                      style={{
-                        backgroundColor: hexWithAlpha(badge.color, 0.16),
-                        color: badge.color,
-                      }}
+                      className="truncate text-[12.5px] font-medium"
+                      style={{ color: isSelected ? palette.text : hexWithAlpha(palette.text, 0.8) }}
                     >
-                      {badge.short}
+                      {prof.name}
                     </span>
-                    <div className="min-w-0">
-                      <div className="truncate text-[12px] font-medium" style={{ color: palette.text }}>
-                        {prof.name}
-                      </div>
-                      <div
-                        className="truncate font-mono text-[10px] opacity-65"
-                        style={{ color: palette.muted }}
-                      >
-                        {prof.path}
-                      </div>
-                    </div>
+                    <span
+                      className="truncate font-mono text-[10.5px] opacity-60"
+                      style={{ color: palette.muted }}
+                    >
+                      {prof.path}
+                    </span>
                   </div>
-                  {isSelected && <Check className="h-3.5 w-3.5 shrink-0" style={{ color: palette.accent }} />}
+                  {isSelected && <Check className="h-3.5 w-3.5 shrink-0" style={{ color: palette.text }} />}
                 </button>
               );
             })}

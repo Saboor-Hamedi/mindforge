@@ -317,7 +317,11 @@ export function useAppFocusAndWindow({
     const baseline = savedBaselines[activeFile.id];
     if (baseline === activeFile.content) return;
     const timer = window.setTimeout(() => {
-      setSavedBaselines((prev) => ({ ...prev, [activeFile.id]: activeFile.content }));
+      setSavedBaselines((prev) =>
+        prev[activeFile.id] === activeFile.content
+          ? prev
+          : { ...prev, [activeFile.id]: activeFile.content }
+      );
     }, 2500);
     return () => window.clearTimeout(timer);
   }, [activePlugins, activeFile, savedBaselines, setSavedBaselines]);

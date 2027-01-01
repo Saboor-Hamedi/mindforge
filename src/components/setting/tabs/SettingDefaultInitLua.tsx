@@ -202,43 +202,39 @@ export const SettingDefaultInitLua: React.FC<SettingDefaultInitLuaProps> = ({
 
   return (
     <div className="space-y-3">
-      {/* Header banner: Read-only notice + actions */}
+      {/* Quiet header bar: Read-only note + actions */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div
-          className="flex items-center gap-2 rounded-[5px] px-2.5 py-1.5 text-[11.5px]"
-          style={{
-            backgroundColor: hexWithAlpha(palette.surface, 0.55),
-            border: `1px solid ${hexWithAlpha(palette.border, 0.34)}`,
-            color: hexWithAlpha(palette.muted, 0.95),
-          }}
+          className="flex items-center gap-1.5 text-[12px]"
+          style={{ color: palette.muted }}
         >
-          <Lock className="h-3.5 w-3.5 shrink-0" style={{ color: palette.accent }} />
-          <span>Read-only reference — copy snippets into your own</span>
-          <span className="font-mono font-medium" style={{ color: palette.text }}>.mindforge/init.lua</span>
+          <Lock className="h-3.5 w-3.5 shrink-0 opacity-65" />
+          <span>Read-only reference for</span>
+          <span className="font-mono text-[11.5px]" style={{ color: palette.text }}>.mindforge/init.lua</span>
         </div>
 
         <div className="flex items-center gap-1.5">
           <button
             type="button"
             onClick={handleCopyAll}
-            className="flex cursor-pointer items-center gap-1.5 rounded-[5px] px-2.5 py-1.5 text-[11.5px] font-medium transition-opacity hover:opacity-90"
+            className="flex cursor-pointer items-center gap-1.5 rounded-[5px] px-2.5 py-1.5 text-[11.5px] font-medium transition-colors hover:bg-[var(--mf-hover-strong)]"
             style={settingButtonStyle(palette)}
           >
-            {copied ? <Check className="h-3.5 w-3.5" style={{ color: palette.accent }} /> : <Copy className="h-3.5 w-3.5" />}
+            {copied ? <Check className="h-3.5 w-3.5" style={{ color: palette.accent }} /> : <Copy className="h-3.5 w-3.5 opacity-75" />}
             <span>{copied ? 'Copied' : filter.trim() ? 'Copy Filtered' : 'Copy All'}</span>
           </button>
 
           <button
             type="button"
             onClick={onOpenInitLua}
-            className="flex cursor-pointer items-center gap-1.5 rounded-[5px] px-2.5 py-1.5 text-[11.5px] font-medium transition-opacity hover:opacity-90"
+            className="flex cursor-pointer items-center gap-1.5 rounded-[5px] px-2.5 py-1.5 text-[11.5px] font-medium transition-colors hover:bg-[var(--mf-hover-strong)]"
             style={{
-              backgroundColor: palette.accent,
-              color: palette.bg,
+              backgroundColor: hexWithAlpha(palette.text, palette.isLight ? 0.08 : 0.1),
+              color: palette.text,
             }}
           >
-            <ExternalLink className="h-3.5 w-3.5" />
-            <span>Open My init.lua</span>
+            <ExternalLink className="h-3.5 w-3.5 opacity-75" />
+            <span>Open init.lua</span>
           </button>
         </div>
       </div>
@@ -247,17 +243,15 @@ export const SettingDefaultInitLua: React.FC<SettingDefaultInitLuaProps> = ({
       <div
         className="flex items-center gap-2 rounded-[6px] px-3 py-1.5"
         style={{
-          backgroundColor: palette.isLight
-            ? hexWithAlpha('#FFFFFF', 0.9)
-            : hexWithAlpha(palette.sidebarBg, 0.72),
-          border: `1px solid ${hexWithAlpha(palette.border, 0.42)}`,
+          backgroundColor: hexWithAlpha(palette.text, palette.isLight ? 0.035 : 0.045),
+          border: `1px solid ${hexWithAlpha(palette.border, palette.isLight ? 0.36 : 0.24)}`,
         }}
       >
-        <Search className="h-3.5 w-3.5 opacity-60" style={{ color: palette.muted }} />
+        <Search className="h-3.5 w-3.5 opacity-55" style={{ color: palette.muted }} />
         <input
           value={filter}
           onChange={(e) => setFilter(e.target.value)}
-          placeholder="Search options, keymap ids, or comments..."
+          placeholder="Filter options, keymap ids, or comments..."
           aria-label="Search default init.lua reference"
           className="w-full bg-transparent text-[12px] outline-none"
           style={{ color: palette.text }}
@@ -279,8 +273,8 @@ export const SettingDefaultInitLua: React.FC<SettingDefaultInitLuaProps> = ({
         className="mf-no-scrollbar overflow-x-auto overflow-y-auto rounded-[6px] select-text"
         style={{
           maxHeight: 'calc(100vh - 245px)',
-          backgroundColor: palette.sidebarBg,
-          border: `1px solid ${hexWithAlpha(palette.border, 0.34)}`,
+          backgroundColor: hexWithAlpha(palette.sidebarBg, palette.isLight ? 0.65 : 0.8),
+          border: `1px solid ${hexWithAlpha(palette.border, 0.24)}`,
           fontFamily: `"${fontFamily}", monospace`,
         }}
         aria-readonly="true"

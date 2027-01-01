@@ -3,7 +3,7 @@
  * @description Appearance tab inside SettingPanel: caret style, motion, keystroke audio, status bar.
  */
 import React from 'react';
-import { Check, Volume2 } from 'lucide-react';
+import { Check } from 'lucide-react';
 import { AppSettings, LunaColorMode, LunaStyle, ThemePalette } from '../../../types';
 import { hexWithAlpha } from '../../../data/themes';
 import { SOUND_PROFILES, soundEngine } from '../../../utils/soundEngine';
@@ -27,19 +27,16 @@ export const SettingAppearance: React.FC<SettingAppearanceProps> = ({
   onUpdateSettings,
 }) => (
   <div>
-    <SettingGroup label="Caret" description={`Active: ${settings.caretKind}`} palette={palette}>
+    <SettingGroup label="Caret" palette={palette}>
       <div
-        className="px-4 py-4"
-        style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.28)}` }}
+        className="py-3.5"
+        style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, palette.isLight ? 0.2 : 0.14)}` }}
       >
-        <div className="mb-2.5 flex items-center justify-between">
-          <span className="text-[13px] font-semibold" style={{ color: palette.text }}>
+        <div className="mb-2.5 flex items-baseline justify-between gap-2">
+          <span className="text-[13px] font-medium" style={{ color: palette.text }}>
             Caret style
           </span>
-          <span
-            className="text-[11px] font-semibold capitalize"
-            style={{ color: palette.accent }}
-          >
+          <span className="text-[11.5px] capitalize" style={{ color: palette.muted }}>
             {settings.caretKind}
           </span>
         </div>
@@ -52,15 +49,14 @@ export const SettingAppearance: React.FC<SettingAppearanceProps> = ({
                 key={c.id}
                 type="button"
                 onClick={() => onUpdateSettings({ caretKind: c.id })}
-                className="flex cursor-pointer flex-col items-center gap-1 rounded-[5px] py-2.5 text-[10.5px] font-semibold transition-colors duration-100 hover:opacity-100"
+                className={`flex cursor-pointer flex-col items-center gap-1.5 rounded-[6px] py-2.5 text-[11px] transition-colors duration-100 hover:bg-[var(--mf-hover)] ${
+                  active ? 'font-medium' : 'font-normal opacity-70'
+                }`}
                 style={{
-                  backgroundColor: 'transparent',
-                  border: `1px solid ${
-                    active
-                      ? hexWithAlpha(palette.border, palette.isLight ? 0.62 : 0.48)
-                      : hexWithAlpha(palette.border, 0.22)
-                  }`,
-                  color: active ? palette.accent : hexWithAlpha(palette.text, 0.62),
+                  backgroundColor: active
+                    ? hexWithAlpha(palette.text, palette.isLight ? 0.065 : 0.075)
+                    : 'transparent',
+                  color: active ? palette.text : palette.muted,
                 }}
               >
                 <div className="flex h-3.5 items-center justify-center">
@@ -80,7 +76,7 @@ export const SettingAppearance: React.FC<SettingAppearanceProps> = ({
                   ) : (
                     <span
                       className="h-3 w-[2px] rounded-full"
-                      style={{ backgroundColor: swatch, boxShadow: `0 0 6px ${swatch}` }}
+                      style={{ backgroundColor: swatch }}
                     />
                   )}
                 </div>
@@ -125,13 +121,11 @@ export const SettingAppearance: React.FC<SettingAppearanceProps> = ({
         last
       >
         <div
-          className="inline-flex flex-wrap items-center justify-end gap-0.5 rounded-[5px] p-0.5"
+          className="inline-flex flex-wrap items-center justify-end gap-0.5 rounded-[6px] p-0.5"
           style={{
-            backgroundColor: palette.bg,
-            boxShadow: `inset 0 0 0 1px ${hexWithAlpha(palette.border, 0.48)}`,
+            backgroundColor: hexWithAlpha(palette.text, palette.isLight ? 0.04 : 0.045),
           }}
         >
-          <Volume2 className="mr-1 ml-1.5 h-3.5 w-3.5 opacity-60" style={{ color: palette.muted }} />
           {SOUND_PROFILES.map((sp) => {
             const active = settings.soundProfile === sp.id;
             return (
@@ -143,11 +137,13 @@ export const SettingAppearance: React.FC<SettingAppearanceProps> = ({
                   if (sp.id !== 'off') soundEngine.play(sp.id, { kind: 'type' });
                 }}
                 className={`cursor-pointer rounded-[4px] px-2.5 py-1 text-[11px] capitalize transition-colors duration-100 hover:opacity-100 ${
-                  active ? 'font-semibold' : 'font-medium opacity-65'
+                  active ? 'font-medium' : 'font-normal opacity-65'
                 }`}
                 style={{
-                  backgroundColor: 'transparent',
-                  color: active ? palette.accent : palette.text,
+                  backgroundColor: active
+                    ? hexWithAlpha(palette.text, palette.isLight ? 0.09 : 0.11)
+                    : 'transparent',
+                  color: active ? palette.text : palette.muted,
                 }}
               >
                 {sp.id}
@@ -226,17 +222,14 @@ export const SettingAppearance: React.FC<SettingAppearanceProps> = ({
                         lunaline: { ...settings.lunaline, [seg.key]: !on },
                       })
                     }
-                    className={`flex cursor-pointer items-center gap-1 rounded-[5px] px-2.5 py-1 text-[11px] transition-colors duration-100 hover:opacity-100 ${
-                      on ? 'font-semibold' : 'font-medium opacity-65'
+                    className={`flex cursor-pointer items-center gap-1 rounded-[5px] px-2.5 py-1 text-[11px] transition-colors duration-100 hover:bg-[var(--mf-hover)] ${
+                      on ? 'font-medium' : 'font-normal opacity-65'
                     }`}
                     style={{
-                      backgroundColor: 'transparent',
-                      border: `1px solid ${
-                        on
-                          ? hexWithAlpha(palette.border, palette.isLight ? 0.62 : 0.48)
-                          : hexWithAlpha(palette.border, 0.24)
-                      }`,
-                      color: on ? palette.accent : palette.text,
+                      backgroundColor: on
+                        ? hexWithAlpha(palette.text, palette.isLight ? 0.075 : 0.09)
+                        : 'transparent',
+                      color: on ? palette.text : palette.muted,
                     }}
                   >
                     {on && <Check className="h-2.5 w-2.5" />}

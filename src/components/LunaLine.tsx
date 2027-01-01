@@ -217,7 +217,7 @@ export const LunaLine: React.FC<LunaLineProps> = React.memo(
             </>
           )}
 
-          {cfg.showFileInfo && (
+          {cfg.showFileInfo && activeTitle && (
             <>
               {sep}
               <button
@@ -236,7 +236,7 @@ export const LunaLine: React.FC<LunaLineProps> = React.memo(
                     : chipSurfaceStyle),
                 }}
               >
-                <span className="truncate">{activeTitle || 'Workspace'}</span>
+                <span className="truncate">{activeTitle}</span>
                 {isDirty && (
                   <span
                     className="h-1.5 w-1.5 shrink-0 rounded-full"

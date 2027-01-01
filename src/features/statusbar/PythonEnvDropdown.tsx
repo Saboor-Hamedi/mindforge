@@ -65,16 +65,16 @@ export const PythonEnvDropdown: React.FC<PythonEnvDropdownProps> = ({
       anchorRef={anchorRef}
       palette={palette}
       placement="top-end"
-      width={272}
+      width={248}
       maxHeight={240}
       role="listbox"
       onClose={onClose}
-      bodyClassName="p-1 space-y-0.5"
+      bodyClassName="p-1.5 space-y-0.5"
       header={
-        <div className="flex items-center justify-between px-2.5 py-1.5">
+        <div className="flex items-center justify-between px-3 py-2">
           <span
-            className="text-[10.5px] font-medium"
-            style={{ color: hexWithAlpha(palette.muted, 0.85) }}
+            className="text-[11px] font-medium"
+            style={{ color: hexWithAlpha(palette.muted, 0.8) }}
           >
             Python Environment
           </span>
@@ -83,7 +83,7 @@ export const PythonEnvDropdown: React.FC<PythonEnvDropdownProps> = ({
             onClick={() => void scan()}
             disabled={loading}
             data-tooltip="Rescan environments"
-            className="mf-menu-row flex h-5 w-5 cursor-pointer items-center justify-center rounded-[4px] opacity-70 hover:opacity-100"
+            className="mf-menu-row flex h-5 w-5 cursor-pointer items-center justify-center rounded-[5px] opacity-65 hover:opacity-100"
             style={{ color: palette.muted }}
           >
             {loading ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}
@@ -99,17 +99,20 @@ export const PythonEnvDropdown: React.FC<PythonEnvDropdownProps> = ({
           onSelectEnv(null);
           onClose();
         }}
-        className="mf-menu-row flex w-full cursor-pointer items-center justify-between gap-2 rounded-[4px] px-2 py-1.5 text-left"
+        className="mf-menu-row flex min-h-[30px] w-full cursor-pointer items-center justify-between gap-2 rounded-[6px] px-2.5 py-1.5 text-left"
         style={{
-          backgroundColor: activeEnv === null ? hexWithAlpha(palette.accent, 0.12) : 'transparent',
+          backgroundColor:
+            activeEnv === null
+              ? hexWithAlpha(palette.text, palette.isLight ? 0.055 : 0.07)
+              : 'transparent',
           color: palette.text,
         }}
       >
-        <span className="flex min-w-0 items-center gap-2">
+        <span className="flex min-w-0 items-center gap-2.5">
           <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ backgroundColor: KIND_COLOR.system }} />
-          <span className="truncate text-[11.5px] font-normal">System Default</span>
+          <span className="truncate text-[12px] font-normal">System Default</span>
         </span>
-        {activeEnv === null && <Check className="h-3 w-3 shrink-0" style={{ color: palette.accent }} />}
+        {activeEnv === null && <Check className="h-3.5 w-3.5 shrink-0" style={{ color: palette.text }} />}
       </button>
 
       {loading && envs.length === 0 ? (
@@ -118,7 +121,7 @@ export const PythonEnvDropdown: React.FC<PythonEnvDropdownProps> = ({
           <span>Scanning interpreters…</span>
         </div>
       ) : envs.length === 0 ? (
-        <div className="px-2.5 py-3 text-center text-[11px] opacity-75" style={{ color: palette.muted }}>
+        <div className="px-2.5 py-3 text-center text-[11px] opacity-70" style={{ color: palette.muted }}>
           No extra Conda or .venv found
         </div>
       ) : (
@@ -135,20 +138,22 @@ export const PythonEnvDropdown: React.FC<PythonEnvDropdownProps> = ({
                 onSelectEnv(env);
                 onClose();
               }}
-              className="mf-menu-row flex w-full cursor-pointer items-center justify-between gap-2 rounded-[4px] px-2 py-1.5 text-left"
+              className="mf-menu-row flex min-h-[30px] w-full cursor-pointer items-center justify-between gap-2 rounded-[6px] px-2.5 py-1.5 text-left"
               style={{
-                backgroundColor: active ? hexWithAlpha(palette.accent, 0.12) : 'transparent',
+                backgroundColor: active
+                  ? hexWithAlpha(palette.text, palette.isLight ? 0.055 : 0.07)
+                  : 'transparent',
                 color: palette.text,
               }}
             >
-              <span className="flex min-w-0 items-center gap-2">
+              <span className="flex min-w-0 items-center gap-2.5">
                 <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ backgroundColor: dotColor }} />
                 <span className="min-w-0">
-                  <span className="block truncate text-[11.5px] leading-tight">
+                  <span className="block truncate text-[12px] leading-tight">
                     {env.name}
                   </span>
                   <span
-                    className="block truncate font-mono text-[9.5px] leading-tight opacity-70"
+                    className="block truncate font-mono text-[10px] leading-tight opacity-60"
                     style={{ color: palette.muted }}
                   >
                     {env.kind}
@@ -156,7 +161,7 @@ export const PythonEnvDropdown: React.FC<PythonEnvDropdownProps> = ({
                   </span>
                 </span>
               </span>
-              {active && <Check className="h-3 w-3 shrink-0" style={{ color: palette.accent }} />}
+              {active && <Check className="h-3.5 w-3.5 shrink-0" style={{ color: palette.text }} />}
             </button>
           );
         })

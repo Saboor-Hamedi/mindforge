@@ -12,7 +12,6 @@ import {
   resetSqlSandboxDb,
   runSqlScript,
   SQL_DIALECT_META,
-  SqlResultSet,
 } from '../utils/sqlEngine';
 import {
   discoverWorkspaceTests,
@@ -102,9 +101,7 @@ export function useTerminalRunner({
   showToast,
 }: UseTerminalRunnerOptions) {
   const [terminalOpen, setTerminalOpen] = useState(false);
-  const [terminalTab, setTerminalTab] = useState<'console' | 'sql'>('console');
   const [terminalEntries, setTerminalEntries] = useState<TerminalEntry[]>([]);
-  const [sqlResultSets, setSqlResultSets] = useState<SqlResultSet[]>([]);
   const [isRunningPython, setIsRunningPython] = useState(false);
   const [terminalCwd, setTerminalCwd] = useState<string>('');
   const [terminalProfile, setTerminalProfile] = useState<TerminalProfileInfo>(DEFAULT_TERMINAL_PROFILE);
@@ -187,7 +184,6 @@ export function useTerminalRunner({
       }
 
       setTerminalOpen(true);
-      setTerminalTab('console');
       setIsRunningPython(true);
 
       const isDiskScript =
@@ -327,12 +323,6 @@ export function useTerminalRunner({
         ? `▶ ${tag} ${label} (${result.elapsedMs}ms · ${result.rowCount} row${result.rowCount === 1 ? '' : 's'})`
         : `✖ ${tag} ${label} (${result.elapsedMs}ms)`;
       appendTerminalEntry(`${header}\n${result.output}`, result.ok ? 'output' : 'error');
-      if (result.resultSets.length > 0) {
-        setSqlResultSets(result.resultSets);
-        setTerminalTab('sql');
-      } else {
-        setTerminalTab('console');
-      }
     },
     [activeDatabase, sqlDialect, sqlAutoLimit, appendTerminalEntry]
   );
@@ -340,7 +330,6 @@ export function useTerminalRunner({
   const runActiveCodeFile = useCallback(() => {
     if (!activeFile) {
       setTerminalOpen(true);
-      setTerminalTab('console');
       appendTerminalEntry('Open a .py, .sql, .js, .html, or .lua file to run it.', 'info');
       return;
     }
@@ -373,7 +362,6 @@ export function useTerminalRunner({
         activeFile.language === 'bash' ||
         activeFile.language === 'rust')
     ) {
-      setTerminalTab('console');
       dispatchToLivePty((profileId) =>
         buildRunCommandForShell({
           relPath: activeFile.path,
@@ -394,16 +382,13 @@ export function useTerminalRunner({
     }
     if (activeFile.language === 'lua') {
       applyLuaConfig(activeFile.content);
-      setTerminalTab('console');
       appendTerminalEntry(`▶ Sourced ${activeFile.path} into live IDE configuration.`, 'info');
       return;
     }
     if (activeFile.language !== 'javascript' && activeFile.language !== 'typescript') {
-      setTerminalTab('console');
       appendTerminalEntry(`Open a .py, .sql, .js, .ts, or .lua file to execute it.`, 'info');
       return;
     }
-    setTerminalTab('console');
     const startMs = performance.now();
     const logs: string[] = [];
     const fmtArg = (a: unknown) =>
@@ -482,7 +467,7 @@ export function useTerminalRunner({
             '  ls [prefix]            List workspace files (click any path:line in output to jump)',
             '  cat <file>             Print file contents with line numbers',
             '  grep <pattern>         Search workspace off-thread via Web Worker',
-            '  sql <query>            Run SQL on active database and populate the SQL Results Grid',
+            '  sql <query>            Run SQL on active database in the terminal',
             '  db / reset-db          Show active database or reset sandbox tables',
             '  clear                  Clear console output',
             '  :<cmd>                 Run any IDE colon command (e.g. :graph, :settings, :run)',
@@ -715,7 +700,6 @@ export function useTerminalRunner({
 
       if (verb === 'reset-db') {
         resetSqlSandboxDb(activeDatabase?.id ?? 'default');
-        setSqlResultSets([]);
         appendTerminalEntry('Sandbox database tables reset to initial seed state.', 'info');
         return;
       }
@@ -963,12 +947,8 @@ export function useTerminalRunner({
     return {
     terminalOpen,
     setTerminalOpen,
-    terminalTab,
-    setTerminalTab,
     terminalEntries,
     setTerminalEntries,
-    sqlResultSets,
-    setSqlResultSets,
     isRunningPython,
     terminalCwd,
     terminalProfile,

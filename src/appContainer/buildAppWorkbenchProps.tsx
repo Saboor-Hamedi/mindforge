@@ -584,18 +584,12 @@ export function buildAppWorkbenchProps(a: BuildAppWorkbenchPropsArgs): AppWorkbe
 
     terminalProps: {
       entries: terminalHook.terminalEntries,
-      activeTab: terminalHook.terminalTab,
-      onTabChange: terminalHook.setTerminalTab,
-      sqlResultSets: terminalHook.sqlResultSets,
-      activeDatabase: a.activeDatabase,
-      sqlDialect: a.settings.sqlDialect ?? 'postgresql',
       isRunningPython: terminalHook.isRunningPython,
       onStopPython: terminalHook.handleStopPython,
       terminalCwd: a.workspaceRootPath || terminalHook.terminalCwd,
       terminalProfile: terminalHook.terminalProfile,
       activePythonEnvName: terminalHook.activePythonEnv?.name ?? null,
       onExecuteCommand: (cmd) => void terminalHook.handleTerminalCommand(cmd),
-      onRunQuickSql: (sql) => terminalHook.runQuickSql(sql, 'schema-preview.sql'),
       onJumpToFileLine: bufferActions.handleJumpToFileLine,
       onOpenWorkspacePath: async (absPath) => {
         const loaded = await a.loadDiskWorkspaceFromRoot(absPath);
@@ -633,7 +627,7 @@ export function buildAppWorkbenchProps(a: BuildAppWorkbenchPropsArgs): AppWorkbe
       settings: a.settings,
       palette: a.palette,
       vimSubMode: a.vim.subMode,
-      activeTitle: a.activeFile?.path ?? 'Welcome',
+      activeTitle: a.activeFile?.path ?? '',
       activeLanguage: a.activeFile?.language ?? null,
       isDirty:
         a.activeFile !== null &&
@@ -707,7 +701,6 @@ export function buildAppWorkbenchProps(a: BuildAppWorkbenchPropsArgs): AppWorkbe
       runQuickSql: terminalHook.runQuickSql,
       onRunTerminalCommand: (cmd: string) => {
         terminalHook.setTerminalOpen(true);
-        terminalHook.setTerminalTab('console');
         void terminalHook.handleTerminalCommand(cmd);
       },
       setAppMode: a.setAppMode,

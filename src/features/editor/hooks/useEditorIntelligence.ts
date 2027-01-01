@@ -811,6 +811,7 @@ export function useEditorIntelligence({
             selection: EditorSelection.cursor(nextCursor),
           });
           isApplyingExternalRef.current = false;
+          contentRef.current = patched.nextText;
           onChangeContentRef.current(patched.nextText, nextCursor);
         }
       }

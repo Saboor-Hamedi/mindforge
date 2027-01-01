@@ -76,7 +76,9 @@ export function appendScrollback(
 export function loadSavedSessions(): TerminalSessionConfig[] {
   const saved = getAppConfig<TerminalSessionConfig[]>(SESSIONS_STORAGE_KEY, DEFAULT_SESSIONS);
   if (!Array.isArray(saved) || saved.length === 0) return DEFAULT_SESSIONS;
-  const clean = saved.filter((s) => s && typeof s.id === 'string' && typeof s.name === 'string');
+  const clean = saved.filter(
+    (s) => s && typeof s.id === 'string' && typeof s.name === 'string' && s.shell !== 'sql'
+  );
   return clean.length > 0 ? clean : DEFAULT_SESSIONS;
 }
 

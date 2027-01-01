@@ -530,7 +530,7 @@ export interface TerminalSessionConfig {
   id: string;
   name: string;
   color: string;
-  shell: 'bash' | 'python' | 'sql' | (string & {});
+  shell: 'bash' | 'python' | (string & {});
   profileId?: string;
   cwd?: string;
 }

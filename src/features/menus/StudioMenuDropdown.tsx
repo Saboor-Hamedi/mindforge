@@ -38,13 +38,12 @@ export const StudioMenuDropdown: React.FC<StudioMenuDropdownProps> = ({
   const entries = useMemo<MenuEntry[]>(() => {
     const sections: Array<StudioMenuItem['section']> = ['Workspace', 'Configuration', 'Tools', 'Plugins'];
     const list: MenuEntry[] = [];
-    sections.forEach((sec, sIdx) => {
+    sections.forEach((sec) => {
       const secItems = items.filter((it) => it.section === sec);
       if (secItems.length === 0) return;
-      if (list.length > 0 && sIdx > 0) {
+      if (list.length > 0) {
         list.push({ kind: 'separator', id: `sep_${sec}` });
       }
-      list.push({ kind: 'label', id: `lbl_${sec}`, label: sec });
       for (const item of secItems) {
         list.push({
           id: item.id,
@@ -64,7 +63,7 @@ export const StudioMenuDropdown: React.FC<StudioMenuDropdownProps> = ({
       anchorRef={anchorRef}
       palette={palette}
       placement="bottom-end"
-      width={256}
+      width={228}
       items={entries}
       onClose={onClose}
     />
