@@ -1,4 +1,4 @@
-import { useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { FileWithPath, WorkspaceNode } from '../types';
 import { CreateRepoPayload } from '../components/GitPanel';
 import {
@@ -67,6 +67,7 @@ export function useGitWorkflow({
   const [diskCommitsLoading, setDiskCommitsLoading] = useState<boolean>(false);
   const [aheadBehind, setAheadBehind] = useState<AheadBehindCount | null>(null);
   const [commitStatsCache, setCommitStatsCache] = useState<Record<string, CommitFileStat[]>>({});
+  const gitRefreshSeqRef = useRef<number>(0);
 
   // Auto-dismiss inline Git status message after 5 seconds without disturbing layout
   useEffect(() => {
@@ -136,6 +137,7 @@ export function useGitWorkflow({
   const refreshDiskGitInfo = useCallback(
     async (limitOverride?: number) => {
       if (!isTauriRuntime() || !workspaceRootPath) return;
+      const seq = ++gitRefreshSeqRef.current;
       const limit = limitOverride ?? diskCommitsLimit;
       setDiskCommitsLoading(true);
       try {
@@ -150,6 +152,9 @@ export function useGitWorkflow({
           runNativeGit(['rev-list', '--left-right', '--count', 'HEAD...@{u}'], true),
           runNativeGit(['diff', '--name-only', '--diff-filter=U'], true),
         ]);
+
+        // Discard results if the user switched to another project while git commands were running.
+        if (gitRefreshSeqRef.current !== seq) return;
 
         setAheadBehind(abRes.ok ? parseAheadBehind(abRes.stdout) : null);
 
@@ -202,7 +207,9 @@ export function useGitWorkflow({
           setDiskCommits(parsed.slice(0, limit));
         }
       } finally {
-        setDiskCommitsLoading(false);
+        if (gitRefreshSeqRef.current === seq) {
+          setDiskCommitsLoading(false);
+        }
       }
     },
     [workspaceRootPath, diskCommitsLimit, runNativeGit]
@@ -210,12 +217,18 @@ export function useGitWorkflow({
 
   // Sync real disk branches, origin remote & compact commit log when opening/switching a workspace
   useEffect(() => {
+    // Invalidate any in-flight git commands and clear outgoing project's git UI immediately
+    gitRefreshSeqRef.current += 1;
+    setDiskCommits([]);
+    setHasMoreDiskCommits(false);
+    setAheadBehind(null);
+    setCommitStatsCache({});
+    setGitFeedback(null);
+    setDiskCommitsLimit(DISK_LOG_PAGE_SIZE);
     if (!isTauriRuntime() || !workspaceRootPath) {
-      setDiskCommits([]);
-      setHasMoreDiskCommits(false);
+      setDiskCommitsLoading(false);
       return;
     }
-    setDiskCommitsLimit(DISK_LOG_PAGE_SIZE);
     void refreshDiskGitInfo(DISK_LOG_PAGE_SIZE);
   }, [workspaceRootPath]);
 

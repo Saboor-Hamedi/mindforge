@@ -113,6 +113,14 @@ export function useAgentChatController({
   const lastExternalPromptIdRef = useRef<number | null>(null);
   const lastSentFileHashesRef = useRef<Map<string, string>>(new Map());
 
+  useEffect(() => {
+    const onWorkspaceSwitched = () => {
+      lastSentFileHashesRef.current.clear();
+    };
+    window.addEventListener('mindforge:workspace-switched', onWorkspaceSwitched);
+    return () => window.removeEventListener('mindforge:workspace-switched', onWorkspaceSwitched);
+  }, []);
+
   // Refresh saved provider config once per panel activation without blocking first paint.
   useEffect(() => {
     if (!open || activeTab !== 'ai') return;

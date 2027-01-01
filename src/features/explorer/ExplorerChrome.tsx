@@ -38,6 +38,7 @@ interface ExplorerViewSwitcherProps {
 
 export const ExplorerViewSwitcher: React.FC<ExplorerViewSwitcherProps> = React.memo(
   ({ view, width, gitChangedCount, testsFailedCount, palette, onChangeView }) => {
+    const [hoveredId, setHoveredId] = React.useState<SidebarView | null>(null);
     const items = [
       { id: 'explorer' as const, label: 'Files', icon: Folder, badge: 0, badgeTone: palette.accent },
       { id: 'search' as const, label: 'Search', icon: Search, badge: 0, badgeTone: palette.accent },
@@ -45,6 +46,7 @@ export const ExplorerViewSwitcher: React.FC<ExplorerViewSwitcherProps> = React.m
       { id: 'git' as const, label: 'Git', icon: GitBranch, badge: gitChangedCount, badgeTone: palette.muted },
       { id: 'tests' as const, label: 'Tests', icon: FlaskConical, badge: testsFailedCount, badgeTone: '#C97B84' },
     ];
+    const hoverBg = hexWithAlpha(palette.text, palette.isLight ? 0.08 : 0.09);
     return (
       <div className="flex h-9 shrink-0 items-center px-2">
         <div
@@ -53,22 +55,38 @@ export const ExplorerViewSwitcher: React.FC<ExplorerViewSwitcherProps> = React.m
         >
           {items.map((item) => {
             const active = view === item.id;
+            const hovered = hoveredId === item.id;
             const Icon = item.icon;
             return (
               <button
                 key={item.id}
                 type="button"
                 onClick={() => onChangeView?.(item.id)}
+                onMouseEnter={() => setHoveredId(item.id)}
+                onMouseLeave={() => setHoveredId((prev) => (prev === item.id ? null : prev))}
                 data-tooltip={item.label}
-                className="relative flex h-6 cursor-pointer items-center justify-center gap-1 rounded-[3px] px-1 text-[10.5px] font-medium whitespace-nowrap transition-colors hover:bg-[var(--mf-hover)]"
+                aria-label={item.label}
+                aria-pressed={active}
+                className="relative flex h-6 cursor-pointer items-center justify-center gap-1 rounded-[3px] px-1 text-[10.5px] font-medium whitespace-nowrap transition-colors duration-150"
                 style={{
-                  backgroundColor: active ? hexWithAlpha(palette.surface, 0.85) : 'transparent',
-                  color: active ? palette.text : hexWithAlpha(palette.muted, 0.72),
+                  backgroundColor: active
+                    ? hexWithAlpha(palette.surface, 0.9)
+                    : hovered
+                      ? hoverBg
+                      : 'transparent',
+                  color: active
+                    ? palette.text
+                    : hovered
+                      ? hexWithAlpha(palette.text, 0.92)
+                      : hexWithAlpha(palette.muted, 0.76),
                 }}
               >
                 <Icon
-                  className="h-[11.5px] w-[11.5px] shrink-0"
-                  style={{ color: active ? palette.text : 'currentColor', opacity: active ? 0.9 : 0.75 }}
+                  className="h-[11.5px] w-[11.5px] shrink-0 transition-transform duration-150"
+                  style={{
+                    color: active || hovered ? palette.text : 'currentColor',
+                    opacity: active ? 0.95 : hovered ? 0.9 : 0.76,
+                  }}
                 />
                 {width >= 245 && <span className="truncate">{item.label}</span>}
                 {item.badge > 0 && (
@@ -196,10 +214,10 @@ export const ExplorerSubHeader: React.FC<ExplorerSubHeaderProps> = React.memo(
             type="button"
             data-tooltip="Filter tree"
             onClick={onToggleFilter}
-            className="mf-menu-row flex h-[22px] w-[22px] cursor-pointer items-center justify-center rounded-[4px]"
+            className={`mf-menu-row flex h-[22px] w-[22px] cursor-pointer items-center justify-center rounded-[4px] transition-colors ${showFilter ? '' : 'hover:bg-[var(--mf-hover)] hover:opacity-100 opacity-75'}`}
             style={{
-              color: showFilter ? palette.accent : hexWithAlpha(palette.muted, 0.78),
-              backgroundColor: showFilter ? hexWithAlpha(palette.accent, 0.12) : 'transparent',
+              color: showFilter ? palette.accent : hexWithAlpha(palette.muted, 0.82),
+              ...(showFilter ? { backgroundColor: hexWithAlpha(palette.accent, 0.12) } : {}),
             }}
           >
             <Filter className="h-[13px] w-[13px]" />
@@ -209,10 +227,10 @@ export const ExplorerSubHeader: React.FC<ExplorerSubHeaderProps> = React.memo(
             type="button"
             data-tooltip="More tree actions"
             onClick={onToggleMoreActions}
-            className="mf-menu-row flex h-[22px] w-[22px] cursor-pointer items-center justify-center rounded-[4px] opacity-65 hover:opacity-100"
+            className="mf-menu-row flex h-[22px] w-[22px] cursor-pointer items-center justify-center rounded-[4px] opacity-70 transition-colors hover:bg-[var(--mf-hover)] hover:opacity-100"
             style={{
               color: palette.text,
-              backgroundColor: moreActionsOpen ? hexWithAlpha(palette.text, 0.08) : 'transparent',
+              ...(moreActionsOpen ? { backgroundColor: hexWithAlpha(palette.text, 0.08), opacity: 1 } : {}),
             }}
           >
             <MoreHorizontal className="h-[13px] w-[13px]" />

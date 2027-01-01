@@ -179,12 +179,7 @@ export const LearnerWelcomeCard: React.FC<LearnerWelcomeCardProps> = ({
                           ? hexWithAlpha(palette.accent, 0.1)
                           : isHov
                             ? hoverBg
-                            : isCurrent
-                              ? hexWithAlpha(currentGreen, palette.isLight ? 0.08 : 0.1)
-                              : 'transparent',
-                        boxShadow: isCurrent
-                          ? `inset 0 0 0 1px ${hexWithAlpha(currentGreen, palette.isLight ? 0.25 : 0.28)}`
-                          : 'none',
+                            : 'transparent',
                       }}
                     >
                       <button
@@ -194,13 +189,7 @@ export const LearnerWelcomeCard: React.FC<LearnerWelcomeCardProps> = ({
                         title={isCurrent ? `${projPath} (current project)` : projPath}
                         className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 text-left disabled:cursor-wait"
                       >
-                        <span className="relative flex h-6 w-6 shrink-0 items-center justify-center rounded-md"
-                          style={{
-                            backgroundColor: isCurrent
-                              ? hexWithAlpha(currentGreen, palette.isLight ? 0.14 : 0.16)
-                              : 'transparent',
-                          }}
-                        >
+                        <span className="relative flex h-6 w-6 shrink-0 items-center justify-center rounded-md">
                           <FolderOpen
                             className="h-3.5 w-3.5 shrink-0"
                             style={{

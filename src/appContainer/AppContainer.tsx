@@ -208,6 +208,8 @@ export function AppContainer() {
 
   // --- Debounced AppData persistence & telemetry ---
   useAppPersistence({
+    workspaceRootPath,
+    isWorkspaceLoading,
     nodes,
     latestNodesRef,
     settings,
@@ -330,14 +332,32 @@ export function AppContainer() {
     const nextTerminalOpen = loadTerminalOpenForWorkspace(nextRootPath);
     terminalOpenControlRef.current.setOpen(nextTerminalOpen);
 
+    // Reset all transient, project-scoped UI and editor state so nothing leaks from the old project.
     setClosedTabsHistory([]);
     setReferencesPeek(null);
     navHistoryRef.current = [];
+    vimByFileRef.current = {};
+    preModalFocusRef.current = null;
+    setScrollPct(0);
+    setTestResultsById({});
+    setScanError(null);
+    setActiveScan(null);
+    setSchemaDiagramConn(null);
+    setCreateRequest(null);
+    setRenameTarget(null);
+    setDeleteTargets([]);
+    setCommandDockOpen(false);
+    setPaletteModal((prev) => (prev.open ? { ...prev, open: false } : prev));
     setActivePane('primary');
     setAppMode('normal');
     setEditorSelectionSnapshot(null);
     setSettings((prev) => (prev.sidebarOpen ? prev : { ...prev, sidebarOpen: true }));
     setSidebarView('explorer');
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('mindforge:workspace-switched', { detail: { rootPath: nextRootPath } })
+      );
+    }
     const parts = nextRootPath.replace(/\\/g, '/').replace(/\/+$/, '').split('/').filter(Boolean);
     const folderName = parts[parts.length - 1] || nextRootPath;
     showToast(`Switched to ${folderName}`);

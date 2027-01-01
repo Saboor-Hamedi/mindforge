@@ -37,6 +37,8 @@ import { syncWorkspaceIndex } from '../utils/workspaceIndexClient';
 import { buildNodePathMap } from '../utils/workspace';
 
 interface UseAppPersistenceArgs {
+  workspaceRootPath: string | null;
+  isWorkspaceLoading: boolean;
   nodes: WorkspaceNode[];
   latestNodesRef: React.MutableRefObject<WorkspaceNode[]>;
   settings: AppSettings;
@@ -77,6 +79,8 @@ function useDebouncedIdleEffect(effect: () => void, deps: React.DependencyList, 
 }
 
 export function useAppPersistence({
+  workspaceRootPath,
+  isWorkspaceLoading,
   nodes,
   latestNodesRef,
   settings,
@@ -111,31 +115,65 @@ export function useAppPersistence({
   latestCmdHistoryRef.current = cmdHistory;
   latestAiMessagesRef.current = aiMessages;
 
-  // Persist only changed init.lua + transmit only reference-changed files to the search indexer.
+  const prevIndexedRootRef = useRef<string | null>(workspaceRootPath);
+
+  // Re-index fuzzy search promptly on workspace switch so Ctrl+P never shows the old project.
+  useEffect(() => {
+    if (isWorkspaceLoading) return;
+    if (prevIndexedRootRef.current === workspaceRootPath) return;
+    prevIndexedRootRef.current = workspaceRootPath;
+    lastSyncedNodeRef.current.clear();
+    cachedPathMapRef.current = null;
+    const cancel = scheduleIdleTask(() => {
+      const currentNodes = latestNodesRef.current;
+      const pathMap = buildNodePathMap(currentNodes);
+      const allFiles = [];
+      for (let i = 0; i < currentNodes.length; i++) {
+        const n = currentNodes[i];
+        if (n.kind !== 'file') continue;
+        lastSyncedNodeRef.current.set(n.id, n);
+        allFiles.push({
+          id: n.id,
+          path: pathMap.get(n.id) ?? n.name,
+          name: n.name,
+          content: n.content ?? '',
+        });
+      }
+      syncWorkspaceIndex(allFiles);
+    });
+    return cancel;
+  }, [workspaceRootPath, isWorkspaceLoading, latestNodesRef]);
+
+  // Persist only changed init.lua + keep the search indexer strictly scoped to the active project.
   // Never structured-clone the entire project tree into IndexedDB on the main thread.
   useDebouncedIdleEffect(
     () => {
       saveWorkspace(nodes);
+      if (isWorkspaceLoading) return;
+
       const prevNodeMap = lastSyncedNodeRef.current;
-      const changedNodes: WorkspaceNode[] = [];
+      let hasChanges = false;
+      const currentFileNodes: WorkspaceNode[] = [];
       for (let i = 0; i < nodes.length; i++) {
         const n = nodes[i];
         if (n.kind !== 'file') continue;
+        currentFileNodes.push(n);
         if (prevNodeMap.get(n.id) !== n) {
           prevNodeMap.set(n.id, n);
-          changedNodes.push(n);
+          hasChanges = true;
         }
       }
-      if (nodes.length < prevNodeMap.size) {
-        const seenIds = new Set<string>();
-        for (let i = 0; i < nodes.length; i++) {
-          if (nodes[i].kind === 'file') seenIds.add(nodes[i].id);
-        }
+      if (currentFileNodes.length < prevNodeMap.size) {
+        const seenIds = new Set(currentFileNodes.map((n) => n.id));
         for (const id of Array.from(prevNodeMap.keys())) {
-          if (!seenIds.has(id)) prevNodeMap.delete(id);
+          if (!seenIds.has(id)) {
+            prevNodeMap.delete(id);
+            hasChanges = true;
+          }
         }
       }
-      if (changedNodes.length > 0) {
+
+      if (hasChanges) {
         const firstId = nodes[0]?.id ?? '';
         const lastId = nodes[nodes.length - 1]?.id ?? '';
         let pathMap = cachedPathMapRef.current;
@@ -144,7 +182,7 @@ export function useAppPersistence({
           cachedPathMapRef.current = pathMap;
         }
         syncWorkspaceIndex(
-          changedNodes.map((n) => ({
+          currentFileNodes.map((n) => ({
             id: n.id,
             path: pathMap!.map.get(n.id) ?? n.name,
             name: n.name,
@@ -153,7 +191,7 @@ export function useAppPersistence({
         );
       }
     },
-    [nodes],
+    [workspaceRootPath, isWorkspaceLoading, nodes],
     2200
   );
 

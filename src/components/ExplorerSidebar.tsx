@@ -152,6 +152,7 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
     setRenameDraft('');
     setContextMenu(null);
     setBodyContextMenu(null);
+    setMoreActionsOpen(false);
   }, [workspaceRootPath]);
 
   useEffect(() => {

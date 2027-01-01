@@ -4,7 +4,7 @@
  * activity indicators, session context menu, and color picker popover.
  */
 import React from 'react';
-import { GripVertical, Loader2, MoreHorizontal, X } from 'lucide-react';
+import { Loader2, MoreHorizontal, X } from 'lucide-react';
 import { TerminalSessionConfig, ThemePalette } from '../../types';
 import { hexWithAlpha } from '../../data/themes';
 import { DropdownContainer, MenuContainer, MenuEntry } from '../../components/ui';
@@ -86,7 +86,7 @@ export const TerminalSessionsSidebar: React.FC<TerminalSessionsSidebarProps> = R
               style={{
                 width: `${sessionsWidth}px`,
                 backgroundColor: hexWithAlpha(palette.bg, 0.36),
-                borderRight: `1px solid ${hexWithAlpha(palette.border, 0.35)}`,
+                borderRight: `1px solid ${hexWithAlpha(palette.border, 0.28)}`,
               }}
             >
               <div className="mf-no-scrollbar flex-1 space-y-0.5 overflow-y-auto px-1.5 pt-0.5 pb-1.5">
@@ -206,19 +206,37 @@ export const TerminalSessionsSidebar: React.FC<TerminalSessionsSidebarProps> = R
             </div>
 
             <div
+              role="separator"
+              aria-orientation="vertical"
               onPointerDown={onStartResize}
               onDoubleClick={onResetWidth}
-              title="Drag to resize sessions panel"
-              className="group flex w-1.5 shrink-0 cursor-ew-resize items-center justify-center select-none"
+              data-tooltip="Drag to resize sessions panel (double-click to reset)"
+              data-tooltip-pos="right"
+              className="group relative flex w-2.5 shrink-0 cursor-col-resize items-center justify-center select-none"
               style={{
                 backgroundColor: isResizingSessions
-                  ? hexWithAlpha(palette.accent, 0.16)
-                  : 'transparent',
+                  ? hexWithAlpha(palette.accent, 0.08)
+                  : hexWithAlpha(palette.sidebarBg, 0.28),
               }}
             >
-              <GripVertical
-                className="h-3 w-3 opacity-30 transition-opacity group-hover:opacity-90"
-                style={{ color: isResizingSessions ? palette.accent : palette.muted }}
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute top-0 bottom-0 left-1/2 w-px -translate-x-1/2 transition-opacity duration-150 group-hover:opacity-100"
+                style={{
+                  backgroundColor: isResizingSessions
+                    ? palette.accent
+                    : hexWithAlpha(palette.border, 0.55),
+                  opacity: isResizingSessions ? 1 : 0,
+                }}
+              />
+              <span
+                aria-hidden="true"
+                className="relative h-8 w-[3px] rounded-full transition-all duration-150 group-hover:h-12"
+                style={{
+                  backgroundColor: isResizingSessions
+                    ? palette.accent
+                    : hexWithAlpha(palette.muted, palette.isLight ? 0.55 : 0.45),
+                }}
               />
             </div>
           </>
