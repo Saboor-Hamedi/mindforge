@@ -21,7 +21,7 @@ export const NODE_VERT = `
     vec2 screen = (a_pos - u_cam) * u_scale + u_res * 0.5;
     vec2 clip = (screen / u_res) * 2.0 - 1.0;
     gl_Position = vec4(clip.x, -clip.y, 0.0, 1.0);
-    gl_PointSize = max(7.0, a_size * u_scale * u_dpr * 2.75);
+    gl_PointSize = max(8.0, a_size * u_scale * u_dpr * 2.8);
     v_color = a_color;
     v_glow = a_glow;
     v_pinned = a_pinned;
@@ -38,14 +38,14 @@ export const NODE_FRAG = `
     float d = length(p);
     if (d > 0.5) discard;
 
-    float halo = smoothstep(0.5, 0.16, d) * (0.14 + 0.38 * v_glow);
+    float halo = smoothstep(0.5, 0.14, d) * (0.10 + 0.34 * v_glow);
     float core = 1.0 - smoothstep(0.22, 0.255, d);
-    float ringBoost = max(v_glow, v_pinned * 0.9);
-    float ring = smoothstep(0.29, 0.315, d) * (1.0 - smoothstep(0.34, 0.365, d)) * ringBoost * 0.9;
-    float innerDot = (1.0 - smoothstep(0.06, 0.09, d)) * v_pinned * 0.85;
+    float ringBoost = max(v_glow, v_pinned * 0.92);
+    float ring = smoothstep(0.295, 0.32, d) * (1.0 - smoothstep(0.35, 0.38, d)) * ringBoost * 0.95;
+    float innerDot = (1.0 - smoothstep(0.06, 0.095, d)) * v_pinned * 0.88;
 
     float alpha = clamp((halo + core + ring) * v_color.a, 0.0, 1.0);
-    vec3 rgb = mix(v_color.rgb, vec3(1.0), ring * 0.5 + core * 0.14 * v_glow + innerDot * 0.8);
+    vec3 rgb = mix(v_color.rgb, vec3(1.0), ring * 0.58 + core * 0.16 * v_glow + innerDot * 0.85);
     gl_FragColor = vec4(rgb, alpha);
   }
 `;

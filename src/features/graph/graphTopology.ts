@@ -1,8 +1,8 @@
 /**
  * @file src/features/graph/graphTopology.ts
- * @description Types, relationship extractors, topology builder, active-layer
- * graph projection, and deterministic radial/hierarchy layout target math for
- * KnowledgeGraphView.
+ * @description Types, fast relationship extractors, harmonious color palette,
+ * topology builder, active-layer projection, and compact multi-shell Radial /
+ * wrapped-tier Hierarchy layout math for KnowledgeGraphView.
  */
 import { CodeLanguage, FileWithPath, WorkspaceNode } from '../../types';
 import {
@@ -49,6 +49,23 @@ export interface GraphCluster {
   label: string;
   rgb: [number, number, number];
   members: number[];
+  memberSet: Set<number>;
+}
+
+export interface RadialRingGuide {
+  radius: number;
+  label: string;
+  count: number;
+}
+
+export interface LayerBandGuide {
+  label: string;
+  yTop: number;
+  yBottom: number;
+  xLeft: number;
+  xRight: number;
+  count: number;
+  rgb: [number, number, number];
 }
 
 export interface GraphTopology {
@@ -65,6 +82,13 @@ export interface ActiveGraph {
   neighborSets: Set<number>[];
   twoHopSets: Set<number>[];
   clusters: GraphCluster[];
+}
+
+export interface StructuredLayoutResult {
+  tx: Float32Array;
+  ty: Float32Array;
+  radialRings: RadialRingGuide[];
+  layerBands: LayerBandGuide[];
 }
 
 export const SQL_STOPWORDS = new Set([
@@ -87,20 +111,73 @@ export const EDGE_LABELS: Record<GraphEdgeKind, string> = {
   sql: 'Schema',
 };
 
+/** Calm, high-contrast semantic edge palette — avoids aggressive all-red washes. */
 export const EDGE_COLORS: Record<GraphEdgeKind, [number, number, number]> = {
-  structure: [0.55, 0.62, 0.72],
-  import: [0.38, 0.65, 0.98],
-  symbol: [0.68, 0.54, 0.98],
-  wikilink: [0.96, 0.25, 0.37],
-  sql: [0.18, 0.83, 0.75],
+  structure: [0.54, 0.62, 0.74],
+  import: [0.35, 0.68, 0.98],
+  symbol: [0.69, 0.56, 0.98],
+  wikilink: [0.93, 0.69, 0.30],
+  sql: [0.20, 0.82, 0.74],
 };
 
-export function hexToRgb01(hex: string): [number, number, number] {
-  const clean = hex.replace('#', '');
-  const full = clean.length === 3 ? clean.split('').map((c) => c + c).join('') : clean;
-  const num = parseInt(full, 16);
-  if (Number.isNaN(num)) return [0.95, 0.25, 0.37];
+/** Distinct muted architectural hues for folder cluster hulls. */
+const CLUSTER_PALETTE: Array<[number, number, number]> = [
+  [0.36, 0.66, 0.96], // sky blue
+  [0.22, 0.78, 0.68], // teal
+  [0.64, 0.54, 0.96], // violet
+  [0.38, 0.78, 0.52], // emerald
+  [0.91, 0.71, 0.33], // warm amber
+  [0.44, 0.76, 0.90], // ice cyan
+  [0.74, 0.60, 0.88], // lavender
+  [0.54, 0.69, 0.84], // steel slate
+];
+
+const DEFAULT_FOLDER_HEX = '#7DA6DE';
+const FALLBACK_RGB: [number, number, number] = [0.49, 0.65, 0.87];
+
+/** Parse #RGB, #RRGGBB, #RRGGBBAA, or rgb()/rgba() safely into normalized 0..1 RGB. */
+export function hexToRgb01(input: string): [number, number, number] {
+  const trimmed = (input || '').trim();
+  if (trimmed.startsWith('rgb')) {
+    const m = trimmed.match(/rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)/i);
+    if (m) {
+      return [
+        Math.max(0, Math.min(1, Number(m[1]) / 255)),
+        Math.max(0, Math.min(1, Number(m[2]) / 255)),
+        Math.max(0, Math.min(1, Number(m[3]) / 255)),
+      ];
+    }
+    return FALLBACK_RGB;
+  }
+  const clean = trimmed.replace(/^#/, '');
+  let hex6 = '';
+  if (clean.length === 3 || clean.length === 4) {
+    hex6 = clean[0] + clean[0] + clean[1] + clean[1] + clean[2] + clean[2];
+  } else if (clean.length === 6 || clean.length === 8) {
+    hex6 = clean.slice(0, 6);
+  } else {
+    return FALLBACK_RGB;
+  }
+  if (!/^[0-9a-fA-F]{6}$/.test(hex6)) return FALLBACK_RGB;
+  const num = parseInt(hex6, 16);
   return [((num >> 16) & 255) / 255, ((num >> 8) & 255) / 255, (num & 255) / 255];
+}
+
+/**
+ * Prevent a strongly red/crimson editor accent override (e.g. default #F43F5E)
+ * from turning every folder node, cluster hull, and label red.
+ */
+function isDominantRed(rgb: [number, number, number]): boolean {
+  const [r, g, b] = rgb;
+  return r > 0.72 && r - g > 0.32 && r - b > 0.25;
+}
+
+function resolveFolderStyle(highlightColor: string): { hex: string; rgb: [number, number, number] } {
+  const rgb = hexToRgb01(highlightColor);
+  if (isDominantRed(rgb)) {
+    return { hex: DEFAULT_FOLDER_HEX, rgb: hexToRgb01(DEFAULT_FOLDER_HEX) };
+  }
+  return { hex: highlightColor.startsWith('#') ? highlightColor : DEFAULT_FOLDER_HEX, rgb };
 }
 
 function stripExt(name: string): string {
@@ -108,9 +185,42 @@ function stripExt(name: string): string {
   return dot > 0 ? name.slice(0, dot) : name;
 }
 
-function resolveImportTarget(
+interface FileLookupIndex {
+  byLowerPath: Map<string, FileWithPath>;
+  byLowerPathNoExt: Map<string, FileWithPath>;
+  byLowerName: Map<string, FileWithPath[]>;
+  byLowerStem: Map<string, FileWithPath[]>;
+}
+
+function buildFileLookupIndex(files: FileWithPath[]): FileLookupIndex {
+  const byLowerPath = new Map<string, FileWithPath>();
+  const byLowerPathNoExt = new Map<string, FileWithPath>();
+  const byLowerName = new Map<string, FileWithPath[]>();
+  const byLowerStem = new Map<string, FileWithPath[]>();
+
+  for (const f of files) {
+    const lp = f.path.toLowerCase();
+    const lpNoExt = stripExt(f.path).toLowerCase();
+    const ln = f.name.toLowerCase();
+    const ls = stripExt(f.name).toLowerCase();
+    if (!byLowerPath.has(lp)) byLowerPath.set(lp, f);
+    if (!byLowerPathNoExt.has(lpNoExt)) byLowerPathNoExt.set(lpNoExt, f);
+
+    const nameList = byLowerName.get(ln);
+    if (nameList) nameList.push(f);
+    else byLowerName.set(ln, [f]);
+
+    const stemList = byLowerStem.get(ls);
+    if (stemList) stemList.push(f);
+    else byLowerStem.set(ls, [f]);
+  }
+  return { byLowerPath, byLowerPathNoExt, byLowerName, byLowerStem };
+}
+
+function resolveImportTargetFast(
   specifier: string,
   sourceFile: FileWithPath,
+  index: FileLookupIndex,
   files: FileWithPath[]
 ): FileWithPath | undefined {
   const clean = specifier.trim().replace(/['"`]/g, '');
@@ -125,30 +235,42 @@ function resolveImportTarget(
       else baseParts.push(part);
     }
     const resolvedPath = baseParts.join('/').toLowerCase();
-    const match = files.find(
-      (f) =>
-        f.id !== sourceFile.id &&
-        (f.path.toLowerCase() === resolvedPath ||
-          stripExt(f.path).toLowerCase() === resolvedPath ||
-          stripExt(f.path).toLowerCase() === `${resolvedPath}/index`)
-    );
-    if (match) return match;
+    const exact =
+      index.byLowerPath.get(resolvedPath) ??
+      index.byLowerPathNoExt.get(resolvedPath) ??
+      index.byLowerPathNoExt.get(`${resolvedPath}/index`);
+    if (exact && exact.id !== sourceFile.id) return exact;
   }
 
+  const lowerClean = clean.toLowerCase();
   const slashForm = clean.replace(/\./g, '/').toLowerCase();
   const lastSeg = slashForm.split('/').pop() ?? slashForm;
-  return files.find((f) => {
-    if (f.id === sourceFile.id) return false;
-    const lp = f.path.toLowerCase();
-    const lpNoExt = stripExt(f.path).toLowerCase();
-    return (
-      lp === clean.toLowerCase() ||
-      lpNoExt === slashForm ||
-      lpNoExt.endsWith(`/${slashForm}`) ||
-      f.name.toLowerCase() === clean.toLowerCase() ||
-      stripExt(f.name).toLowerCase() === lastSeg
-    );
-  });
+
+  const direct =
+    index.byLowerPath.get(lowerClean) ??
+    index.byLowerPathNoExt.get(slashForm);
+  if (direct && direct.id !== sourceFile.id) return direct;
+
+  const byName = index.byLowerName.get(lowerClean);
+  if (byName) {
+    const found = byName.find((f) => f.id !== sourceFile.id);
+    if (found) return found;
+  }
+
+  const byStem = index.byLowerStem.get(lastSeg);
+  if (byStem) {
+    const suffix = `/${slashForm}`;
+    const exactSuffix = byStem.find((f) => f.id !== sourceFile.id && stripExt(f.path).toLowerCase().endsWith(suffix));
+    if (exactSuffix) return exactSuffix;
+    const anyStem = byStem.find((f) => f.id !== sourceFile.id);
+    if (anyStem) return anyStem;
+  }
+
+  if (slashForm.includes('/')) {
+    const suffix = `/${slashForm}`;
+    return files.find((f) => f.id !== sourceFile.id && stripExt(f.path).toLowerCase().endsWith(suffix));
+  }
+  return undefined;
 }
 
 function extractImports(file: FileWithPath): string[] {
@@ -283,7 +405,7 @@ export function computeControlPoint(
   const dx = x1 - x0;
   const dy = y1 - y0;
   const len = Math.max(1, Math.hypot(dx, dy));
-  const bend = Math.min(48, len * 0.14) * curveOffset;
+  const bend = Math.min(44, len * 0.13) * curveOffset;
   return [mx - (dy / len) * bend, my + (dx / len) * bend];
 }
 
@@ -314,7 +436,7 @@ export function buildGraphTopology(
   };
 
   const visibleNodeIdSet = new Set(visibleNodes.map((n) => n.id));
-  const folderColor = hexToRgb01(highlightColor);
+  const folderStyle = resolveFolderStyle(highlightColor);
 
   for (const n of visibleNodes) {
     if (n.kind !== 'folder') continue;
@@ -323,8 +445,8 @@ export function buildGraphTopology(
       kind: 'folder',
       label: n.name,
       path: buildNodePath(n.id, allNodes),
-      color: highlightColor,
-      rgb: folderColor,
+      color: folderStyle.hex,
+      rgb: folderStyle.rgb,
       radius: 13,
       parentId: n.parentId && visibleNodeIdSet.has(n.parentId) ? n.parentId : null,
       degree: 0,
@@ -359,23 +481,27 @@ export function buildGraphTopology(
     }
   }
 
+  const fileIndex = buildFileLookupIndex(visibleFiles);
+
   const symbolOwner = new Map<string, FileWithPath>();
   for (const f of visibleFiles) {
+    if (f.content.length > 250_000) continue;
     for (const sym of extractExportedSymbolNames(f)) {
       if (!symbolOwner.has(sym)) symbolOwner.set(sym, f);
     }
   }
 
-  const sqlRgb: [number, number, number] = [0.18, 0.83, 0.75];
+  const sqlRgb: [number, number, number] = [0.20, 0.82, 0.74];
   const symbolOwnerEntries = Array.from(symbolOwner.entries());
   const identTokenRx = /\b[A-Za-z_]\w*\b/g;
+
   for (const f of visibleFiles) {
     // Skip binary/data-URI payloads so image assets never stall topology extraction.
     if (/^\s*data:[a-z0-9/+.-]+;base64,/i.test(f.content) || f.content.includes('\0')) continue;
 
     const importedIds = new Set<string>();
     for (const spec of extractImports(f)) {
-      const target = resolveImportTarget(spec, f, visibleFiles);
+      const target = resolveImportTargetFast(spec, f, fileIndex, visibleFiles);
       if (target && nodeIndex.has(target.id)) {
         importedIds.add(target.id);
         addEdge(f.id, target.id, 'import', `imports ${spec}`);
@@ -403,10 +529,13 @@ export function buildGraphTopology(
       }
     }
 
-    for (const link of extractFileWikilinks(f.content, f.language, true)) {
-      const target = resolveFileWikilink(link.target, visibleFiles);
-      if (target && nodeIndex.has(target.id)) {
-        addEdge(f.id, target.id, 'wikilink', link.inComment ? 'comment link' : 'doc link');
+    // Fast pre-check skips full syntax tokenization on files without any [[wikilink]].
+    if (f.content.includes('[[')) {
+      for (const link of extractFileWikilinks(f.content, f.language, true)) {
+        const target = resolveFileWikilink(link.target, visibleFiles);
+        if (target && nodeIndex.has(target.id)) {
+          addEdge(f.id, target.id, 'wikilink', link.inComment ? 'comment link' : 'doc link');
+        }
       }
     }
 
@@ -467,12 +596,12 @@ export function buildActiveGraph(
     pairCounts.set(pairKey, seen + 1);
     const curveOffset =
       e.kind === 'structure'
-        ? 0.22
+        ? 0.2
         : seen === 0
           ? fi < ti
-            ? 0.72
-            : -0.72
-          : (seen % 2 === 1 ? -1 : 1) * (1.1 + seen * 0.35);
+            ? 0.68
+            : -0.68
+          : (seen % 2 === 1 ? -1 : 1) * (1.05 + seen * 0.3);
 
     activeEdges.push({
       id: `${e.from}->${e.to}:${e.kind}`,
@@ -513,17 +642,34 @@ export function buildActiveGraph(
     }
   }
 
+  // Group direct children by parentId in O(N) instead of O(F*N), and assign distinct calm hues.
+  const childrenByParent = new Map<string, number[]>();
+  for (let ci = 0; ci < activeNodes.length; ci++) {
+    const pid = activeNodes[ci].parentId;
+    if (!pid) continue;
+    const list = childrenByParent.get(pid);
+    if (list) list.push(ci);
+    else childrenByParent.set(pid, [ci]);
+  }
+
   const clusters: GraphCluster[] = [];
-  activeNodes.forEach((n, i) => {
-    if (n.kind !== 'folder') return;
-    const members = [i];
-    activeNodes.forEach((child, ci) => {
-      if (child.parentId === n.id) members.push(ci);
+  let clusterColorIdx = 0;
+  for (let i = 0; i < activeNodes.length; i++) {
+    const n = activeNodes[i];
+    if (n.kind !== 'folder') continue;
+    const kids = childrenByParent.get(n.id);
+    if (!kids || kids.length === 0) continue;
+    const members = [i, ...kids];
+    const rgb = CLUSTER_PALETTE[clusterColorIdx % CLUSTER_PALETTE.length];
+    clusterColorIdx++;
+    clusters.push({
+      folderIdx: i,
+      label: n.label,
+      rgb,
+      members,
+      memberSet: new Set(members),
     });
-    if (members.length >= 2) {
-      clusters.push({ folderIdx: i, label: n.label, rgb: n.rgb, members });
-    }
-  });
+  }
 
   return {
     nodes: activeNodes,
@@ -535,62 +681,162 @@ export function buildActiveGraph(
   };
 }
 
-/** Deterministic target coordinates for Radial and Hierarchy layout modes. */
+/**
+ * Deterministic compact target coordinates for Radial (multi-shell rings)
+ * and Layers/Hierarchy (wrapped swimlanes) so every project stays readable
+ * and fits comfortably inside the viewport.
+ */
 export function computeStructuredTargets(
   mode: GraphLayoutMode,
   g: ActiveGraph
-): { tx: Float32Array; ty: Float32Array } {
+): StructuredLayoutResult {
   const count = g.nodes.length;
   const tx = new Float32Array(count);
   const ty = new Float32Array(count);
-  if (count === 0) return { tx, ty };
+  const radialRings: RadialRingGuide[] = [];
+  const layerBands: LayerBandGuide[] = [];
+  if (count === 0) return { tx, ty, radialRings, layerBands };
 
   if (mode === 'radial') {
-    const ring0: number[] = [];
-    const ring1: number[] = [];
-    const ring2: number[] = [];
-    g.nodes.forEach((n, i) => {
-      if (n.kind === 'folder' || n.degree >= 4) ring0.push(i);
-      else if (n.kind === 'file' && n.degree >= 2) ring1.push(i);
-      else ring2.push(i);
-    });
-    if (ring0.length === 0 && ring1.length > 0) ring0.push(ring1.shift()!);
-
-    const placeRing = (indices: number[], radius: number, phaseOffset: number) => {
-      indices.forEach((nodeIdx, k) => {
-        const ang = (k / Math.max(1, indices.length)) * Math.PI * 2 - Math.PI / 2 + phaseOffset;
-        tx[nodeIdx] = Math.cos(ang) * radius;
-        ty[nodeIdx] = Math.sin(ang) * radius;
-      });
+    const hubs: number[] = [];
+    const core: number[] = [];
+    const leaf: number[] = [];
+    for (let i = 0; i < count; i++) {
+      const n = g.nodes[i];
+      if (n.kind === 'folder' || n.degree >= 4) hubs.push(i);
+      else if (n.kind === 'file' && n.degree >= 2) core.push(i);
+      else leaf.push(i);
+    }
+    // Sort within each group by parentId then degree so sibling files cluster nicely on arcs.
+    const byGroup = (a: number, b: number) => {
+      const pa = g.nodes[a].parentId ?? '';
+      const pb = g.nodes[b].parentId ?? '';
+      if (pa !== pb) return pa.localeCompare(pb);
+      return g.nodes[b].degree - g.nodes[a].degree;
     };
-    placeRing(ring0, ring0.length === 1 ? 0 : Math.max(95, ring0.length * 24), 0);
-    placeRing(ring1, Math.max(225, ring1.length * 22), 0.25);
-    placeRing(ring2, Math.max(350, ring2.length * 20), 0.52);
-    return { tx, ty };
+    hubs.sort(byGroup);
+    core.sort(byGroup);
+    leaf.sort(byGroup);
+    if (hubs.length === 0 && core.length > 0) hubs.push(core.shift()!);
+    if (hubs.length === 0 && leaf.length > 0) hubs.push(leaf.shift()!);
+
+    // Distribute overflowing groups into tidy concentric shells so diameter stays compact.
+    let currentR = 0;
+    const placeShells = (indices: number[], baseLabel: string, minFirstR: number, nodeArcSpacing: number) => {
+      if (indices.length === 0) return;
+      let cursor = 0;
+      let shellIdx = 0;
+      while (cursor < indices.length) {
+        const isCenter = shellIdx === 0 && currentR === 0 && indices.length === 1;
+        if (isCenter) {
+          tx[indices[cursor]] = 0;
+          ty[indices[cursor]] = 0;
+          cursor++;
+          currentR = 88;
+          shellIdx++;
+          continue;
+        }
+        const desiredR = shellIdx === 0 ? Math.max(minFirstR, currentR + 96) : currentR + 92;
+        const maxOnRing = Math.max(8, Math.floor((2 * Math.PI * desiredR) / nodeArcSpacing));
+        const take = Math.min(indices.length - cursor, maxOnRing);
+        const r = Math.max(desiredR, (take * nodeArcSpacing) / (2 * Math.PI));
+        const phase = shellIdx * 0.34 - Math.PI / 2;
+        for (let k = 0; k < take; k++) {
+          const ang = (k / take) * Math.PI * 2 + phase;
+          const idx = indices[cursor + k];
+          tx[idx] = Math.cos(ang) * r;
+          ty[idx] = Math.sin(ang) * r;
+        }
+        radialRings.push({
+          radius: r,
+          label: shellIdx === 0 ? baseLabel : `${baseLabel} ${shellIdx + 1}`,
+          count: take,
+        });
+        currentR = r;
+        cursor += take;
+        shellIdx++;
+      }
+    };
+
+    placeShells(hubs, 'Hubs', 105, 58);
+    placeShells(core, 'Core', currentR + 108, 52);
+    placeShells(leaf, 'Modules', currentR + 104, 46);
+    return { tx, ty, radialRings, layerBands };
   }
 
   if (mode === 'hierarchy') {
-    const tiers: number[][] = [[], [], [], []];
-    g.nodes.forEach((n, i) => {
-      if (n.kind === 'folder') tiers[0].push(i);
-      else if (n.kind === 'table') tiers[3].push(i);
-      else if (n.outDegree > n.inDegree) tiers[1].push(i);
-      else if (n.inDegree > 0) tiers[2].push(i);
-      else tiers[3].push(i);
+    const rawTiers: Array<{ label: string; rgb: [number, number, number]; items: number[] }> = [
+      { label: 'Folders & Roots', rgb: [0.49, 0.65, 0.87], items: [] },
+      { label: 'Entry & Orchestrators', rgb: [0.35, 0.68, 0.98], items: [] },
+      { label: 'Shared Modules', rgb: [0.69, 0.56, 0.98], items: [] },
+      { label: 'Schemas & Leaves', rgb: [0.20, 0.82, 0.74], items: [] },
+    ];
+    for (let i = 0; i < count; i++) {
+      const n = g.nodes[i];
+      if (n.kind === 'folder') rawTiers[0].items.push(i);
+      else if (n.kind === 'table') rawTiers[3].items.push(i);
+      else if (n.outDegree > n.inDegree) rawTiers[1].items.push(i);
+      else if (n.inDegree > 0) rawTiers[2].items.push(i);
+      else rawTiers[3].items.push(i);
+    }
+
+    const activeTiers = rawTiers.filter((t) => t.items.length > 0);
+    const colGap = 104;
+    const subRowGap = 76;
+    const padX = 52;
+    const padTop = 44;
+    const padBottom = 34;
+
+    // Choose a balanced column budget so even 200-node tiers form a clean 16:9 diagram.
+    const maxTierLen = Math.max(1, ...activeTiers.map((t) => t.items.length));
+    const maxCols = Math.max(5, Math.min(14, Math.ceil(Math.sqrt(maxTierLen * 2.4))));
+
+    let maxRowWidth = 0;
+    const tierLayouts = activeTiers.map((tier) => {
+      tier.items.sort((a, b) => g.nodes[b].degree - g.nodes[a].degree);
+      const cols = Math.min(maxCols, tier.items.length);
+      const rows = Math.ceil(tier.items.length / maxCols);
+      const rowWidth = (cols - 1) * colGap;
+      if (rowWidth > maxRowWidth) maxRowWidth = rowWidth;
+      return { ...tier, cols, rows };
     });
-    const nonEmpty = tiers.filter((t) => t.length > 0);
-    const rowGap = 148;
-    const startY = -((nonEmpty.length - 1) * rowGap) / 2;
-    nonEmpty.forEach((row, rIdx) => {
-      const colGap = Math.max(118, Math.min(175, 920 / Math.max(1, row.length)));
-      const startX = -((row.length - 1) * colGap) / 2;
-      row.forEach((nodeIdx, cIdx) => {
-        tx[nodeIdx] = startX + cIdx * colGap;
-        ty[nodeIdx] = startY + rIdx * rowGap;
+
+    const totalHeight =
+      tierLayouts.reduce((sum, t) => sum + padTop + (t.rows - 1) * subRowGap + padBottom, 0) +
+      Math.max(0, tierLayouts.length - 1) * 28;
+    const halfBandW = Math.max(220, maxRowWidth * 0.5 + padX);
+
+    let yCursor = -totalHeight * 0.5;
+    for (const tier of tierLayouts) {
+      const bandTop = yCursor;
+      const firstRowY = bandTop + padTop;
+      for (let r = 0; r < tier.rows; r++) {
+        const startIdx = r * maxCols;
+        const endIdx = Math.min(tier.items.length, startIdx + maxCols);
+        const rowLen = endIdx - startIdx;
+        const rowStartX = -((rowLen - 1) * colGap) * 0.5;
+        const y = firstRowY + r * subRowGap;
+        for (let c = 0; c < rowLen; c++) {
+          const nodeIdx = tier.items[startIdx + c];
+          tx[nodeIdx] = rowStartX + c * colGap;
+          ty[nodeIdx] = y;
+        }
+      }
+      const bandBottom = firstRowY + (tier.rows - 1) * subRowGap + padBottom;
+      layerBands.push({
+        label: tier.label,
+        yTop: bandTop,
+        yBottom: bandBottom,
+        xLeft: -halfBandW,
+        xRight: halfBandW,
+        count: tier.items.length,
+        rgb: tier.rgb,
       });
-    });
-    return { tx, ty };
+      yCursor = bandBottom + 28;
+    }
+
+    return { tx, ty, radialRings, layerBands };
   }
 
-  return { tx, ty };
+  return { tx, ty, radialRings, layerBands };
 }

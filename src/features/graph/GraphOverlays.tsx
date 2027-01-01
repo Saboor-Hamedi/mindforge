@@ -31,6 +31,7 @@ interface GraphOverlaysProps {
   search: string;
   searchInputRef: React.RefObject<HTMLInputElement | null>;
   minimapCanvasRef: React.RefObject<HTMLCanvasElement | null>;
+  zoomLabelRef: React.RefObject<HTMLButtonElement | null>;
   layoutMode: GraphLayoutMode;
   availableLayerOrder: GraphEdgeKind[];
   disabledLayers: Set<GraphEdgeKind>;
@@ -61,6 +62,7 @@ export const GraphOverlays: React.FC<GraphOverlaysProps> = React.memo(({
   search,
   searchInputRef,
   minimapCanvasRef,
+  zoomLabelRef,
   layoutMode,
   availableLayerOrder,
   disabledLayers,
@@ -88,7 +90,7 @@ export const GraphOverlays: React.FC<GraphOverlaysProps> = React.memo(({
       <div
         className="pointer-events-auto flex items-center gap-3 rounded-xl px-3 py-2 backdrop-blur-md"
         style={{
-          backgroundColor: hexWithAlpha(palette.sidebarBg, 0.86),
+          backgroundColor: hexWithAlpha(palette.sidebarBg, 0.88),
           border: `1px solid ${hexWithAlpha(palette.border, 0.45)}`,
         }}
       >
@@ -148,7 +150,7 @@ export const GraphOverlays: React.FC<GraphOverlaysProps> = React.memo(({
       <div
         className="pointer-events-auto flex items-center gap-0.5 rounded-xl p-1 text-[11px] backdrop-blur-md"
         style={{
-          backgroundColor: hexWithAlpha(palette.sidebarBg, 0.86),
+          backgroundColor: hexWithAlpha(palette.sidebarBg, 0.88),
           border: `1px solid ${hexWithAlpha(palette.border, 0.45)}`,
         }}
       >
@@ -170,8 +172,8 @@ export const GraphOverlays: React.FC<GraphOverlaysProps> = React.memo(({
               data-shortcut={m.key}
               className="flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1 font-medium whitespace-nowrap transition-colors"
               style={{
-                backgroundColor: active ? hexWithAlpha(palette.accent, 0.16) : 'transparent',
-                color: active ? palette.accent : palette.muted,
+                backgroundColor: active ? hexWithAlpha('#58A6FF', 0.16) : 'transparent',
+                color: active ? '#79C0FF' : palette.muted,
               }}
             >
               <Icon className="h-3 w-3" />
@@ -188,7 +190,7 @@ export const GraphOverlays: React.FC<GraphOverlaysProps> = React.memo(({
         <div
           className="pointer-events-auto flex items-center gap-1 rounded-xl p-1 text-[11px] backdrop-blur-md"
           style={{
-            backgroundColor: hexWithAlpha(palette.sidebarBg, 0.86),
+            backgroundColor: hexWithAlpha(palette.sidebarBg, 0.88),
             border: `1px solid ${hexWithAlpha(palette.border, 0.45)}`,
           }}
         >
@@ -205,7 +207,7 @@ export const GraphOverlays: React.FC<GraphOverlaysProps> = React.memo(({
                 style={{
                   backgroundColor: active ? hexWithAlpha(palette.surface, 0.92) : 'transparent',
                   color: active ? palette.text : palette.muted,
-                  opacity: active ? 1 : 0.62,
+                  opacity: active ? 1 : 0.58,
                 }}
               >
                 <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: dotColor }} />
@@ -219,7 +221,7 @@ export const GraphOverlays: React.FC<GraphOverlaysProps> = React.memo(({
       <div
         className="pointer-events-auto flex items-center gap-1 rounded-xl p-1 text-[11px] backdrop-blur-md"
         style={{
-          backgroundColor: hexWithAlpha(palette.sidebarBg, 0.86),
+          backgroundColor: hexWithAlpha(palette.sidebarBg, 0.88),
           border: `1px solid ${hexWithAlpha(palette.border, 0.45)}`,
         }}
       >
@@ -229,8 +231,8 @@ export const GraphOverlays: React.FC<GraphOverlaysProps> = React.memo(({
           data-tooltip="Toggle directional data-flow pulses"
           className="flex cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1 font-medium whitespace-nowrap transition-colors"
           style={{
-            backgroundColor: flowEnabled ? hexWithAlpha(palette.accent, 0.14) : 'transparent',
-            color: flowEnabled ? palette.accent : palette.muted,
+            backgroundColor: flowEnabled ? hexWithAlpha('#58A6FF', 0.16) : 'transparent',
+            color: flowEnabled ? '#79C0FF' : palette.muted,
           }}
         >
           <Activity className="h-3 w-3" />
@@ -240,11 +242,11 @@ export const GraphOverlays: React.FC<GraphOverlaysProps> = React.memo(({
           <button
             type="button"
             onClick={onToggleHulls}
-            data-tooltip="Toggle folder cluster halos"
+            data-tooltip="Toggle folder group boundaries"
             className="flex cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1 font-medium whitespace-nowrap transition-colors"
             style={{
-              backgroundColor: showHulls ? hexWithAlpha(palette.highlight, 0.14) : 'transparent',
-              color: showHulls ? palette.highlight : palette.muted,
+              backgroundColor: showHulls ? hexWithAlpha('#2DD4BF', 0.14) : 'transparent',
+              color: showHulls ? '#5EEAD4' : palette.muted,
             }}
           >
             <Layers className="h-3 w-3" />
@@ -260,7 +262,7 @@ export const GraphOverlays: React.FC<GraphOverlaysProps> = React.memo(({
         <div
           className="pointer-events-auto overflow-hidden rounded-xl backdrop-blur-md"
           style={{
-            backgroundColor: hexWithAlpha(palette.sidebarBg, 0.82),
+            backgroundColor: hexWithAlpha(palette.sidebarBg, 0.84),
             border: `1px solid ${hexWithAlpha(palette.border, 0.45)}`,
           }}
         >
@@ -275,9 +277,9 @@ export const GraphOverlays: React.FC<GraphOverlaysProps> = React.memo(({
       )}
 
       <div
-        className="pointer-events-auto flex items-center gap-1 rounded-xl p-1 backdrop-blur-md"
+        className="pointer-events-auto flex items-center gap-0.5 rounded-xl p-1 backdrop-blur-md"
         style={{
-          backgroundColor: hexWithAlpha(palette.sidebarBg, 0.86),
+          backgroundColor: hexWithAlpha(palette.sidebarBg, 0.88),
           border: `1px solid ${hexWithAlpha(palette.border, 0.45)}`,
         }}
       >
@@ -287,20 +289,11 @@ export const GraphOverlays: React.FC<GraphOverlaysProps> = React.memo(({
             onClick={onFocusActiveFile}
             data-tooltip="Focus active editor file"
             className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg transition-colors hover:bg-[var(--mf-hover)]"
-            style={{ color: palette.accent }}
+            style={{ color: '#79C0FF' }}
           >
             <Crosshair className="h-3.5 w-3.5" />
           </button>
         )}
-        <button
-          type="button"
-          onClick={onZoomIn}
-          data-tooltip="Zoom in"
-          className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg transition-colors hover:bg-[var(--mf-hover)]"
-          style={{ color: palette.muted }}
-        >
-          <ZoomIn className="h-3.5 w-3.5" />
-        </button>
         <button
           type="button"
           onClick={onZoomOut}
@@ -309,6 +302,26 @@ export const GraphOverlays: React.FC<GraphOverlaysProps> = React.memo(({
           style={{ color: palette.muted }}
         >
           <ZoomOut className="h-3.5 w-3.5" />
+        </button>
+        <button
+          ref={zoomLabelRef}
+          type="button"
+          onClick={onFitCamera}
+          data-tooltip="Zoom level — click to fit graph"
+          data-shortcut="F"
+          className="min-w-[40px] cursor-pointer rounded-lg px-1.5 py-1 text-center text-[10.5px] font-medium tabular-nums transition-colors hover:bg-[var(--mf-hover)]"
+          style={{ color: palette.text }}
+        >
+          100%
+        </button>
+        <button
+          type="button"
+          onClick={onZoomIn}
+          data-tooltip="Zoom in"
+          className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg transition-colors hover:bg-[var(--mf-hover)]"
+          style={{ color: palette.muted }}
+        >
+          <ZoomIn className="h-3.5 w-3.5" />
         </button>
         <button
           type="button"

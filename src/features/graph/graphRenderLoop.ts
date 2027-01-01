@@ -1,9 +1,10 @@
 /**
  * @file src/features/graph/graphRenderLoop.ts
- * @description Pure requestAnimationFrame triple-pass render loop for
- * KnowledgeGraphView: Barnes-Hut physics/layout morphing, curved or GPU-batched
- * edges, WebGL SDF nodes & directional energy pulses, collision-free retina
- * labels, and cached interactive minimap rendering.
+ * @description Lightweight requestAnimationFrame triple-pass renderer for
+ * KnowledgeGraphView: Barnes-Hut physics/layout morphing, two-tier static vs.
+ * pulse dirty caching, dynamic Radial ring & Layers swimlane guides, distinct
+ * low-alpha Cluster hulls, WebGL SDF nodes, pill-backed hover labels, edge
+ * relation micro-labels, zero-rerender hover card positioning, and minimap.
  */
 import { MutableRefObject } from 'react';
 import { ThemePalette } from '../../types';
@@ -21,6 +22,8 @@ import {
   EDGE_COLORS,
   evalQuadBezier,
   GraphLayoutMode,
+  LayerBandGuide,
+  RadialRingGuide,
 } from './graphTopology';
 import { initGraphGlResources } from './graphShaders';
 
@@ -50,6 +53,8 @@ export interface GraphSimState {
   worldBounds: { minX: number; maxX: number; minY: number; maxY: number };
   radii: Float32Array;
   labelPriority: Int32Array;
+  radialRings: RadialRingGuide[];
+  layerBands: LayerBandGuide[];
 }
 
 export interface GraphRenderLoopParams {
@@ -58,6 +63,8 @@ export interface GraphRenderLoopParams {
   glCanvas: HTMLCanvasElement;
   labelCanvas: HTMLCanvasElement;
   minimapCanvasRef: MutableRefObject<HTMLCanvasElement | null>;
+  zoomLabelRef?: MutableRefObject<HTMLButtonElement | null>;
+  hoverCardRef?: MutableRefObject<HTMLDivElement | null>;
   simRef: MutableRefObject<GraphSimState>;
   barnesHutRef: MutableRefObject<BarnesHutEngine | null>;
   spatialHashRef: MutableRefObject<SpatialHashGrid | null>;
@@ -75,6 +82,30 @@ export interface GraphRenderLoopParams {
   isActiveRef?: MutableRefObject<boolean>;
 }
 
+function drawRoundedRectPath(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number
+): void {
+  const rad = Math.min(r, w * 0.5, h * 0.5);
+  ctx.beginPath();
+  ctx.moveTo(x + rad, y);
+  ctx.arcTo(x + w, y, x + w, y + h, rad);
+  ctx.arcTo(x + w, y + h, x, y + h, rad);
+  ctx.arcTo(x, y + h, x, y, rad);
+  ctx.arcTo(x, y, x + w, y, rad);
+  ctx.closePath();
+}
+
+function shortRelationLabel(relation: string): string {
+  if (relation.startsWith('imports ')) return 'imports';
+  if (relation.startsWith('uses ')) return relation.slice(0, 18);
+  return relation.slice(0, 16);
+}
+
 /** Start the triple-pass WebGL/Canvas graph renderer and return its disposer. */
 export function startGraphRenderLoop(params: GraphRenderLoopParams): () => void {
   const {
@@ -83,6 +114,8 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): () => void 
     glCanvas,
     labelCanvas,
     minimapCanvasRef,
+    zoomLabelRef,
+    hoverCardRef,
     simRef,
     barnesHutRef,
     spatialHashRef,
@@ -114,10 +147,23 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): () => void 
   let nodeGlowScratch = new Float32Array(nodeCap);
   let nodePinScratch = new Float32Array(nodeCap);
 
-  const MAX_PULSES = 140;
+  const MAX_PULSES = 96;
   const pulsePosScratch = new Float32Array(MAX_PULSES * 2);
   const pulseSizeScratch = new Float32Array(MAX_PULSES);
   const pulseColScratch = new Float32Array(MAX_PULSES * 4);
+  // Pre-cached active flow edge metadata so pulse-only frames skip scanning all edges.
+  interface FlowEdgeCache {
+    fromIdx: number;
+    toIdx: number;
+    curveOffset: number;
+    batched: boolean;
+    r: number;
+    g: number;
+    b: number;
+    direct: boolean;
+    phaseOffset: number;
+  }
+  let flowEdgeCache: FlowEdgeCache[] = [];
 
   let edgeCap = 512;
   let edgePosScratch = new Float32Array(edgeCap * 4);
@@ -140,11 +186,16 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): () => void 
     edgeColScratch = new Float32Array(edgeCap * 8);
   };
 
+  // Remember how many vertices are currently uploaded to GPU buffers so pulse-only frames skip re-upload.
+  let uploadedEdgeCount = 0;
+  let uploadedNodeCount = 0;
+
   let rafId = 0;
   let idleTimerId: number | null = null;
   let disposed = false;
   let lastSig = '';
   let lastMinimapSig = '';
+  let lastZoomPct = -1;
   let lastPulseDrawMs = 0;
   let lastActiveMs = 0;
   let prevCamX = simRef.current.camX;
@@ -152,8 +203,137 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): () => void 
   let prevScale = simRef.current.scale;
   let prevGraphRef = graphRef.current;
 
+  const setActiveAttribs = (maxEnabled: number) => {
+    if (!gl) return;
+    for (let a = 0; a < 5; a++) {
+      if (a < maxEnabled) gl.enableVertexAttribArray(a);
+      else gl.disableVertexAttribArray(a);
+    }
+  };
+
+  const drawGlScene = (w: number, h: number, dpr: number, sim: GraphSimState, pulseCount: number) => {
+    if (!gl || !glRes) return;
+    gl.viewport(0, 0, glCanvas.width, glCanvas.height);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+
+    if (uploadedEdgeCount > 0) {
+      gl.useProgram(glRes.edgeProg);
+      gl.uniform2f(glRes.uEdgeRes, w, h);
+      gl.uniform2f(glRes.uEdgeCam, sim.camX, sim.camY);
+      gl.uniform1f(glRes.uEdgeScale, sim.scale);
+      setActiveAttribs(0);
+      gl.bindBuffer(gl.ARRAY_BUFFER, glRes.edgePosBuf);
+      gl.enableVertexAttribArray(glRes.aEdgePos);
+      gl.vertexAttribPointer(glRes.aEdgePos, 2, gl.FLOAT, false, 0, 0);
+      gl.bindBuffer(gl.ARRAY_BUFFER, glRes.edgeColBuf);
+      gl.enableVertexAttribArray(glRes.aEdgeCol);
+      gl.vertexAttribPointer(glRes.aEdgeCol, 4, gl.FLOAT, false, 0, 0);
+      gl.drawArrays(gl.LINES, 0, uploadedEdgeCount * 2);
+    }
+
+    if (pulseCount > 0) {
+      gl.useProgram(glRes.pulseProg);
+      gl.uniform2f(glRes.uPulseRes, w, h);
+      gl.uniform2f(glRes.uPulseCam, sim.camX, sim.camY);
+      gl.uniform1f(glRes.uPulseScale, sim.scale);
+      gl.uniform1f(glRes.uPulseDpr, dpr);
+      setActiveAttribs(0);
+      gl.bindBuffer(gl.ARRAY_BUFFER, glRes.pulsePosBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, pulsePosScratch.subarray(0, pulseCount * 2), gl.DYNAMIC_DRAW);
+      gl.enableVertexAttribArray(glRes.aPulsePos);
+      gl.vertexAttribPointer(glRes.aPulsePos, 2, gl.FLOAT, false, 0, 0);
+      gl.bindBuffer(gl.ARRAY_BUFFER, glRes.pulseSizeBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, pulseSizeScratch.subarray(0, pulseCount), gl.DYNAMIC_DRAW);
+      gl.enableVertexAttribArray(glRes.aPulseSize);
+      gl.vertexAttribPointer(glRes.aPulseSize, 1, gl.FLOAT, false, 0, 0);
+      gl.bindBuffer(gl.ARRAY_BUFFER, glRes.pulseColBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, pulseColScratch.subarray(0, pulseCount * 4), gl.DYNAMIC_DRAW);
+      gl.enableVertexAttribArray(glRes.aPulseCol);
+      gl.vertexAttribPointer(glRes.aPulseCol, 4, gl.FLOAT, false, 0, 0);
+      gl.drawArrays(gl.POINTS, 0, pulseCount);
+    }
+
+    if (uploadedNodeCount > 0) {
+      gl.useProgram(glRes.nodeProg);
+      gl.uniform2f(glRes.uNodeRes, w, h);
+      gl.uniform2f(glRes.uNodeCam, sim.camX, sim.camY);
+      gl.uniform1f(glRes.uNodeScale, sim.scale);
+      gl.uniform1f(glRes.uNodeDpr, dpr);
+      setActiveAttribs(0);
+      gl.bindBuffer(gl.ARRAY_BUFFER, glRes.nodePosBuf);
+      gl.enableVertexAttribArray(glRes.aNodePos);
+      gl.vertexAttribPointer(glRes.aNodePos, 2, gl.FLOAT, false, 0, 0);
+      gl.bindBuffer(gl.ARRAY_BUFFER, glRes.nodeSizeBuf);
+      gl.enableVertexAttribArray(glRes.aNodeSize);
+      gl.vertexAttribPointer(glRes.aNodeSize, 1, gl.FLOAT, false, 0, 0);
+      gl.bindBuffer(gl.ARRAY_BUFFER, glRes.nodeColBuf);
+      gl.enableVertexAttribArray(glRes.aNodeCol);
+      gl.vertexAttribPointer(glRes.aNodeCol, 4, gl.FLOAT, false, 0, 0);
+      gl.bindBuffer(gl.ARRAY_BUFFER, glRes.nodeGlowBuf);
+      gl.enableVertexAttribArray(glRes.aNodeGlow);
+      gl.vertexAttribPointer(glRes.aNodeGlow, 1, gl.FLOAT, false, 0, 0);
+      gl.bindBuffer(gl.ARRAY_BUFFER, glRes.nodePinBuf);
+      gl.enableVertexAttribArray(glRes.aNodePin);
+      gl.vertexAttribPointer(glRes.aNodePin, 1, gl.FLOAT, false, 0, 0);
+      gl.drawArrays(gl.POINTS, 0, uploadedNodeCount);
+    }
+  };
+
+  const buildPulses = (sim: GraphSimState, timeSec: number): number => {
+    const n = flowEdgeCache.length;
+    if (n === 0 || sim.px.length === 0) return 0;
+    for (let k = 0; k < n; k++) {
+      const fe = flowEdgeCache[k];
+      const x0 = sim.px[fe.fromIdx];
+      const y0 = sim.py[fe.fromIdx];
+      const x1 = sim.px[fe.toIdx];
+      const y1 = sim.py[fe.toIdx];
+      const phase = (timeSec * (fe.direct ? 0.52 : 0.28) + fe.phaseOffset) % 1;
+      let pxW: number;
+      let pyW: number;
+      if (fe.batched) {
+        pxW = x0 + (x1 - x0) * phase;
+        pyW = y0 + (y1 - y0) * phase;
+      } else {
+        const [cx, cy] = computeControlPoint(x0, y0, x1, y1, fe.curveOffset);
+        [pxW, pyW] = evalQuadBezier(x0, y0, cx, cy, x1, y1, phase);
+      }
+      pulsePosScratch[k * 2] = pxW;
+      pulsePosScratch[k * 2 + 1] = pyW;
+      pulseSizeScratch[k] = fe.direct ? 4.4 : 2.8;
+      pulseColScratch[k * 4] = fe.r;
+      pulseColScratch[k * 4 + 1] = fe.g;
+      pulseColScratch[k * 4 + 2] = fe.b;
+      pulseColScratch[k * 4 + 3] = fe.direct ? 0.96 : 0.72;
+    }
+    return n;
+  };
+
+  const syncHoverCard = (rect: DOMRect, sim: GraphSimState, w: number, h: number) => {
+    const card = hoverCardRef?.current;
+    if (!card) return;
+    if (sim.hoveredIdx < 0 || sim.hoveredIdx >= sim.px.length || sim.dragIdx !== -1 || sim.isPanning) {
+      card.style.opacity = '0';
+      return;
+    }
+    const sx = rect.left + (sim.px[sim.hoveredIdx] - sim.camX) * sim.scale + w * 0.5;
+    const sy = rect.top + (sim.py[sim.hoveredIdx] - sim.camY) * sim.scale + h * 0.5;
+    const cardW = 256;
+    const cardH = card.offsetHeight || 156;
+    let tx = sx + 18;
+    let ty = sy - 18;
+    if (tx + cardW > window.innerWidth - 12) tx = sx - cardW - 18;
+    if (tx < 12) tx = 12;
+    if (ty + cardH > window.innerHeight - 12) ty = window.innerHeight - cardH - 12;
+    if (ty < 12) ty = 12;
+    card.style.transform = `translate3d(${Math.round(tx)}px, ${Math.round(ty)}px, 0)`;
+    card.style.opacity = '1';
+  };
+
   const renderFrame = (nowMs: number) => {
     if (isActiveRef && !isActiveRef.current) {
+      if (hoverCardRef?.current) hoverCardRef.current.style.opacity = '0';
       idleTimerId = window.setTimeout(() => {
         idleTimerId = null;
         if (!disposed) rafId = window.requestAnimationFrame(renderFrame);
@@ -191,14 +371,22 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): () => void 
     const dCamX = sim.targetCamX - sim.camX;
     const dCamY = sim.targetCamY - sim.camY;
     const dScale = sim.targetScale - sim.scale;
-    sim.camX = Math.abs(dCamX) > 0.05 ? sim.camX + dCamX * 0.18 : sim.targetCamX;
-    sim.camY = Math.abs(dCamY) > 0.05 ? sim.camY + dCamY * 0.18 : sim.targetCamY;
-    sim.scale = Math.abs(dScale) > 0.0005 ? sim.scale + dScale * 0.18 : sim.targetScale;
+    sim.camX = Math.abs(dCamX) > 0.05 ? sim.camX + dCamX * 0.2 : sim.targetCamX;
+    sim.camY = Math.abs(dCamY) > 0.05 ? sim.camY + dCamY * 0.2 : sim.targetCamY;
+    sim.scale = Math.abs(dScale) > 0.0003 ? sim.scale + dScale * 0.2 : sim.targetScale;
+
+    if (zoomLabelRef?.current) {
+      const pct = Math.max(2, Math.round(sim.scale * 100));
+      if (pct !== lastZoomPct) {
+        lastZoomPct = pct;
+        zoomLabelRef.current.textContent = `${pct}%`;
+      }
+    }
 
     const camMoved =
       Math.abs(sim.camX - prevCamX) > 0.01 ||
       Math.abs(sim.camY - prevCamY) > 0.01 ||
-      Math.abs(sim.scale - prevScale) > 0.0002;
+      Math.abs(sim.scale - prevScale) > 0.00015;
     prevCamX = sim.camX;
     prevCamY = sim.camY;
     prevScale = sim.scale;
@@ -269,17 +457,17 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): () => void 
           if (i === sim.dragIdx || pinned.has(g.nodes[i].id)) continue;
           const dx = sim.tx[i] - px[i];
           const dy = sim.ty[i] - py[i];
-          if (Math.abs(dx) < 0.35 && Math.abs(dy) < 0.35) {
+          if (Math.abs(dx) < 0.4 && Math.abs(dy) < 0.4) {
             px[i] = sim.tx[i];
             py[i] = sim.ty[i];
             continue;
           }
-          px[i] += dx * 0.16;
-          py[i] += dy * 0.16;
+          px[i] += dx * 0.18;
+          py[i] += dy * 0.18;
           const d = Math.hypot(dx, dy);
           if (d > maxDelta) maxDelta = d;
         }
-        sim.energy = maxDelta < 0.35 ? 0 : maxDelta * 0.01;
+        sim.energy = maxDelta < 0.4 ? 0 : maxDelta * 0.01;
       }
 
       if (positionsChanged) {
@@ -298,7 +486,42 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): () => void 
       }
     }
 
-    const invScale = 1 / Math.max(0.02, sim.scale);
+    const focusIdx = sim.hoveredIdx !== -1 ? sim.hoveredIdx : sim.selectedIdx;
+    const flowOn = flowEnabledRef.current;
+    const frameSig = [
+      w, h, dpr, Math.round(sim.camX * 2), Math.round(sim.camY * 2), Math.round(sim.scale * 1000),
+      focusIdx, sim.hoveredIdx, sim.dragIdx, sim.isPanning ? 1 : 0, q, mode,
+      activeFileIdRef.current ?? '', showHullsRef.current ? 1 : 0, flowOn ? 1 : 0,
+      hopDepthRef.current, pinned.size, pal.bg, fontFamilyRef.current,
+    ].join('|');
+
+    const staticDirty = resized || graphReplaced || positionsChanged || camMoved || frameSig !== lastSig;
+
+    // Fast path: when camera/layout are settled, ONLY animate GPU pulses without touching 2D canvases or node/edge buffers!
+    if (!staticDirty) {
+      if (sim.hoveredIdx !== -1 && hoverCardRef?.current && hoverCardRef.current.style.opacity !== '1') {
+        syncHoverCard(rect, sim, w, h);
+      }
+      if (flowOn && gl && glRes && flowEdgeCache.length > 0 && nowMs - lastPulseDrawMs >= 33) {
+        lastPulseDrawMs = nowMs;
+        const pCount = buildPulses(sim, nowMs * 0.001);
+        drawGlScene(w, h, dpr, sim, pCount);
+      } else if (!flowOn && nowMs - lastActiveMs > 450) {
+        idleTimerId = window.setTimeout(() => {
+          idleTimerId = null;
+          if (!disposed) rafId = window.requestAnimationFrame(renderFrame);
+        }, 48);
+        return;
+      }
+      if (!disposed) rafId = window.requestAnimationFrame(renderFrame);
+      return;
+    }
+
+    lastSig = frameSig;
+    lastActiveMs = nowMs;
+    lastPulseDrawMs = nowMs;
+
+    const invScale = 1 / Math.max(0.015, sim.scale);
     const padWorld = 96 * invScale;
     const viewRect: WorldRect = {
       minX: sim.camX - w * 0.5 * invScale - padWorld,
@@ -307,63 +530,91 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): () => void 
       maxY: sim.camY + h * 0.5 * invScale + padWorld,
     };
 
-    const focusIdx = sim.hoveredIdx !== -1 ? sim.hoveredIdx : sim.selectedIdx;
-    const useGpuEdgeBatch = Boolean(gl && glRes && (g.edges.length > 260 || sim.scale < 0.48));
-    const pulsesVisible = flowEnabledRef.current && !useGpuEdgeBatch;
-    const frameSig = [
-      w, h, dpr, Math.round(sim.camX * 2), Math.round(sim.camY * 2), Math.round(sim.scale * 1000),
-      focusIdx, q, mode, activeFileIdRef.current ?? '', showHullsRef.current ? 1 : 0,
-      hopDepthRef.current, pinned.size, pal.bg, pal.accent, fontFamilyRef.current,
-    ].join('|');
-
-    const visualDirty = resized || graphReplaced || positionsChanged || camMoved || frameSig !== lastSig;
-    if (!visualDirty) {
-      if (!pulsesVisible || nowMs - lastPulseDrawMs < 33) {
-        if (nowMs - lastActiveMs > 450 && !pulsesVisible) {
-          idleTimerId = window.setTimeout(() => {
-            idleTimerId = null;
-            if (!disposed) rafId = window.requestAnimationFrame(renderFrame);
-          }, 48);
-          return;
-        }
-        rafId = window.requestAnimationFrame(renderFrame);
-        return;
-      }
-      lastPulseDrawMs = nowMs;
-    } else {
-      lastSig = frameSig;
-      lastActiveMs = nowMs;
-    }
-
     const focusNeighbors =
       focusIdx !== -1
         ? hopDepthRef.current === 2 ? g.twoHopSets[focusIdx] : g.neighborSets[focusIdx]
         : null;
     const directNeighbors = focusIdx !== -1 ? g.neighborSets[focusIdx] : null;
+    const useGpuEdgeBatch = Boolean(gl && glRes && (g.edges.length > 220 || sim.scale < 0.45));
 
-    // Pass 1: Guides, cluster hulls, curved Bezier edges / GPU edge batching
+    // Pass 1: Layout guides, distinct non-muddy cluster hulls, and curved Bezier edges
     edgeCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
     edgeCtx.clearRect(0, 0, w, h);
     const toScreenX = (wx: number) => (wx - sim.camX) * sim.scale + w * 0.5;
     const toScreenY = (wy: number) => (wy - sim.camY) * sim.scale + h * 0.5;
 
-    if (mode === 'radial') {
+    if (mode === 'radial' && sim.radialRings.length > 0) {
       const cx = toScreenX(0);
       const cy = toScreenY(0);
       edgeCtx.save();
-      edgeCtx.strokeStyle = hexWithAlpha(pal.border, 0.24);
-      edgeCtx.setLineDash([3, 6]);
+      edgeCtx.strokeStyle = hexWithAlpha(pal.border, 0.48);
+      edgeCtx.setLineDash([4, 6]);
       edgeCtx.lineWidth = 1;
-      for (const r of [115, 235, 360]) {
+      for (const ring of sim.radialRings) {
+        const sr = ring.radius * sim.scale;
+        if (sr < 12) continue;
         edgeCtx.beginPath();
-        edgeCtx.arc(cx, cy, r * sim.scale, 0, Math.PI * 2);
+        edgeCtx.arc(cx, cy, sr, 0, Math.PI * 2);
         edgeCtx.stroke();
+      }
+      edgeCtx.setLineDash([]);
+      edgeCtx.font = `600 10px "${fontFamilyRef.current}", system-ui, sans-serif`;
+      edgeCtx.textAlign = 'center';
+      edgeCtx.textBaseline = 'middle';
+      for (const ring of sim.radialRings) {
+        const sr = ring.radius * sim.scale;
+        if (sr < 32) continue;
+        const label = `${ring.label} (${ring.count})`;
+        const tw = edgeCtx.measureText(label).width + 12;
+        const lx = cx;
+        const ly = cy - sr;
+        if (ly < -20 || ly > h + 20) continue;
+        edgeCtx.fillStyle = hexWithAlpha(pal.sidebarBg, 0.88);
+        drawRoundedRectPath(edgeCtx, lx - tw * 0.5, ly - 8, tw, 16, 6);
+        edgeCtx.fill();
+        edgeCtx.fillStyle = hexWithAlpha(pal.muted, 0.95);
+        edgeCtx.fillText(label, lx, ly);
+      }
+      edgeCtx.restore();
+    }
+
+    if (mode === 'hierarchy' && sim.layerBands.length > 0) {
+      edgeCtx.save();
+      edgeCtx.font = `600 10.5px "${fontFamilyRef.current}", system-ui, sans-serif`;
+      edgeCtx.textAlign = 'left';
+      edgeCtx.textBaseline = 'middle';
+      for (const band of sim.layerBands) {
+        const sx0 = toScreenX(band.xLeft);
+        const sx1 = toScreenX(band.xRight);
+        const sy0 = toScreenY(band.yTop);
+        const sy1 = toScreenY(band.yBottom);
+        if (sx1 < -40 || sx0 > w + 40 || sy1 < -40 || sy0 > h + 40) continue;
+        const [r, gr, b] = band.rgb;
+        const bw = Math.max(40, sx1 - sx0);
+        const bhPx = Math.max(24, sy1 - sy0);
+        edgeCtx.fillStyle = `rgba(${Math.round(r * 255)}, ${Math.round(gr * 255)}, ${Math.round(b * 255)}, 0.038)`;
+        edgeCtx.strokeStyle = `rgba(${Math.round(r * 255)}, ${Math.round(gr * 255)}, ${Math.round(b * 255)}, 0.2)`;
+        edgeCtx.lineWidth = 1;
+        drawRoundedRectPath(edgeCtx, sx0, sy0, bw, bhPx, 12);
+        edgeCtx.fill();
+        edgeCtx.stroke();
+
+        const title = `${band.label} · ${band.count}`;
+        edgeCtx.fillStyle = `rgba(${Math.round(r * 255)}, ${Math.round(gr * 255)}, ${Math.round(b * 255)}, 0.9)`;
+        edgeCtx.fillText(title, sx0 + 14, sy0 + 15);
       }
       edgeCtx.restore();
     }
 
     if (showHullsRef.current && mode === 'force' && g.clusters.length > 0 && count < 4000) {
+      const worldSpan = Math.max(
+        180,
+        Math.hypot(sim.worldBounds.maxX - sim.worldBounds.minX, sim.worldBounds.maxY - sim.worldBounds.minY)
+      );
       edgeCtx.save();
+      edgeCtx.font = `600 10px "${fontFamilyRef.current}", system-ui, sans-serif`;
+      edgeCtx.textAlign = 'center';
+      edgeCtx.textBaseline = 'middle';
       for (let ci = 0; ci < g.clusters.length; ci++) {
         const cluster = g.clusters[ci];
         let sumX = 0;
@@ -375,32 +626,53 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): () => void 
         }
         const cx = sumX / cluster.members.length;
         const cy = sumY / cluster.members.length;
-        let maxR = 46;
+        let maxR = 42;
         for (let mi = 0; mi < cluster.members.length; mi++) {
           const mIdx = cluster.members[mi];
-          const dist = Math.hypot(sim.px[mIdx] - cx, sim.py[mIdx] - cy) + g.nodes[mIdx].radius + 26;
+          const dist = Math.hypot(sim.px[mIdx] - cx, sim.py[mIdx] - cy) + g.nodes[mIdx].radius + 22;
           if (dist > maxR) maxR = dist;
         }
+        // Skip giant outer hulls so overlapping ancestor folders never wash out the canvas.
+        if (maxR > worldSpan * 0.44) continue;
         const sx = toScreenX(cx);
         const sy = toScreenY(cy);
         const sr = maxR * sim.scale;
-        if (sx + sr < 0 || sx - sr > w || sy + sr < 0 || sy - sr > h) continue;
+        if (sr < 18 || sx + sr < 0 || sx - sr > w || sy + sr < 0 || sy - sr > h) continue;
         const [r, gr, b] = cluster.rgb;
-        const dim = focusIdx !== -1 && !cluster.members.includes(focusIdx) ? 0.35 : 1;
-        edgeCtx.fillStyle = `rgba(${Math.round(r * 255)}, ${Math.round(gr * 255)}, ${Math.round(b * 255)}, ${(0.042 * dim).toFixed(3)})`;
-        edgeCtx.strokeStyle = `rgba(${Math.round(r * 255)}, ${Math.round(gr * 255)}, ${Math.round(b * 255)}, ${(0.16 * dim).toFixed(3)})`;
+        const activeCluster = focusIdx === -1 || cluster.memberSet.has(focusIdx);
+        const dim = activeCluster ? 1 : 0.25;
+        edgeCtx.fillStyle = `rgba(${Math.round(r * 255)}, ${Math.round(gr * 255)}, ${Math.round(b * 255)}, ${(0.028 * dim).toFixed(3)})`;
+        edgeCtx.strokeStyle = `rgba(${Math.round(r * 255)}, ${Math.round(gr * 255)}, ${Math.round(b * 255)}, ${(0.24 * dim).toFixed(3)})`;
         edgeCtx.lineWidth = 1;
+        edgeCtx.setLineDash([4, 5]);
         edgeCtx.beginPath();
         edgeCtx.arc(sx, sy, sr, 0, Math.PI * 2);
         edgeCtx.fill();
         edgeCtx.stroke();
+        edgeCtx.setLineDash([]);
+
+        if (sr > 36 && sim.scale >= 0.22) {
+          const lbl = cluster.label;
+          const tw = Math.min(130, edgeCtx.measureText(lbl).width + 12);
+          const ly = sy - sr;
+          if (ly > 8 && ly < h - 8) {
+            edgeCtx.globalAlpha = dim;
+            edgeCtx.fillStyle = hexWithAlpha(pal.sidebarBg, 0.86);
+            drawRoundedRectPath(edgeCtx, sx - tw * 0.5, ly - 8, tw, 16, 6);
+            edgeCtx.fill();
+            edgeCtx.fillStyle = `rgb(${Math.round(r * 255)}, ${Math.round(gr * 255)}, ${Math.round(b * 255)})`;
+            edgeCtx.fillText(lbl, sx, ly, tw - 8);
+            edgeCtx.globalAlpha = 1;
+          }
+        }
       }
       edgeCtx.restore();
     }
 
     let gpuEdgeCount = 0;
-    let pulseCount = 0;
-    const timeSec = nowMs * 0.001;
+    flowEdgeCache = [];
+    const directRelationLabels: Array<{ x: number; y: number; text: string; color: string }> = [];
+    const collectRelationLabels = focusIdx !== -1 && directNeighbors !== null && directNeighbors.size <= 14 && sim.scale >= 0.34;
     if (useGpuEdgeBatch) ensureEdgeScratch(g.edges.length);
 
     for (let i = 0; i < g.edges.length; i++) {
@@ -420,10 +692,11 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): () => void 
         Boolean(focusNeighbors?.has(e.fromIdx) && focusNeighbors?.has(e.toIdx));
 
       const alpha =
-        focusIdx === -1 ? (e.kind === 'structure' ? 0.2 : 0.42) : isDirectFocus ? 0.88 : isTwoHopFocus ? 0.38 : 0.055;
+        focusIdx === -1 ? (e.kind === 'structure' ? 0.22 : 0.44) : isDirectFocus ? 0.92 : isTwoHopFocus ? 0.42 : 0.045;
       const [r, gr, b] = EDGE_COLORS[e.kind];
 
-      if (useGpuEdgeBatch && !isDirectFocus) {
+      const batchedThisEdge = useGpuEdgeBatch && !isDirectFocus;
+      if (batchedThisEdge) {
         const pOff = gpuEdgeCount * 4;
         edgePosScratch[pOff] = x0;
         edgePosScratch[pOff + 1] = y0;
@@ -443,89 +716,68 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): () => void 
         const sy1 = toScreenY(y1);
 
         edgeCtx.strokeStyle = `rgba(${Math.round(r * 255)}, ${Math.round(gr * 255)}, ${Math.round(b * 255)}, ${alpha})`;
-        edgeCtx.lineWidth = isDirectFocus ? 1.8 : e.kind === 'structure' ? 1 : 1.25;
+        edgeCtx.lineWidth = isDirectFocus ? 2.0 : e.kind === 'structure' ? 1 : 1.25;
         edgeCtx.beginPath();
         edgeCtx.moveTo(sx0, sy0);
         edgeCtx.quadraticCurveTo(scx, scy, sx1, sy1);
         edgeCtx.stroke();
 
         if (isDirectFocus && e.kind !== 'structure') {
-          const [ax, ay] = evalQuadBezier(sx0, sy0, scx, scy, sx1, sy1, 0.84);
-          const [bx, by] = evalQuadBezier(sx0, sy0, scx, scy, sx1, sy1, 0.8);
+          const [ax, ay] = evalQuadBezier(sx0, sy0, scx, scy, sx1, sy1, 0.82);
+          const [bx, by] = evalQuadBezier(sx0, sy0, scx, scy, sx1, sy1, 0.78);
           const ang = Math.atan2(ay - by, ax - bx);
-          edgeCtx.fillStyle = `rgba(${Math.round(r * 255)}, ${Math.round(gr * 255)}, ${Math.round(b * 255)}, 0.92)`;
+          edgeCtx.fillStyle = `rgba(${Math.round(r * 255)}, ${Math.round(gr * 255)}, ${Math.round(b * 255)}, 0.95)`;
           edgeCtx.beginPath();
           edgeCtx.moveTo(ax, ay);
-          edgeCtx.lineTo(ax - 6.5 * Math.cos(ang - 0.42), ay - 6.5 * Math.sin(ang - 0.42));
-          edgeCtx.lineTo(ax - 6.5 * Math.cos(ang + 0.42), ay - 6.5 * Math.sin(ang + 0.42));
+          edgeCtx.lineTo(ax - 7 * Math.cos(ang - 0.42), ay - 7 * Math.sin(ang - 0.42));
+          edgeCtx.lineTo(ax - 7 * Math.cos(ang + 0.42), ay - 7 * Math.sin(ang + 0.42));
           edgeCtx.closePath();
           edgeCtx.fill();
         }
 
-        if (
-          flowEnabledRef.current &&
-          pulseCount < MAX_PULSES &&
-          e.kind !== 'structure' &&
-          (focusIdx === -1 || isDirectFocus || isTwoHopFocus)
-        ) {
-          const phase = (timeSec * (isDirectFocus ? 0.52 : 0.28) + ((i * 0.37) % 1)) % 1;
-          const [pxW, pyW] = evalQuadBezier(x0, y0, cx, cy, x1, y1, phase);
-          pulsePosScratch[pulseCount * 2] = pxW;
-          pulsePosScratch[pulseCount * 2 + 1] = pyW;
-          pulseSizeScratch[pulseCount] = isDirectFocus ? 4.4 : 2.9;
-          pulseColScratch[pulseCount * 4] = r;
-          pulseColScratch[pulseCount * 4 + 1] = gr;
-          pulseColScratch[pulseCount * 4 + 2] = b;
-          pulseColScratch[pulseCount * 4 + 3] = isDirectFocus ? 0.95 : 0.65;
-          pulseCount++;
+        if (collectRelationLabels && isDirectFocus && e.kind !== 'structure') {
+          const [mx, my] = evalQuadBezier(sx0, sy0, scx, scy, sx1, sy1, 0.5);
+          directRelationLabels.push({
+            x: mx,
+            y: my,
+            text: shortRelationLabel(e.relation),
+            color: `rgb(${Math.round(r * 255)}, ${Math.round(gr * 255)}, ${Math.round(b * 255)})`,
+          });
         }
+      }
+
+      if (
+        flowOn &&
+        flowEdgeCache.length < MAX_PULSES &&
+        e.kind !== 'structure' &&
+        (focusIdx === -1 || isDirectFocus || isTwoHopFocus)
+      ) {
+        flowEdgeCache.push({
+          fromIdx: e.fromIdx,
+          toIdx: e.toIdx,
+          curveOffset: e.curveOffset,
+          batched: batchedThisEdge,
+          r,
+          g: gr,
+          b,
+          direct: isDirectFocus,
+          phaseOffset: (i * 0.37) % 1,
+        });
       }
     }
 
-    // Pass 2: WebGL batched edges, pulses, and SDF nodes (with 2D fallback)
+    // Pass 2: Upload static GPU buffers ONCE per staticDirty frame, then draw
     if (gl && glRes) {
-      gl.viewport(0, 0, glCanvas.width, glCanvas.height);
-      gl.clearColor(0, 0, 0, 0);
-      gl.clear(gl.COLOR_BUFFER_BIT);
-
+      uploadedEdgeCount = gpuEdgeCount;
       if (gpuEdgeCount > 0) {
-        gl.useProgram(glRes.edgeProg);
-        gl.uniform2f(glRes.uEdgeRes, w, h);
-        gl.uniform2f(glRes.uEdgeCam, sim.camX, sim.camY);
-        gl.uniform1f(glRes.uEdgeScale, sim.scale);
         gl.bindBuffer(gl.ARRAY_BUFFER, glRes.edgePosBuf);
         gl.bufferData(gl.ARRAY_BUFFER, edgePosScratch.subarray(0, gpuEdgeCount * 4), gl.DYNAMIC_DRAW);
-        gl.enableVertexAttribArray(glRes.aEdgePos);
-        gl.vertexAttribPointer(glRes.aEdgePos, 2, gl.FLOAT, false, 0, 0);
         gl.bindBuffer(gl.ARRAY_BUFFER, glRes.edgeColBuf);
         gl.bufferData(gl.ARRAY_BUFFER, edgeColScratch.subarray(0, gpuEdgeCount * 8), gl.DYNAMIC_DRAW);
-        gl.enableVertexAttribArray(glRes.aEdgeCol);
-        gl.vertexAttribPointer(glRes.aEdgeCol, 4, gl.FLOAT, false, 0, 0);
-        gl.drawArrays(gl.LINES, 0, gpuEdgeCount * 2);
       }
 
-      if (pulseCount > 0) {
-        gl.useProgram(glRes.pulseProg);
-        gl.uniform2f(glRes.uPulseRes, w, h);
-        gl.uniform2f(glRes.uPulseCam, sim.camX, sim.camY);
-        gl.uniform1f(glRes.uPulseScale, sim.scale);
-        gl.uniform1f(glRes.uPulseDpr, dpr);
-        gl.bindBuffer(gl.ARRAY_BUFFER, glRes.pulsePosBuf);
-        gl.bufferData(gl.ARRAY_BUFFER, pulsePosScratch.subarray(0, pulseCount * 2), gl.DYNAMIC_DRAW);
-        gl.enableVertexAttribArray(glRes.aPulsePos);
-        gl.vertexAttribPointer(glRes.aPulsePos, 2, gl.FLOAT, false, 0, 0);
-        gl.bindBuffer(gl.ARRAY_BUFFER, glRes.pulseSizeBuf);
-        gl.bufferData(gl.ARRAY_BUFFER, pulseSizeScratch.subarray(0, pulseCount), gl.DYNAMIC_DRAW);
-        gl.enableVertexAttribArray(glRes.aPulseSize);
-        gl.vertexAttribPointer(glRes.aPulseSize, 1, gl.FLOAT, false, 0, 0);
-        gl.bindBuffer(gl.ARRAY_BUFFER, glRes.pulseColBuf);
-        gl.bufferData(gl.ARRAY_BUFFER, pulseColScratch.subarray(0, pulseCount * 4), gl.DYNAMIC_DRAW);
-        gl.enableVertexAttribArray(glRes.aPulseCol);
-        gl.vertexAttribPointer(glRes.aPulseCol, 4, gl.FLOAT, false, 0, 0);
-        gl.drawArrays(gl.POINTS, 0, pulseCount);
-      }
-
-      if (count > 0) {
+      uploadedNodeCount = 0;
+      if (count > 0 && sim.px.length === count) {
         ensureNodeScratch(count);
         let visCount = 0;
         for (let i = 0; i < count; i++) {
@@ -539,15 +791,15 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): () => void 
           const isTwoHop = focusNeighbors?.has(i) ?? false;
           const isActiveFile = n.id === activeFileIdRef.current;
 
-          let alpha = 0.95;
+          let alpha = 0.96;
           if (!matchesSearch) alpha = 0.14;
-          else if (focusIdx !== -1 && !isFocus && !isTwoHop) alpha = 0.2;
-          else if (focusIdx !== -1 && !isFocus && !isDirect && isTwoHop) alpha = 0.62;
+          else if (focusIdx !== -1 && !isFocus && !isTwoHop) alpha = 0.18;
+          else if (focusIdx !== -1 && !isFocus && !isDirect && isTwoHop) alpha = 0.65;
 
           nodePosScratch[visCount * 2] = x;
           nodePosScratch[visCount * 2 + 1] = y;
-          nodeSizeScratch[visCount] = n.radius * (isFocus ? 1.28 : isActiveFile ? 1.15 : 1.0);
-          nodeGlowScratch[visCount] = isFocus ? 1.0 : isActiveFile ? 0.72 : isDirect ? 0.55 : isTwoHop ? 0.3 : 0.14;
+          nodeSizeScratch[visCount] = n.radius * (isFocus ? 1.35 : isDirect ? 1.12 : isActiveFile ? 1.16 : 1.0);
+          nodeGlowScratch[visCount] = isFocus ? 1.0 : isActiveFile ? 0.72 : isDirect ? 0.58 : isTwoHop ? 0.28 : 0.12;
           nodePinScratch[visCount] = pinned.has(n.id) ? 1.0 : 0.0;
           nodeColScratch[visCount * 4] = n.rgb[0];
           nodeColScratch[visCount * 4 + 1] = n.rgb[1];
@@ -555,36 +807,23 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): () => void 
           nodeColScratch[visCount * 4 + 3] = alpha;
           visCount++;
         }
-
+        uploadedNodeCount = visCount;
         if (visCount > 0) {
-          gl.useProgram(glRes.nodeProg);
-          gl.uniform2f(glRes.uNodeRes, w, h);
-          gl.uniform2f(glRes.uNodeCam, sim.camX, sim.camY);
-          gl.uniform1f(glRes.uNodeScale, sim.scale);
-          gl.uniform1f(glRes.uNodeDpr, dpr);
           gl.bindBuffer(gl.ARRAY_BUFFER, glRes.nodePosBuf);
           gl.bufferData(gl.ARRAY_BUFFER, nodePosScratch.subarray(0, visCount * 2), gl.DYNAMIC_DRAW);
-          gl.enableVertexAttribArray(glRes.aNodePos);
-          gl.vertexAttribPointer(glRes.aNodePos, 2, gl.FLOAT, false, 0, 0);
           gl.bindBuffer(gl.ARRAY_BUFFER, glRes.nodeSizeBuf);
           gl.bufferData(gl.ARRAY_BUFFER, nodeSizeScratch.subarray(0, visCount), gl.DYNAMIC_DRAW);
-          gl.enableVertexAttribArray(glRes.aNodeSize);
-          gl.vertexAttribPointer(glRes.aNodeSize, 1, gl.FLOAT, false, 0, 0);
           gl.bindBuffer(gl.ARRAY_BUFFER, glRes.nodeColBuf);
           gl.bufferData(gl.ARRAY_BUFFER, nodeColScratch.subarray(0, visCount * 4), gl.DYNAMIC_DRAW);
-          gl.enableVertexAttribArray(glRes.aNodeCol);
-          gl.vertexAttribPointer(glRes.aNodeCol, 4, gl.FLOAT, false, 0, 0);
           gl.bindBuffer(gl.ARRAY_BUFFER, glRes.nodeGlowBuf);
           gl.bufferData(gl.ARRAY_BUFFER, nodeGlowScratch.subarray(0, visCount), gl.DYNAMIC_DRAW);
-          gl.enableVertexAttribArray(glRes.aNodeGlow);
-          gl.vertexAttribPointer(glRes.aNodeGlow, 1, gl.FLOAT, false, 0, 0);
           gl.bindBuffer(gl.ARRAY_BUFFER, glRes.nodePinBuf);
           gl.bufferData(gl.ARRAY_BUFFER, nodePinScratch.subarray(0, visCount), gl.DYNAMIC_DRAW);
-          gl.enableVertexAttribArray(glRes.aNodePin);
-          gl.vertexAttribPointer(glRes.aNodePin, 1, gl.FLOAT, false, 0, 0);
-          gl.drawArrays(gl.POINTS, 0, visCount);
         }
       }
+
+      const pCount = flowOn ? buildPulses(sim, nowMs * 0.001) : 0;
+      drawGlScene(w, h, dpr, sim, pCount);
     } else {
       for (let i = 0; i < count; i++) {
         const x = sim.px[i];
@@ -598,52 +837,92 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): () => void 
       }
     }
 
-    // Pass 3: Collision-free priority LOD retina 2D labels
+    // Pass 3: Collision-free retina labels + pill-backed hover/focus labels + relation micro-pills
     labelCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
     labelCtx.clearRect(0, 0, w, h);
     labelCtx.textAlign = 'center';
-    labelCtx.textBaseline = 'top';
-    const labelFontSize = Math.max(9.5, Math.min(12.5, 11 * Math.pow(sim.scale, 0.35)));
+    labelCtx.textBaseline = 'middle';
+    const labelFontSize = Math.max(10, Math.min(12.5, 11 * Math.pow(Math.max(0.25, sim.scale), 0.25)));
     labelCtx.font = `500 ${labelFontSize.toFixed(1)}px "${fontFamilyRef.current}", monospace`;
 
+    // Direct edge relation micro-labels while hovering/selecting a node
+    if (directRelationLabels.length > 0) {
+      labelCtx.font = `500 9.5px "${fontFamilyRef.current}", system-ui, sans-serif`;
+      for (const rl of directRelationLabels) {
+        const tw = labelCtx.measureText(rl.text).width + 10;
+        labelCtx.fillStyle = hexWithAlpha(pal.sidebarBg, 0.9);
+        drawRoundedRectPath(labelCtx, rl.x - tw * 0.5, rl.y - 7.5, tw, 15, 5);
+        labelCtx.fill();
+        labelCtx.strokeStyle = hexWithAlpha(pal.border, 0.7);
+        labelCtx.lineWidth = 0.75;
+        labelCtx.stroke();
+        labelCtx.fillStyle = rl.color;
+        labelCtx.fillText(rl.text, rl.x, rl.y);
+      }
+      labelCtx.font = `500 ${labelFontSize.toFixed(1)}px "${fontFamilyRef.current}", monospace`;
+    }
+
     labelGrid.reset(w, h);
-    const maxLabels = sim.scale < 0.35 ? 36 : sim.scale < 0.65 ? 72 : 160;
+    const maxLabels = sim.scale < 0.25 ? 28 : sim.scale < 0.5 ? 60 : 150;
     let drawnLabels = 0;
 
-    const tryDrawLabel = (i: number, forceImportant: boolean) => {
+    const tryDrawLabel = (i: number, forceImportant: boolean, withPill: boolean) => {
       if (drawnLabels >= maxLabels && !forceImportant) return;
+      if (i < 0 || i >= sim.px.length || i >= count) return;
       const n = g.nodes[i];
       const sx = toScreenX(sim.px[i]);
       const sy = toScreenY(sim.py[i]);
-      if (sx < -90 || sx > w + 90 || sy < -40 || sy > h + 40) return;
+      if (sx < -100 || sx > w + 100 || sy < -44 || sy > h + 44) return;
 
       const matchesSearch = !q || n.label.toLowerCase().includes(q) || n.path.toLowerCase().includes(q);
       const isFocus = i === focusIdx;
+      const isDirect = directNeighbors?.has(i) ?? false;
       const isNeighbor = focusNeighbors?.has(i) ?? false;
       const isActiveFile = n.id === activeFileIdRef.current;
 
-      if (!forceImportant && !isFocus && !isNeighbor && !isActiveFile && sim.scale < 0.45 && n.degree < 3 && !q) return;
+      if (!forceImportant && !isFocus && !isNeighbor && !isActiveFile && sim.scale < 0.4 && n.degree < 3 && !q) return;
 
-      const yOff = Math.max(8, n.radius * sim.scale * 0.88) + 6;
-      const estHalfW = Math.min(90, Math.max(24, n.label.length * labelFontSize * 0.33));
-      const labelTop = sy + yOff;
-      if (!labelGrid.tryPlace(sx - estHalfW, labelTop, sx + estHalfW, labelTop + labelFontSize + 4)) return;
+      const textW = withPill ? labelCtx.measureText(n.label).width : Math.min(180, Math.max(40, n.label.length * labelFontSize * 0.62));
+      const padX = withPill ? 7 : 2;
+      const boxW = textW + padX * 2;
+      const boxH = labelFontSize + (withPill ? 7 : 4);
+      const nodeScreenR = Math.max(7, n.radius * sim.scale * (isFocus ? 1.1 : 0.85));
+      // Draw the focused/hovered label cleanly ABOVE its node so it stands out immediately.
+      const cyLabel = isFocus ? sy - nodeScreenR - boxH * 0.5 - 6 : sy + nodeScreenR + boxH * 0.5 + 5;
 
-      let alpha = 0.84;
+      if (!isFocus && !labelGrid.tryPlace(sx - boxW * 0.5, cyLabel - boxH * 0.5, sx + boxW * 0.5, cyLabel + boxH * 0.5)) {
+        return;
+      }
+
+      let alpha = 0.88;
       if (!matchesSearch) alpha = 0.14;
-      else if (focusIdx !== -1 && !isFocus && !isNeighbor) alpha = 0.16;
-      else if (isFocus || isActiveFile) alpha = 1;
+      else if (focusIdx !== -1 && !isFocus && !isNeighbor) alpha = 0.14;
+      else if (isFocus || isDirect || isActiveFile) alpha = 1;
 
       labelCtx.globalAlpha = alpha;
-      labelCtx.fillStyle = isFocus ? pal.text : n.kind === 'folder' ? pal.highlight : pal.text;
-      labelCtx.fillText(n.label, sx, labelTop);
+      if (withPill) {
+        labelCtx.fillStyle = hexWithAlpha(pal.sidebarBg, isFocus ? 0.96 : 0.9);
+        drawRoundedRectPath(labelCtx, sx - boxW * 0.5, cyLabel - boxH * 0.5, boxW, boxH, 6);
+        labelCtx.fill();
+        labelCtx.strokeStyle = isFocus ? hexWithAlpha(n.color, 0.85) : hexWithAlpha(pal.border, 0.65);
+        labelCtx.lineWidth = isFocus ? 1.2 : 0.8;
+        labelCtx.stroke();
+      }
+      labelCtx.font = `${isFocus ? 600 : 500} ${labelFontSize.toFixed(1)}px "${fontFamilyRef.current}", monospace`;
+      labelCtx.fillStyle = isFocus ? pal.text : n.kind === 'folder' ? n.color : pal.text;
+      labelCtx.fillText(n.label, sx, cyLabel);
       drawnLabels++;
     };
 
-    if (focusIdx !== -1) tryDrawLabel(focusIdx, true);
+    if (focusIdx !== -1) tryDrawLabel(focusIdx, true, true);
     if (activeFileIdRef.current) {
       const activeIdx = g.idxMap.get(activeFileIdRef.current);
-      if (activeIdx !== undefined && activeIdx !== focusIdx) tryDrawLabel(activeIdx, true);
+      if (activeIdx !== undefined && activeIdx !== focusIdx) tryDrawLabel(activeIdx, true, focusIdx === -1);
+    }
+    if (focusIdx !== -1 && directNeighbors && directNeighbors.size <= 16) {
+      for (const nIdx of directNeighbors) {
+        if (nIdx !== focusIdx) tryDrawLabel(nIdx, true, true);
+      }
     }
 
     const order = sim.labelPriority;
@@ -651,13 +930,16 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): () => void 
     for (let k = 0; k < count && drawnLabels < maxLabels; k++) {
       const idx = orderLen ? order[k] : k;
       if (idx === focusIdx) continue;
-      tryDrawLabel(idx, false);
+      if (focusIdx !== -1 && directNeighbors?.has(idx)) continue;
+      tryDrawLabel(idx, false, false);
     }
     labelCtx.globalAlpha = 1;
 
+    syncHoverCard(rect, sim, w, h);
+
     // Pass 4: Cached interactive minimap
     const mm = minimapCanvasRef.current;
-    const minimapSig = `${Math.round(sim.camX)}|${Math.round(sim.camY)}|${Math.round(sim.scale * 100)}|${focusIdx}|${pal.bg}|${pal.accent}`;
+    const minimapSig = `${Math.round(sim.camX)}|${Math.round(sim.camY)}|${Math.round(sim.scale * 200)}|${focusIdx}|${pal.bg}`;
     if (mm && count > 0 && (resized || graphReplaced || positionsChanged || minimapSig !== lastMinimapSig)) {
       lastMinimapSig = minimapSig;
       const mw = 136;
@@ -685,6 +967,7 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): () => void 
         mctx.beginPath();
         for (let ei = 0; ei < g.edges.length; ei += edgeStride) {
           const e = g.edges[ei];
+          if (e.fromIdx >= sim.px.length || e.toIdx >= sim.px.length) continue;
           mctx.moveTo(mx(sim.px[e.fromIdx]), my(sim.py[e.fromIdx]));
           mctx.lineTo(mx(sim.px[e.toIdx]), my(sim.py[e.toIdx]));
         }
@@ -692,16 +975,17 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): () => void 
 
         const nodeStride = Math.max(1, Math.floor(count / 1200));
         for (let i = 0; i < count; i += nodeStride) {
-          mctx.fillStyle = i === focusIdx ? pal.accent : g.nodes[i].color;
+          if (i >= sim.px.length) break;
+          mctx.fillStyle = i === focusIdx ? '#79C0FF' : g.nodes[i].color;
           mctx.beginPath();
           mctx.arc(mx(sim.px[i]), my(sim.py[i]), i === focusIdx ? 2.6 : 1.7, 0, Math.PI * 2);
           mctx.fill();
         }
 
-        const viewW = w / sim.scale;
-        const viewH = h / sim.scale;
-        mctx.strokeStyle = hexWithAlpha(pal.accent, 0.78);
-        mctx.fillStyle = hexWithAlpha(pal.accent, 0.08);
+        const viewW = w / Math.max(0.015, sim.scale);
+        const viewH = h / Math.max(0.015, sim.scale);
+        mctx.strokeStyle = 'rgba(121, 192, 255, 0.85)';
+        mctx.fillStyle = 'rgba(121, 192, 255, 0.08)';
         mctx.lineWidth = 1;
         mctx.fillRect(mx(sim.camX - viewW * 0.5), my(sim.camY - viewH * 0.5), viewW * mScale, viewH * mScale);
         mctx.strokeRect(mx(sim.camX - viewW * 0.5), my(sim.camY - viewH * 0.5), viewW * mScale, viewH * mScale);

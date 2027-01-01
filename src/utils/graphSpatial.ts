@@ -325,10 +325,10 @@ export class SpatialHashGrid {
     scale: number
   ): number {
     const inv = this.invCell;
-    const safeScale = Math.max(0.06, scale);
-    const padWorld = 11 / safeScale;
+    const safeScale = Math.max(0.02, scale);
+    const padWorld = 14 / safeScale;
     const maxHitWorld = Math.max(20, 20 / safeScale) + padWorld;
-    const searchCells = Math.min(8, Math.max(1, Math.ceil(maxHitWorld * inv)));
+    const searchCells = Math.min(10, Math.max(1, Math.ceil(maxHitWorld * inv)));
     const cgx = Math.floor(wx * inv);
     const cgy = Math.floor(wy * inv);
 
@@ -344,7 +344,7 @@ export class SpatialHashGrid {
           const dx = px[i] - wx;
           const dy = py[i] - wy;
           const d2 = dx * dx + dy * dy;
-          const visualWorldR = Math.max(radii[i], 3.5 / safeScale);
+          const visualWorldR = Math.max(radii[i] * 0.72, 4.0 / safeScale);
           const hitR = visualWorldR + padWorld;
           if (d2 <= hitR * hitR) {
             // Prefer nodes whose visual center is closest relative to their radius.

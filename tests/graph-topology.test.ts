@@ -1,0 +1,123 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  buildActiveGraph,
+  buildGraphTopology,
+  computeStructuredTargets,
+  EDGE_COLORS,
+  hexToRgb01,
+} from '../src/features/graph/graphTopology';
+import { SpatialHashGrid } from '../src/utils/graphSpatial';
+import { FileWithPath, WorkspaceNode } from '../src/types';
+
+function makeSyntheticWorkspace(fileCount: number): { nodes: WorkspaceNode[]; files: FileWithPath[] } {
+  const now = new Date().toISOString();
+  const folderIds = ['dir_core', 'dir_ui', 'dir_utils', 'dir_data'];
+  const nodes: WorkspaceNode[] = folderIds.map((id, idx) => ({
+    id,
+    name: ['core', 'ui', 'utils', 'data'][idx],
+    kind: 'folder',
+    parentId: null,
+    createdAt: now,
+    updatedAt: now,
+  }));
+  const files: FileWithPath[] = [];
+  for (let i = 0; i < fileCount; i++) {
+    const parentId = folderIds[i % folderIds.length];
+    const folderName = ['core', 'ui', 'utils', 'data'][i % folderIds.length];
+    const name = `mod_${i}.ts`;
+    const id = `file_${i}`;
+    const content =
+      i > 0 && i % 2 === 0
+        ? `import { fn_${i - 1} } from './mod_${i - 1}';\nexport const fn_${i} = () => fn_${i - 1};\n`
+        : `export const fn_${i} = ${i};\n`;
+    nodes.push({
+      id,
+      name,
+      kind: 'file',
+      language: 'typescript',
+      parentId,
+      content,
+      createdAt: now,
+      updatedAt: now,
+    });
+    files.push({
+      id,
+      name,
+      kind: 'file',
+      language: 'typescript',
+      parentId,
+      content,
+      path: `${folderName}/${name}`,
+      createdAt: now,
+      updatedAt: now,
+    });
+  }
+  return { nodes, files };
+}
+
+test('hexToRgb01 parses #RGB, #RRGGBB, #RRGGBBAA, rgb() and never falls back to red', () => {
+  const rgb6 = hexToRgb01('#38BDF8');
+  assert.ok(Math.abs(rgb6[0] - 0x38 / 255) < 0.01);
+  assert.ok(Math.abs(rgb6[2] - 0xf8 / 255) < 0.01);
+
+  const rgb8 = hexToRgb01('#7AA2F7FF');
+  assert.ok(Math.abs(rgb8[0] - 0x7a / 255) < 0.01);
+  assert.ok(Math.abs(rgb8[1] - 0xa2 / 255) < 0.01);
+  assert.ok(Math.abs(rgb8[2] - 0xf7 / 255) < 0.01);
+
+  const rgbFn = hexToRgb01('rgb(64, 128, 255)');
+  assert.ok(Math.abs(rgbFn[0] - 64 / 255) < 0.01);
+
+  const fallback = hexToRgb01('invalid-color');
+  assert.ok(fallback[2] > fallback[0], 'fallback should be cool slate-blue, never red');
+
+  const wiki = EDGE_COLORS.wikilink;
+  assert.ok(!(wiki[0] > 0.85 && wiki[1] < 0.4), 'wikilink edge should not be aggressive red');
+});
+
+test('red accent highlight (#F43F5E) does not turn folders or cluster hulls red', () => {
+  const { nodes, files } = makeSyntheticWorkspace(12);
+  const topo = buildGraphTopology(nodes, files, nodes, '#F43F5E');
+  const active = buildActiveGraph(topo, new Set());
+  const folders = active.nodes.filter((n) => n.kind === 'folder');
+  assert.ok(folders.length === 4);
+  for (const f of folders) {
+    assert.ok(!(f.rgb[0] > 0.72 && f.rgb[0] - f.rgb[1] > 0.32), 'folder should not be dominant red');
+  }
+  const uniqueClusterColors = new Set(active.clusters.map((c) => c.rgb.map((v) => v.toFixed(2)).join(',')));
+  assert.ok(uniqueClusterColors.size >= 3, 'clusters should receive distinct hues');
+});
+
+test('radial and hierarchy layouts stay compact and emit accurate guide metadata for large repos', () => {
+  const { nodes, files } = makeSyntheticWorkspace(140);
+  const topo = buildGraphTopology(nodes, files, nodes, '#7AA2F7');
+  const active = buildActiveGraph(topo, new Set());
+
+  const radial = computeStructuredTargets('radial', active);
+  assert.ok(radial.radialRings.length >= 2, 'radial layout should emit concentric ring guides');
+  const maxRadialR = Math.max(...radial.radialRings.map((r) => r.radius));
+  assert.ok(maxRadialR < 950, `radial radius should stay compact, got ${maxRadialR}`);
+
+  const layers = computeStructuredTargets('hierarchy', active);
+  assert.ok(layers.layerBands.length >= 2, 'hierarchy layout should emit swimlane bands');
+  let minX = Infinity;
+  let maxX = -Infinity;
+  for (let i = 0; i < layers.tx.length; i++) {
+    if (layers.tx[i] < minX) minX = layers.tx[i];
+    if (layers.tx[i] > maxX) maxX = layers.tx[i];
+  }
+  assert.ok(maxX - minX < 2000, `wrapped hierarchy width should stay readable, got ${maxX - minX}`);
+});
+
+test('SpatialHashGrid.pickNearest accurately picks nodes at extreme zoom-out (0.03)', () => {
+  const px = new Float32Array([0, 420]);
+  const py = new Float32Array([0, 0]);
+  const radii = new Float32Array([11, 11]);
+  const grid = new SpatialHashGrid(84);
+  grid.rebuild(px, py, 2);
+
+  // At scale 0.03, 10px away in screen space is ~333 world units
+  const hit = grid.pickNearest(120, 0, px, py, radii, 0.03);
+  assert.equal(hit, 0);
+});
