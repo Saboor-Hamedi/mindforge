@@ -17,6 +17,11 @@ import { MINDFORGE_DRAG_MIME } from '../../utils/dragBus';
 import { TerminalSearchBar, type TerminalSearchOptions } from './TerminalSearchBar';
 import { registerActivePtyHandle } from './ptyCommandBus';
 import { formatShortCwd, MAX_HISTORY_ENTRIES, readSseStream } from './terminalHelpers';
+import {
+  recordTerminalCommand,
+  recordTerminalExit,
+  recordTerminalOutput,
+} from '../agent/terminalContextStore';
 
 interface WebXtermPaneProps {
   sessionId: string;
@@ -233,6 +238,7 @@ export const WebXtermPane: React.FC<WebXtermPaneProps> = React.memo(({
 
     runningRef.current = true;
     onRunningChangeRef.current?.(true);
+    recordTerminalCommand(trimmed);
     const controller = new AbortController();
     abortRef.current = controller;
 
@@ -250,7 +256,10 @@ export const WebXtermPane: React.FC<WebXtermPaneProps> = React.memo(({
       });
 
       if (!resp.ok || !resp.body) {
-        term.write(`\x1b[31mFailed to execute command (HTTP ${resp.status})\x1b[0m\r\n`);
+        const errLine = `Failed to execute command (HTTP ${resp.status})`;
+        recordTerminalOutput(`${errLine}\n`);
+        recordTerminalExit(resp.status || 1);
+        term.write(`\x1b[31m${errLine}\x1b[0m\r\n`);
         return;
       }
 
@@ -259,6 +268,7 @@ export const WebXtermPane: React.FC<WebXtermPaneProps> = React.memo(({
           const chunk = typeof data.chunk === 'string' ? data.chunk : '';
           if (!chunk) return;
           endedWithNewline = chunk.endsWith('\n') || chunk.endsWith('\r');
+          recordTerminalOutput(chunk);
           term.write(normalizeCrLf(chunk));
           if (!visibleRef.current) onActivityRef.current?.();
         } else if (event === 'done') {
@@ -266,6 +276,7 @@ export const WebXtermPane: React.FC<WebXtermPaneProps> = React.memo(({
           const elapsedMs = typeof data.elapsedMs === 'number' ? data.elapsedMs : undefined;
           const nextCwd = typeof data.cwd === 'string' ? data.cwd : '';
           const nextBranch = typeof data.gitBranch === 'string' ? data.gitBranch : '';
+          recordTerminalExit(exitCode);
           if (nextCwd) {
             cwdRef.current = nextCwd;
             branchRef.current = nextBranch;
@@ -276,7 +287,10 @@ export const WebXtermPane: React.FC<WebXtermPaneProps> = React.memo(({
       });
     } catch (err) {
       if ((err as { name?: string })?.name !== 'AbortError') {
-        term.write(`\r\n\x1b[31m${err instanceof Error ? err.message : String(err)}\x1b[0m\r\n`);
+        const msg = err instanceof Error ? err.message : String(err);
+        recordTerminalOutput(`${msg}\n`);
+        recordTerminalExit(1);
+        term.write(`\r\n\x1b[31m${msg}\x1b[0m\r\n`);
       }
     } finally {
       if (abortRef.current === controller) abortRef.current = null;

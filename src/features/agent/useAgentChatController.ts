@@ -10,22 +10,29 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AiMessage, AppDataIndexSnapshot, FileWithPath, RightPaneTab, SqlDialect } from '../../types';
 import { buildAgentIdeKnowledgeContext } from '../../utils/appDataIndex';
 import { isPathExcluded } from '../../utils/excludeFilter';
+import { getAppConfig, setAppConfig } from '../../utils/appConfigStore';
+import { scanWorkspaceDiagnostics } from '../diagnostics/workspaceDiagnostics';
 import { isHtmlResponseText, runDirectAgent } from './directAgentClient';
 import { extractInlineToolCalls } from './inlineToolCalls';
 import type { AgentToolEvent } from './AgentToolActivity';
+import type { AgentMode } from './directAgentTools';
+import { buildAttachedContextBlock } from './contextAttachment';
+import {
+  getTerminalContextSnapshot,
+  subscribeTerminalContext,
+  type TerminalContextSnapshot,
+} from './terminalContextStore';
 import {
   buildDeltaProjectFiles,
-  formatLearnerMemoryForPrompt,
   hashFileContent,
-  LearnerLevel,
-  loadMentorMemory,
-  saveMentorMemory,
 } from './mentorMemory';
 import {
   AgentConfigState,
+  AgentProviderId,
   fetchAgentConfigFromAppData,
   getProviderMeta,
   loadCachedAgentConfig,
+  saveAgentConfigToAppData,
 } from './agentConfig';
 import {
   AgentSessionMeta,
@@ -38,6 +45,7 @@ import {
 } from './agentSessionsClient';
 
 const STREAM_FLUSH_MS = 64;
+const AGENT_MODE_STORAGE_KEY = 'mindforge_agent_mode_v1';
 
 interface UseAgentChatControllerArgs {
   open: boolean;
@@ -75,6 +83,14 @@ export function useAgentChatController({
   const [error, setError] = useState<string | null>(null);
   const [contextScope, setContextScope] = useState<'project' | 'active'>('project');
   const [pinnedPaths, setPinnedPaths] = useState<string[]>([]);
+  const [includeProblems, setIncludeProblems] = useState(false);
+  const [includeTerminal, setIncludeTerminal] = useState(false);
+  const [agentMode, setAgentModeState] = useState<AgentMode>(() =>
+    getAppConfig<string>(AGENT_MODE_STORAGE_KEY, 'explain') === 'edit' ? 'edit' : 'explain'
+  );
+  const [terminalSnapshot, setTerminalSnapshot] = useState<TerminalContextSnapshot>(() =>
+    getTerminalContextSnapshot()
+  );
   const [agentConfig, setAgentConfig] = useState<AgentConfigState>(() => loadCachedAgentConfig());
 
   const [sessions, setSessions] = useState<AgentSessionMeta[]>([]);
@@ -82,7 +98,6 @@ export function useAgentChatController({
   const [sessionDropdownOpen, setSessionDropdownOpen] = useState(false);
   const [sessionSearchQuery, setSessionSearchQuery] = useState('');
   const [sessionsLoading, setSessionsLoading] = useState(false);
-  const [learnerMemory, setLearnerMemory] = useState(() => loadMentorMemory('default'));
 
   const abortControllerRef = useRef<AbortController | null>(null);
   const lastExternalPromptIdRef = useRef<number | null>(null);
@@ -102,6 +117,44 @@ export function useAgentChatController({
       window.cancelAnimationFrame(raf);
     };
   }, [open, activeTab]);
+
+  // Subscribe to recent terminal output/exit status only while the Agent tab is open.
+  useEffect(() => {
+    if (!open || activeTab !== 'ai') return;
+    setTerminalSnapshot(getTerminalContextSnapshot());
+    return subscribeTerminalContext(() => {
+      setTerminalSnapshot(getTerminalContextSnapshot());
+    });
+  }, [open, activeTab]);
+
+  // Compute live workspace problems lazily when the Agent tab is active.
+  const problemsReport = useMemo(() => {
+    if (!open || activeTab !== 'ai') return null;
+    return scanWorkspaceDiagnostics(accessibleFiles, { sqlDialect });
+  }, [open, activeTab, accessibleFiles, sqlDialect]);
+
+  const setAgentMode = useCallback((nextMode: AgentMode) => {
+    setAgentModeState(nextMode);
+    setAppConfig(AGENT_MODE_STORAGE_KEY, nextMode);
+  }, []);
+
+  const switchProviderAndModel = useCallback((providerId: AgentProviderId, model: string) => {
+    setAgentConfig((prev) => {
+      const next: AgentConfigState = {
+        ...prev,
+        activeProvider: providerId,
+        providers: {
+          ...prev.providers,
+          [providerId]: {
+            ...prev.providers[providerId],
+            model,
+          },
+        },
+      };
+      void saveAgentConfigToAppData(next);
+      return next;
+    });
+  }, []);
 
   // Fetch / search persisted sessions when the Agent tab is active.
   useEffect(() => {
@@ -178,16 +231,6 @@ export function useAgentChatController({
     }
   }, [activeSessionId, onAiMessagesChange, sessionSearchQuery]);
 
-  const handleCycleLearnerLevel = useCallback(() => {
-    const order: LearnerLevel[] = ['beginner', 'intermediate', 'advanced'];
-    setLearnerMemory((prev) => {
-      const nextLevel = order[(order.indexOf(prev.level) + 1) % order.length];
-      const next = { ...prev, level: nextLevel, updatedAt: Date.now() };
-      saveMentorMemory('default', next);
-      return next;
-    });
-  }, []);
-
   const togglePinFile = useCallback((filePath: string) => {
     setPinnedPaths((prev) => (prev.includes(filePath) ? prev.filter((p) => p !== filePath) : [...prev, filePath]));
   }, []);
@@ -261,6 +304,12 @@ export function useAgentChatController({
     );
     const activeModel = activeProviderEntry?.model || activeProviderMeta.defaultModel;
     const activeBaseUrl = activeProviderEntry?.baseUrl || activeProviderMeta.defaultBaseUrl;
+    const attachedContext = buildAttachedContextBlock({
+      includeProblems,
+      problemsReport,
+      includeTerminal,
+      terminalSnapshot,
+    });
     const payload = {
       prompt: trimmed,
       provider: agentConfig.activeProvider,
@@ -275,9 +324,10 @@ export function useAgentChatController({
       excludePatterns,
       sqlDialect,
       scope: contextScope,
+      agentMode,
+      attachedContext: attachedContext || undefined,
       ideKnowledgeContext:
         asksAboutIde && appDataIndex ? buildAgentIdeKnowledgeContext(trimmed, appDataIndex) : undefined,
-      learnerContext: formatLearnerMemoryForPrompt(learnerMemory),
     };
 
     let accumulated = '';
@@ -517,7 +567,8 @@ export function useAgentChatController({
   }, [
     loading, aiMessages, onAiMessagesChange, activeSessionId, agentConfig, activeProviderEntry,
     activeProviderMeta, sessionSearchQuery, pinnedPaths, excludePatterns, accessibleFiles,
-    activeFileAccessible, activeCursorLine, sqlDialect, contextScope, appDataIndex, learnerMemory,
+    activeFileAccessible, activeCursorLine, sqlDialect, contextScope, appDataIndex,
+    agentMode, includeProblems, problemsReport, includeTerminal, terminalSnapshot,
   ]);
 
   const retryLastPrompt = useCallback(() => {
@@ -545,9 +596,12 @@ export function useAgentChatController({
 
   return {
     loading, streamingContent, activeTools, toolEvents, error, contextScope, setContextScope,
-    pinnedPaths, togglePinFile, removePinnedFile, sessions, activeSessionId, activeSessionMeta,
+    pinnedPaths, togglePinFile, removePinnedFile, includeProblems, setIncludeProblems,
+    includeTerminal, setIncludeTerminal, problemsReport, terminalSnapshot,
+    agentMode, setAgentMode, agentConfig, switchProviderAndModel,
+    sessions, activeSessionId, activeSessionMeta,
     sessionDropdownOpen, setSessionDropdownOpen, sessionSearchQuery, setSessionSearchQuery,
-    sessionsLoading, learnerMemory, handleCycleLearnerLevel, activeProviderMeta, hasAgentKey,
+    sessionsLoading, activeProviderMeta, hasAgentKey,
     handleSelectSession, handleNewSession, handleTogglePinSession, handleDeleteSession,
     sendAiPrompt, retryLastPrompt, handleComposerSubmit, stopStreaming,
   };

@@ -231,6 +231,7 @@ export function buildAppWorkbenchProps(a: BuildAppWorkbenchPropsArgs): AppWorkbe
             onAiMessagesChange: a.setAiMessages,
             onOpenWikilink: nodeActions.openWikilink,
             onOpenFileById: nodeActions.openFileById,
+            onApplyFileContent: bufferActions.handleChangeFileContent,
             onJumpToOffset: (offset: number) => {
               a.setAppMode('normal');
               a.setCursor(offset);

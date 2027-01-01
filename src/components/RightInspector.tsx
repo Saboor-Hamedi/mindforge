@@ -10,7 +10,7 @@
  * Kept strictly modular and memoized so typing or moving the cursor in the editor never
  * freezes or re-renders the Agent transcript.
  */
-import React, { useDeferredValue, useEffect, useMemo, useRef } from 'react';
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Bot, Eye, Link2, ListTree, RotateCcw, Square, X } from 'lucide-react';
 import {
   AiMessage,
@@ -31,6 +31,12 @@ import { AgentFollowUpBar } from '../features/agent/AgentFollowUpBar';
 import { AgentMessageList } from '../features/agent/AgentMessageList';
 import { AgentSessionHeader } from '../features/agent/AgentSessionHeader';
 import { AgentToolActivity } from '../features/agent/AgentToolActivity';
+import type { SuggestEditPayload, SuggestionCardHandlers } from '../features/agent/AgentSuggestionCard';
+import {
+  applySuggestionToContent,
+  findSuggestionTargetFile,
+  line1ToCharOffset,
+} from '../features/agent/applySuggestion';
 import { extractInlineToolCalls } from '../features/agent/inlineToolCalls';
 import { useAgentChatController } from '../features/agent/useAgentChatController';
 import { SplitFileViewer } from '../features/inspector/SplitFileViewer';
@@ -60,6 +66,7 @@ interface RightInspectorProps {
   onAiMessagesChange: (messages: AiMessage[]) => void;
   onOpenWikilink: (target: string) => void;
   onOpenFileById: (id: string, jumpOffset?: number) => void;
+  onApplyFileContent?: (fileId: string, nextContent: string) => void;
   onJumpToOffset: (charOffset: number) => void;
   onToggleCheckbox: (lineIndex: number) => void;
   onApplyLuaConfig: () => void;
@@ -118,6 +125,7 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
   onAiMessagesChange,
   onOpenWikilink,
   onOpenFileById,
+  onApplyFileContent,
   onJumpToOffset,
   onToggleCheckbox,
   onApplyLuaConfig,
@@ -128,6 +136,8 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
 }) => {
   const deferredFiles = useDeferredValue(files);
   const deferredActiveCursorLine = useDeferredValue(activeCursorLine);
+  const suggestionUndoMapRef = useRef<Map<string, { fileId: string; prevContent: string }>>(new Map());
+  const [appliedSuggestionKeys, setAppliedSuggestionKeys] = useState<Set<string>>(() => new Set());
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
   const scrollRafRef = useRef<number | null>(null);
   const savedAgentScrollTopRef = useRef<number>(0);
@@ -170,6 +180,94 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
     excludePatterns, sqlDialect, appDataIndex, aiMessages, onAiMessagesChange,
     externalPromptRequest, onConsumeExternalPrompt,
   });
+
+  const onToggleProblems = useCallback(() => {
+    agent.setIncludeProblems((prev) => !prev);
+  }, [agent.setIncludeProblems]);
+
+  const onToggleTerminal = useCallback(() => {
+    agent.setIncludeTerminal((prev) => !prev);
+  }, [agent.setIncludeTerminal]);
+
+  const accessibleFilesRef = useRef(accessibleFiles);
+  accessibleFilesRef.current = accessibleFiles;
+  const activeFileAccessibleRef = useRef(activeFileAccessible);
+  activeFileAccessibleRef.current = activeFileAccessible;
+  const onApplyFileContentRef = useRef(onApplyFileContent);
+  onApplyFileContentRef.current = onApplyFileContent;
+  const onOpenFileByIdRef = useRef(onOpenFileById);
+  onOpenFileByIdRef.current = onOpenFileById;
+
+  const suggestionHandlers = useMemo<SuggestionCardHandlers>(
+    () => ({
+      appliedKeys: appliedSuggestionKeys,
+      canApply: (suggestion: SuggestEditPayload) =>
+        Boolean(
+          onApplyFileContentRef.current &&
+            findSuggestionTargetFile(accessibleFilesRef.current, suggestion.file, activeFileAccessibleRef.current)
+        ),
+      onPreview: (suggestion: SuggestEditPayload) => {
+        const target = findSuggestionTargetFile(
+          accessibleFilesRef.current,
+          suggestion.file,
+          activeFileAccessibleRef.current
+        );
+        if (!target) return;
+        const jumpOffset =
+          suggestion.startLine && suggestion.startLine >= 1
+            ? line1ToCharOffset(target.content, suggestion.startLine)
+            : undefined;
+        onOpenFileByIdRef.current(target.id, jumpOffset);
+      },
+      onApply: (suggestion: SuggestEditPayload, key: string) => {
+        const applyFn = onApplyFileContentRef.current;
+        if (!applyFn) return { ok: false, reason: 'Direct editing is unavailable in this view.' };
+        const target = findSuggestionTargetFile(
+          accessibleFilesRef.current,
+          suggestion.file,
+          activeFileAccessibleRef.current
+        );
+        if (!target) {
+          return {
+            ok: false,
+            reason: suggestion.file
+              ? `Could not find "${suggestion.file}" in the current workspace.`
+              : 'Open a target file first to apply this patch.',
+          };
+        }
+        const res = applySuggestionToContent(target.content, suggestion);
+        if (!res.applied) return { ok: false, reason: res.reason };
+        suggestionUndoMapRef.current.set(key, { fileId: target.id, prevContent: target.content });
+        applyFn(target.id, res.nextContent);
+        const jumpOffset =
+          res.startLine && res.startLine >= 1
+            ? line1ToCharOffset(res.nextContent, res.startLine)
+            : undefined;
+        onOpenFileByIdRef.current(target.id, jumpOffset);
+        setAppliedSuggestionKeys((prev) => {
+          const next = new Set(prev);
+          next.add(key);
+          return next;
+        });
+        return { ok: true };
+      },
+      onUndo: (_suggestion: SuggestEditPayload, key: string) => {
+        const applyFn = onApplyFileContentRef.current;
+        const snapshot = suggestionUndoMapRef.current.get(key);
+        if (!applyFn || !snapshot) return false;
+        applyFn(snapshot.fileId, snapshot.prevContent);
+        suggestionUndoMapRef.current.delete(key);
+        setAppliedSuggestionKeys((prev) => {
+          if (!prev.has(key)) return prev;
+          const next = new Set(prev);
+          next.delete(key);
+          return next;
+        });
+        return true;
+      },
+    }),
+    [appliedSuggestionKeys]
+  );
 
   // Preserve exact scroll position in Agent chat transcript with rAF-throttled auto-scroll.
   useEffect(() => {
@@ -326,8 +424,6 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
             onDeleteSession={(e, id) => void agent.handleDeleteSession(e, id)}
             hasMessages={aiMessages.length > 0}
             accessibleFileCount={accessibleFiles.length}
-            learnerLevel={agent.learnerMemory.level}
-            onCycleLearnerLevel={agent.handleCycleLearnerLevel}
             excludePatterns={excludePatterns}
             providerLabel={agent.activeProviderMeta.shortLabel}
             hasAgentKey={agent.hasAgentKey}
@@ -361,6 +457,7 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
                   files={accessibleFiles}
                   onOpenWikilink={onOpenWikilink}
                   onAskFollowUp={(p) => void agent.sendAiPrompt(p)}
+                  suggestionHandlers={suggestionHandlers}
                 />
 
                 {agent.toolEvents.length > 0 && (
@@ -400,6 +497,7 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
                           files={accessibleFiles}
                           onOpenWikilink={onOpenWikilink}
                           onAskFollowUp={(p) => void agent.sendAiPrompt(p)}
+                          suggestionHandlers={suggestionHandlers}
                           fontSize={13.5}
                         />
                       )}
@@ -410,6 +508,7 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
                           files={accessibleFiles}
                           onOpenWikilink={onOpenWikilink}
                           onAskFollowUp={(p) => void agent.sendAiPrompt(p)}
+                          suggestionHandlers={suggestionHandlers}
                           fontSize={13.5}
                         />
                       )}
@@ -494,6 +593,17 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
             onRemovePinnedFile={agent.removePinnedFile}
             contextScope={agent.contextScope}
             onChangeContextScope={agent.setContextScope}
+            includeProblems={agent.includeProblems}
+            onToggleProblems={onToggleProblems}
+            problemsReport={agent.problemsReport}
+            includeTerminal={agent.includeTerminal}
+            onToggleTerminal={onToggleTerminal}
+            terminalSnapshot={agent.terminalSnapshot}
+            agentMode={agent.agentMode}
+            onChangeAgentMode={agent.setAgentMode}
+            agentConfig={agent.agentConfig}
+            onSelectModel={agent.switchProviderAndModel}
+            onOpenAgentSettings={onOpenAgentSettings}
             loading={agent.loading}
             open={open}
             activeTabIsAi={activeTab === 'ai'}

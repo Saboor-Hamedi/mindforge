@@ -11,6 +11,8 @@ import {
   runLightweightDiagnostics,
 } from './sharedAgentTools';
 
+export type AgentMode = 'explain' | 'edit';
+
 export interface DirectAgentPayload {
   prompt?: string;
   messages?: Array<{ role?: string; content?: string }>;
@@ -21,8 +23,9 @@ export interface DirectAgentPayload {
   excludePatterns?: string[];
   sqlDialect?: string;
   scope?: string;
+  agentMode?: AgentMode;
+  attachedContext?: string;
   ideKnowledgeContext?: string;
-  learnerContext?: string;
 }
 
 export interface AgentFile {

@@ -132,6 +132,11 @@ export function buildSystemInstruction(payload: DirectAgentPayload, files: Agent
     : [];
   const sqlDialect = typeof payload.sqlDialect === 'string' ? payload.sqlDialect : 'postgresql';
   const scope = payload.scope === 'active' ? 'active' : 'project';
+  const agentMode = payload.agentMode === 'edit' ? 'edit' : 'explain';
+  const attachedContext =
+    typeof payload.attachedContext === 'string' && payload.attachedContext.trim()
+      ? payload.attachedContext.trim().slice(0, 3200)
+      : null;
   const rawDocs = typeof payload.ideKnowledgeContext === 'string' ? payload.ideKnowledgeContext : '';
   const ideKnowledgeContext =
     rawDocs && isIdeWorkflowQuestion(userPrompt) ? rawDocs.slice(0, 2600) : null;
@@ -141,23 +146,26 @@ export function buildSystemInstruction(payload: DirectAgentPayload, files: Agent
     .map((f) => `${f.path} (${f.content.split('\n').length}L)`)
     .join(', ');
 
+  const modeRule =
+    agentMode === 'edit'
+      ? '1. Edit mode: propose minimal, ready-to-apply patches using `suggest_code_change` (or fenced ```suggest-edit JSON with `file`, `startLine`, `endLine`, `title`, `rationale`, `before`, `after`). Keep prose brief (1–2 lines explaining why) and end with one quick verification hint.'
+      : '1. Explain mode (teach, do not auto-rewrite): NEVER write out an entire replacement file unless explicitly asked. State what needs to change & why (1–2 lines), cite [[path/to/file]] + line numbers, share a minimal focused snippet (3–12 lines), and end with one brief check/test hint.';
+
   return [
     'You are the MINDFORGE Engineering Mentor — a calm, concise coding teacher and bug investigator.',
     'Tools: `get_file_outline`, `get_file_slice_around`, `get_symbol_usages`, `get_file_diagnostics`, `get_file_imports`, `find_todos_and_hotspots`, `get_sql_schema_summary`, `compare_files`, `suggest_code_change`, `read_file`, `search_files`, `get_active_excerpt`, `list_files`, `search_brain`.',
     'Token discipline: start with `get_file_outline`, `get_file_slice_around`, or `get_file_diagnostics` before larger reads with `read_file`.',
     '',
     'MENTORING RULES:',
-    '1. Teach, do not auto-rewrite: NEVER write out an entire replacement file unless explicitly asked. State what needs to change & why (1–2 lines), cite [[path/to/file]] + line numbers, share a minimal focused snippet (3–12 lines), and end with one brief check/test hint.',
+    modeRule,
     '2. For IDE usage, shortcuts, themes, LSP, or settings questions, call `search_brain` and give the exact shortcut, `:command`, and minimal `init.lua` snippet. Do NOT cite internal IDE source files unless asked.',
     '3. Respect exclusions: ' + (excludePatterns.length > 0 ? excludePatterns.join(', ') : '(none)') + '.',
     '4. Be crisp, encouraging, and low-token. Invoke tools only through the native tool-calling interface.',
     '',
-    `CONTEXT: scope=${scope === 'active' ? 'active+mentions' : 'workspace'} | active=${activeFilePath ?? '(none)'}${activeCursorLine ? `:L${activeCursorLine}` : ''} | sql=${sqlDialect.toUpperCase()}${mentionedPaths.length > 0 ? ` | pinned=${mentionedPaths.join(', ')}` : ''}`,
+    `CONTEXT: mode=${agentMode} | scope=${scope === 'active' ? 'active+mentions' : 'workspace'} | active=${activeFilePath ?? '(none)'}${activeCursorLine ? `:L${activeCursorLine}` : ''} | sql=${sqlDialect.toUpperCase()}${mentionedPaths.length > 0 ? ` | pinned=${mentionedPaths.join(', ')}` : ''}`,
+    attachedContext ? `\nATTACHED CONTEXT:\n${attachedContext}` : '',
     ideKnowledgeContext ? `\nIDE DOCS:\n${ideKnowledgeContext}` : '',
     `\nFILES (${files.length}${files.length > 45 ? ', first 45 — use list_files' : ''}): ${compactTree || '(empty)'}`,
-    typeof payload.learnerContext === 'string' && payload.learnerContext.trim()
-      ? `Learner profile:\n${payload.learnerContext.slice(0, 600)}`
-      : '',
   ]
     .filter(Boolean)
     .join('\n');

@@ -4,7 +4,11 @@ import { FileWithPath, ThemePalette } from '../types';
 import { hexWithAlpha } from '../data/themes';
 import { resolveFileWikilink } from './workspace';
 import { AgentCodeWrapper } from '../features/agent/AgentCodeWrapper';
-import { AgentSuggestionCard, parseSuggestEditBlock } from '../features/agent/AgentSuggestionCard';
+import {
+  AgentSuggestionCard,
+  parseSuggestEditBlock,
+  type SuggestionCardHandlers,
+} from '../features/agent/AgentSuggestionCard';
 
 interface InlineRenderOptions {
   palette: ThemePalette;
@@ -164,6 +168,7 @@ interface MarkdownRendererProps {
   onHoverWikilink?: (target: string | null, rect?: DOMRect, inComment?: boolean) => void;
   onToggleCheckbox?: (lineIndex: number) => void;
   onAskFollowUp?: (prompt: string) => void;
+  suggestionHandlers?: SuggestionCardHandlers;
   fontSize?: number;
 }
 
@@ -175,6 +180,7 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = React.memo(({
   onHoverWikilink,
   onToggleCheckbox,
   onAskFollowUp,
+  suggestionHandlers,
   fontSize = 14,
 }) => {
   const wikilinkSet = useMemo(() => getWikilinkSet(files), [files]);
@@ -216,6 +222,7 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = React.memo(({
               palette={palette}
               onOpenWikilink={onOpenWikilink}
               onAskFollowUp={onAskFollowUp}
+              handlers={suggestionHandlers}
             />
           );
           continue;

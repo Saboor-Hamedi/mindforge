@@ -18,6 +18,7 @@ interface AgentHeaderMenuProps {
   anchorRef: React.RefObject<HTMLElement | null>;
   palette: ThemePalette;
   providerLabel: string;
+  accessibleFileCount?: number;
   hasMessages: boolean;
   onClearSession: () => void;
   onOpenAgentSettings?: () => void;
@@ -30,6 +31,7 @@ export const AgentHeaderMenu: React.FC<AgentHeaderMenuProps> = ({
   anchorRef,
   palette,
   providerLabel,
+  accessibleFileCount,
   hasMessages,
   onClearSession,
   onOpenAgentSettings,
@@ -51,6 +53,7 @@ export const AgentHeaderMenu: React.FC<AgentHeaderMenuProps> = ({
       list.push({
         id: 'excludes',
         label: 'Excluded Files',
+        hint: accessibleFileCount !== undefined ? `${accessibleFileCount} files` : undefined,
         icon: <EyeOff className="h-3.5 w-3.5" />,
         onSelect: onOpenExcludeSettings,
       });

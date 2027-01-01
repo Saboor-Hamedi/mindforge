@@ -3,14 +3,28 @@
  * @description Isolated, ultra-lightweight composer input for the Engineering Mentor.
  * Owns its own `prompt` state so keystrokes NEVER re-render the chat transcript,
  * Markdown blocks, or parent `RightInspector`—even while the Mentor is actively streaming.
+ * Includes a borderless context attach strip (Active file, Problems, Terminal output),
+ * removable attached chips, an Explain/Edit mode toggle, and a quick model switcher.
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUp, Square } from 'lucide-react';
+import {
+  AlertCircle,
+  ArrowUp,
+  FileCode2,
+  Square,
+  Terminal,
+  X,
+} from 'lucide-react';
 import type { FileWithPath, ThemePalette } from '../../types';
+import type { WorkspaceProblemsReport } from '../diagnostics/workspaceDiagnostics';
 import { hexWithAlpha } from '../../data/themes';
 import { getLanguageBadge } from '../../utils/workspace';
 import { getDropdownSurfaceStyle } from '../../components/ui';
 import { countLinesFast } from './mentorMemory';
+import type { AgentConfigState, AgentProviderId } from './agentConfig';
+import type { AgentMode } from './directAgentTools';
+import type { TerminalContextSnapshot } from './terminalContextStore';
+import { AgentModelQuickSwitch } from './AgentModelQuickSwitch';
 
 export interface AgentComposerProps {
   palette: ThemePalette;
@@ -21,6 +35,17 @@ export interface AgentComposerProps {
   onRemovePinnedFile: (filePath: string) => void;
   contextScope: 'project' | 'active';
   onChangeContextScope: (scope: 'project' | 'active') => void;
+  includeProblems: boolean;
+  onToggleProblems: () => void;
+  problemsReport: WorkspaceProblemsReport | null;
+  includeTerminal: boolean;
+  onToggleTerminal: () => void;
+  terminalSnapshot: TerminalContextSnapshot;
+  agentMode: AgentMode;
+  onChangeAgentMode: (mode: AgentMode) => void;
+  agentConfig: AgentConfigState;
+  onSelectModel: (providerId: AgentProviderId, model: string) => void;
+  onOpenAgentSettings?: () => void;
   loading: boolean;
   open: boolean;
   activeTabIsAi: boolean;
@@ -51,13 +76,24 @@ function renderHighlightedPrompt(text: string, accent: string, accentBg: string)
 export const AgentComposer: React.FC<AgentComposerProps> = React.memo(
   ({
     palette,
-    activeFileAccessible: _activeFileAccessible,
+    activeFileAccessible,
     accessibleFiles,
     pinnedPaths,
     onTogglePinFile,
-    onRemovePinnedFile: _onRemovePinnedFile,
+    onRemovePinnedFile,
     contextScope: _contextScope,
     onChangeContextScope: _onChangeContextScope,
+    includeProblems,
+    onToggleProblems,
+    problemsReport,
+    includeTerminal,
+    onToggleTerminal,
+    terminalSnapshot,
+    agentMode,
+    onChangeAgentMode,
+    agentConfig,
+    onSelectModel,
+    onOpenAgentSettings,
     loading,
     open,
     activeTabIsAi,
@@ -69,6 +105,12 @@ export const AgentComposer: React.FC<AgentComposerProps> = React.memo(
     const [mentionFilter, setMentionFilter] = useState('');
     const composerRef = useRef<HTMLTextAreaElement | null>(null);
     const resizeRafRef = useRef<number | null>(null);
+
+    const activeFilePinned = Boolean(activeFileAccessible && pinnedPaths.includes(activeFileAccessible.path));
+    const problemCount = (problemsReport?.errorCount ?? 0) + (problemsReport?.warningCount ?? 0);
+    const hasErrors = (problemsReport?.errorCount ?? 0) > 0;
+    const hasTerminalData = Boolean(terminalSnapshot.lastCommand || terminalSnapshot.outputTail);
+    const terminalErrored = terminalSnapshot.hasError;
 
     // Focus composer immediately when opening the Agent tab (with rAF fallback if DOM is still transitioning)
     useEffect(() => {
@@ -86,9 +128,6 @@ export const AgentComposer: React.FC<AgentComposerProps> = React.memo(
       let timer = 0;
       const raf = window.requestAnimationFrame(() => {
         if (focusNow()) return;
-        // The right pane can finish mounting after this effect on slower frames.
-        // Retry only while focus has not moved to a different control, so this
-        // fallback cannot steal focus from an intentional click elsewhere.
         timer = window.setTimeout(() => {
           if (document.activeElement === activeAtOpen || document.activeElement === document.body) {
             focusNow();
@@ -165,8 +204,10 @@ export const AgentComposer: React.FC<AgentComposerProps> = React.memo(
       });
     };
 
+    const hasAttachedExtra = pinnedPaths.length > 0 || includeProblems || includeTerminal;
+
     return (
-      <div className="relative shrink-0 p-3 pt-2">
+      <div className="relative shrink-0 p-3 pt-1.5">
         {mentionPickerOpen && (
           <div
             className="mf-popover-up absolute right-3 bottom-full left-3 z-30 mb-1.5 overflow-hidden rounded-[10px]"
@@ -231,8 +272,122 @@ export const AgentComposer: React.FC<AgentComposerProps> = React.memo(
           </div>
         )}
 
+        {/* Active context attach bar — compact borderless ghost triggers */}
+        <div className="mb-1.5 flex flex-wrap items-center gap-1 px-0.5">
+          {activeFileAccessible && (
+            <button
+              type="button"
+              onClick={() => onTogglePinFile(activeFileAccessible.path)}
+              data-tooltip={activeFilePinned ? 'Detach active file' : `Attach ${activeFileAccessible.path}`}
+              data-tooltip-pos="top"
+              className="inline-flex h-6 max-w-[145px] cursor-pointer items-center gap-1 rounded-[6px] px-1.5 text-[10.5px] font-medium transition-colors hover:bg-[var(--mf-hover-strong)]"
+              style={{
+                backgroundColor: activeFilePinned ? hexWithAlpha(palette.accent, 0.14) : 'transparent',
+                color: activeFilePinned ? palette.accent : palette.muted,
+              }}
+            >
+              <FileCode2 className="h-3 w-3 shrink-0" />
+              <span className="truncate">{activeFileAccessible.name}</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={onToggleProblems}
+            disabled={!includeProblems && problemCount === 0}
+            data-tooltip={
+              includeProblems
+                ? 'Detach workspace problems'
+                : problemCount > 0
+                  ? `Attach ${problemCount} diagnostic${problemCount === 1 ? '' : 's'}`
+                  : 'No active problems'
+            }
+            data-tooltip-pos="top"
+            className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-[6px] px-1.5 text-[10.5px] font-medium transition-colors hover:bg-[var(--mf-hover-strong)] disabled:cursor-default disabled:opacity-45"
+            style={{
+              backgroundColor: includeProblems
+                ? hexWithAlpha(hasErrors ? '#F43F5E' : '#F59E0B', 0.15)
+                : 'transparent',
+              color: includeProblems
+                ? hasErrors
+                  ? palette.isLight ? '#BE123C' : '#FDA4AF'
+                  : palette.isLight ? '#B45309' : '#FCD34D'
+                : hasErrors
+                  ? palette.isLight ? '#BE123C' : '#FB7185'
+                  : palette.muted,
+            }}
+          >
+            <AlertCircle className="h-3 w-3 shrink-0" />
+            <span className="tabular-nums">
+              Problems{problemCount > 0 ? ` ${problemCount}` : ''}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onToggleTerminal}
+            disabled={!includeTerminal && !hasTerminalData}
+            data-tooltip={
+              includeTerminal
+                ? 'Detach terminal output'
+                : hasTerminalData
+                  ? `Attach latest terminal output${terminalSnapshot.exitCode !== null ? ` (exit ${terminalSnapshot.exitCode})` : ''}`
+                  : 'No terminal output captured yet'
+            }
+            data-tooltip-pos="top"
+            className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-[6px] px-1.5 text-[10.5px] font-medium transition-colors hover:bg-[var(--mf-hover-strong)] disabled:cursor-default disabled:opacity-45"
+            style={{
+              backgroundColor: includeTerminal
+                ? hexWithAlpha(terminalErrored ? '#F43F5E' : palette.accent, 0.15)
+                : 'transparent',
+              color: includeTerminal
+                ? terminalErrored
+                  ? palette.isLight ? '#BE123C' : '#FDA4AF'
+                  : palette.accent
+                : terminalErrored
+                  ? palette.isLight ? '#BE123C' : '#FB7185'
+                  : palette.muted,
+            }}
+          >
+            <Terminal className="h-3 w-3 shrink-0" />
+            <span>
+              Terminal
+              {terminalSnapshot.exitCode !== null && terminalSnapshot.exitCode !== 0
+                ? ` · ${terminalSnapshot.exitCode}`
+                : ''}
+            </span>
+          </button>
+
+          {hasAttachedExtra && pinnedPaths.length > 0 && (
+            <>
+              {pinnedPaths
+                .filter((p) => p !== activeFileAccessible?.path)
+                .map((p) => {
+                  const name = p.split('/').pop() ?? p;
+                  return (
+                    <button
+                      key={p}
+                      type="button"
+                      onClick={() => onRemovePinnedFile(p)}
+                      data-tooltip={`Remove ${p}`}
+                      data-tooltip-pos="top"
+                      className="inline-flex h-6 max-w-[140px] cursor-pointer items-center gap-1 rounded-[6px] px-1.5 text-[10.5px] font-medium transition-opacity hover:opacity-80"
+                      style={{
+                        backgroundColor: hexWithAlpha(palette.accent, 0.12),
+                        color: palette.accent,
+                      }}
+                    >
+                      <span className="truncate">@{name}</span>
+                      <X className="h-2.5 w-2.5 shrink-0 opacity-75" />
+                    </button>
+                  );
+                })}
+            </>
+          )}
+        </div>
+
         <div
-          className="flex items-end gap-2 rounded-[12px] p-2 transition-colors"
+          className="rounded-[12px] p-2 pb-1.5 transition-colors"
           style={{
             backgroundColor: palette.surface,
             border: `1px solid ${
@@ -243,73 +398,113 @@ export const AgentComposer: React.FC<AgentComposerProps> = React.memo(
               : '0 4px 16px -6px rgba(0, 0, 0, 0.35)',
           }}
         >
-          <div className="relative min-w-0 flex-1 px-1.5 py-1">
-            {/* Inline highlight mirror behind transparent textarea */}
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-x-1.5 inset-y-1 max-h-36 overflow-hidden whitespace-pre-wrap break-words text-[13px] leading-[1.55]"
-              style={{ color: palette.text }}
-            >
-              {renderHighlightedPrompt(prompt, palette.accent, hexWithAlpha(palette.accent, 0.16))}
-              {prompt.endsWith('\n') ? ' ' : ''}
+          <div className="flex items-end gap-2">
+            <div className="relative min-w-0 flex-1 px-1.5 py-1">
+              {/* Inline highlight mirror behind transparent textarea */}
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-1.5 inset-y-1 max-h-36 overflow-hidden whitespace-pre-wrap break-words text-[13px] leading-[1.55]"
+                style={{ color: palette.text }}
+              >
+                {renderHighlightedPrompt(prompt, palette.accent, hexWithAlpha(palette.accent, 0.16))}
+                {prompt.endsWith('\n') ? ' ' : ''}
+              </div>
+              <textarea
+                ref={composerRef}
+                rows={2}
+                value={prompt}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setPrompt(val);
+                  scheduleResize();
+                  if (val.endsWith(' @') || val === '@') {
+                    setMentionPickerOpen(true);
+                    setMentionFilter('');
+                  }
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    if (e.nativeEvent.isComposing || loading) return;
+                    e.preventDefault();
+                    handleSubmit();
+                  }
+                }}
+                placeholder={
+                  agentMode === 'edit'
+                    ? 'Describe the change to patch… Type @ to mention a file'
+                    : 'Ask anything… Type @ to mention a file'
+                }
+                className="relative max-h-36 w-full resize-none bg-transparent text-[13px] leading-[1.55] outline-none placeholder:opacity-50"
+                style={{
+                  color: prompt.includes('@') ? 'transparent' : palette.text,
+                  caretColor: palette.text,
+                }}
+              />
             </div>
-            <textarea
-              ref={composerRef}
-              rows={2}
-              value={prompt}
-              onChange={(e) => {
-                const val = e.target.value;
-                setPrompt(val);
-                scheduleResize();
-                if (val.endsWith(' @') || val === '@') {
-                  setMentionPickerOpen(true);
-                  setMentionFilter('');
-                }
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey) {
-                  // Let IME composition finish, and keep Enter available for a
-                  // newline while the current Agent response is streaming.
-                  if (e.nativeEvent.isComposing || loading) return;
-                  e.preventDefault();
-                  handleSubmit();
-                }
-              }}
-              placeholder="What can I help you with? Type @ to mention a file"
-              className="relative max-h-36 w-full resize-none bg-transparent text-[13px] leading-[1.55] outline-none placeholder:opacity-50"
-              style={{
-                color: prompt.includes('@') ? 'transparent' : palette.text,
-                caretColor: palette.text,
-              }}
-            />
+
+            {loading ? (
+              <button
+                type="button"
+                onClick={onStopStreaming}
+                data-tooltip="Stop"
+                data-tooltip-pos="top"
+                aria-label="Stop response"
+                className="mb-0.5 flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-[8px] bg-rose-500/20 text-rose-300 transition-colors hover:bg-rose-500/30"
+              >
+                <Square className="h-3 w-3 fill-current" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={!prompt.trim()}
+                onClick={handleSubmit}
+                data-tooltip="Send"
+                data-shortcut="Enter"
+                data-tooltip-pos="top"
+                aria-label="Send message"
+                className="mb-0.5 flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-[8px] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-30"
+                style={{ backgroundColor: palette.accent, color: palette.bg }}
+              >
+                <ArrowUp className="h-3.5 w-3.5" />
+              </button>
+            )}
           </div>
 
-          {loading ? (
-            <button
-              type="button"
-              onClick={onStopStreaming}
-              data-tooltip="Stop"
-              data-tooltip-pos="top"
-              aria-label="Stop response"
-              className="mb-0.5 flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-[8px] bg-rose-500/20 text-rose-300 transition-colors hover:bg-rose-500/30"
-            >
-              <Square className="h-3 w-3 fill-current" />
-            </button>
-          ) : (
-            <button
-              type="button"
-              disabled={!prompt.trim()}
-              onClick={handleSubmit}
-              data-tooltip="Send"
-              data-shortcut="Enter"
-              data-tooltip-pos="top"
-              aria-label="Send message"
-              className="mb-0.5 flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-[8px] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-30"
-              style={{ backgroundColor: palette.accent, color: palette.bg }}
-            >
-              <ArrowUp className="h-3.5 w-3.5" />
-            </button>
-          )}
+          {/* Subtle bottom mode & model bar */}
+          <div className="mt-1 flex items-center justify-between gap-2 px-0.5 pt-0.5">
+            <div className="inline-flex items-center gap-0.5" role="group" aria-label="Agent mode">
+              {(['explain', 'edit'] as const).map((mode) => {
+                const active = agentMode === mode;
+                return (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() => onChangeAgentMode(mode)}
+                    data-tooltip={
+                      mode === 'edit'
+                        ? 'Edit mode: focused diff patches ready to apply'
+                        : 'Explain mode: concise mentoring and walkthroughs'
+                    }
+                    data-tooltip-pos="top"
+                    className="h-6 cursor-pointer rounded-[6px] px-2 text-[10.5px] font-medium capitalize transition-colors hover:bg-[var(--mf-hover-strong)]"
+                    style={{
+                      backgroundColor: active ? hexWithAlpha(palette.accent, 0.14) : 'transparent',
+                      color: active ? palette.accent : palette.muted,
+                    }}
+                  >
+                    {mode}
+                  </button>
+                );
+              })}
+            </div>
+
+            <AgentModelQuickSwitch
+              palette={palette}
+              agentConfig={agentConfig}
+              onSelectModel={onSelectModel}
+              onOpenAgentSettings={onOpenAgentSettings}
+            />
+          </div>
         </div>
       </div>
     );

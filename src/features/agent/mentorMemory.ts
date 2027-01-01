@@ -1,77 +1,8 @@
 /**
  * @file src/features/agent/mentorMemory.ts
- * @description Per-project learner memory (skill level, active goal, topics practiced)
- * plus fast FNV-1a file hashing for delta-only AI Mentor payloads and cached line counts.
+ * @description Fast FNV-1a file hashing and delta-only project payload builder
+ * plus O(n) line counting for the AI Agent.
  */
-
-export type LearnerLevel = 'beginner' | 'intermediate' | 'advanced';
-
-export interface MentorLearnerMemory {
-  level: LearnerLevel;
-  activeGoal: string;
-  topics: string[];
-  updatedAt: number;
-}
-
-const STORAGE_KEY_PREFIX = 'mindforge_mentor_memory_v1:';
-
-export const DEFAULT_LEARNER_MEMORY: MentorLearnerMemory = {
-  level: 'intermediate',
-  activeGoal: '',
-  topics: [],
-  updatedAt: 0,
-};
-
-function memoryKey(workspaceId: string): string {
-  return `${STORAGE_KEY_PREFIX}${workspaceId || 'default'}`;
-}
-
-export function loadMentorMemory(workspaceId: string): MentorLearnerMemory {
-  if (typeof window === 'undefined') return { ...DEFAULT_LEARNER_MEMORY };
-  try {
-    const raw = window.localStorage.getItem(memoryKey(workspaceId));
-    if (!raw) return { ...DEFAULT_LEARNER_MEMORY };
-    const parsed = JSON.parse(raw) as Partial<MentorLearnerMemory>;
-    const level: LearnerLevel =
-      parsed.level === 'beginner' || parsed.level === 'intermediate' || parsed.level === 'advanced'
-        ? parsed.level
-        : 'intermediate';
-    return {
-      level,
-      activeGoal: typeof parsed.activeGoal === 'string' ? parsed.activeGoal.slice(0, 220) : '',
-      topics: Array.isArray(parsed.topics)
-        ? parsed.topics.filter((t): t is string => typeof t === 'string').slice(0, 12)
-        : [],
-      updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : 0,
-    };
-  } catch {
-    return { ...DEFAULT_LEARNER_MEMORY };
-  }
-}
-
-export function saveMentorMemory(workspaceId: string, memory: MentorLearnerMemory): void {
-  if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(
-      memoryKey(workspaceId),
-      JSON.stringify({
-        ...memory,
-        activeGoal: memory.activeGoal.slice(0, 220),
-        topics: memory.topics.slice(0, 12),
-        updatedAt: Date.now(),
-      })
-    );
-  } catch {
-    // ignore storage quota errors
-  }
-}
-
-export function formatLearnerMemoryForPrompt(memory: MentorLearnerMemory): string {
-  const parts: string[] = [`Learner level: ${memory.level}`];
-  if (memory.activeGoal.trim()) parts.push(`Current goal: ${memory.activeGoal.trim()}`);
-  if (memory.topics.length > 0) parts.push(`Topics practicing: ${memory.topics.join(', ')}`);
-  return parts.join('\n');
-}
 
 /**
  * Fast, collision-resistant FNV-1a 32-bit content hash for delta payload diffing.

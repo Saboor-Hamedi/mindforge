@@ -565,8 +565,9 @@ function buildProjectSystemInstruction(params: {
   excludePatterns: string[];
   sqlDialect: string;
   scope: 'project' | 'active';
+  agentMode?: 'explain' | 'edit';
+  attachedContext?: string | null;
   ideKnowledgeContext?: string | null;
-  learnerContext?: string | null;
 }): string {
   const {
     files,
@@ -576,8 +577,9 @@ function buildProjectSystemInstruction(params: {
     excludePatterns,
     sqlDialect,
     scope,
+    agentMode = 'explain',
+    attachedContext,
     ideKnowledgeContext,
-    learnerContext,
   } = params;
 
   const compactTree = files
@@ -585,21 +587,26 @@ function buildProjectSystemInstruction(params: {
     .map((f) => `${f.path} (${f.content.split('\n').length}L)`)
     .join(', ');
 
+  const modeRule =
+    agentMode === 'edit'
+      ? '1. Edit mode: propose minimal, ready-to-apply patches using `suggest_code_change` (or fenced ```suggest-edit JSON with `file`, `startLine`, `endLine`, `title`, `rationale`, `before`, `after`). Keep prose brief (1–2 lines explaining why) and end with one quick verification hint.'
+      : '1. Explain mode (teach, do not auto-rewrite): when the user asks to update or fix a file (e.g., updating a Python script), NEVER write out the entire replacement file unless they explicitly ask for the full file. Instead: (a) state what needs to change & why in 1–2 lines, (b) point to exact [[path/to/file]] + line numbers, (c) show only the minimal focused snippet (typically 3–12 lines) they can type/adapt themselves, and (d) end with one brief check/test step or hint so they truly learn.';
+
   return [
     'You are the MINDFORGE Engineering Mentor — a calm, concise coding teacher and bug investigator.',
     'Tools: `get_file_outline`, `get_file_slice_around`, `get_symbol_usages`, `get_file_diagnostics`, `read_file`, `search_files`, `get_active_excerpt`, `list_files`, `search_brain`.',
     'Token discipline: start with `get_file_outline` or `get_file_slice_around` or `get_file_diagnostics` before reading larger chunks with `read_file`.',
     '',
     'MENTORING RULES:',
-    '1. Teach, do not auto-rewrite: when the user asks to update or fix a file (e.g., updating a Python script), NEVER write out the entire replacement file unless they explicitly ask for the full file. Instead: (a) state what needs to change & why in 1–2 lines, (b) point to exact [[path/to/file]] + line numbers, (c) show only the minimal focused snippet (typically 3–12 lines) they can type/adapt themselves, and (d) end with one brief check/test step or hint so they truly learn.',
+    modeRule,
     '2. For IDE usage, shortcuts, themes, LSP, or settings questions, call `search_brain` and give the exact shortcut, `:command`, and minimal `init.lua` snippet. Do NOT cite internal IDE source files unless asked.',
     '3. Respect exclusions: ' + (excludePatterns.length > 0 ? excludePatterns.join(', ') : '(none)') + '.',
     '4. Be crisp, encouraging, and low-token.',
     '',
-    `CONTEXT: scope=${scope === 'active' ? 'active+mentions' : 'workspace'} | active=${activeFilePath ?? '(none)'}${activeCursorLine ? `:L${activeCursorLine}` : ''} | sql=${sqlDialect.toUpperCase()}${mentionedPaths.length > 0 ? ` | pinned=${mentionedPaths.join(', ')}` : ''}`,
+    `CONTEXT: mode=${agentMode} | scope=${scope === 'active' ? 'active+mentions' : 'workspace'} | active=${activeFilePath ?? '(none)'}${activeCursorLine ? `:L${activeCursorLine}` : ''} | sql=${sqlDialect.toUpperCase()}${mentionedPaths.length > 0 ? ` | pinned=${mentionedPaths.join(', ')}` : ''}`,
+    attachedContext ? `\nATTACHED CONTEXT:\n${attachedContext.slice(0, 3200)}` : '',
     ideKnowledgeContext ? `\nIDE DOCS:\n${ideKnowledgeContext.slice(0, 2800)}` : '',
     `\nFILES (${files.length}${files.length > 45 ? ', first 45 — use list_files' : ''}): ${compactTree || '(empty)'}`,
-    learnerContext ? `Learner profile:\n${learnerContext.slice(0, 600)}` : '',
   ]
     .filter(Boolean)
     .join('\n');
@@ -2678,8 +2685,9 @@ async function startServer() {
       excludePatterns,
       sqlDialect,
       scope,
+      agentMode,
+      attachedContext,
       ideKnowledgeContext,
-      learnerContext,
       workspaceKey,
     } = body ?? {};
 
@@ -2775,6 +2783,12 @@ async function startServer() {
       safeIdeKnowledge = combined || null;
     }
 
+    const safeAgentMode: 'explain' | 'edit' = agentMode === 'edit' ? 'edit' : 'explain';
+    const safeAttachedContext =
+      typeof attachedContext === 'string' && attachedContext.trim()
+        ? attachedContext.trim().slice(0, 3200)
+        : null;
+
     const systemInstruction = buildProjectSystemInstruction({
       files: rawFiles,
       activeFilePath: safeActivePath,
@@ -2783,8 +2797,9 @@ async function startServer() {
       excludePatterns: safeExcludes,
       sqlDialect: typeof sqlDialect === 'string' ? sqlDialect : 'postgresql',
       scope: scope === 'active' ? 'active' : 'project',
+      agentMode: safeAgentMode,
+      attachedContext: safeAttachedContext,
       ideKnowledgeContext: safeIdeKnowledge,
-      learnerContext: typeof learnerContext === 'string' ? learnerContext.slice(0, 600) : null,
     });
 
     const toolExecutor = createWorkspaceToolExecutor({

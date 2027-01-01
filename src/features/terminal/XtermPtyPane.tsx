@@ -12,6 +12,7 @@ import { MINDFORGE_DRAG_MIME } from '../../utils/dragBus';
 import { TerminalSearchBar, type TerminalSearchOptions } from './TerminalSearchBar';
 import { TerminalPaneOverlays, type TerminalExitInfo } from './TerminalPaneOverlays';
 import { registerActivePtyHandle } from './ptyCommandBus';
+import { recordTerminalExit, recordTerminalOutput } from '../agent/terminalContextStore';
 
 export interface XtermRestartRequest {
   seq: number;
@@ -428,6 +429,7 @@ export const XtermPtyPane: React.FC<XtermPtyPaneProps> = React.memo(({
                 window.clearTimeout(bootFallbackTimer);
                 bootFallbackTimer = null;
               }
+              recordTerminalOutput(chunk);
               // Zero-overhead direct write for interactive keystrokes; watermark backpressure only on large bursts (>4KB)
               if (chunk.length <= 4096 && !ptyPausedRef.current) {
                 term.write(chunk);
@@ -467,6 +469,7 @@ export const XtermPtyPane: React.FC<XtermPtyPaneProps> = React.memo(({
               bootFallbackTimer = null;
             }
             term.write(`\r\n\x1b[2m[process exited${code !== null ? ` with code ${code}` : ''}]\x1b[0m\r\n`);
+            recordTerminalExit(code);
             setExitInfo({ code });
             onExitRef.current?.(code);
           }),

@@ -1,13 +1,12 @@
 /**
  * @file src/features/agent/AgentSessionHeader.tsx
- * @description Clean, borderless session switcher, search dropdown, learner level toggle,
- * exclusion badge, and Agent settings menu header for the Mentor tab.
+ * @description Clean, minimal session switcher, search dropdown, optional exclusion badge,
+ * and Agent menu header for the AI Agent tab.
  * @calledBy src/components/RightInspector.tsx
  */
 import React, { useRef, useState } from 'react';
 import {
   ChevronDown,
-  FolderKanban,
   History,
   Loader2,
   Pin,
@@ -23,7 +22,6 @@ import { hexWithAlpha } from '../../data/themes';
 import { DropdownContainer } from '../../components/ui';
 import { AgentHeaderMenu } from './AgentHeaderMenu';
 import { AgentSessionMeta } from './agentSessionsClient';
-import { LearnerLevel } from './mentorMemory';
 
 interface AgentSessionHeaderProps {
   palette: ThemePalette;
@@ -41,8 +39,6 @@ interface AgentSessionHeaderProps {
   onDeleteSession: (e: React.MouseEvent, id: string) => void;
   hasMessages: boolean;
   accessibleFileCount: number;
-  learnerLevel: LearnerLevel;
-  onCycleLearnerLevel: () => void;
   excludePatterns: string[];
   providerLabel: string;
   hasAgentKey: boolean;
@@ -66,8 +62,6 @@ export const AgentSessionHeader: React.FC<AgentSessionHeaderProps> = React.memo(
   onDeleteSession,
   hasMessages,
   accessibleFileCount,
-  learnerLevel,
-  onCycleLearnerLevel,
   excludePatterns,
   providerLabel,
   hasAgentKey,
@@ -80,15 +74,17 @@ export const AgentSessionHeader: React.FC<AgentSessionHeaderProps> = React.memo(
 
   return (
     <div
-      className="relative flex shrink-0 items-center justify-between gap-2 px-3 py-1.5 text-[11px]"
-      style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, palette.isLight ? 0.3 : 0.2)}` }}
+      className="relative flex h-9 shrink-0 items-center justify-between gap-2 px-2.5 text-[11.5px]"
+      style={{ borderBottom: `1px solid ${hexWithAlpha(palette.border, palette.isLight ? 0.24 : 0.16)}` }}
     >
-      <div ref={sessionDropdownRef} className="relative flex min-w-0 flex-1 items-center gap-1.5">
+      {/* Left: Session switcher */}
+      <div ref={sessionDropdownRef} className="relative flex min-w-0 flex-1 items-center">
         <button
           type="button"
           onClick={() => onSetSessionDropdownOpen((v) => !v)}
-          data-tooltip="Switch or search saved sessions"
-          className="flex max-w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-left transition-colors hover:bg-[var(--mf-hover)]"
+          data-tooltip="Switch or search sessions"
+          data-tooltip-sub={`${accessibleFileCount} workspace file${accessibleFileCount === 1 ? '' : 's'} indexed`}
+          className="flex max-w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-[7px] px-2 py-1 text-left transition-colors hover:bg-[var(--mf-hover)]"
           style={{
             backgroundColor: sessionDropdownOpen
               ? hexWithAlpha(palette.text, palette.isLight ? 0.055 : 0.07)
@@ -96,11 +92,14 @@ export const AgentSessionHeader: React.FC<AgentSessionHeaderProps> = React.memo(
             color: palette.text,
           }}
         >
-          <History className="h-3.5 w-3.5 shrink-0 opacity-75" style={{ color: palette.text }} />
-          <span className="truncate font-medium">
+          <History className="h-3.5 w-3.5 shrink-0 opacity-65" style={{ color: palette.text }} />
+          <span className="truncate font-medium tracking-[-0.01em]">
             {activeSessionMeta?.title || (hasMessages ? 'Current session' : 'New session')}
           </span>
-          <ChevronDown className="h-3 w-3 shrink-0 opacity-50" />
+          <ChevronDown
+            className="h-3 w-3 shrink-0 opacity-45 transition-transform"
+            style={{ transform: sessionDropdownOpen ? 'rotate(180deg)' : 'none' }}
+          />
         </button>
 
         <DropdownContainer
@@ -145,7 +144,7 @@ export const AgentSessionHeader: React.FC<AgentSessionHeaderProps> = React.memo(
             <div className="px-3 py-3 text-[11px] opacity-75" style={{ color: palette.muted }}>
               {sessionSearchQuery.trim()
                 ? `No sessions matching "${sessionSearchQuery.trim()}"`
-                : 'No saved sessions yet — send a prompt to start one.'}
+                : 'No saved sessions yet.'}
             </div>
           ) : (
             sessions.map((s) => {
@@ -220,47 +219,31 @@ export const AgentSessionHeader: React.FC<AgentSessionHeaderProps> = React.memo(
             })
           )}
         </DropdownContainer>
-
-        <span className="hidden shrink-0 items-center gap-1.5 text-[11px] sm:inline-flex" style={{ color: palette.muted }}>
-          <span aria-hidden="true" className="opacity-45">·</span>
-          <span className="inline-flex items-center gap-1 font-mono text-[10.5px] tabular-nums opacity-85">
-            <FolderKanban className="h-3 w-3 shrink-0 opacity-80" style={{ color: palette.muted }} />
-            {accessibleFileCount}f
-          </span>
-          <span aria-hidden="true" className="opacity-45">·</span>
-          <button
-            type="button"
-            onClick={onCycleLearnerLevel}
-            data-tooltip="Mentor level (click to cycle)"
-            data-tooltip-sub={`Currently: ${learnerLevel}`}
-            className="cursor-pointer rounded px-1 py-0.5 text-[11px] font-medium capitalize transition-colors hover:bg-[var(--mf-hover)]"
-            style={{ color: hexWithAlpha(palette.accent, 0.92) }}
-          >
-            {learnerLevel}
-          </button>
-          {excludePatterns.length > 0 && (
-            <button
-              type="button"
-              onClick={onOpenExcludeSettings}
-              data-tooltip="Excluded from Agent & Search"
-              data-tooltip-sub={excludePatterns.join(', ')}
-              className="inline-flex cursor-pointer items-center gap-0.5 transition-colors hover:underline"
-              style={{ color: palette.muted }}
-            >
-              <ShieldCheck className="h-3 w-3 text-emerald-400" />
-              <span className="font-mono text-[10.5px] tabular-nums">{excludePatterns.length}</span>
-            </button>
-          )}
-        </span>
       </div>
 
-      <div className="flex shrink-0 items-center gap-1">
+      {/* Right: Quiet action controls */}
+      <div className="flex shrink-0 items-center gap-0.5">
+        {excludePatterns.length > 0 && onOpenExcludeSettings && (
+          <button
+            type="button"
+            onClick={onOpenExcludeSettings}
+            data-tooltip="Excluded from Agent & Search"
+            data-tooltip-sub={excludePatterns.join(', ')}
+            aria-label="Excluded files"
+            className="flex h-6 cursor-pointer items-center gap-1 rounded-[6px] px-1.5 text-[10.5px] opacity-75 transition-colors hover:bg-[var(--mf-hover-strong)] hover:opacity-100"
+            style={{ color: palette.muted }}
+          >
+            <ShieldCheck className="h-3 w-3 text-emerald-400" />
+            <span className="font-mono tabular-nums">{excludePatterns.length}</span>
+          </button>
+        )}
+
         <button
           type="button"
           onClick={onNewSession}
           data-tooltip="New session"
           aria-label="New session"
-          className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md opacity-75 transition-all hover:bg-[var(--mf-hover-strong)] hover:opacity-100"
+          className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[6px] opacity-70 transition-all hover:bg-[var(--mf-hover-strong)] hover:opacity-100"
           style={{ color: palette.text }}
         >
           <Plus className="h-3.5 w-3.5" />
@@ -270,9 +253,9 @@ export const AgentSessionHeader: React.FC<AgentSessionHeaderProps> = React.memo(
           ref={agentMenuBtnRef}
           type="button"
           onClick={() => setAgentMenuOpen((v) => !v)}
-          data-tooltip="Agent settings & session"
+          data-tooltip="Agent settings"
           aria-label="Agent settings"
-          className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md opacity-75 transition-all hover:bg-[var(--mf-hover-strong)] hover:opacity-100"
+          className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[6px] opacity-70 transition-all hover:bg-[var(--mf-hover-strong)] hover:opacity-100"
           style={{
             color: agentMenuOpen || hasAgentKey ? palette.text : palette.muted,
             backgroundColor: agentMenuOpen
@@ -288,6 +271,7 @@ export const AgentSessionHeader: React.FC<AgentSessionHeaderProps> = React.memo(
           anchorRef={agentMenuBtnRef}
           palette={palette}
           providerLabel={providerLabel}
+          accessibleFileCount={accessibleFileCount}
           hasMessages={hasMessages}
           onClearSession={onNewSession}
           onOpenAgentSettings={onOpenAgentSettings}

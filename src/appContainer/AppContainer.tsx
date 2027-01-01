@@ -684,7 +684,9 @@ export function AppContainer() {
     sqlDialect: settings.sqlDialect, appDataIndex, palette, fontFamily: settings.fontFamily,
     fontSize: settings.fontSize, customKeymaps, luaDiagnostics, aiMessages,
     onAiMessagesChange: setAiMessages, onOpenWikilink: nodeActions.openWikilink,
-    onOpenFileById: nodeActions.openFileById, onJumpToOffset,
+    onOpenFileById: nodeActions.openFileById,
+    onApplyFileContent: bufferActions.handleChangeFileContent,
+    onJumpToOffset,
     onToggleCheckbox: bufferActions.toggleCheckboxAtLine, onApplyLuaConfig: onApplyLuaConfigStable,
     onOpenExcludeSettings: nodeOps.handleOpenExcludeSettings, onOpenAgentSettings,
     externalPromptRequest: externalMentorPrompt, onConsumeExternalPrompt,
@@ -692,7 +694,7 @@ export function AppContainer() {
     rightPaneOpen, hasDebugSession, rightPaneTab, onClearSplit, onCloseRightPane, deferredActiveFile,
     stableRowForInspector, deferredFiles, settings.excludePatterns, hiddenNodeCount, settings.sqlDialect,
     appDataIndex, palette, settings.fontFamily, settings.fontSize, customKeymaps, luaDiagnostics, aiMessages,
-    nodeActions.openWikilink, nodeActions.openFileById, onJumpToOffset, bufferActions.toggleCheckboxAtLine,
+    nodeActions.openWikilink, nodeActions.openFileById, bufferActions.handleChangeFileContent, onJumpToOffset, bufferActions.toggleCheckboxAtLine,
     onApplyLuaConfigStable, nodeOps.handleOpenExcludeSettings, onOpenAgentSettings, externalMentorPrompt, onConsumeExternalPrompt,
   ]);
 

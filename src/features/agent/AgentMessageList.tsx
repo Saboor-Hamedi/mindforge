@@ -10,6 +10,7 @@ import { Check, Copy } from 'lucide-react';
 import type { AiMessage, FileWithPath, ThemePalette } from '../../types';
 import { hexWithAlpha } from '../../data/themes';
 import { MarkdownRenderer } from '../../utils/markdown';
+import type { SuggestionCardHandlers } from './AgentSuggestionCard';
 
 interface AgentMessageRowProps {
   msg: AiMessage;
@@ -17,6 +18,7 @@ interface AgentMessageRowProps {
   files: FileWithPath[];
   onOpenWikilink: (target: string) => void;
   onAskFollowUp?: (prompt: string) => void;
+  suggestionHandlers?: SuggestionCardHandlers;
 }
 
 const USER_MENTION_RE = /(@[A-Za-z0-9_./-]+\.[A-Za-z0-9]+|@[A-Za-z0-9_./-]+)/g;
@@ -40,7 +42,7 @@ function renderUserTextWithMentions(text: string, accent: string, accentBg: stri
 }
 
 const AgentMessageRow: React.FC<AgentMessageRowProps> = React.memo(
-  ({ msg, palette, files, onOpenWikilink, onAskFollowUp }) => {
+  ({ msg, palette, files, onOpenWikilink, onAskFollowUp, suggestionHandlers }) => {
     const [copied, setCopied] = useState(false);
 
     if (msg.role === 'user') {
@@ -94,6 +96,7 @@ const AgentMessageRow: React.FC<AgentMessageRowProps> = React.memo(
             files={files}
             onOpenWikilink={onOpenWikilink}
             onAskFollowUp={onAskFollowUp}
+            suggestionHandlers={suggestionHandlers}
             fontSize={13.5}
           />
         </div>
@@ -110,10 +113,11 @@ export interface AgentMessageListProps {
   files: FileWithPath[];
   onOpenWikilink: (target: string) => void;
   onAskFollowUp?: (prompt: string) => void;
+  suggestionHandlers?: SuggestionCardHandlers;
 }
 
 export const AgentMessageList: React.FC<AgentMessageListProps> = React.memo(
-  ({ messages, palette, files, onOpenWikilink, onAskFollowUp }) => (
+  ({ messages, palette, files, onOpenWikilink, onAskFollowUp, suggestionHandlers }) => (
     <>
       {messages.map((msg) => (
         <AgentMessageRow
@@ -123,6 +127,7 @@ export const AgentMessageList: React.FC<AgentMessageListProps> = React.memo(
           files={files}
           onOpenWikilink={onOpenWikilink}
           onAskFollowUp={onAskFollowUp}
+          suggestionHandlers={suggestionHandlers}
         />
       ))}
     </>
