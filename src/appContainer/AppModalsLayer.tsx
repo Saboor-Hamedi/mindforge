@@ -141,11 +141,9 @@ export const AppModalsLayer: React.FC<AppModalsLayerProps> = ({
       {/* Transparent Round Top-Center 3-2-1 Recorder Countdown HUD */}
       <RecorderCountdownHud palette={palette} />
 
-      {/* Subtle Floating IDE Screen Recorder Bar (persists outside : cmdline popup) */}
+      {/* Subtle Floating Draggable IDE Screen Recorder Bar */}
       {recorderOpen && (
-        <div className="fixed right-4 bottom-9 z-[998] max-w-[92vw]" data-no-drag="true">
-          <RecorderPanel palette={palette} onClose={() => setRecorderOpen(false)} />
-        </div>
+        <RecorderPanel palette={palette} onClose={() => setRecorderOpen(false)} />
       )}
 
       {/* Dedicated Neovim Bottom Command Line Popup (Shift + :) */}

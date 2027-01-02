@@ -14,7 +14,7 @@ import {
   isPathExcluded,
 } from '../../utils/excludeFilter';
 import { isBinaryOrDataUriFile } from '../agent/mentorMemory';
-import { BarnesHutEngine, SpatialHashGrid } from '../../utils/graphSpatial';
+import { BarnesHutEngine, computeSmartCameraFit, SpatialHashGrid } from './utils';
 import {
   ActiveGraph,
   buildActiveGraph,
@@ -341,32 +341,30 @@ export function useGraphLayoutState(params: UseGraphLayoutStateParams) {
       needsFitRef.current = true;
       return;
     }
-    let minX = Infinity;
-    let maxX = -Infinity;
-    let minY = Infinity;
-    let maxY = -Infinity;
-    for (let i = 0; i < count; i++) {
-      if (xs[i] < minX) minX = xs[i];
-      if (xs[i] > maxX) maxX = xs[i];
-      if (ys[i] < minY) minY = ys[i];
-      if (ys[i] > maxY) maxY = ys[i];
-    }
+    const fit = computeSmartCameraFit({
+      xs,
+      ys,
+      nodes: graphRef.current.nodes,
+      viewportW: rect.width,
+      viewportH: rect.height,
+      extraPad,
+      minScale: GRAPH_MIN_SCALE,
+      maxFitScale: 1.35,
+      preferConnectedCore: layoutModeRef.current === 'radial',
+    });
     const sim = simRef.current;
-    sim.worldBounds = { minX: minX - 80, maxX: maxX + 80, minY: minY - 80, maxY: maxY + 80 };
-    const spanX = Math.max(220, maxX - minX + extraPad * 2);
-    const spanY = Math.max(180, maxY - minY + extraPad * 2);
-    const fitScale = Math.max(GRAPH_MIN_SCALE, Math.min(1.35, Math.min(rect.width / spanX, rect.height / spanY)));
-    sim.targetCamX = (minX + maxX) / 2;
-    sim.targetCamY = (minY + maxY) / 2;
-    sim.targetScale = fitScale;
+    sim.worldBounds = fit.worldBounds;
+    sim.targetCamX = fit.camX;
+    sim.targetCamY = fit.camY;
+    sim.targetScale = fit.scale;
     if (instant) {
-      sim.camX = sim.targetCamX;
-      sim.camY = sim.targetCamY;
-      sim.scale = fitScale;
+      sim.camX = fit.camX;
+      sim.camY = fit.camY;
+      sim.scale = fit.scale;
     }
     needsFitRef.current = false;
     wakeLoop();
-  }, [containerRef, simRef, wakeLoop]);
+  }, [containerRef, layoutModeRef, simRef, wakeLoop]);
 
   const snapshotPositions = useCallback(() => {
     const sim = simRef.current;

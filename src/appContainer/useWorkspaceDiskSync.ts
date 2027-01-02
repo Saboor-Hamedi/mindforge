@@ -596,9 +596,14 @@ export function useWorkspaceDiskSync({
               }
               return next;
             });
-            if (updates.size > 0) {
+            if (updates.size > 0 || additions.length > 0) {
               setSavedBaselines((prev) => {
                 const copy = { ...prev };
+                for (const add of additions) {
+                  if (add.kind === 'file' && copy[add.id] === undefined) {
+                    copy[add.id] = add.content ?? '';
+                  }
+                }
                 for (const [id, content] of updates.entries()) {
                   const curNode = nodesRef.current.find((n) => n.id === id);
                   const curBaseline = prev[id];

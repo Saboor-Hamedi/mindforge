@@ -5,9 +5,10 @@
  * Open VSX infinite scroll pagination.
  */
 import React from 'react';
-import { Check, ChevronDown, ChevronRight, Loader2, Power } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, Power } from 'lucide-react';
 import { PluginManifest, ThemePalette } from '../../types';
 import { hexWithAlpha } from '../../data/themes';
+import { PulseLoader } from '../screenloader';
 import { LspServerId, LspServerSpec, LspServerStatus, MASON_LSP_SERVERS } from '../lsp/lspRegistry';
 import { InstalledOpenVsxExtension, InstalledOpenVsxTheme, OpenVsxThemeExtension } from './openVsxThemes';
 import { ExtensionIcon, formatDownloads, getPluginMonogram, SelectedItem } from './marketplaceShared';
@@ -404,9 +405,8 @@ export const MarketplaceBrowseTab: React.FC<MarketplaceBrowseTabProps> = React.m
 
                 <div ref={sentinelRef} className="flex items-center justify-center py-3 text-[11px]">
                   {vsxLoadingMore ? (
-                    <span className="flex items-center gap-1.5" style={{ color: palette.muted }}>
-                      <Loader2 className="h-3 w-3 animate-spin" style={{ color: palette.accent }} />
-                      Loading more…
+                    <span className="flex items-center gap-2" style={{ color: palette.muted }}>
+                      <PulseLoader palette={palette} size="sm" />
                     </span>
                   ) : vsxHasMore ? (
                     <button

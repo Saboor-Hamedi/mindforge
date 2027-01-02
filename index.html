@@ -61,37 +61,6 @@
         visibility: hidden;
         pointer-events: none;
       }
-      .mf-boot-mark {
-        width: clamp(200px, 36vw, 340px);
-        height: clamp(200px, 36vw, 340px);
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        background: transparent;
-        border: none;
-        box-shadow: none;
-      }
-      .mf-boot-mark img {
-        width: 100%;
-        height: 100%;
-        object-fit: contain;
-        display: block;
-        opacity: 0.2;
-        animation: mf-boot-breathe 2.2s ease-in-out infinite;
-      }
-      html.mf-boot-light .mf-boot-mark img {
-        opacity: 0.16;
-      }
-      @keyframes mf-boot-breathe {
-        0%, 100% {
-          opacity: 0.16;
-          transform: scale(0.99);
-        }
-        50% {
-          opacity: 0.26;
-          transform: scale(1.01);
-        }
-      }
       .mf-boot-track {
         position: absolute;
         top: 50%;

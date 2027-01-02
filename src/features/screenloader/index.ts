@@ -1,5 +1,5 @@
-export { ScreenLoader } from './ScreenLoader';
-export type { ScreenLoaderProps } from './ScreenLoader';
+export { PulseLoader, ScreenLoader } from './ScreenLoader';
+export type { PulseLoaderProps, ScreenLoaderProps } from './ScreenLoader';
 export {
   getScreenLoaderVars,
   SCREEN_LOADER_DOT_COUNT,

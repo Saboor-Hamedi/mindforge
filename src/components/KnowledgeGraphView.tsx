@@ -29,6 +29,7 @@ import { GraphSidebar, GraphSidebarTab } from '../features/graph/GraphSidebar';
 import { GraphContextMenu, GraphContextMenuState } from '../features/graph/GraphContextMenu';
 import { GRAPH_MAX_SCALE, GRAPH_MIN_SCALE, useGraphLayoutState } from '../features/graph/useGraphLayoutState';
 import { useGraphPointerInteraction } from '../features/graph/useGraphPointerInteraction';
+import '../features/graph/css/graph.css';
 
 interface KnowledgeGraphViewProps {
   isActive?: boolean;
@@ -404,15 +405,15 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
           onPointerLeave={pointer.handlePointerLeave}
           onContextMenu={pointer.handleContextMenu}
           onDoubleClick={pointer.handleDoubleClick}
-          className="relative h-full w-full flex-1 cursor-grab active:cursor-grabbing"
+          className="mf-graph-stage relative h-full w-full flex-1 cursor-grab active:cursor-grabbing"
           style={{
             backgroundImage: `radial-gradient(${hexWithAlpha(palette.border, 0.28)} 1px, transparent 1px)`,
             backgroundSize: '28px 28px',
           }}
         >
-          <canvas ref={edgeCanvasRef} className="pointer-events-none absolute inset-0" />
-          <canvas ref={glCanvasRef} className="pointer-events-none absolute inset-0" />
-          <canvas ref={labelCanvasRef} className="pointer-events-none absolute inset-0" />
+          <canvas ref={edgeCanvasRef} className="mf-graph-canvas-layer pointer-events-none" />
+          <canvas ref={glCanvasRef} className="mf-graph-canvas-layer pointer-events-none" />
+          <canvas ref={labelCanvasRef} className="mf-graph-canvas-layer pointer-events-none" />
 
           {graph.nodes.length === 0 && (
             <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-6">

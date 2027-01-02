@@ -583,31 +583,45 @@ export function useCommandExecutor({
           }
           break;
         }
-        case 'format':
+        case 'format': {
+          let formatted: string | null = null;
+          let label = '';
           if (activeFile?.language === 'python') {
-            const formatted = formatPythonCode(activeFile.content);
-            handleChangeContent(formatted, Math.min(cursor, formatted.length));
-            showToast('Formatted Python (PEP 8)');
+            formatted = formatPythonCode(activeFile.content);
+            label = 'Formatted Python (PEP 8)';
           } else if (activeFile?.language === 'sql') {
-            const formatted = formatSqlCode(activeFile.content, settings.sqlFormatUppercase ?? true);
-            handleChangeContent(formatted, Math.min(cursor, formatted.length));
-            showToast(`Formatted SQL (${(settings.sqlDialect ?? 'postgresql').toUpperCase()})`);
+            formatted = formatSqlCode(activeFile.content, settings.sqlFormatUppercase ?? true);
+            label = `Formatted SQL (${(settings.sqlDialect ?? 'postgresql').toUpperCase()})`;
           } else if (activeFile?.language === 'html') {
-            const formatted = formatHtml(activeFile.content, settings.tabSize || 2);
-            handleChangeContent(formatted, Math.min(cursor, formatted.length));
-            showToast('Formatted HTML');
+            formatted = formatHtml(activeFile.content, settings.tabSize || 2);
+            label = 'Formatted HTML';
           } else if (activeFile?.language === 'css') {
-            const formatted = formatCss(activeFile.content, settings.tabSize || 2);
-            handleChangeContent(formatted, Math.min(cursor, formatted.length));
-            showToast('Formatted CSS');
+            formatted = formatCss(activeFile.content, settings.tabSize || 2);
+            label = 'Formatted CSS';
           } else if (activeFile?.language === 'json') {
-            const formatted = formatJson(activeFile.content, settings.tabSize || 2);
+            formatted = formatJson(activeFile.content, settings.tabSize || 2);
+            label = 'Formatted JSON';
+          }
+
+          if (formatted !== null && activeFile) {
+            const prevContent = activeFile.content;
             handleChangeContent(formatted, Math.min(cursor, formatted.length));
-            showToast('Formatted JSON');
+            if (settings.autoSave && workspaceRootPath && !activeFile.path.startsWith('.mindforge/')) {
+              void fsWriteTextFile(joinDiskPath(workspaceRootPath, activeFile.path), formatted);
+              setSavedBaselines((prev) => ({ ...prev, [activeFile.id]: formatted! }));
+            } else {
+              // Ensure baseline exists so the live disk sync poll recognizes the buffer as dirty
+              // and never reverts the formatted content back to the unformatted disk file.
+              setSavedBaselines((prev) =>
+                prev[activeFile.id] === undefined ? { ...prev, [activeFile.id]: prevContent } : prev
+              );
+            }
+            showToast(label);
           } else {
             showToast('Built-in format supports HTML, CSS, JSON, Python & SQL');
           }
           break;
+        }
         case 'db':
         case 'database':
         case 'databases':

@@ -10,10 +10,26 @@ import {
 import { SEED_WORKSPACE } from '../data/seedWorkspace';
 import { DEFAULT_INSTALLED_PLUGINS, normalizePluginId } from '../data/plugins';
 import { deduplicateWorkspaceNodes, getAllFilesWithPaths } from './workspace';
-import { DEFAULT_KEYBINDINGS } from './vscodeImport';
+import {
+  DEFAULT_KEYBINDINGS,
+  importVsCodeKeybindingsJson,
+  importVsCodeSettingsJson,
+  serializeKeybindingsToVsCodeJson,
+  serializeSettingsToVsCodeJson,
+} from './vscodeImport';
 import { DEFAULT_EXCLUDE_PATTERNS, isInternalIdePath } from './excludeFilter';
 import { isViewTab } from './viewTabs';
-import { getAppConfig, getAppConfigString, persistAppConfigNow, removeAppConfig, setAppConfig } from './appConfigStore';
+import {
+  getAppConfig,
+  getAppConfigString,
+  getKeybindingsJsonRaw,
+  getSettingsJsonRaw,
+  persistAppConfigNow,
+  removeAppConfig,
+  setAppConfig,
+  setKeybindingsJsonRaw,
+  setSettingsJsonRaw,
+} from './appConfigStore';
 import { writeStandaloneInitLua, writeWorkspaceStorage } from './workspaceStorage';
 import { normalizeRelWorkspacePath, normalizeWorkspaceRootKey } from './workspacePath';
 
@@ -380,71 +396,139 @@ export function saveWorkspace(nodes: WorkspaceNode[]): void {
 }
 
 export function loadSettings(): AppSettings {
-  const stored = safeRead<Partial<AppSettings> | null>(KEYS.settings, null);
-  if (!stored) return DEFAULT_SETTINGS;
+  let base: AppSettings = { ...DEFAULT_SETTINGS };
+
+  // Primary source: clean VS Code-compatible ~/.mindforge/appData/settings.json
+  const rawSettings = getSettingsJsonRaw();
+  const runtimeExtras = safeRead<{
+    installedPlugins?: string[];
+    disabledPlugins?: string[];
+    databaseConnections?: DatabaseConnection[];
+    activeDatabaseId?: string | null;
+  } | null>('mindforge_runtime_plugins_db_v1', null);
+
+  if (rawSettings) {
+    const imported = importVsCodeSettingsJson(rawSettings, DEFAULT_SETTINGS);
+    if (imported.ok) {
+      const installed = new Set(runtimeExtras?.installedPlugins ?? DEFAULT_SETTINGS.installedPlugins);
+      const disabled = new Set(runtimeExtras?.disabledPlugins ?? DEFAULT_SETTINGS.disabledPlugins);
+      for (const add of imported.pluginAdditions) {
+        installed.add(add);
+        disabled.delete(add);
+      }
+      for (const dis of imported.pluginDisables) {
+        disabled.add(dis);
+      }
+      base = {
+        ...DEFAULT_SETTINGS,
+        ...imported.patch,
+        installedPlugins: Array.from(installed),
+        disabledPlugins: Array.from(disabled),
+        databaseConnections:
+          runtimeExtras?.databaseConnections ?? DEFAULT_SETTINGS.databaseConnections,
+        activeDatabaseId:
+          runtimeExtras?.activeDatabaseId !== undefined
+            ? runtimeExtras.activeDatabaseId
+            : DEFAULT_SETTINGS.activeDatabaseId,
+        accentOverrides: {
+          ...DEFAULT_SETTINGS.accentOverrides,
+          ...(imported.patch.accentOverrides ?? {}),
+        },
+        lunaline: {
+          ...DEFAULT_SETTINGS.lunaline,
+          ...(imported.patch.lunaline ?? {}),
+        },
+      };
+    }
+  } else {
+    const stored = safeRead<Partial<AppSettings> | null>(KEYS.settings, null);
+    if (stored) {
+      base = {
+        ...DEFAULT_SETTINGS,
+        ...stored,
+        accentOverrides: {
+          ...DEFAULT_SETTINGS.accentOverrides,
+          ...(stored.accentOverrides ?? {}),
+        },
+        lunaline: {
+          ...DEFAULT_SETTINGS.lunaline,
+          ...(stored.lunaline ?? {}),
+        },
+      };
+    }
+  }
+
+  // Dedicated VS Code-compatible ~/.mindforge/appData/keybindings.json
+  const rawKb = getKeybindingsJsonRaw();
+  if (rawKb) {
+    const kbRes = importVsCodeKeybindingsJson(rawKb, DEFAULT_KEYBINDINGS);
+    if (kbRes.ok) {
+      base = { ...base, keybindings: kbRes.nextKeybindings };
+    }
+  }
+
   return {
-    ...DEFAULT_SETTINGS,
-    ...stored,
+    ...base,
     zoomLevel:
-      typeof stored.zoomLevel === 'number' && stored.zoomLevel >= 0.7 && stored.zoomLevel <= 2.0
-        ? stored.zoomLevel
+      typeof base.zoomLevel === 'number' && base.zoomLevel >= 0.7 && base.zoomLevel <= 2.0
+        ? base.zoomLevel
         : 1,
     sidebarFontSize:
-      typeof stored.sidebarFontSize === 'number' && Number.isFinite(stored.sidebarFontSize)
-        ? Math.max(10, Math.min(20, Math.round(stored.sidebarFontSize)))
+      typeof base.sidebarFontSize === 'number' && Number.isFinite(base.sidebarFontSize)
+        ? Math.max(10, Math.min(20, Math.round(base.sidebarFontSize)))
         : 12,
     sqlDialect:
-      stored.sqlDialect === 'postgresql' ||
-      stored.sqlDialect === 'mariadb' ||
-      stored.sqlDialect === 'mysql' ||
-      stored.sqlDialect === 'sqlite'
-        ? stored.sqlDialect
+      base.sqlDialect === 'postgresql' ||
+      base.sqlDialect === 'mariadb' ||
+      base.sqlDialect === 'mysql' ||
+      base.sqlDialect === 'sqlite'
+        ? base.sqlDialect
         : 'postgresql',
     sqlAutoLimit:
-      typeof stored.sqlAutoLimit === 'number' && stored.sqlAutoLimit >= 10 && stored.sqlAutoLimit <= 10000
-        ? stored.sqlAutoLimit
+      typeof base.sqlAutoLimit === 'number' && base.sqlAutoLimit >= 10 && base.sqlAutoLimit <= 10000
+        ? base.sqlAutoLimit
         : DEFAULT_SETTINGS.sqlAutoLimit,
     sqlFormatUppercase:
-      typeof stored.sqlFormatUppercase === 'boolean'
-        ? stored.sqlFormatUppercase
+      typeof base.sqlFormatUppercase === 'boolean'
+        ? base.sqlFormatUppercase
         : DEFAULT_SETTINGS.sqlFormatUppercase,
     databaseConnections:
-      Array.isArray(stored.databaseConnections) && stored.databaseConnections.length > 0
-        ? stored.databaseConnections
+      Array.isArray(base.databaseConnections) && base.databaseConnections.length > 0
+        ? base.databaseConnections
         : DEFAULT_SETTINGS.databaseConnections,
     activeDatabaseId:
-      typeof stored.activeDatabaseId === 'string' || stored.activeDatabaseId === null
-        ? stored.activeDatabaseId
+      typeof base.activeDatabaseId === 'string' || base.activeDatabaseId === null
+        ? base.activeDatabaseId
         : DEFAULT_SETTINGS.activeDatabaseId,
-    excludePatterns: Array.isArray(stored.excludePatterns)
-      ? stored.excludePatterns.filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
+    excludePatterns: Array.isArray(base.excludePatterns)
+      ? base.excludePatterns.filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
       : DEFAULT_EXCLUDE_PATTERNS,
-    respectGitignore: typeof stored.respectGitignore === 'boolean' ? stored.respectGitignore : true,
-    keybindings: Array.isArray(stored.keybindings) && stored.keybindings.length > 0
-      ? DEFAULT_KEYBINDINGS.map((def) => {
-          const match = stored.keybindings?.find((k) => k.id === def.id);
-          return match ? { ...def, keys: match.keys } : def;
-        })
-      : DEFAULT_KEYBINDINGS,
-    installedPlugins: Array.isArray(stored.installedPlugins)
-      ? Array.from(new Set(stored.installedPlugins.map(normalizePluginId)))
+    respectGitignore: typeof base.respectGitignore === 'boolean' ? base.respectGitignore : true,
+    keybindings:
+      Array.isArray(base.keybindings) && base.keybindings.length > 0
+        ? DEFAULT_KEYBINDINGS.map((def) => {
+            const match = base.keybindings.find((k) => k.id === def.id);
+            return match ? { ...def, keys: match.keys } : def;
+          })
+        : DEFAULT_KEYBINDINGS,
+    installedPlugins: Array.isArray(base.installedPlugins)
+      ? Array.from(new Set(base.installedPlugins.map(normalizePluginId)))
       : DEFAULT_INSTALLED_PLUGINS,
-    disabledPlugins: Array.isArray(stored.disabledPlugins)
-      ? Array.from(new Set(stored.disabledPlugins.map(normalizePluginId)))
+    disabledPlugins: Array.isArray(base.disabledPlugins)
+      ? Array.from(new Set(base.disabledPlugins.map(normalizePluginId)))
       : [],
-    accentOverrides: {
-      ...DEFAULT_SETTINGS.accentOverrides,
-      ...(stored.accentOverrides ?? {}),
-    },
-    lunaline: {
-      ...DEFAULT_SETTINGS.lunaline,
-      ...(stored.lunaline ?? {}),
-    },
   };
 }
 
 export function saveSettings(settings: AppSettings): void {
-  safeWrite(KEYS.settings, settings);
+  setSettingsJsonRaw(serializeSettingsToVsCodeJson(settings));
+  setKeybindingsJsonRaw(serializeKeybindingsToVsCodeJson(settings.keybindings));
+  safeWrite('mindforge_runtime_plugins_db_v1', {
+    installedPlugins: settings.installedPlugins,
+    disabledPlugins: settings.disabledPlugins,
+    databaseConnections: settings.databaseConnections,
+    activeDatabaseId: settings.activeDatabaseId,
+  });
 }
 
 export function loadTabs(nodes: WorkspaceNode[]): OpenTab[] {

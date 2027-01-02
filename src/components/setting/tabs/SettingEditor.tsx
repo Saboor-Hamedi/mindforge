@@ -318,6 +318,78 @@ export const SettingEditor: React.FC<SettingEditorProps> = ({
       </SettingRow>
     </SettingGroup>
 
+    <SettingGroup
+      label="Breadcrumbs"
+      description="Customize the file path and symbol trail above the editor"
+      palette={palette}
+    >
+      <SettingRow
+        label="Show breadcrumbs"
+        hint="Display the path, symbol navigation, and quick actions strip"
+        palette={palette}
+      >
+        <SettingSwitch
+          checked={settings.showBreadcrumbs !== false}
+          palette={palette}
+          onChange={(next) => onUpdateSettings({ showBreadcrumbs: next })}
+        />
+      </SettingRow>
+
+      <SettingRow
+        label="File path display"
+        hint="Show full folder trail, filename only, or hide path segments"
+        palette={palette}
+      >
+        <SettingSegmented<'on' | 'last' | 'off'>
+          value={settings.breadcrumbsFilePath ?? 'on'}
+          palette={palette}
+          options={[
+            { value: 'on', label: 'Full' },
+            { value: 'last', label: 'File' },
+            { value: 'off', label: 'Off' },
+          ]}
+          onChange={(breadcrumbsFilePath) => onUpdateSettings({ breadcrumbsFilePath })}
+        />
+      </SettingRow>
+
+      <SettingRow
+        label="Show code symbols"
+        hint="Display active function/class outline and symbol switcher"
+        palette={palette}
+      >
+        <SettingSwitch
+          checked={settings.breadcrumbsShowSymbols !== false}
+          palette={palette}
+          onChange={(next) => onUpdateSettings({ breadcrumbsShowSymbols: next })}
+        />
+      </SettingRow>
+
+      <SettingRow
+        label="Show icons"
+        hint="Display folder icons, file dots, and symbol glyphs in the trail"
+        palette={palette}
+      >
+        <SettingSwitch
+          checked={settings.breadcrumbsShowIcons !== false}
+          palette={palette}
+          onChange={(next) => onUpdateSettings({ breadcrumbsShowIcons: next })}
+        />
+      </SettingRow>
+
+      <SettingRow
+        label="Close dropdown on select"
+        hint="Close the breadcrumb picker immediately after picking a file or symbol"
+        palette={palette}
+        last
+      >
+        <SettingSwitch
+          checked={Boolean(settings.breadcrumbsCloseOnSelect)}
+          palette={palette}
+          onChange={(next) => onUpdateSettings({ breadcrumbsCloseOnSelect: next })}
+        />
+      </SettingRow>
+    </SettingGroup>
+
     <SettingGroup label="Code Folding" description="Click {...} or gutter chevrons" palette={palette}>
       <SettingRow
         label="Fold / unfold current block"

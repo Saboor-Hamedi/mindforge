@@ -56,6 +56,14 @@ mindforge.terminal({
   confirm_kill_all = true,
 })
 
+mindforge.breadcrumbs({
+  enabled = true,                  -- Show or hide breadcrumb bar above editor
+  file_path = "on",                -- "on" (full) | "last" (file only) | "off"
+  show_symbols = true,             -- Show code symbols & outline dropdown
+  show_icons = true,               -- Show folder/file/symbol icons
+  close_on_select = false,         -- false: keep browsing | true: close on click
+})
+
 mindforge.plugin("lewis6991.gitsigns")
 mindforge.plugin("wfxr.minimap")
 mindforge.plugin("folke.twilight")
@@ -83,6 +91,15 @@ mindforge.keybindings({
 
 ## Modular `require("...")` & Live Validation
 
-Split configs under `.mindforge/lua/` (or global `~/.mindforge/lua/`) and load them with `require("plugins.ui")`, `require("plugins.terminal")`, `require("plugins.keymaps")`.
+Split configs into dedicated plugin files under `.mindforge/lua/plugins/` (or global `~/.mindforge/lua/plugins/`) — for example `.mindforge/lua/plugins/breadcrumbs.lua` containing `mindforge.breadcrumbs({ ... })` — and load them from `.mindforge/init.lua` with:
+
+```lua
+require("plugins.breadcrumbs")
+require("plugins.ui")
+require("plugins.terminal")
+require("plugins.keymaps")
+```
+
+You can also configure breadcrumbs via VS Code-compatible `.mindforge/settings.json` keys (`breadcrumbs.enabled`, `breadcrumbs.filePath`, `breadcrumbs.symbols`, `breadcrumbs.icons`, `breadcrumbs.closeOnSelect`) or visually in **Settings (`Ctrl+,`) → Editor → Breadcrumbs**.
 
 While editing, built-in Lua diagnostics catch unclosed blocks, mismatched delimiters, and typos (`vim.op`, `minforge`, `===`, `!=`) with `Ctrl+.` Quick Fixes.

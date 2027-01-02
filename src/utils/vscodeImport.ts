@@ -16,6 +16,7 @@ export {
   getSettingSchemaByKey,
   importVsCodeKeybindingsJson,
   importVsCodeSettingsJson,
+  serializeKeybindingsToVsCodeJson,
   serializeSettingsToVsCodeJson,
   stripJsonComments,
 } from '../features/settings/utils/settingsJsonSync';

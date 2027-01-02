@@ -312,6 +312,69 @@ fn pick_folder_dialog() -> Result<Option<String>, String> {
     Ok(picked.map(|p| p.to_string_lossy().to_string()))
 }
 
+#[tauri::command]
+fn reveal_in_explorer(path: String) -> Result<(), String> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return Err(String::from("Empty path"));
+    }
+    #[cfg(target_os = "windows")]
+    {
+        // Windows explorer.exe strictly requires backslashes (`\`); forward slashes fail silently.
+        let win_path = trimmed.replace('/', "\\");
+        let p = Path::new(&win_path);
+        if p.is_file() {
+            Command::new("explorer.exe")
+                .args(["/select,", &win_path])
+                .spawn()
+                .map_err(|e| format!("Failed to open File Explorer: {e}"))?;
+        } else {
+            let dir = if p.is_dir() {
+                win_path
+            } else {
+                p.parent()
+                    .map(|par| par.to_string_lossy().to_string())
+                    .unwrap_or(win_path)
+            };
+            Command::new("explorer.exe")
+                .arg(dir)
+                .spawn()
+                .map_err(|e| format!("Failed to open File Explorer: {e}"))?;
+        }
+        return Ok(());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let p = Path::new(trimmed);
+        if p.is_file() {
+            Command::new("open")
+                .args(["-R", trimmed])
+                .spawn()
+                .map_err(|e| format!("Failed to open Finder: {e}"))?;
+        } else {
+            Command::new("open")
+                .arg(trimmed)
+                .spawn()
+                .map_err(|e| format!("Failed to open Finder: {e}"))?;
+        }
+        return Ok(());
+    }
+    #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
+    {
+        let p = Path::new(trimmed);
+        let dir = if p.is_file() {
+            p.parent().map(|par| par.to_string_lossy().to_string()).unwrap_or_else(|| trimmed.to_string())
+        } else {
+            trimmed.to_string()
+        };
+        Command::new("xdg-open")
+            .arg(dir)
+            .spawn()
+            .map_err(|e| format!("Failed to open file manager: {e}"))?;
+        return Ok(());
+    }
+}
+
 fn python_exe_in_env(dir: &Path) -> Option<PathBuf> {
     #[cfg(target_os = "windows")]
     let candidates = [dir.join("python.exe"), dir.join("Scripts").join("python.exe")];
@@ -655,6 +718,83 @@ async fn write_file_history(app: tauri::AppHandle, json: String) -> Result<Strin
     })
     .await
     .map_err(|e| format!("History write task failed: {}", e))?
+}
+
+fn get_mindforge_appdata_file_path(app: &tauri::AppHandle, name: &str) -> Result<PathBuf, String> {
+    if !matches!(name, "settings.json" | "keybindings.json" | "themes.json" | "state.json") {
+        return Err(format!("Unsupported AppData file: {name}"));
+    }
+    if let Ok(home) = app.path().home_dir() {
+        return Ok(home.join(".mindforge").join("appData").join(name));
+    }
+    Ok(app
+        .path()
+        .app_data_dir()
+        .unwrap_or_else(|_| PathBuf::from(".mindforge"))
+        .join(name))
+}
+
+#[tauri::command]
+fn read_appdata_file(app: tauri::AppHandle, name: String) -> Result<String, String> {
+    let path = get_mindforge_appdata_file_path(&app, &name)?;
+    let fallback = || {
+        if name == "keybindings.json" || name == "themes.json" {
+            String::from("[]")
+        } else {
+            String::from("{}")
+        }
+    };
+    if let Ok(raw) = fs::read_to_string(&path) {
+        if !raw.trim().is_empty() {
+            return Ok(raw);
+        }
+    }
+    // Recover automatically from .bak if primary file is missing or 0-byte truncated
+    let bak = path.with_extension("json.bak");
+    if let Ok(raw_bak) = fs::read_to_string(&bak) {
+        if !raw_bak.trim().is_empty() {
+            return Ok(raw_bak);
+        }
+    }
+    Ok(fallback())
+}
+
+#[tauri::command]
+async fn write_appdata_file(
+    app: tauri::AppHandle,
+    name: String,
+    content: String,
+) -> Result<String, String> {
+    let path = get_mindforge_appdata_file_path(&app, &name)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("Failed creating appData dir: {e}"))?;
+        }
+        // Keep a .bak snapshot of the last non-empty file before overwriting
+        if let Ok(existing) = fs::read_to_string(&path) {
+            if !existing.trim().is_empty() {
+                let bak = path.with_extension("json.bak");
+                let _ = fs::write(&bak, existing.as_bytes());
+            }
+        }
+        // Unique temp filename prevents races between concurrent writes or multiple windows
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let tmp = path.with_extension(format!("json.{}.{}.tmp", std::process::id(), nanos));
+        fs::write(&tmp, content.as_bytes())
+            .map_err(|e| format!("Failed writing temp file: {e}"))?;
+        if fs::rename(&tmp, &path).is_err() {
+            fs::write(&path, content.as_bytes())
+                .map_err(|e| format!("Failed writing file: {e}"))?;
+            let _ = fs::remove_file(&tmp);
+        }
+        Ok(path.to_string_lossy().to_string())
+    })
+    .await
+    .map_err(|e| format!("AppData write task failed: {e}"))?
 }
 
 #[tauri::command]
@@ -1400,6 +1540,8 @@ pub fn run() {
             get_system_info,
             read_app_config,
             write_app_config,
+            read_appdata_file,
+            write_appdata_file,
             read_workspace_state,
             write_workspace_state,
             read_extensions_manifest,
@@ -1425,6 +1567,7 @@ pub fn run() {
             create_dir_path,
             rename_fs_path,
             pick_folder_dialog,
+            reveal_in_explorer,
             detect_python_envs,
             run_python_script,
             run_shell_command,

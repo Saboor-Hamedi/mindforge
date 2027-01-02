@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { PluginManifest, ThemePalette } from '../../types';
 import { hexWithAlpha } from '../../data/themes';
+import { PulseLoader } from '../screenloader';
 import { MarkdownRenderer } from '../../utils/markdown';
 import { LspServerId, LspServerSpec, LspServerStatus } from '../lsp/lspRegistry';
 import {
@@ -576,12 +577,7 @@ export const MarketplaceDetailPane: React.FC<MarketplaceDetailPaneProps> = React
         <div className="space-y-2.5 pt-4" style={{ borderTop: `1px solid ${hexWithAlpha(palette.border, 0.22)}` }}>
           <div className="flex items-center justify-between">
             <span className="text-[11px] font-medium" style={{ color: palette.muted }}>Overview</span>
-            {extDetailsLoading && (
-              <span className="flex items-center gap-1.5 text-[11px]" style={{ color: palette.muted }}>
-                <Loader2 className="h-3 w-3 animate-spin" style={{ color: palette.accent }} />
-                Loading README…
-              </span>
-            )}
+            {extDetailsLoading && <PulseLoader palette={palette} size="sm" />}
           </div>
           {extDetails?.readme ? (
             <div className="text-xs leading-relaxed">

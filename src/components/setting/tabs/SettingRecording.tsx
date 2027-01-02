@@ -3,11 +3,12 @@
  * @description Dedicated Recording tab inside Settings: save folder, Open Folder action,
  * microphone/headset device selection, noise suppression, default volume boost, and shortcut info.
  */
-import React, { useEffect, useState } from 'react';
-import { FolderOpen, Keyboard, RefreshCw, RotateCcw } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { ChevronDown, FolderOpen, Headphones, Keyboard, RefreshCw, RotateCcw } from 'lucide-react';
 import { AppSettings, ThemePalette } from '../../../types';
 import { hexWithAlpha } from '../../../data/themes';
 import { setAppConfig } from '../../../utils/appConfigStore';
+import { MenuContainer, MenuEntry } from '../../ui';
 import {
   clampVolumePercent,
   getRecorderSnapshot,
@@ -43,6 +44,22 @@ export const SettingRecording: React.FC<SettingRecordingProps> = ({
 }) => {
   const [recSnap, setRecSnap] = useState(getRecorderSnapshot);
   const [defaultDir, setDefaultDir] = useState('Videos/MindForge');
+  const [deviceMenuOpen, setDeviceMenuOpen] = useState(false);
+  const deviceBtnRef = useRef<HTMLButtonElement | null>(null);
+
+  const deviceMenuItems = useMemo<MenuEntry[]>(() => {
+    const items: MenuEntry[] = [{ kind: 'label', id: 'set-mic-lbl', label: 'Audio Input' }];
+    for (const dev of recSnap.audioDevices) {
+      items.push({
+        id: `set-mic-${dev}`,
+        label: dev,
+        icon: <Headphones className="h-3.5 w-3.5" />,
+        checked: dev === recSnap.selectedAudioDevice,
+        onSelect: () => updateRecorderPrefs({ selectedAudioDevice: dev }),
+      });
+    }
+    return items;
+  }, [recSnap.audioDevices, recSnap.selectedAudioDevice]);
 
   useEffect(() => {
     const unsub = subscribeRecorder(setRecSnap);
@@ -193,28 +210,32 @@ export const SettingRecording: React.FC<SettingRecordingProps> = ({
         >
           <div className="flex items-center gap-1.5">
             {recSnap.audioDevices.length > 0 && (
-              <select
-                value={recSnap.selectedAudioDevice}
-                disabled={recSnap.recording}
-                onChange={(e) => updateRecorderPrefs({ selectedAudioDevice: e.target.value })}
-                aria-label="Select recording input device"
-                className="h-7 max-w-[220px] cursor-pointer truncate rounded-[5px] px-2 text-[11px] outline-none disabled:opacity-50"
-                style={{
-                  backgroundColor: hexWithAlpha(palette.surface, 0.7),
-                  border: `1px solid ${hexWithAlpha(palette.border, 0.45)}`,
-                  color: palette.text,
-                }}
-              >
-                {recSnap.audioDevices.map((dev) => (
-                  <option
-                    key={dev}
-                    value={dev}
-                    style={{ backgroundColor: palette.sidebarBg, color: palette.text }}
-                  >
-                    {dev}
-                  </option>
-                ))}
-              </select>
+              <>
+                <button
+                  ref={deviceBtnRef}
+                  type="button"
+                  disabled={recSnap.recording}
+                  onClick={() => setDeviceMenuOpen((v) => !v)}
+                  className="flex h-7 max-w-[220px] cursor-pointer items-center gap-1.5 truncate rounded-[5px] px-2.5 text-[11px] font-medium transition-colors hover:bg-[var(--mf-hover-strong)] disabled:opacity-50"
+                  style={settingButtonStyle(palette)}
+                >
+                  <Headphones className="h-3 w-3 shrink-0 opacity-80" />
+                  <span className="truncate">
+                    {recSnap.selectedAudioDevice || recSnap.audioDevices[0]}
+                  </span>
+                  <ChevronDown className="h-3 w-3 shrink-0 opacity-70" />
+                </button>
+                <MenuContainer
+                  open={deviceMenuOpen}
+                  anchorRef={deviceBtnRef}
+                  placement="bottom-end"
+                  offset={6}
+                  width={248}
+                  palette={palette}
+                  items={deviceMenuItems}
+                  onClose={() => setDeviceMenuOpen(false)}
+                />
+              </>
             )}
             <button
               type="button"

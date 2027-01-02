@@ -36,7 +36,6 @@ import {
   joinDiskPath,
   openHtmlInBrowser,
   openNewIdeWindow,
-  tauriRunShellCommand,
 } from '../../utils/tauriBridge';
 import { isPathExcluded } from '../../utils/excludeFilter';
 import { MenuContainer, MenuEntry } from '../../components/ui';
@@ -462,22 +461,11 @@ export const ExplorerMenus: React.FC<ExplorerMenusProps> = ({
           onSelect: () => {
             const rel = nodePathMap.get(node.id) ?? node.name;
             const abs = workspaceRootPath ? joinDiskPath(workspaceRootPath, rel) : rel;
-            const isWin = typeof navigator !== 'undefined' && /win/i.test(navigator.platform || navigator.userAgent);
-            const isMac = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform || navigator.userAgent);
             if (isTauriRuntime()) {
-              const escaped = abs.replace(/"/g, '\\"');
-              const cmd = isWin
-                ? isFolder
-                  ? `explorer "${abs}"`
-                  : `explorer /select,"${abs}"`
-                : isMac
-                  ? isFolder
-                    ? `open "${escaped}"`
-                    : `open -R "${escaped}"`
-                  : `xdg-open "${escaped}"`;
-              void tauriRunShellCommand(cmd, workspaceRootPath ?? undefined)
+              void import('@tauri-apps/api/core')
+                .then(({ invoke }) => invoke('reveal_in_explorer', { path: abs }))
                 .then(() => onStatusToast?.(`Opened ${node.name} in File Explorer`))
-                .catch(() => onStatusToast?.(`Path: ${abs}`));
+                .catch(() => onStatusToast?.(`Could not open: ${abs}`));
             } else {
               void navigator.clipboard?.writeText(abs);
               onStatusToast?.(`Copied path: ${abs}`);
@@ -490,9 +478,25 @@ export const ExplorerMenus: React.FC<ExplorerMenusProps> = ({
           shortcut: 'Ctrl+Alt+C',
           icon: <FileCode2 className="h-3.5 w-3.5" />,
           onSelect: () => {
-            const p = nodePathMap.get(node.id) ?? node.name;
-            void navigator.clipboard?.writeText(p);
-            onStatusToast(`Copied path: ${p}`);
+            const rel = nodePathMap.get(node.id) ?? node.name;
+            const isWin =
+              typeof navigator !== 'undefined' &&
+              /win/i.test(navigator.platform || navigator.userAgent);
+            const rawAbs = workspaceRootPath ? joinDiskPath(workspaceRootPath, rel) : rel;
+            const abs = isWin ? rawAbs.replace(/\//g, '\\') : rawAbs;
+            void navigator.clipboard?.writeText(abs);
+            onStatusToast(`Copied path: ${abs}`);
+          },
+        });
+        list.push({
+          id: 'node_copy_relative_path',
+          label: 'Copy Relative Path',
+          shortcut: 'Ctrl+K Ctrl+C',
+          icon: <Copy className="h-3.5 w-3.5" />,
+          onSelect: () => {
+            const rel = (nodePathMap.get(node.id) ?? node.name).replace(/^\/+/, '');
+            void navigator.clipboard?.writeText(rel);
+            onStatusToast(`Copied relative path: ${rel}`);
           },
         });
         if (onToggleExcludePath) {

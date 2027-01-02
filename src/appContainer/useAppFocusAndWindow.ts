@@ -19,12 +19,15 @@ import { soundEngine } from '../utils/soundEngine';
 import { createWorkspaceLuaModuleResolver, evaluateLuaConfig } from '../utils/luaEngine';
 import { getAllFilesWithPaths } from '../utils/workspace';
 import {
+  fsWriteTextFile,
   isTauriRuntime,
+  joinDiskPath,
   tauriIsMaximized,
   tauriSetWindowTitle,
   tauriStartDragging,
   tauriToggleMaximizeWindow,
 } from '../utils/tauriBridge';
+import { loadWorkspaceRootPath } from '../utils/storage';
 
 export interface UseAppFocusAndWindowArgs {
   appMode: AppMode;
@@ -310,18 +313,26 @@ export function useAppFocusAndWindow({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Auto-save plugin: silently commit saved baselines after 2.5s of idle editing
-  // (useAppPersistence already handles the debounced disk/IndexedDB workspace write.)
+  // Auto-save plugin: persist modified workspace file to disk before updating savedBaselines
+  // so live disk sync never reverts auto-saved changes back to stale disk contents.
   useEffect(() => {
     if (!activePlugins.has('vscode.auto-save') || !activeFile) return;
     const baseline = savedBaselines[activeFile.id];
     if (baseline === activeFile.content) return;
+    const fileId = activeFile.id;
+    const filePath = activeFile.path;
+    const fileContent = activeFile.content;
     const timer = window.setTimeout(() => {
-      setSavedBaselines((prev) =>
-        prev[activeFile.id] === activeFile.content
-          ? prev
-          : { ...prev, [activeFile.id]: activeFile.content }
-      );
+      const root = loadWorkspaceRootPath();
+      const writePromise =
+        root && !filePath.startsWith('.mindforge/')
+          ? fsWriteTextFile(joinDiskPath(root, filePath), fileContent)
+          : Promise.resolve();
+      void writePromise.then(() => {
+        setSavedBaselines((prev) =>
+          prev[fileId] === fileContent ? prev : { ...prev, [fileId]: fileContent }
+        );
+      });
     }, 2500);
     return () => window.clearTimeout(timer);
   }, [activePlugins, activeFile, savedBaselines, setSavedBaselines]);

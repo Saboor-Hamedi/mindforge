@@ -45,6 +45,10 @@ export interface BreadcrumbBarProps {
   searchOpen: boolean;
   lineCount: number;
   virtualized: boolean;
+  filePathMode?: 'on' | 'last' | 'off';
+  showSymbols?: boolean;
+  showIcons?: boolean;
+  closeOnSelect?: boolean;
   trailingActions?: React.ReactNode;
   onToggleSearch: () => void;
   onJumpToLine: (line0Based: number) => void;
@@ -62,6 +66,10 @@ export const BreadcrumbBar: React.FC<BreadcrumbBarProps> = ({
   searchOpen,
   lineCount,
   virtualized,
+  filePathMode = 'on',
+  showSymbols = true,
+  showIcons = true,
+  closeOnSelect = false,
   trailingActions,
   onToggleSearch,
   onJumpToLine,
@@ -125,7 +133,6 @@ export const BreadcrumbBar: React.FC<BreadcrumbBarProps> = ({
     onFocusEditor();
   };
 
-  // Opens file while keeping dropdown open so the user can keep browsing
   const openEntry = (entry: FolderEntry) => {
     if (entry.kind === 'folder') {
       setDropdown({ kind: 'folder', dirPath: entry.fullPath, anchorIndex: dropdown?.anchorIndex ?? 0 });
@@ -136,11 +143,12 @@ export const BreadcrumbBar: React.FC<BreadcrumbBarProps> = ({
     if (!entry.file) return;
     if (onOpenFileById) onOpenFileById(entry.file.id);
     else if (onOpenWikilink) onOpenWikilink(entry.file.path);
+    if (closeOnSelect) closeDropdown();
   };
 
-  // Jumps to symbol line while keeping dropdown open for rapid browsing
   const activateSymbol = (sym: BreadcrumbSymbolItem) => {
     onJumpToLine(sym.line);
+    if (closeOnSelect) closeDropdown();
   };
 
   const toggleFolder = (dirPath: string, anchorIndex: number) => {
@@ -173,69 +181,93 @@ export const BreadcrumbBar: React.FC<BreadcrumbBarProps> = ({
     >
       {/* Left: Clean Path & Symbol Pills */}
       <div className="mf-no-scrollbar flex min-w-0 items-center gap-0.5 overflow-x-auto whitespace-nowrap">
-        {pathSegments.map((seg, idx) => {
-          const isLast = idx === pathSegments.length - 1;
-          const dirForSeg = isLast ? pathSegments.slice(0, -1).join('/') : pathSegments.slice(0, idx + 1).join('/');
-          const isOpen = dropdown?.kind === 'folder' && dropdown.anchorIndex === idx && dropdown.dirPath === dirForSeg;
-          return (
-            <React.Fragment key={`${seg}_${idx}`}>
-              {idx > 0 && <ChevronRight className="h-3 w-3 shrink-0 opacity-35" style={{ color: palette.muted }} />}
-              <button
-                type="button"
-                onClick={() => toggleFolder(dirForSeg, idx)}
-                data-tooltip={isLast ? 'Browse files' : `Browse ${dirForSeg || 'root'}`}
-                className="inline-flex cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-0.5 transition-colors hover:bg-[var(--mf-hover)]"
-                style={{
-                  backgroundColor: isOpen ? hexWithAlpha(palette.accent, 0.14) : 'transparent',
-                  color: isOpen ? palette.accent : isLast ? palette.text : hexWithAlpha(palette.muted, 0.82),
-                }}
-              >
-                {isLast ? (
-                  <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ backgroundColor: fileBadge.color }} />
-                ) : (
-                  <Folder className="h-3 w-3 shrink-0 opacity-65" style={{ color: isOpen ? palette.accent : palette.muted }} />
+        {filePathMode !== 'off' &&
+          (filePathMode === 'last' ? pathSegments.slice(-1) : pathSegments).map((seg, visIdx, arr) => {
+            const origIdx = filePathMode === 'last' ? pathSegments.length - 1 : visIdx;
+            const isLast = visIdx === arr.length - 1;
+            const dirForSeg = isLast
+              ? pathSegments.slice(0, -1).join('/')
+              : pathSegments.slice(0, origIdx + 1).join('/');
+            const isOpen =
+              dropdown?.kind === 'folder' &&
+              dropdown.anchorIndex === origIdx &&
+              dropdown.dirPath === dirForSeg;
+            return (
+              <React.Fragment key={`${seg}_${origIdx}`}>
+                {visIdx > 0 && (
+                  <ChevronRight className="h-3 w-3 shrink-0 opacity-35" style={{ color: palette.muted }} />
                 )}
-                <span className={isLast ? 'font-medium' : 'font-normal'}>{seg}</span>
-                {isLast && (
-                  <ChevronDown
-                    className="h-2.5 w-2.5 opacity-55 transition-transform"
-                    style={{ transform: isOpen ? 'rotate(180deg)' : 'none' }}
-                  />
-                )}
-              </button>
-            </React.Fragment>
-          );
-        })}
-
-        {activeBreadcrumbChain.map((sym, sIdx) => {
-          const glyph = getSymbolGlyph(sym.kind);
-          return (
-            <React.Fragment key={`${sym.line}_${sym.name}`}>
-              <ChevronRight className="h-3 w-3 shrink-0 opacity-35" style={{ color: palette.muted }} />
-              <button
-                type="button"
-                onClick={() => toggleSymbols(pathSegments.length + sIdx)}
-                className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 font-mono text-[10.5px] transition-colors hover:bg-[var(--mf-hover)]"
-                style={{
-                  backgroundColor: dropdown?.kind === 'symbol' ? hexWithAlpha(palette.accent, 0.14) : 'transparent',
-                  color: palette.accent,
-                }}
-              >
-                <span
-                  className="inline-flex h-3.5 w-3.5 items-center justify-center rounded text-[9px] font-bold"
-                  style={{ backgroundColor: hexWithAlpha(glyph.color, 0.18), color: glyph.color }}
+                <button
+                  type="button"
+                  onClick={() => toggleFolder(dirForSeg, origIdx)}
+                  data-tooltip={isLast ? 'Browse files' : `Browse ${dirForSeg || 'root'}`}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-0.5 transition-colors hover:bg-[var(--mf-hover)]"
+                  style={{
+                    backgroundColor: isOpen ? hexWithAlpha(palette.accent, 0.14) : 'transparent',
+                    color: isOpen ? palette.accent : isLast ? palette.text : hexWithAlpha(palette.muted, 0.82),
+                  }}
                 >
-                  {glyph.glyph}
-                </span>
-                <span>{sym.name}</span>
-              </button>
-            </React.Fragment>
-          );
-        })}
+                  {showIcons &&
+                    (isLast ? (
+                      <span
+                        className="h-1.5 w-1.5 shrink-0 rounded-full"
+                        style={{ backgroundColor: fileBadge.color }}
+                      />
+                    ) : (
+                      <Folder
+                        className="h-3 w-3 shrink-0 opacity-65"
+                        style={{ color: isOpen ? palette.accent : palette.muted }}
+                      />
+                    ))}
+                  <span className={isLast ? 'font-medium' : 'font-normal'}>{seg}</span>
+                  {isLast && (
+                    <ChevronDown
+                      className="h-2.5 w-2.5 opacity-55 transition-transform"
+                      style={{ transform: isOpen ? 'rotate(180deg)' : 'none' }}
+                    />
+                  )}
+                </button>
+              </React.Fragment>
+            );
+          })}
 
-        {activeBreadcrumbChain.length === 0 && breadcrumbSymbols.length > 0 && (
+        {showSymbols &&
+          activeBreadcrumbChain.map((sym, sIdx) => {
+            const glyph = getSymbolGlyph(sym.kind);
+            const showSep = filePathMode !== 'off' || sIdx > 0;
+            return (
+              <React.Fragment key={`${sym.line}_${sym.name}`}>
+                {showSep && (
+                  <ChevronRight className="h-3 w-3 shrink-0 opacity-35" style={{ color: palette.muted }} />
+                )}
+                <button
+                  type="button"
+                  onClick={() => toggleSymbols(pathSegments.length + sIdx)}
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 font-mono text-[10.5px] transition-colors hover:bg-[var(--mf-hover)]"
+                  style={{
+                    backgroundColor: dropdown?.kind === 'symbol' ? hexWithAlpha(palette.accent, 0.14) : 'transparent',
+                    color: palette.accent,
+                  }}
+                >
+                  {showIcons && (
+                    <span
+                      className="inline-flex h-3.5 w-3.5 items-center justify-center rounded text-[9px] font-bold"
+                      style={{ backgroundColor: hexWithAlpha(glyph.color, 0.18), color: glyph.color }}
+                    >
+                      {glyph.glyph}
+                    </span>
+                  )}
+                  <span>{sym.name}</span>
+                </button>
+              </React.Fragment>
+            );
+          })}
+
+        {showSymbols && activeBreadcrumbChain.length === 0 && breadcrumbSymbols.length > 0 && (
           <>
-            <ChevronRight className="h-3 w-3 shrink-0 opacity-35" style={{ color: palette.muted }} />
+            {filePathMode !== 'off' && (
+              <ChevronRight className="h-3 w-3 shrink-0 opacity-35" style={{ color: palette.muted }} />
+            )}
             <button
               type="button"
               onClick={() => toggleSymbols(pathSegments.length)}
@@ -245,7 +277,7 @@ export const BreadcrumbBar: React.FC<BreadcrumbBarProps> = ({
                 color: dropdown?.kind === 'symbol' ? palette.accent : palette.muted,
               }}
             >
-              <Hash className="h-2.5 w-2.5 opacity-65" />
+              {showIcons && <Hash className="h-2.5 w-2.5 opacity-65" />}
               <span>{breadcrumbSymbols.length} symbols</span>
               <ChevronDown className="h-2.5 w-2.5 opacity-60" />
             </button>

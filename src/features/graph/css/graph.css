@@ -1,0 +1,29 @@
+/**
+ * @file src/features/graph/css/graph.css
+ * @description Hardware-accelerated styling and compositor isolation for KnowledgeGraphView.
+ * Uses CSS `contain: layout style paint` so 60-120fps graph panning/zooming never triggers
+ * layout recalculation or repaint in the surrounding IDE workbench.
+ */
+
+.mf-graph-stage {
+  contain: layout style paint;
+  isolation: isolate;
+  touch-action: none;
+  user-select: none;
+}
+
+.mf-graph-canvas-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  transform: translateZ(0);
+  backface-visibility: hidden;
+}
+
+.mf-graph-hud-pill {
+  backdrop-filter: blur(14px) saturate(140%);
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+  will-change: transform, opacity;
+}

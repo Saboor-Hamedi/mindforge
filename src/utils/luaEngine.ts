@@ -77,7 +77,7 @@ export function evaluateLuaConfig(source: string, options?: LuaEvalOptions): Lua
 
   let leader = ' ';
   let appliedCount = 0;
-  type LuaTableBlockKind = 'none' | 'setup' | 'ui' | 'editor' | 'terminal' | 'lazy' | 'keybindings';
+  type LuaTableBlockKind = 'none' | 'setup' | 'ui' | 'editor' | 'terminal' | 'breadcrumbs' | 'lazy' | 'keybindings';
   let activeTableBlock: LuaTableBlockKind = 'none';
   let tableBraceDepth = 0;
   const visitedModules = options?._visited ?? new Set<string>();
@@ -164,6 +164,12 @@ export function evaluateLuaConfig(source: string, options?: LuaEvalOptions): Lua
       const b = parseBool(valRaw);
       if (b !== null) {
         settingsPatch.dimInactiveLines = b;
+        appliedCount++;
+      }
+    } else if (lowKey === 'breadcrumbs' || lowKey === 'showbreadcrumbs') {
+      const b = parseBool(valRaw);
+      if (b !== null) {
+        settingsPatch.showBreadcrumbs = b;
         appliedCount++;
       }
     } else if (lowKey === 'showcmd') {
@@ -297,12 +303,13 @@ export function evaluateLuaConfig(source: string, options?: LuaEvalOptions): Lua
       }
     }
 
-    // Track mindforge.setup / ui / editor / terminal table blocks
+    // Track mindforge.setup / ui / editor / terminal / breadcrumbs table blocks
     const blockStarts: Array<[RegExp, LuaTableBlockKind]> = [
       [/^mindforge\.setup\s*\(\s*\{/, 'setup'],
       [/^mindforge\.ui\s*\(\s*\{/, 'ui'],
       [/^mindforge\.editor\s*(?:\(\s*\{|=\s*\{)/, 'editor'],
       [/^mindforge\.terminal\s*(?:\(\s*\{|=\s*\{)/, 'terminal'],
+      [/^mindforge\.breadcrumbs\s*(?:\(\s*\{|=\s*\{)/, 'breadcrumbs'],
     ];
     let enteredBlock = false;
     for (const [re, kind] of blockStarts) {
@@ -490,6 +497,18 @@ export function evaluateLuaConfig(source: string, options?: LuaEvalOptions): Lua
               lunalinePatch.showWordCount = b;
               appliedCount++;
             }
+          } else if (lowK === 'breadcrumbs' || lowK === 'show_breadcrumbs') {
+            const b = parseBool(v);
+            if (b !== null) {
+              settingsPatch.showBreadcrumbs = b;
+              appliedCount++;
+            }
+          } else if (lowK === 'breadcrumbs_file_path') {
+            const fp = unquote(v).toLowerCase();
+            if (fp === 'on' || fp === 'last' || fp === 'off') {
+              settingsPatch.breadcrumbsFilePath = fp;
+              appliedCount++;
+            }
           } else if (lowK === 'exclude' && v.startsWith('{') && v.endsWith('}')) {
             const items = v
               .slice(1, -1)
@@ -504,6 +523,43 @@ export function evaluateLuaConfig(source: string, options?: LuaEvalOptions): Lua
         }
       } else if (activeTableBlock === 'terminal') {
         appliedCount += applyTerminalTableKey(clean, settingsPatch);
+      } else if (activeTableBlock === 'breadcrumbs') {
+        const kv = clean.match(/^([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*(.+?)\s*,?$/);
+        if (kv) {
+          const lowK = kv[1].toLowerCase();
+          const v = kv[2].replace(/,$/, '').trim();
+          if (lowK === 'enabled' || lowK === 'show') {
+            const b = parseBool(v);
+            if (b !== null) {
+              settingsPatch.showBreadcrumbs = b;
+              appliedCount++;
+            }
+          } else if (lowK === 'file_path' || lowK === 'filepath') {
+            const fp = unquote(v).toLowerCase();
+            if (fp === 'on' || fp === 'last' || fp === 'off') {
+              settingsPatch.breadcrumbsFilePath = fp;
+              appliedCount++;
+            }
+          } else if (lowK === 'show_symbols' || lowK === 'symbols') {
+            const b = parseBool(v);
+            if (b !== null) {
+              settingsPatch.breadcrumbsShowSymbols = b;
+              appliedCount++;
+            }
+          } else if (lowK === 'show_icons' || lowK === 'icons') {
+            const b = parseBool(v);
+            if (b !== null) {
+              settingsPatch.breadcrumbsShowIcons = b;
+              appliedCount++;
+            }
+          } else if (lowK === 'close_on_select' || lowK === 'closeonselect') {
+            const b = parseBool(v);
+            if (b !== null) {
+              settingsPatch.breadcrumbsCloseOnSelect = b;
+              appliedCount++;
+            }
+          }
+        }
       } else if (activeTableBlock === 'keybindings') {
         const body = clean.includes('}') ? clean.slice(0, clean.indexOf('}')) : clean;
         for (const pair of body.split(',')) {

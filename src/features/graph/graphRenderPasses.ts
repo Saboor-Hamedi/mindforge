@@ -139,67 +139,148 @@ export function drawBackgroundGuides(params: {
     toScreenY,
   } = params;
 
-  if (mode === 'radial' && sim.radialRings.length > 0) {
+  if (mode === 'radial' && sim.radialRings.length >= 2) {
     const cx = toScreenX(0);
     const cy = toScreenY(0);
-    edgeCtx.save();
-    edgeCtx.strokeStyle = hexWithAlpha(pal.border, 0.45);
-    edgeCtx.setLineDash([4, 6]);
-    edgeCtx.lineWidth = 1;
-    for (const ring of sim.radialRings) {
-      const sr = ring.radius * sim.scale;
-      if (sr < 12) continue;
-      edgeCtx.beginPath();
-      edgeCtx.arc(cx, cy, sr, 0, Math.PI * 2);
-      edgeCtx.stroke();
-    }
-    if (!isMovingCamera) {
-      edgeCtx.setLineDash([]);
-      edgeCtx.font = `600 9.5px "${fontFamily}", system-ui, sans-serif`;
-      edgeCtx.textAlign = 'center';
-      edgeCtx.textBaseline = 'middle';
-      let lastLabelY = Infinity;
-      for (const ring of sim.radialRings) {
-        const sr = ring.radius * sim.scale;
-        if (sr < 36) continue;
-        const ly = cy - sr;
-        if (ly < 10 || ly > h - 10) continue;
-        // Never stack consecutive ring labels on top of each other at zoomed-out scales
-        if (Math.abs(lastLabelY - ly) < 28) continue;
-        lastLabelY = ly;
-        const label = `${ring.label} · ${ring.count}`;
-        const tw = edgeCtx.measureText(label).width + 12;
-        edgeCtx.fillStyle = hexWithAlpha(pal.sidebarBg, 0.9);
-        drawRoundedRectPath(edgeCtx, cx - tw * 0.5, ly - 8, tw, 16, 4);
+    const rx = sim.radialRings[0].radius * sim.scale;
+    const ry = sim.radialRings[1].radius * sim.scale;
+    const gap = 36 * sim.scale;
+    if (rx >= 24 && ry >= 24) {
+      edgeCtx.save();
+      edgeCtx.fillStyle = hexWithAlpha(pal.surface, pal.isLight ? 0.36 : 0.2);
+      edgeCtx.strokeStyle = hexWithAlpha(pal.border, pal.isLight ? 0.44 : 0.34);
+      edgeCtx.lineWidth = 1.25;
+
+      // Draw unmistakable bilateral Brain hemispheres with scalloped cortical gyri folds
+      for (const side of [-1, 1] as const) {
+        const innerX = cx + side * gap;
+        const lobeW = rx * 1.04;
+        edgeCtx.beginPath();
+        // Top of longitudinal fissure -> Frontal -> Parietal -> Temporal -> Occipital scalloped cortex
+        edgeCtx.moveTo(innerX, cy - ry * 0.84);
+        // Frontal lobe fold
+        edgeCtx.bezierCurveTo(
+          innerX + side * lobeW * 0.36,
+          cy - ry * 1.06,
+          innerX + side * lobeW * 0.78,
+          cy - ry * 0.92,
+          innerX + side * lobeW * 0.88,
+          cy - ry * 0.56
+        );
+        // Superior temporal / parietal bulge fold
+        edgeCtx.bezierCurveTo(
+          innerX + side * lobeW * 1.08,
+          cy - ry * 0.36,
+          innerX + side * lobeW * 1.1,
+          cy + ry * 0.04,
+          innerX + side * lobeW * 0.98,
+          cy + ry * 0.28
+        );
+        // Lower temporal -> occipital lobe fold
+        edgeCtx.bezierCurveTo(
+          innerX + side * lobeW * 1.04,
+          cy + ry * 0.62,
+          innerX + side * lobeW * 0.74,
+          cy + ry * 1.02,
+          innerX + side * lobeW * 0.32,
+          cy + ry * 0.98
+        );
+        // Occipital pole back into bottom longitudinal fissure
+        edgeCtx.bezierCurveTo(
+          innerX + side * lobeW * 0.14,
+          cy + ry * 0.96,
+          innerX + side * lobeW * 0.02,
+          cy + ry * 0.9,
+          innerX,
+          cy + ry * 0.82
+        );
+        // Inner medial longitudinal fissure wall
+        edgeCtx.bezierCurveTo(
+          innerX + side * (rx * 0.05),
+          cy + ry * 0.32,
+          innerX + side * (rx * 0.05),
+          cy - ry * 0.32,
+          innerX,
+          cy - ry * 0.84
+        );
+        edgeCtx.closePath();
         edgeCtx.fill();
-        edgeCtx.fillStyle = hexWithAlpha(pal.muted, 0.92);
-        edgeCtx.fillText(label, cx, ly);
+        edgeCtx.stroke();
+
+        // Subtle interior cortical sulci curves (delicate, never distracting from nodes)
+        if (ry >= 72) {
+          edgeCtx.save();
+          edgeCtx.strokeStyle = hexWithAlpha(pal.border, pal.isLight ? 0.22 : 0.16);
+          edgeCtx.lineWidth = 1;
+          edgeCtx.beginPath();
+          // Central sulcus arc
+          edgeCtx.moveTo(innerX + side * lobeW * 0.16, cy - ry * 0.18);
+          edgeCtx.quadraticCurveTo(
+            innerX + side * lobeW * 0.52,
+            cy - ry * 0.06,
+            innerX + side * lobeW * 0.84,
+            cy - ry * 0.28
+          );
+          // Sylvian / lateral sulcus arc
+          edgeCtx.moveTo(innerX + side * lobeW * 0.22, cy + ry * 0.36);
+          edgeCtx.quadraticCurveTo(
+            innerX + side * lobeW * 0.56,
+            cy + ry * 0.26,
+            innerX + side * lobeW * 0.86,
+            cy + ry * 0.42
+          );
+          edgeCtx.stroke();
+          edgeCtx.restore();
+        }
       }
+
+      // Subtle central Corpus Callosum bridge line between hemispheres
+      edgeCtx.setLineDash([3, 5]);
+      edgeCtx.strokeStyle = hexWithAlpha(pal.border, 0.3);
+      edgeCtx.beginPath();
+      edgeCtx.moveTo(cx, cy - ry * 0.72);
+      edgeCtx.lineTo(cx, cy + ry * 0.72);
+      edgeCtx.stroke();
+
+      if (!isMovingCamera && ry >= 64) {
+        edgeCtx.setLineDash([]);
+        edgeCtx.font = `600 10px "${fontFamily}", system-ui, sans-serif`;
+        edgeCtx.textAlign = 'center';
+        edgeCtx.textBaseline = 'middle';
+        edgeCtx.fillStyle = hexWithAlpha(pal.muted, 0.78);
+        const leftLbl = `${sim.radialRings[0].label} · ${sim.radialRings[0].count}`;
+        const rightLbl = `${sim.radialRings[1].label} · ${sim.radialRings[1].count}`;
+        edgeCtx.fillText(leftLbl, cx - gap - rx * 0.48, cy - ry * 1.02 - 10);
+        edgeCtx.fillText(rightLbl, cx + gap + rx * 0.48, cy - ry * 1.02 - 10);
+      }
+      edgeCtx.restore();
     }
-    edgeCtx.restore();
   }
 
   if (mode === 'hierarchy' && sim.layerBands.length > 0) {
     edgeCtx.save();
-    edgeCtx.font = `600 10.5px "${fontFamily}", system-ui, sans-serif`;
+    edgeCtx.font = `600 10px "${fontFamily}", system-ui, sans-serif`;
     edgeCtx.textAlign = 'left';
     edgeCtx.textBaseline = 'middle';
+    // Clean monochrome blueprint bands — zero neon rainbow boxes
+    const bandFill = hexWithAlpha(pal.surface, pal.isLight ? 0.45 : 0.28);
+    const bandStroke = hexWithAlpha(pal.border, pal.isLight ? 0.36 : 0.26);
+    const bandTitle = hexWithAlpha(pal.muted, 0.88);
     for (const band of sim.layerBands) {
       const sx0 = toScreenX(band.xLeft);
       const sx1 = toScreenX(band.xRight);
       const sy0 = toScreenY(band.yTop);
       const sy1 = toScreenY(band.yBottom);
       if (sx1 < -40 || sx0 > w + 40 || sy1 < -40 || sy0 > h + 40) continue;
-      const [r, gr, b] = band.rgb;
       const bw = Math.max(40, sx1 - sx0);
       const bhPx = Math.max(24, sy1 - sy0);
-      edgeCtx.fillStyle = `rgba(${Math.round(r * 255)}, ${Math.round(gr * 255)}, ${Math.round(b * 255)}, 0.036)`;
-      edgeCtx.strokeStyle = `rgba(${Math.round(r * 255)}, ${Math.round(gr * 255)}, ${Math.round(b * 255)}, 0.2)`;
+      edgeCtx.fillStyle = bandFill;
+      edgeCtx.strokeStyle = bandStroke;
       edgeCtx.lineWidth = 1;
-      drawRoundedRectPath(edgeCtx, sx0, sy0, bw, bhPx, 5);
+      drawRoundedRectPath(edgeCtx, sx0, sy0, bw, bhPx, 6);
       edgeCtx.fill();
       edgeCtx.stroke();
-      edgeCtx.fillStyle = `rgba(${Math.round(r * 255)}, ${Math.round(gr * 255)}, ${Math.round(b * 255)}, 0.9)`;
+      edgeCtx.fillStyle = bandTitle;
       edgeCtx.fillText(`${band.label} · ${band.count}`, sx0 + 12, sy0 + 15);
     }
     edgeCtx.restore();
@@ -317,14 +398,19 @@ export function drawAccentEdges(params: {
       edgeCtx.fill();
     }
 
-    if (collectRelationLabels && ae.direct && e.kind !== 'structure') {
-      const [mx, my] = evalQuadBezier(sx0, sy0, scx, scy, sx1, sy1, 0.5);
-      directRelationLabels.push({
-        x: mx,
-        y: my,
-        text: shortRelationLabel(e.relation),
-        color: `rgb(${rgbStr})`,
-      });
+    // Suppress repetitive "imports" edge badges on hover; colored curves + arrowheads
+    // communicate direction cleanly without cluttering the canvas.
+    if (collectRelationLabels && ae.direct && e.kind !== 'structure' && e.kind !== 'import') {
+      const label = shortRelationLabel(e.relation);
+      if (label && label.toLowerCase() !== 'imports') {
+        const [mx, my] = evalQuadBezier(sx0, sy0, scx, scy, sx1, sy1, 0.5);
+        directRelationLabels.push({
+          x: mx,
+          y: my,
+          text: label,
+          color: `rgb(${rgbStr})`,
+        });
+      }
     }
   }
   return directRelationLabels;
@@ -423,17 +509,53 @@ export function drawLabelPass(params: {
 
     if (!forceImportant && !isFocus && !isNeighbor && !isActiveFile && sim.scale < 0.4 && n.degree < 3 && !q) return;
 
+    const displayLabel =
+      !isFocus && !withPill && sim.scale < 0.65 && n.label.length > 18
+        ? `${n.label.slice(0, 16)}…`
+        : n.label;
     const textW = withPill
-      ? labelCtx.measureText(n.label).width
-      : Math.min(180, Math.max(40, n.label.length * labelFontSize * 0.62));
-    const padX = withPill ? 7 : 2;
+      ? labelCtx.measureText(displayLabel).width
+      : Math.min(165, Math.max(36, displayLabel.length * labelFontSize * 0.6));
+    const padX = withPill ? 7 : 3;
     const boxW = textW + padX * 2;
     const boxH = labelFontSize + (withPill ? 7 : 4);
     const nodeScreenR = computeNodeScreenRadius(n.radius * (isFocus ? 1.24 : 1.0), sim.scale);
-    const cyLabel = isFocus ? sy - nodeScreenR - boxH * 0.5 - 6 : sy + nodeScreenR + boxH * 0.5 + 5;
+    const gap = nodeScreenR + 6;
 
-    if (!isFocus && !labelGrid.tryPlace(sx - boxW * 0.5, cyLabel - boxH * 0.5, sx + boxW * 0.5, cyLabel + boxH * 0.5)) {
-      return;
+    // Smart 4-quadrant outward placement: prefer placing labels away from center/edges
+    // (right on right hemisphere, left on left hemisphere, above on top, below on bottom)
+    // and fall back across all 4 slots so labels never pile up blindly under nodes.
+    const wx = sim.px[i];
+    const wy = sim.py[i];
+    const slotRight: [number, number] = [sx + gap + boxW * 0.5, sy];
+    const slotLeft: [number, number] = [sx - gap - boxW * 0.5, sy];
+    const slotTop: [number, number] = [sx, sy - gap - boxH * 0.5];
+    const slotBottom: [number, number] = [sx, sy + gap + boxH * 0.5];
+
+    const candidates: Array<[number, number]> = isFocus
+      ? [slotTop, slotRight, slotLeft, slotBottom]
+      : Math.abs(wx) >= Math.abs(wy)
+        ? wx >= 0
+          ? [slotRight, slotTop, slotBottom, slotLeft]
+          : [slotLeft, slotTop, slotBottom, slotRight]
+        : wy <= 0
+          ? [slotTop, slotRight, slotLeft, slotBottom]
+          : [slotBottom, slotRight, slotLeft, slotTop];
+
+    let cxLabel = candidates[0][0];
+    let cyLabel = candidates[0][1];
+    if (!isFocus) {
+      let placed = false;
+      for (let c = 0; c < candidates.length; c++) {
+        const [tx, ty] = candidates[c];
+        if (labelGrid.tryPlace(tx - boxW * 0.5, ty - boxH * 0.5, tx + boxW * 0.5, ty + boxH * 0.5)) {
+          cxLabel = tx;
+          cyLabel = ty;
+          placed = true;
+          break;
+        }
+      }
+      if (!placed) return;
     }
 
     let alpha = 0.86;
@@ -444,7 +566,7 @@ export function drawLabelPass(params: {
     labelCtx.globalAlpha = alpha;
     if (withPill) {
       labelCtx.fillStyle = hexWithAlpha(pal.sidebarBg, isFocus ? 0.96 : 0.9);
-      drawRoundedRectPath(labelCtx, sx - boxW * 0.5, cyLabel - boxH * 0.5, boxW, boxH, 4);
+      drawRoundedRectPath(labelCtx, cxLabel - boxW * 0.5, cyLabel - boxH * 0.5, boxW, boxH, 4);
       labelCtx.fill();
       labelCtx.strokeStyle = isFocus ? hexWithAlpha(n.color, 0.85) : hexWithAlpha(pal.border, 0.65);
       labelCtx.lineWidth = isFocus ? 1.2 : 0.8;
@@ -452,7 +574,7 @@ export function drawLabelPass(params: {
     }
     labelCtx.font = `${isFocus ? 600 : 500} ${labelFontSize.toFixed(1)}px "${fontFamily}", monospace`;
     labelCtx.fillStyle = isFocus ? pal.text : n.kind === 'folder' ? n.color : pal.text;
-    labelCtx.fillText(n.label, sx, cyLabel);
+    labelCtx.fillText(displayLabel, cxLabel, cyLabel);
     drawnLabels++;
   };
 

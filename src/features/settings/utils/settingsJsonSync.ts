@@ -246,6 +246,63 @@ export function importVsCodeSettingsJson(
     mark('editor.dimInactiveLines');
   }
 
+  if (typeof parsed['breadcrumbs.enabled'] === 'boolean') {
+    patch.showBreadcrumbs = parsed['breadcrumbs.enabled'];
+    mark('breadcrumbs.enabled');
+  }
+  if (typeof parsed['breadcrumbs.filePath'] === 'string') {
+    const fp = parsed['breadcrumbs.filePath'].toLowerCase();
+    if (fp === 'on' || fp === 'last' || fp === 'off') {
+      patch.breadcrumbsFilePath = fp;
+      mark('breadcrumbs.filePath');
+    }
+  }
+  if (typeof parsed['breadcrumbs.symbols'] === 'boolean') {
+    patch.breadcrumbsShowSymbols = parsed['breadcrumbs.symbols'];
+    mark('breadcrumbs.symbols');
+  }
+  if (typeof parsed['breadcrumbs.icons'] === 'boolean') {
+    patch.breadcrumbsShowIcons = parsed['breadcrumbs.icons'];
+    mark('breadcrumbs.icons');
+  }
+  if (typeof parsed['breadcrumbs.closeOnSelect'] === 'boolean') {
+    patch.breadcrumbsCloseOnSelect = parsed['breadcrumbs.closeOnSelect'];
+    mark('breadcrumbs.closeOnSelect');
+  }
+  if (typeof parsed['mindforge.recording.saveDir'] === 'string') {
+    patch.recordingSaveDir = parsed['mindforge.recording.saveDir'];
+    mark('mindforge.recording.saveDir');
+  }
+  if (typeof parsed['mindforge.tabs.closePosition'] === 'string') {
+    const pos = parsed['mindforge.tabs.closePosition'];
+    if (pos === 'left' || pos === 'right') {
+      patch.tabClosePosition = pos;
+      mark('mindforge.tabs.closePosition');
+    }
+  }
+  if (typeof parsed['mindforge.tabs.mode'] === 'string') {
+    const m = parsed['mindforge.tabs.mode'];
+    if (m === 'multiple' || m === 'single') {
+      patch.tabMode = m;
+      mark('mindforge.tabs.mode');
+    }
+  }
+  if (typeof parsed['mindforge.tabs.style'] === 'string') {
+    const st = parsed['mindforge.tabs.style'];
+    if (st === 'minimal' || st === 'elevated') {
+      patch.tabStyle = st;
+      mark('mindforge.tabs.style');
+    }
+  }
+  if (typeof parsed['mindforge.tabs.showHover'] === 'boolean') {
+    patch.tabShowHover = parsed['mindforge.tabs.showHover'];
+    mark('mindforge.tabs.showHover');
+  }
+  if (typeof parsed['mindforge.tabs.selectableTitle'] === 'boolean') {
+    patch.tabSelectableTitle = parsed['mindforge.tabs.selectableTitle'];
+    mark('mindforge.tabs.selectableTitle');
+  }
+
   if (typeof parsed['editor.renderLineHighlight'] === 'string') {
     const v = parsed['editor.renderLineHighlight'].trim().toLowerCase();
     patch.highlightActiveLine = v !== 'none' && v !== 'off' && v !== 'false';
@@ -775,6 +832,17 @@ export function serializeSettingsToVsCodeJson(settings: AppSettings): string {
       : 'on',
     'editor.renderLineHighlight': settings.highlightActiveLine ? 'all' : 'none',
     'editor.dimInactiveLines': Boolean(settings.dimInactiveLines),
+    'breadcrumbs.enabled': settings.showBreadcrumbs !== false,
+    'breadcrumbs.filePath': settings.breadcrumbsFilePath ?? 'on',
+    'breadcrumbs.symbols': settings.breadcrumbsShowSymbols !== false,
+    'breadcrumbs.icons': settings.breadcrumbsShowIcons !== false,
+    'breadcrumbs.closeOnSelect': Boolean(settings.breadcrumbsCloseOnSelect),
+    ...(settings.recordingSaveDir ? { 'mindforge.recording.saveDir': settings.recordingSaveDir } : {}),
+    ...(settings.tabClosePosition ? { 'mindforge.tabs.closePosition': settings.tabClosePosition } : {}),
+    ...(settings.tabMode ? { 'mindforge.tabs.mode': settings.tabMode } : {}),
+    ...(settings.tabStyle ? { 'mindforge.tabs.style': settings.tabStyle } : {}),
+    ...(settings.tabShowHover !== undefined ? { 'mindforge.tabs.showHover': settings.tabShowHover } : {}),
+    ...(settings.tabSelectableTitle !== undefined ? { 'mindforge.tabs.selectableTitle': settings.tabSelectableTitle } : {}),
     'editor.cursorBlinking': settings.caretBlink ? 'blink' : 'solid',
     'vim.leader': settings.leaderKey,
     'mindforge.caret': settings.caretKind,

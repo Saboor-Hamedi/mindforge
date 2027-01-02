@@ -70,74 +70,81 @@ interface EditorTopBarProps {
 }
 
 export const EditorTopBar: React.FC<EditorTopBarProps> = React.memo((p) => {
+  const showBreadcrumbs = p.settings.showBreadcrumbs !== false;
   return (
     <>
-      <BreadcrumbBar
-        file={p.file}
-        files={p.files}
-        activeBreadcrumbChain={p.activeBreadcrumbChain}
-        breadcrumbSymbols={p.breadcrumbSymbols}
-        palette={p.palette}
-        searchOpen={p.searchOpen}
-        lineCount={p.lineCount}
-        virtualized={true}
-        onToggleSearch={p.onToggleSearch}
-        onJumpToLine={p.onJumpToLine}
-        onOpenFileById={p.onOpenFileById}
-        onOpenWikilink={p.onOpenWikilink}
-        onFocusEditor={p.onFocusEditor}
-        trailingActions={
-          <EditorActionBar
-            palette={p.palette}
-            canFormat={p.canFormat}
-            onFormat={p.onFormatDocument}
-            canShowHistory={p.canShowHistory}
-            historyOpen={p.historyOpen}
-            onToggleHistory={p.onToggleHistory}
-            canDebug={p.canDebug}
-            isDebugging={p.isDebugging}
-            onDebug={p.onDebug}
-            canRun={p.canRun}
-            isSqlFile={p.isSqlFile}
-            isPythonFile={p.isPythonFile}
-            isHtmlFile={p.isHtmlFile}
-            onRun={p.onRun}
-            dynamicActions={p.dynamicActions}
-            onDynamicAction={p.onDynamicAction}
-            leading={
-              (p.errorCount > 0 || p.warnCount > 0 || p.infoCount > 0) ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (p.firstDiagnostic) p.onJumpToLine(p.firstDiagnostic.line - 1);
-                  }}
-                  data-tooltip={p.firstDiagnostic?.message || 'Jump to first diagnostic'}
-                  className="flex cursor-pointer items-center gap-1.5 rounded-[5px] px-1.5 py-0.5 whitespace-nowrap hover:bg-[var(--mf-hover)]"
-                >
-                  {p.errorCount > 0 && (
-                    <span className="flex items-center gap-0.5 text-rose-400 tabular-nums">
-                      <AlertCircle className="h-3 w-3" />
-                      {p.errorCount}
-                    </span>
-                  )}
-                  {p.warnCount > 0 && (
-                    <span className="flex items-center gap-0.5 text-amber-400 tabular-nums">
-                      <AlertTriangle className="h-3 w-3" />
-                      {p.warnCount}
-                    </span>
-                  )}
-                  {p.infoCount > 0 && (
-                    <span className="flex items-center gap-0.5 text-sky-400 tabular-nums">
-                      <Info className="h-3 w-3" />
-                      {p.infoCount}
-                    </span>
-                  )}
-                </button>
-              ) : null
-            }
-          />
-        }
-      />
+      {showBreadcrumbs && (
+        <BreadcrumbBar
+          file={p.file}
+          files={p.files}
+          activeBreadcrumbChain={p.activeBreadcrumbChain}
+          breadcrumbSymbols={p.breadcrumbSymbols}
+          palette={p.palette}
+          searchOpen={p.searchOpen}
+          lineCount={p.lineCount}
+          virtualized={true}
+          filePathMode={p.settings.breadcrumbsFilePath ?? 'on'}
+          showSymbols={p.settings.breadcrumbsShowSymbols !== false}
+          showIcons={p.settings.breadcrumbsShowIcons !== false}
+          closeOnSelect={Boolean(p.settings.breadcrumbsCloseOnSelect)}
+          onToggleSearch={p.onToggleSearch}
+          onJumpToLine={p.onJumpToLine}
+          onOpenFileById={p.onOpenFileById}
+          onOpenWikilink={p.onOpenWikilink}
+          onFocusEditor={p.onFocusEditor}
+          trailingActions={
+            <EditorActionBar
+              palette={p.palette}
+              canFormat={p.canFormat}
+              onFormat={p.onFormatDocument}
+              canShowHistory={p.canShowHistory}
+              historyOpen={p.historyOpen}
+              onToggleHistory={p.onToggleHistory}
+              canDebug={p.canDebug}
+              isDebugging={p.isDebugging}
+              onDebug={p.onDebug}
+              canRun={p.canRun}
+              isSqlFile={p.isSqlFile}
+              isPythonFile={p.isPythonFile}
+              isHtmlFile={p.isHtmlFile}
+              onRun={p.onRun}
+              dynamicActions={p.dynamicActions}
+              onDynamicAction={p.onDynamicAction}
+              leading={
+                (p.errorCount > 0 || p.warnCount > 0 || p.infoCount > 0) ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (p.firstDiagnostic) p.onJumpToLine(p.firstDiagnostic.line - 1);
+                    }}
+                    data-tooltip={p.firstDiagnostic?.message || 'Jump to first diagnostic'}
+                    className="flex cursor-pointer items-center gap-1.5 rounded-[5px] px-1.5 py-0.5 whitespace-nowrap hover:bg-[var(--mf-hover)]"
+                  >
+                    {p.errorCount > 0 && (
+                      <span className="flex items-center gap-0.5 text-rose-400 tabular-nums">
+                        <AlertCircle className="h-3 w-3" />
+                        {p.errorCount}
+                      </span>
+                    )}
+                    {p.warnCount > 0 && (
+                      <span className="flex items-center gap-0.5 text-amber-400 tabular-nums">
+                        <AlertTriangle className="h-3 w-3" />
+                        {p.warnCount}
+                      </span>
+                    )}
+                    {p.infoCount > 0 && (
+                      <span className="flex items-center gap-0.5 text-sky-400 tabular-nums">
+                        <Info className="h-3 w-3" />
+                        {p.infoCount}
+                      </span>
+                    )}
+                  </button>
+                ) : null
+              }
+            />
+          }
+        />
+      )}
 
       {p.searchOpen && (
         <InputSearch

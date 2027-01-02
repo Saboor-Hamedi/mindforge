@@ -507,6 +507,11 @@ export interface AppSettings {
   tabStyle?: 'minimal' | 'elevated';
   tabShowHover?: boolean;
   tabSelectableTitle?: boolean;
+  showBreadcrumbs?: boolean;
+  breadcrumbsFilePath?: 'on' | 'last' | 'off';
+  breadcrumbsShowSymbols?: boolean;
+  breadcrumbsShowIcons?: boolean;
+  breadcrumbsCloseOnSelect?: boolean;
   recordingSaveDir?: string;
   sidebarOpen: boolean;
   sidebarWidth: number;

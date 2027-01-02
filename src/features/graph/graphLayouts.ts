@@ -150,10 +150,24 @@ function buildDirectedDepAdj(g: ActiveGraph): { outAdj: number[][]; inAdj: numbe
   return { outAdj, inAdj };
 }
 
+function getFolderSectorKey(path: string): string {
+  const norm = path.replace(/\\/g, '/').toLowerCase();
+  const parts = norm.split('/').filter(Boolean);
+  if (parts.length <= 1) return '';
+  if (parts[0] === 'src' && parts.length >= 3) {
+    return `${parts[0]}/${parts[1]}/${parts[2]}`;
+  }
+  return parts.slice(0, Math.min(2, parts.length - 1)).join('/');
+}
+
 /**
- * True BFS + Subtree-Weighted Angular-Wedge Radial Layout.
- * Main file sits dead-center at (0, 0). Every subtree owns an angular wedge
- * proportional to its weighted leaf count, minimizing edge crossings.
+ * True Top-Down Anatomical Brain / Neural Cortex Layout:
+ *  - Entry point sits dead-center at the Corpus Callosum `(0, 0)`.
+ *  - Connected files split into balanced Left & Right Hemispheres grouped by folder lobe
+ *    and distributed organically via Golden-Angle Fermat phyllotaxis inside a genuine
+ *    brain contour (narrower frontal lobe at top, fuller temporal/parietal lobes, rounded
+ *    occipital lobes, crisp central longitudinal fissure — ZERO concentric bullseye rings).
+ *  - Standalone / orphan files sit neatly below as a compact Cerebellum / Brainstem cluster.
  */
 export function computeRadialSectorLayout(
   g: ActiveGraph,
@@ -170,7 +184,7 @@ export function computeRadialSectorLayout(
     ? entryIdxInput
     : detectEntryNodeIdx(g);
 
-  // Place entry dead center
+  // Entry point dead center at the Corpus Callosum bridge
   tx[entryIdx] = 0;
   ty[entryIdx] = 0;
   if (count === 1) return { tx, ty, radialRings, layerBands };
@@ -178,182 +192,152 @@ export function computeRadialSectorLayout(
   const { outAdj } = buildDirectedDepAdj(g);
   const undirected = buildUndirectedAdj(g);
 
-  // BFS from entryIdx: prefer outgoing dependency direction first so tree matches import flow
+  // BFS from entryIdx to rank architectural proximity from core -> outer cortex
   const depth = new Int32Array(count).fill(-1);
-  const parent = new Int32Array(count).fill(-1);
-  const children: number[][] = Array.from({ length: count }, () => []);
   const order: number[] = [];
-
   depth[entryIdx] = 0;
   order.push(entryIdx);
   let head = 0;
-
   while (head < order.length) {
     const u = order[head++];
-    const nextDepth = depth[u] + 1;
-
-    // 1. Prefer outgoing dependency edges sorted by folder + degree for clean grouping
+    const nextD = depth[u] + 1;
     const outList = outAdj[u];
     const uList = undirected[u];
-    const candidates: number[] = [];
     for (let i = 0; i < outList.length; i++) {
       const v = outList[i];
-      if (depth[v] === -1) candidates.push(v);
+      if (depth[v] === -1) {
+        depth[v] = nextD;
+        order.push(v);
+      }
     }
     for (let i = 0; i < uList.length; i++) {
       const v = uList[i];
-      if (depth[v] === -1) candidates.push(v);
-    }
-
-    // Deduplicate and sort siblings by folder path then degree so clusters stay adjacent
-    if (candidates.length > 1) {
-      candidates.sort((a, b) => {
-        const pa = g.nodes[a].parentId ?? '';
-        const pb = g.nodes[b].parentId ?? '';
-        if (pa !== pb) return pa.localeCompare(pb);
-        return g.nodes[b].degree - g.nodes[a].degree;
-      });
-    }
-
-    for (let i = 0; i < candidates.length; i++) {
-      const v = candidates[i];
-      if (depth[v] !== -1) continue;
-      depth[v] = nextDepth;
-      parent[v] = u;
-      children[u].push(v);
-      order.push(v);
+      if (depth[v] === -1) {
+        depth[v] = nextD;
+        order.push(v);
+      }
     }
   }
 
-  // Compute dampened subtree weights bottom-up so huge branches don't starve small siblings
-  const weight = new Float32Array(count);
-  for (let i = order.length - 1; i >= 0; i--) {
-    const u = order[i];
-    const kids = children[u];
-    if (kids.length === 0) {
-      weight[u] = 1;
-    } else {
-      let sum = 0;
-      for (let k = 0; k < kids.length; k++) sum += weight[kids[k]];
-      weight[u] = Math.max(1, sum);
-    }
-  }
-
-  // Separate disconnected nodes into secondary connected vs completely isolated orphans
-  const secondaryConnected: number[] = [];
+  // Partition into connected cortex neurons vs standalone cerebellum/brainstem nodes
+  const connected: number[] = [];
   const orphans: number[] = [];
   for (let i = 0; i < count; i++) {
-    if (depth[i] !== -1) continue;
-    if (g.nodes[i].degree > 0) secondaryConnected.push(i);
+    if (i === entryIdx) continue;
+    if (depth[i] !== -1 || g.nodes[i].degree > 0) connected.push(i);
     else orphans.push(i);
   }
 
-  const byFolderAndDeg = (a: number, b: number) => {
-    const pa = g.nodes[a].parentId ?? '';
-    const pb = g.nodes[b].parentId ?? '';
-    if (pa !== pb) return pa.localeCompare(pb);
-    return g.nodes[b].degree - g.nodes[a].degree;
-  };
-  secondaryConnected.sort(byFolderAndDeg);
-  orphans.sort(byFolderAndDeg);
-
-  // Cap BFS radial depth to 4 crisp architectural shells so deep import chains never force
-  // tiny 9% zoom-outs or 13 overlapping rings on large codebases.
-  const MAX_RADIAL_DEPTH = 4;
-  const depthBuckets: number[][] = [];
-  for (let i = 1; i < order.length; i++) {
-    const u = order[i];
-    const d = Math.min(MAX_RADIAL_DEPTH, depth[u]);
-    while (depthBuckets.length < d) depthBuckets.push([]);
-    depthBuckets[d - 1].push(u);
-    depth[u] = d;
+  // Group connected nodes by folder lobe so related modules live in the same cortical region
+  const sectorGroups = new Map<string, number[]>();
+  for (const idx of connected) {
+    const key = getFolderSectorKey(g.nodes[idx].path) || 'root';
+    let list = sectorGroups.get(key);
+    if (!list) {
+      list = [];
+      sectorGroups.set(key, list);
+    }
+    list.push(idx);
   }
 
-  const shellLabels = ['Core', 'Modules', 'Features', 'Utilities'];
-  const nodeArcSpacing = count > 300 ? 58 : count > 100 ? 70 : 88;
-  const minRingGap = count > 300 ? 155 : count > 100 ? 165 : 170;
-  const ringRadii: number[] = [0];
-  let prevR = 0;
-  for (let d = 0; d < depthBuckets.length; d++) {
-    const ringNodes = depthBuckets[d];
-    const minFromGap = d === 0 ? Math.max(195, minRingGap + 40) : prevR + minRingGap;
-    const minFromCirc = (ringNodes.length * nodeArcSpacing) / (2 * Math.PI);
-    const r = Math.max(minFromGap, minFromCirc);
-    ringRadii.push(r);
-    prevR = r;
-    radialRings.push({
-      radius: r,
-      label: shellLabels[d] ?? `Tier ${d + 1}`,
-      count: ringNodes.length,
-    });
-  }
-
-  // Assign evenly-spaced angular positions per shell preserving subtree sector order
-  // so nodes never bunch into tight radial caterpillar clumps.
-  const angleByNode = new Float32Array(count);
-  angleByNode[entryIdx] = -Math.PI / 2;
-
-  for (let d = 0; d < depthBuckets.length; d++) {
-    const ringNodes = depthBuckets[d];
-    if (ringNodes.length === 0) continue;
-    // Sort nodes on this ring by their parent's angle (and folder tie-break) to keep edges clean
-    ringNodes.sort((a, b) => {
-      const pa = parent[a];
-      const pb = parent[b];
-      const aa = pa >= 0 ? angleByNode[pa] : 0;
-      const ab = pb >= 0 ? angleByNode[pb] : 0;
-      if (Math.abs(aa - ab) > 0.001) return aa - ab;
-      const fa = g.nodes[a].parentId ?? '';
-      const fb = g.nodes[b].parentId ?? '';
-      if (fa !== fb) return fa.localeCompare(fb);
+  // Sort nodes inside each lobe by architectural proximity then degree
+  for (const list of sectorGroups.values()) {
+    list.sort((a, b) => {
+      const da = depth[a] === -1 ? 99 : depth[a];
+      const db = depth[b] === -1 ? 99 : depth[b];
+      if (da !== db) return da - db;
       return g.nodes[b].degree - g.nodes[a].degree;
     });
-    const r = ringRadii[d + 1];
-    const phase = d * 0.29 - Math.PI / 2;
-    const step = (Math.PI * 2) / ringNodes.length;
-    for (let k = 0; k < ringNodes.length; k++) {
-      const u = ringNodes[k];
-      const ang = phase + k * step;
-      angleByNode[u] = ang;
-      tx[u] = Math.cos(ang) * r;
-      ty[u] = Math.sin(ang) * r;
+  }
+
+  // Balance folder lobes across Left Hemisphere (UI/components/views) and Right Hemisphere (core/utils/data)
+  const leftNodes: number[] = [];
+  const rightNodes: number[] = [];
+  const sortedSectors = Array.from(sectorGroups.entries()).sort((a, b) => b[1].length - a[1].length);
+  for (const [sectorKey, list] of sortedSectors) {
+    const isLeftSemantic = /(?:component|ui|view|page|screen|layout|theme|style|css|editor|sidebar|panel)/i.test(sectorKey);
+    const isRightSemantic = /(?:util|hook|store|api|worker|data|service|engine|db|sql|server|rust|tauri|lib)/i.test(sectorKey);
+    if (isLeftSemantic && leftNodes.length <= rightNodes.length + 18) {
+      leftNodes.push(...list);
+    } else if (isRightSemantic && rightNodes.length <= leftNodes.length + 18) {
+      rightNodes.push(...list);
+    } else if (leftNodes.length <= rightNodes.length) {
+      leftNodes.push(...list);
+    } else {
+      rightNodes.push(...list);
     }
   }
 
-  // Spread disconnected components & standalone orphans cleanly across balanced multi-ring orbits
-  // (never cramming 200+ orphans onto one dense outer ring).
-  const placeOuterShells = (indices: number[], baseLabel: string, maxPerRing: number, gapAdd: number) => {
-    if (indices.length === 0) return;
-    let cursor = 0;
-    let shellIdx = 0;
-    while (cursor < indices.length) {
-      const remaining = indices.length - cursor;
-      const take = Math.min(remaining, maxPerRing);
-      const minSpacing = count > 300 ? 64 : 74;
-      const desiredR = prevR + (shellIdx === 0 ? gapAdd : 135);
-      const r = Math.max(desiredR, (take * minSpacing) / (2 * Math.PI));
-      const phase = shellIdx * 0.41 - Math.PI / 2;
-      for (let k = 0; k < take; k++) {
-        const ang = (k / take) * Math.PI * 2 + phase;
-        const idx = indices[cursor + k];
-        tx[idx] = Math.cos(ang) * r;
-        ty[idx] = Math.sin(ang) * r;
-      }
-      if (shellIdx === 0) {
-        radialRings.push({
-          radius: r,
-          label: baseLabel,
-          count: indices.length,
-        });
-      }
-      prevR = r;
-      cursor += take;
-      shellIdx++;
+  // Scale brain dimensions cleanly to node count (compact enough to stay crisp & readable)
+  const hemiMax = Math.max(1, leftNodes.length, rightNodes.length);
+  const brainRx = Math.min(460, Math.max(240, Math.sqrt(hemiMax) * 44));
+  const brainRy = Math.min(540, Math.max(290, brainRx * 1.22));
+  const fissureHalfGap = 54;
+  const GOLDEN_ANGLE = 2.399963229728653; // ~137.508 deg
+
+  // Fill one hemisphere organically inside an anatomical D-shaped brain lobe contour
+  const placeHemisphere = (nodes: number[], side: -1 | 1) => {
+    const n = nodes.length;
+    if (n === 0) return;
+    const lobeCenterX = side * (fissureHalfGap + brainRx * 0.46);
+    const halfSpanX = brainRx * 0.46;
+
+    for (let k = 0; k < n; k++) {
+      const idx = nodes[k];
+      // Golden-angle phyllotaxis fills the lobe with organic, non-overlapping neuron spacing
+      const frac = (k + 0.65) / (n + 0.35);
+      const rad = Math.sqrt(frac);
+      const theta = k * GOLDEN_ANGLE + (side === -1 ? 0.5 : 0);
+
+      // Base unit disk point mapped into anatomical top-down hemisphere contour:
+      // narrower frontal lobe at top (ny < 0), fuller temporal bulge in lower-middle (ny ~ 0.2)
+      const ux = Math.cos(theta) * rad;
+      const uy = Math.sin(theta) * rad;
+      const frontalTaper = uy < 0 ? 1 + uy * 0.2 : 1 + Math.sin(uy * Math.PI * 0.65) * 0.12;
+      const xRaw = lobeCenterX + ux * halfSpanX * frontalTaper;
+      // Keep strict central longitudinal fissure clear around x = 0
+      const minAbsX = fissureHalfGap + 14;
+      const x = side * Math.max(minAbsX, Math.abs(xRaw));
+      const y = uy * brainRy * 0.88;
+
+      tx[idx] = x;
+      ty[idx] = y;
     }
   };
 
-  placeOuterShells(secondaryConnected, 'Other Modules', 48, 175);
-  placeOuterShells(orphans, 'Standalone', 64, 165);
+  placeHemisphere(leftNodes, -1);
+  placeHemisphere(rightNodes, 1);
+
+  // Place standalone / orphan files neatly below the cortex as a compact Cerebellum cluster
+  if (orphans.length > 0) {
+    orphans.sort((a, b) => {
+      const pa = g.nodes[a].parentId ?? '';
+      const pb = g.nodes[b].parentId ?? '';
+      return pa.localeCompare(pb);
+    });
+    const cerebCenterY = brainRy + Math.min(220, Math.max(135, Math.sqrt(orphans.length) * 14));
+    const cerebRx = Math.min(brainRx * 0.92, Math.max(170, Math.sqrt(orphans.length) * 24));
+    const cerebRy = Math.min(180, Math.max(70, Math.sqrt(orphans.length) * 11));
+    for (let k = 0; k < orphans.length; k++) {
+      const idx = orphans[k];
+      const frac = (k + 0.5) / orphans.length;
+      const rad = Math.sqrt(frac);
+      const theta = k * GOLDEN_ANGLE;
+      tx[idx] = Math.cos(theta) * rad * cerebRx;
+      ty[idx] = cerebCenterY + Math.sin(theta) * rad * cerebRy;
+    }
+  }
+
+  // Emit lobe metadata used by the Brain silhouette guide renderer
+  radialRings.push({ radius: brainRx, label: 'Left Cortex', count: leftNodes.length });
+  radialRings.push({ radius: brainRy, label: 'Right Cortex', count: rightNodes.length });
+  if (orphans.length > 0) {
+    radialRings.push({
+      radius: Math.min(920, brainRy + 160),
+      label: 'Cerebellum',
+      count: orphans.length,
+    });
+  }
 
   return { tx, ty, radialRings, layerBands };
 }
@@ -576,7 +560,8 @@ export function computeLayeredSugiyamaLayout(
       const start = r * maxCols;
       const end = Math.min(tier.items.length, start + maxCols);
       const rowLen = end - start;
-      const rowStartX = -((rowLen - 1) * colGap) * 0.5;
+      const staggerX = tier.rows > 1 && r % 2 === 1 ? 26 : 0;
+      const rowStartX = -((rowLen - 1) * colGap) * 0.5 + staggerX;
       const y = firstRowY + r * subRowGap;
       for (let c = 0; c < rowLen; c++) {
         const nodeIdx = tier.items[start + c];

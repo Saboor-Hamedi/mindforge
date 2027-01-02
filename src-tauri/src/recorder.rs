@@ -124,7 +124,7 @@ fn finalize_child(mut child: Child, timeout_secs: u64) {
         match child.try_wait() {
             Ok(Some(_)) => break,
             Ok(None) if start.elapsed() < Duration::from_secs(timeout_secs) => {
-                std::thread::sleep(Duration::from_millis(60));
+                std::thread::sleep(Duration::from_millis(25));
             }
             _ => {
                 let _ = child.kill();
@@ -280,18 +280,26 @@ fn pick_best_audio_device(requested: Option<&str>) -> Option<String> {
     devices.into_iter().next()
 }
 
+/// Broadcast-grade constant-level voice chain:
+/// - `aresample=48000` (no pitch-bending async stretch — rock-steady pitch & pace)
+/// - `highpass=85` + `lowpass=15000` + adaptive `afftdn` (clean noise removal)
+/// - Subtle vocal warmth (220Hz) & clarity (3.2kHz) EQ
+/// - `dynaudnorm` (keeps voice at a steady, even loudness — never dips or spikes)
+/// - User `volume` boost (0–300%) + transparent brickwall `alimiter`
 fn build_audio_filter(noise_removal: bool, volume_percent: u32) -> String {
     let clamped = volume_percent.min(300);
     let gain = (clamped as f32) / 100.0;
-    let mut parts: Vec<String> = vec!["aresample=async=1:first_pts=0".to_string()];
+    let mut parts: Vec<String> = vec!["aresample=48000".to_string()];
     if noise_removal {
-        parts.push("highpass=f=80".to_string());
-        parts.push("lowpass=f=14000".to_string());
-        parts.push("afftdn=nr=12:nf=-28:tn=1".to_string());
-        parts.push("acompressor=threshold=-20dB:ratio=3:attack=5:release=60".to_string());
+        parts.push("highpass=f=85".to_string());
+        parts.push("lowpass=f=15000".to_string());
+        parts.push("afftdn=nr=14:nf=-30:tn=1".to_string());
     }
+    parts.push("equalizer=f=220:t=q:w=1.2:g=1.5".to_string());
+    parts.push("equalizer=f=3200:t=q:w=1.2:g=2.0".to_string());
+    parts.push("dynaudnorm=f=150:g=15:p=0.90:m=6:s=12".to_string());
     parts.push(format!("volume={:.2}", gain));
-    parts.push("alimiter=limit=0.95:attack=3:release=40".to_string());
+    parts.push("alimiter=limit=0.95:attack=2:release=40".to_string());
     parts.join(",")
 }
 
@@ -446,8 +454,8 @@ fn spawn_segment_inner(
         .spawn()
         .map_err(|e| format!("Failed to start ffmpeg: {e}"))?;
 
-    // Brief startup health check so instant ffmpeg errors surface right away.
-    std::thread::sleep(Duration::from_millis(200));
+    // Lightweight startup health check so instant ffmpeg errors surface right away.
+    std::thread::sleep(Duration::from_millis(120));
     if let Ok(Some(status)) = child.try_wait() {
         let detail = read_short_log(Some(&log_path));
         cleanup_file(&temp_path);

@@ -150,10 +150,7 @@ export function useGraphPointerInteraction(params: UseGraphPointerInteractionPar
       const wy = (e.clientY - rect.top - rect.height * 0.5) / sim.scale + sim.camY;
       sim.px[sim.dragIdx] = wx;
       sim.py[sim.dragIdx] = wy;
-      if (sim.tx.length === sim.px.length) {
-        sim.tx[sim.dragIdx] = wx;
-        sim.ty[sim.dragIdx] = wy;
-      }
+      // Preserve home targets (`sim.tx`/`sim.ty`) so releasing an unpinned node springs it smoothly back home.
       if (spatialHashRef.current) spatialHashRef.current.dirty = true;
       if (Math.hypot(e.clientX - sim.panStartX, e.clientY - sim.panStartY) > 5) sim.dragMoved = true;
       wakeLoop();
@@ -181,11 +178,14 @@ export function useGraphPointerInteraction(params: UseGraphPointerInteractionPar
       const idx = sim.dragIdx;
       const moved = sim.dragMoved;
       sim.dragIdx = -1;
-      snapshotPositions();
-      wakeLoop();
       if (moved) {
-        schedulePersistPrefs();
+        // Elastic snap-back: wake physics so the released node smoothly returns to its place.
+        sim.energy = Math.max(sim.energy, 0.78);
+        if (spatialHashRef.current) spatialHashRef.current.dirty = true;
+        wakeLoop();
       } else {
+        snapshotPositions();
+        wakeLoop();
         const node = graphRef.current.nodes[idx];
         if (node) {
           if (e.shiftKey || (pathStartId && !pathEndId && node.id !== pathStartId)) {

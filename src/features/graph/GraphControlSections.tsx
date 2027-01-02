@@ -7,14 +7,15 @@
 import React from 'react';
 import {
   Activity,
+  Brain,
+  Check,
+  Code2,
   Compass,
   Crosshair,
   Download,
   FolderOpen,
-  GitBranch,
   Layers,
   Maximize2,
-  Orbit,
   RotateCcw,
   Search,
   X,
@@ -114,9 +115,9 @@ interface LayoutFilterColorProps {
 }
 
 const LAYOUT_OPTIONS = [
-  { id: 'radial', label: 'Radial', icon: Orbit, key: '1', tip: 'Main entry file dead-center, dependencies fan out in clean wedges' },
-  { id: 'hierarchy', label: 'Layers', icon: GitBranch, key: '2', tip: 'Topological tiers from entry point with crossing minimization' },
-  { id: 'force', label: 'Force', icon: Compass, key: '3', tip: 'Entry-anchored organic physics seeded from radial wedges' },
+  { id: 'radial', label: 'Brain', icon: Brain, key: '1', tip: 'Bilateral neural cortex layout with entry file at center' },
+  { id: 'hierarchy', label: 'Code', icon: Code2, key: '2', tip: 'Clean blueprint architecture tiers from entry point' },
+  { id: 'force', label: 'Force', icon: Compass, key: '3', tip: 'Organic elastic constellation physics' },
 ] as const;
 
 const EDGE_LAYER_TIPS: Record<GraphEdgeKind, string> = {
@@ -159,7 +160,7 @@ export const LayoutFilterColorSection = React.memo<LayoutFilterColorProps>(({
   ];
 
   return (
-    <div className="space-y-2.5">
+    <div className="space-y-3">
       <div>
         <SectionLabel title="Layout" palette={palette} />
         <div className="grid grid-cols-2 gap-1 text-[10.5px]">
@@ -173,15 +174,20 @@ export const LayoutFilterColorSection = React.memo<LayoutFilterColorProps>(({
                 onClick={() => onSetLayoutMode(m.id)}
                 data-tooltip={m.tip}
                 data-shortcut={m.key}
-                className="flex cursor-pointer items-center justify-center gap-1 rounded-[5px] px-2 py-1 font-medium whitespace-nowrap transition-colors hover:bg-[var(--mf-hover)]"
+                className="flex cursor-pointer items-center justify-between gap-1 rounded-[5px] px-2 py-1 font-medium whitespace-nowrap transition-colors hover:bg-[var(--mf-hover)]"
                 style={{
-                  backgroundColor: active ? hexWithAlpha(palette.accent, 0.16) : hexWithAlpha(palette.bg, 0.55),
-                  border: `1px solid ${hexWithAlpha(active ? palette.accent : palette.border, active ? 0.5 : 0.32)}`,
-                  color: active ? palette.accent : palette.muted,
+                  backgroundColor: hexWithAlpha(palette.bg, active ? 0.85 : 0.45),
+                  border: `1px solid ${hexWithAlpha(palette.border, active ? 0.52 : 0.28)}`,
+                  color: active ? palette.text : palette.muted,
                 }}
               >
-                <Icon className="h-3 w-3 shrink-0" />
-                <span>{m.label}</span>
+                <span className="flex items-center gap-1.5 truncate">
+                  <Icon className="h-3 w-3 shrink-0 opacity-80" />
+                  <span>{m.label}</span>
+                </span>
+                {active && (
+                  <Check className="h-3 w-3 shrink-0" strokeWidth={2.4} style={{ color: palette.accent }} />
+                )}
               </button>
             );
           })}
@@ -191,19 +197,19 @@ export const LayoutFilterColorSection = React.memo<LayoutFilterColorProps>(({
             data-tooltip="Reset layout, pins & folders"
             className="flex cursor-pointer items-center justify-center gap-1 rounded-[5px] px-2 py-1 font-medium whitespace-nowrap transition-colors hover:bg-[var(--mf-hover)]"
             style={{
-              backgroundColor: hexWithAlpha(palette.bg, 0.55),
-              border: `1px solid ${hexWithAlpha(palette.border, 0.32)}`,
+              backgroundColor: hexWithAlpha(palette.bg, 0.45),
+              border: `1px solid ${hexWithAlpha(palette.border, 0.28)}`,
               color: palette.muted,
             }}
           >
-            <RotateCcw className="h-3 w-3 shrink-0" />
+            <RotateCcw className="h-3 w-3 shrink-0 opacity-80" />
             <span>Reset</span>
           </button>
         </div>
       </div>
 
       <div>
-        <SectionLabel title="Focus Filter" palette={palette} />
+        <SectionLabel title="Focus" palette={palette} />
         <div className="grid grid-cols-2 gap-1 text-[10.5px]">
           {filters.map((f) => {
             const active = nodeFilter === f.id;
@@ -214,13 +220,18 @@ export const LayoutFilterColorSection = React.memo<LayoutFilterColorProps>(({
                 onClick={() => onSetNodeFilter(active && f.id !== 'all' ? 'all' : f.id)}
                 className="flex cursor-pointer items-center justify-between gap-1 rounded-[5px] px-2 py-1 font-medium whitespace-nowrap transition-colors hover:bg-[var(--mf-hover)]"
                 style={{
-                  backgroundColor: active ? hexWithAlpha(f.tone, 0.15) : hexWithAlpha(palette.bg, 0.55),
-                  border: `1px solid ${hexWithAlpha(active ? f.tone : palette.border, active ? 0.48 : 0.32)}`,
-                  color: active ? f.tone : f.id === 'cycles' && cycleCount > 0 ? amberTone : palette.text,
+                  backgroundColor: hexWithAlpha(palette.bg, active ? 0.85 : 0.45),
+                  border: `1px solid ${hexWithAlpha(palette.border, active ? 0.52 : 0.28)}`,
+                  color: active ? palette.text : f.id === 'cycles' && cycleCount > 0 ? amberTone : palette.muted,
                 }}
               >
                 <span className="truncate">{f.label}</span>
-                {f.count > 0 && <span className="font-mono text-[9.5px] tabular-nums opacity-80">{f.count}</span>}
+                <span className="flex items-center gap-1">
+                  {f.count > 0 && <span className="font-mono text-[9.5px] tabular-nums opacity-75">{f.count}</span>}
+                  {active && (
+                    <Check className="h-3 w-3 shrink-0" strokeWidth={2.4} style={{ color: palette.accent }} />
+                  )}
+                </span>
               </button>
             );
           })}
@@ -228,7 +239,7 @@ export const LayoutFilterColorSection = React.memo<LayoutFilterColorProps>(({
       </div>
 
       <div>
-        <SectionLabel title="Color Nodes" palette={palette} />
+        <SectionLabel title="Color By" palette={palette} />
         <div className="grid grid-cols-2 gap-1 text-[10.5px]">
           {COLOR_OPTIONS.map((c) => {
             const active = colorBy === c.id;
@@ -237,14 +248,17 @@ export const LayoutFilterColorSection = React.memo<LayoutFilterColorProps>(({
                 key={c.id}
                 type="button"
                 onClick={() => onSetColorBy(c.id)}
-                className="cursor-pointer rounded-[5px] px-2 py-1 text-center font-medium whitespace-nowrap transition-colors hover:bg-[var(--mf-hover)]"
+                className="flex cursor-pointer items-center justify-between gap-1 rounded-[5px] px-2 py-1 font-medium whitespace-nowrap transition-colors hover:bg-[var(--mf-hover)]"
                 style={{
-                  backgroundColor: active ? hexWithAlpha(palette.surface, 0.96) : hexWithAlpha(palette.bg, 0.55),
-                  border: `1px solid ${hexWithAlpha(active ? palette.accent : palette.border, active ? 0.45 : 0.32)}`,
+                  backgroundColor: hexWithAlpha(palette.bg, active ? 0.85 : 0.45),
+                  border: `1px solid ${hexWithAlpha(palette.border, active ? 0.52 : 0.28)}`,
                   color: active ? palette.text : palette.muted,
                 }}
               >
-                {c.label}
+                <span>{c.label}</span>
+                {active && (
+                  <Check className="h-3 w-3 shrink-0" strokeWidth={2.4} style={{ color: palette.accent }} />
+                )}
               </button>
             );
           })}
