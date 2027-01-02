@@ -10,6 +10,7 @@ import { removeTerminalOpenForWorkspace } from '../features/terminal/terminalHel
 import { areWorkspaceRootsEqual, getWorkspaceFolderName } from '../utils/workspacePath';
 import { fsPickFolder, isTauriRuntime } from '../utils/tauriBridge';
 import { getViewTabKind } from '../utils/viewTabs';
+import { emitAppEvent } from '../utils/appEventBus';
 import { EditorTabBar } from '../components/EditorTabBar';
 import type { AppWorkbenchLayoutProps } from './AppWorkbenchLayout';
 import type { PluginManifest } from '../types';
@@ -514,9 +515,7 @@ export function buildAppWorkbenchProps(a: BuildAppWorkbenchPropsArgs): AppWorkbe
       onOpenTerminalSettings: () => {
         a.setSettingsInitialSection('terminal');
         a.setAppMode('settings');
-        window.dispatchEvent(
-          new CustomEvent('mindforge:open-settings-tab', { detail: { section: 'terminal' } })
-        );
+        emitAppEvent('mindforge:open-settings-tab', { section: 'terminal' });
       },
       files: a.files,
       palette: a.palette,

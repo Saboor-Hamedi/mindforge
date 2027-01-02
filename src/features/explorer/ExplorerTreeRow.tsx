@@ -194,9 +194,9 @@ export const ExplorerTreeRow: React.FC<ExplorerTreeRowProps> = React.memo(({
               }}
             >
               {isOpen ? (
-                <Plus className="h-[11px] w-[11px]" strokeWidth={2.25} />
-              ) : (
                 <Minus className="h-[11px] w-[11px]" strokeWidth={2.25} />
+              ) : (
+                <Plus className="h-[11px] w-[11px]" strokeWidth={2.25} />
               )}
             </span>
             <FolderTypeIcon

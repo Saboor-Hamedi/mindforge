@@ -18,6 +18,7 @@ import {
 } from '../explorer/iconThemeStore';
 import { EXTENSIONS_CHANGED_EVENT } from '../marketplace/openVsxThemes';
 import { FileTypeIcon, FolderTypeIcon } from '../explorer/FileTypeIcon';
+import { emitAppEvent, onAppEvent } from '../../utils/appEventBus';
 
 interface IconThemePickerPaletteProps {
   palette: ThemePalette;
@@ -54,10 +55,10 @@ export const IconThemePickerPalette: React.FC<IconThemePickerPaletteProps> = ({
   useEffect(() => {
     const onChanged = () => setExtTick((n) => n + 1);
     window.addEventListener(EXTENSIONS_CHANGED_EVENT, onChanged);
-    window.addEventListener('mindforge:icon-theme-changed', onChanged);
+    const offIconTheme = onAppEvent('mindforge:icon-theme-changed', onChanged);
     return () => {
       window.removeEventListener(EXTENSIONS_CHANGED_EVENT, onChanged);
-      window.removeEventListener('mindforge:icon-theme-changed', onChanged);
+      offIconTheme();
     };
   }, []);
 
@@ -156,7 +157,7 @@ export const IconThemePickerPalette: React.FC<IconThemePickerPaletteProps> = ({
       if (!committedRef.current) setActiveIconTheme(initialThemeRef.current, { recordHistory: false });
       onClose();
       if (onOpenMarketplace) onOpenMarketplace();
-      else window.dispatchEvent(new CustomEvent('mindforge:open-marketplace'));
+      else emitAppEvent('mindforge:open-marketplace');
       return;
     }
     committedRef.current = true;

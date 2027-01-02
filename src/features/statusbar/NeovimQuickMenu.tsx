@@ -11,6 +11,7 @@ import React, { useMemo } from 'react';
 import { Blocks, Settings } from 'lucide-react';
 import { ThemePalette } from '../../types';
 import { MenuContainer, MenuEntry } from '../../components/ui';
+import { emitAppEvent } from '../../utils/appEventBus';
 
 interface NeovimQuickMenuProps {
   open: boolean;
@@ -42,7 +43,7 @@ export const NeovimQuickMenu: React.FC<NeovimQuickMenuProps> = ({
         shortcut: 'Ctrl+Shift+X',
         icon: <Blocks className="h-3.5 w-3.5" />,
         onSelect: () => {
-          window.dispatchEvent(new CustomEvent('mindforge:open-marketplace'));
+          emitAppEvent('mindforge:open-marketplace');
         },
       },
     ],

@@ -26,7 +26,7 @@ export interface AppEventMap {
   'mindforge:terminal-default-profile-changed': string | null;
 
   // Workbench & Panels
-  'mindforge:toggle-problems': undefined;
+  'mindforge:toggle-problems': { open?: boolean } | undefined;
   'mindforge:toggle-recorder': undefined;
   'mindforge:open-settings-tab': { section: string };
   'mindforge:open-marketplace': undefined;
@@ -34,7 +34,7 @@ export interface AppEventMap {
   'mindforge:install-plugin': { pluginId: string };
   'mindforge:open-theme-picker': undefined;
   'mindforge:open-icon-theme-picker': undefined;
-  'mindforge:explorer-inline-create': { kind: 'file' | 'folder' };
+  'mindforge:explorer-inline-create': { kind?: 'file' | 'folder'; parentId?: string | null };
   'mindforge:reveal-node': { nodeId: string };
   'mindforge:workspace-switched': { rootPath: string | null };
 
@@ -42,7 +42,7 @@ export interface AppEventMap {
   'mindforge:git-refresh': undefined;
   'mindforge:db-refresh': undefined;
   'mindforge:extensions-changed': undefined;
-  'mindforge:icon-theme-changed': unknown;
+  'mindforge:icon-theme-changed': string;
   'mindforge:github-auth-changed': undefined;
   'mindforge:update-available': unknown;
 }

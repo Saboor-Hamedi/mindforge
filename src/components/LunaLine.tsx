@@ -12,6 +12,7 @@ import { PythonEnvInfo } from '../utils/tauriBridge';
 import { NeovimQuickMenu } from '../features/statusbar/NeovimQuickMenu';
 import { PythonEnvDropdown } from '../features/statusbar/PythonEnvDropdown';
 import { useEditorStore } from '../stores/useEditorStore';
+import { emitAppEvent } from '../utils/appEventBus';
 import { Version } from './Version';
 
 interface LunaLineProps {
@@ -379,9 +380,7 @@ export const LunaLine: React.FC<LunaLineProps> = React.memo(
                 {sep}
                 <button
                   type="button"
-                  onClick={() =>
-                    window.dispatchEvent(new CustomEvent('mindforge:toggle-live-preview'))
-                  }
+                  onClick={() => emitAppEvent('mindforge:toggle-live-preview')}
                   data-tooltip="Toggle Live Server preview"
                   data-tooltip-pos="top"
                   className={`flex cursor-pointer items-center gap-1 font-medium transition-colors hover:bg-[var(--mf-hover)] ${

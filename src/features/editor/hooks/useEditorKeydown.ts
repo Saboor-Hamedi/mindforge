@@ -18,15 +18,13 @@ import {
   FileWithPath,
 } from '../../../types';
 import { getQuickFixesAtLine, QuickFixAction } from '../../../utils/completionEngine';
-import { eventToKeyCombo, normalizeKeyCombo } from '../../../utils/vscodeImport';
+import { eventToKeyCombo } from '../../../utils/vscodeImport';
 import { handleVimKey, VimState } from '../../../utils/vimEngine';
-import { getVisualSelection } from '../../nvim/utils/vimTypesAndMotions';
 import { setVisualLinesEffect } from '../cm6/cmExtensions';
 import {
   computeMinimalChange,
   expandLineRangeForFolds,
   getFoldedBlockAtLine,
-  getLinewiseDeleteRange,
 } from '../cm6/editorDiff';
 import { computeFastNavTarget, keyToFastNavDirection } from './editorKeydownMotion';
 import { useEditorStore } from '../../../stores/useEditorStore';
@@ -43,15 +41,16 @@ import {
   recordCursorEchoEntry,
   recordDocEchoEntry,
 } from '../cm6/editorEchoGuard';
-
-function writeToSystemClipboard(text: string): void {
-  if (!text) return;
-  try {
-    void navigator.clipboard?.writeText(text).catch(() => {});
-  } catch {
-    // ignore clipboard errors in restricted iframes
-  }
-}
+import {
+  computeVisualLinesRange,
+  copyActiveVisualSelection,
+  KeybindingMapCache,
+  matchesKeybindingAction,
+  scheduleInsertAutocomplete,
+  tryHandleFoldAwareNormalOp,
+  tryHandleFoldAwareVisualOp,
+  writeToSystemClipboard,
+} from './editorKeydownVimFold';
 
 interface UseEditorKeydownArgs {
   file: FileWithPath;
@@ -149,11 +148,11 @@ export function useEditorKeydown({
   applyQuickFix,
 }: UseEditorKeydownArgs) {
   const acTimerRef = useRef<number | null>(null);
-  const keybindingMapCacheRef = useRef<{
-    source: AppSettings['keybindings'] | null;
-    byCombo: Map<string, AppSettings['keybindings'][number]['id']>;
-    boundIds: Set<AppSettings['keybindings'][number]['id']>;
-  }>({ source: null, byCombo: new Map(), boundIds: new Set() });
+  const keybindingMapCacheRef = useRef<KeybindingMapCache>({
+    source: null,
+    byCombo: new Map(),
+    boundIds: new Set(),
+  });
 
   useEffect(() => {
     return () => {
@@ -166,17 +165,13 @@ export function useEditorKeydown({
       const view = viewRef.current;
       if (!view) return;
 
-      // Ignore events from nested inputs (Find bar input, Diff overlay inputs, etc.)
       const target = e.target as HTMLElement | null;
-      if (target && (target.tagName === 'INPUT' || target.tagName === 'SELECT')) {
-        return;
-      }
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'SELECT')) return;
 
       const mod = e.ctrlKey || e.metaKey;
       const currentVimNow = vimRef.current;
 
-      // Ultra-fast Insert-mode hot path for plain character typing (98+ WPM bursts):
-      // skips all shortcut map lookups, Vim checks, and modal guards when no popup is open.
+      // Ultra-fast Insert-mode hot path for plain character typing
       if (
         !mod &&
         !e.altKey &&
@@ -187,63 +182,24 @@ export function useEditorKeydown({
       ) {
         playTypingSound(e.repeat, 'type');
         if (!e.repeat) onRecordKeystrokeRef.current();
-        if (/[A-Za-z0-9_$.\/[\]<:!#@*+>-]/.test(e.key)) {
-          const isImmediateTrigger =
-            e.key === '!' ||
-            e.key === '.' ||
-            e.key === '<' ||
-            e.key === ':' ||
-            e.key === '*' ||
-            (e.key >= '0' && e.key <= '9');
-          if (acTimerRef.current !== null) window.clearTimeout(acTimerRef.current);
-          acTimerRef.current = window.setTimeout(() => {
-            acTimerRef.current = null;
-            const liveView = viewRef.current;
-            if (!liveView) return;
-            const head = liveView.state.selection.main.head;
-            if (!isImmediateTrigger) {
-              const line = liveView.state.doc.lineAt(head);
-              const lineBefore = line.text.slice(0, head - line.from);
-              if (!/[A-Za-z0-9_]{2,}$|[!.<:*\/[\]-]$/.test(lineBefore)) {
-                return;
-              }
-            }
-            updateAutocompleteAt(liveView.state.doc.toString(), head, false);
-          }, isImmediateTrigger ? 40 : 180);
-        } else if (e.key === ' ' || e.key === ';' || e.key === ',') {
-          if (acTimerRef.current !== null) {
-            window.clearTimeout(acTimerRef.current);
-            acTimerRef.current = null;
-          }
-        }
+        scheduleInsertAutocomplete({
+          key: e.key,
+          acTimerRef,
+          viewRef,
+          updateAutocompleteAt,
+          hasOpenAutocomplete: false,
+          onDismiss: () => setAutocomplete(null),
+        });
         return;
       }
 
       const key = e.key.toLowerCase();
-      const isFunctionKey = e.key.length >= 2 && e.key[0] === 'F' && e.key.charCodeAt(1) >= 48 && e.key.charCodeAt(1) <= 57;
+      const isFunctionKey =
+        e.key.length >= 2 && e.key[0] === 'F' && e.key.charCodeAt(1) >= 48 && e.key.charCodeAt(1) <= 57;
+      const pressedCombo = mod || e.altKey || isFunctionKey ? (eventToKeyCombo(e.nativeEvent) ?? '') : '';
+      const matchesAction = (id: AppSettings['keybindings'][number]['id'], fallback: string) =>
+        matchesKeybindingAction(keybindingMapCacheRef, settingsRef.current.keybindings, pressedCombo, id, fallback);
 
-      const pressedCombo = mod || e.altKey || isFunctionKey ? eventToKeyCombo(e.nativeEvent) : '';
-      const matchesAction = (id: AppSettings['keybindings'][number]['id'], fallback: string) => {
-        if (!pressedCombo) return false;
-        const kbs = settingsRef.current.keybindings;
-        if (keybindingMapCacheRef.current.source !== kbs) {
-          const byCombo = new Map<string, AppSettings['keybindings'][number]['id']>();
-          const boundIds = new Set<AppSettings['keybindings'][number]['id']>();
-          for (let i = 0; i < kbs.length; i++) {
-            const kb = kbs[i];
-            boundIds.add(kb.id);
-            const norm = normalizeKeyCombo(kb.keys);
-            if (norm && !byCombo.has(norm)) byCombo.set(norm, kb.id);
-          }
-          keybindingMapCacheRef.current = { source: kbs, byCombo, boundIds };
-        }
-        const { byCombo, boundIds } = keybindingMapCacheRef.current;
-        const owner = byCombo.get(pressedCombo);
-        if (owner) return owner === id;
-        return !boundIds.has(id) && normalizeKeyCombo(fallback) === pressedCombo;
-      };
-
-      // Dynamic Zoom shortcuts
       if (matchesAction('zoomIn', 'ctrl+=')) {
         e.preventDefault();
         onAdjustZoomRef.current(0.1);
@@ -260,7 +216,7 @@ export function useEditorKeydown({
         return;
       }
 
-      // Code Folding shortcuts (handles both e.code and shifted '{' / '}' keys across layouts)
+      // Code Folding shortcuts
       const isLeftBracket = e.code === 'BracketLeft' || e.key === '[' || e.key === '{';
       const isRightBracket = e.code === 'BracketRight' || e.key === ']' || e.key === '}';
       if (mod && e.shiftKey && !e.altKey && isLeftBracket) {
@@ -288,7 +244,6 @@ export function useEditorKeydown({
         return;
       }
 
-      // Dynamic Find & Replace inside editor
       if (matchesAction('findInFile', 'ctrl+f')) {
         e.preventDefault();
         e.stopPropagation();
@@ -306,8 +261,6 @@ export function useEditorKeydown({
         setSearchFocusSignal((s) => s + 1);
         return;
       }
-
-      // Dynamic Go to Definition (default F12)
       if (matchesAction('goToDefinition', 'f12')) {
         e.preventDefault();
         e.stopPropagation();
@@ -317,29 +270,22 @@ export function useEditorKeydown({
         void handleLspJumpToDefinition(head, ident?.name);
         return;
       }
-
-      // Dynamic Rename Symbol (default F2)
       if (matchesAction('renameSymbol', 'f2')) {
         e.preventDefault();
         e.stopPropagation();
         openRenameAtCursor();
         return;
       }
-
-      // Never let Ctrl+? (Ctrl+Shift+/) fall through to CM6's Mod-/ comment toggle
       if (mod && !e.altKey && (e.key === '?' || (e.shiftKey && (e.key === '/' || e.code === 'Slash')))) {
         e.preventDefault();
         return;
       }
-
-      // Ctrl+Space manual autocomplete
       if (mod && e.code === 'Space') {
         e.preventDefault();
         updateAutocompleteAt(view.state.doc.toString(), view.state.selection.main.head, true);
         return;
       }
 
-      // Dynamic Quick Fix (default Ctrl+.)
       if (matchesAction('quickFix', 'ctrl+.')) {
         e.preventDefault();
         e.stopPropagation();
@@ -358,7 +304,6 @@ export function useEditorKeydown({
         return;
       }
 
-      // Active Quick Fix menu navigation
       if (quickFixMenu && quickFixMenu.actions.length > 0) {
         if (e.key === 'ArrowDown') {
           e.preventDefault();
@@ -384,7 +329,6 @@ export function useEditorKeydown({
         }
       }
 
-      // Active Autocomplete menu navigation
       if (autocomplete && autocompleteItems.length > 0) {
         if (e.key === 'ArrowDown') {
           e.preventDefault();
@@ -414,11 +358,8 @@ export function useEditorKeydown({
         }
       }
 
-      if (e.key === 'Escape' && lspHoverCard) {
-        setLspHoverCard(null);
-      }
+      if (e.key === 'Escape' && lspHoverCard) setLspHoverCard(null);
 
-      // Typing sounds
       if (e.key === 'Backspace' || e.key === 'Delete') {
         playTypingSound(e.repeat, 'delete');
       } else if (e.key === 'Enter') {
@@ -428,7 +369,6 @@ export function useEditorKeydown({
         if (!e.repeat) onRecordKeystrokeRef.current();
       }
 
-      // Ctrl+C in Visual / Visual-Line copies the active Vim selection cleanly (fold-aware)
       if (
         mod &&
         !e.shiftKey &&
@@ -438,48 +378,22 @@ export function useEditorKeydown({
       ) {
         e.preventDefault();
         e.stopPropagation();
-        const docStr = view.state.doc.toString();
-        const clampedCur = Math.max(0, Math.min(cursorRef.current, docStr.length));
-        let copied = '';
-        if (vimRef.current.subMode === 'visual_line') {
-          const anchorPos = Math.max(0, Math.min(vimRef.current.anchor ?? clampedCur, docStr.length));
-          const expanded = expandLineRangeForFolds(
-            view.state,
-            view.state.doc.lineAt(anchorPos).number,
-            view.state.doc.lineAt(clampedCur).number
-          );
-          const delRange = getLinewiseDeleteRange(view.state, expanded.startLine, expanded.endLine);
-          copied = docStr.slice(delRange.sliceFrom, delRange.sliceTo);
-        } else {
-          const [selS, selE] = getVisualSelection(
-            docStr,
-            vimRef.current.subMode,
-            vimRef.current.anchor,
-            clampedCur
-          );
-          copied = docStr.slice(selS, selE);
-        }
-        if (copied) {
-          writeToSystemClipboard(copied);
-          onStatusToastRef.current(`Copied ${copied.length} chars`);
-        }
+        copyActiveVisualSelection({
+          view,
+          vim: vimRef.current,
+          cursorPos: cursorRef.current,
+          onStatusToast: onStatusToastRef.current,
+        });
         return;
       }
 
-      // Never let Vim intercept global IDE chords (Alt+<key>, Ctrl+Shift+<key>)
       const currentVim = vimRef.current;
       const vimInputKey =
-        !mod &&
-        !e.altKey &&
-        currentVim.subMode !== 'insert' &&
-        (e.key === 'J' || e.key === 'K')
+        !mod && !e.altKey && currentVim.subMode !== 'insert' && (e.key === 'J' || e.key === 'K')
           ? e.key.toLowerCase()
           : e.key;
-      if (
-        !e.altKey &&
-        !(mod && e.shiftKey) &&
-        (currentVim.subMode !== 'insert' || e.key === 'Escape')
-      ) {
+
+      if (!e.altKey && !(mod && e.shiftKey) && (currentVim.subMode !== 'insert' || e.key === 'Escape')) {
         const isCurrentVisual =
           currentVim.subMode === 'visual' || currentVim.subMode === 'visual_line';
         const curPos = isCurrentVisual
@@ -487,7 +401,6 @@ export function useEditorKeydown({
           : view.state.selection.main.head;
         const prevRegister = currentVim.register;
 
-        // Intercept u / Ctrl+r in Normal mode to use CM6's native undo/redo (zero doc serialization!)
         if (currentVim.subMode === 'normal' && !currentVim.pending && !mod && e.key === 'u') {
           e.preventDefault();
           e.stopPropagation();
@@ -518,7 +431,8 @@ export function useEditorKeydown({
           const liveDoc = view.state.doc;
           const safePos = Math.max(0, Math.min(nextCur, liveDoc.length));
           const fastLine = liveDoc.lineAt(safePos);
-          const fastPct = liveDoc.lines <= 1 ? 0 : Math.round(((fastLine.number - 1) / (liveDoc.lines - 1)) * 100);
+          const fastPct =
+            liveDoc.lines <= 1 ? 0 : Math.round(((fastLine.number - 1) / (liveDoc.lines - 1)) * 100);
           useEditorStore.getState().setCursorMetrics({
             cursorOffset: safePos,
             row: fastLine.number,
@@ -543,9 +457,7 @@ export function useEditorKeydown({
           }
         };
 
-        // O(log n) fast path for repeat navigation (j/k/h/l/Arrow* across Normal/Visual/Visual-Line
-        // plus Backspace in Normal mode): skips folded blocks, avoids doc.toString() on huge files,
-        // and scrolls the moving caret head cleanly into view.
+        // O(log n) fast path for repeat navigation (j/k/h/l/Arrow* + Normal Backspace)
         const fastDir = keyToFastNavDirection(e.key);
         const isNormalBackspace = currentVim.subMode === 'normal' && e.key === 'Backspace';
         if (
@@ -612,7 +524,9 @@ export function useEditorKeydown({
           isApplyingExternalRef.current = true;
           view.dispatch({
             selection,
-            ...(isVisualLine ? { effects: [setVisualLinesEffect.of(visualLinesRange), EditorView.scrollIntoView(nextCur, { y: 'nearest' })] } : { effects: [EditorView.scrollIntoView(nextCur, { y: 'nearest' })] }),
+            effects: isVisualLine
+              ? [setVisualLinesEffect.of(visualLinesRange), EditorView.scrollIntoView(nextCur, { y: 'nearest' })]
+              : [EditorView.scrollIntoView(nextCur, { y: 'nearest' })],
           });
           isApplyingExternalRef.current = false;
           vimRef.current = { ...currentVim, desiredCol: nextDesiredCol, lastHudKey: label };
@@ -621,210 +535,45 @@ export function useEditorKeydown({
         }
 
         const docStr = view.state.doc.toString();
+        const foldArgs = {
+          e,
+          view,
+          docStr,
+          curPos,
+          currentVim,
+          isApplyingExternalRef,
+          contentRef,
+          cursorRef,
+          lastReportedCursorRef,
+          vimRef,
+          pendingCursorEchoesRef,
+          recordDocEcho,
+          onChangeContentRef,
+          onCursorChangeRef,
+          onVimChangeRef,
+          onStatusToastRef,
+        };
 
-        // Fold-aware Visual / Visual-Line operators (d, x, c, y, >, <):
-        // expand selection across every touched CM6 folded block so V + d deletes ALL folded lines.
         if (
           isCurrentVisual &&
           !mod &&
           !currentVim.pending &&
-          (e.key === 'd' || e.key === 'x' || e.key === 'c' || e.key === 'y' || e.key === '>' || e.key === '<')
+          (e.key === 'd' || e.key === 'x' || e.key === 'c' || e.key === 'y' || e.key === '>' || e.key === '<') &&
+          tryHandleFoldAwareVisualOp(foldArgs)
         ) {
-          const anchorPos = Math.max(0, Math.min(currentVim.anchor ?? curPos, docStr.length));
-          const anchorLine = view.state.doc.lineAt(anchorPos).number;
-          const cursorLine = view.state.doc.lineAt(curPos).number;
-          const expanded = expandLineRangeForFolds(view.state, anchorLine, cursorLine);
-          if (expanded.hasFolds) {
-            e.preventDefault();
-            e.stopPropagation();
-            const totalLines = expanded.endLine - expanded.startLine + 1;
-            const delRange = getLinewiseDeleteRange(view.state, expanded.startLine, expanded.endLine);
-            const blockText = docStr.slice(delRange.sliceFrom, delRange.sliceTo);
-            writeToSystemClipboard(blockText);
-
-            if (e.key === 'y') {
-              const nextCur = expanded.from;
-              isApplyingExternalRef.current = true;
-              view.dispatch({
-                selection: EditorSelection.cursor(nextCur),
-                effects: [setVisualLinesEffect.of(null)],
-              });
-              isApplyingExternalRef.current = false;
-              cursorRef.current = nextCur;
-              lastReportedCursorRef.current = nextCur;
-              const nextVim: VimState = {
-                ...currentVim,
-                subMode: 'normal',
-                anchor: null,
-                pending: '',
-                desiredCol: null,
-                register: blockText,
-                registerLinewise: true,
-                lastHudKey: 'y',
-              };
-              vimRef.current = nextVim;
-              const yankPct = view.state.doc.lines > 1
-                ? Math.round(((view.state.doc.lineAt(nextCur).number - 1) / (view.state.doc.lines - 1)) * 100)
-                : 0;
-              recordCursorEchoEntry(pendingCursorEchoesRef.current, nextCur);
-              onCursorChangeRef.current(nextCur, yankPct);
-              onVimChangeRef.current(nextVim);
-              onStatusToastRef.current(`Yanked ${totalLines} lines (incl. folded block)`);
-              return;
-            }
-
-            if (e.key === '>' || e.key === '<') {
-              const allLines = docStr.split('\n');
-              for (let ln = expanded.startLine; ln <= expanded.endLine; ln++) {
-                const idx = ln - 1;
-                if (e.key === '>') {
-                  if (allLines[idx].length > 0) allLines[idx] = '    ' + allLines[idx];
-                } else {
-                  allLines[idx] = allLines[idx].replace(/^(?: {1,4}|\t)/, '');
-                }
-              }
-              const nextDoc = allLines.join('\n');
-              const diff = computeMinimalChange(docStr, nextDoc);
-              const nextCur = Math.max(0, Math.min(expanded.from, nextDoc.length));
-              isApplyingExternalRef.current = true;
-              view.dispatch({
-                ...(diff ? { changes: diff } : {}),
-                selection: EditorSelection.cursor(nextCur),
-                effects: [
-                  setVisualLinesEffect.of(null),
-                  EditorView.scrollIntoView(nextCur, { y: 'nearest' }),
-                ],
-              });
-              isApplyingExternalRef.current = false;
-              contentRef.current = nextDoc;
-              cursorRef.current = nextCur;
-              lastReportedCursorRef.current = nextCur;
-              const nextVim: VimState = {
-                ...currentVim,
-                subMode: 'normal',
-                anchor: null,
-                pending: '',
-                desiredCol: null,
-                lastHudKey: e.key,
-              };
-              vimRef.current = nextVim;
-              recordDocEcho(nextDoc, nextCur);
-              onChangeContentRef.current(nextDoc, nextCur);
-              onVimChangeRef.current(nextVim);
-              return;
-            }
-
-            const replaceFrom = e.key === 'c' ? expanded.from : delRange.from;
-            const replaceTo = e.key === 'c' ? expanded.to : delRange.to;
-            const nextDoc = docStr.slice(0, replaceFrom) + docStr.slice(replaceTo);
-            const nextCur = Math.max(0, Math.min(replaceFrom, nextDoc.length));
-            isApplyingExternalRef.current = true;
-            view.dispatch({
-              changes: { from: replaceFrom, to: replaceTo, insert: '' },
-              selection: EditorSelection.cursor(nextCur),
-              effects: [
-                setVisualLinesEffect.of(null),
-                EditorView.scrollIntoView(nextCur, { y: 'nearest' }),
-              ],
-            });
-            isApplyingExternalRef.current = false;
-            contentRef.current = nextDoc;
-            cursorRef.current = nextCur;
-            lastReportedCursorRef.current = nextCur;
-            const nextVim: VimState = {
-              ...currentVim,
-              subMode: e.key === 'c' ? 'insert' : 'normal',
-              anchor: null,
-              pending: '',
-              desiredCol: null,
-              register: blockText,
-              registerLinewise: true,
-              lastHudKey: e.key,
-            };
-            vimRef.current = nextVim;
-            recordDocEcho(nextDoc, nextCur);
-            onChangeContentRef.current(nextDoc, nextCur);
-            onVimChangeRef.current(nextVim);
-            onStatusToastRef.current(
-              `${e.key === 'c' ? 'Changed' : 'Deleted'} ${totalLines} lines (incl. folded block)`
-            );
-            return;
-          }
+          return;
         }
 
-        // Fold-aware Normal-mode dd / yy / cc / D: operate on the ENTIRE folded block like real Neovim
         if (
           currentVim.subMode === 'normal' &&
           !mod &&
           ((currentVim.pending === 'd' && e.key === 'd') ||
             (currentVim.pending === 'y' && e.key === 'y') ||
             (currentVim.pending === 'c' && e.key === 'c') ||
-            (!currentVim.pending && e.key === 'D'))
+            (!currentVim.pending && e.key === 'D')) &&
+          tryHandleFoldAwareNormalOp(foldArgs)
         ) {
-          const curLine = view.state.doc.lineAt(curPos);
-          const fold = getFoldedBlockAtLine(view.state, curLine.number);
-          if (fold) {
-            e.preventDefault();
-            e.stopPropagation();
-            const totalFoldLines = fold.endLine - fold.startLine + 1;
-            const isDeleteToEol = !currentVim.pending && e.key === 'D';
-            const delFrom = isDeleteToEol ? curPos : fold.from;
-            const hasTrailingNl = !isDeleteToEol && fold.to < docStr.length;
-            const delTo = isDeleteToEol
-              ? fold.to
-              : hasTrailingNl
-                ? fold.to + 1
-                : fold.to;
-            const effectiveFrom =
-              !isDeleteToEol && !hasTrailingNl && delFrom > 0 ? delFrom - 1 : delFrom;
-            const blockText = docStr.slice(delFrom, delTo);
-            writeToSystemClipboard(blockText);
-
-            if (e.key === 'y') {
-              const nextVim: VimState = {
-                ...currentVim,
-                pending: '',
-                register: blockText,
-                registerLinewise: true,
-                lastHudKey: 'yy',
-              };
-              vimRef.current = nextVim;
-              onVimChangeRef.current(nextVim);
-              onStatusToastRef.current(`Yanked folded block (${totalFoldLines} lines)`);
-              return;
-            }
-
-            const replaceTo = e.key === 'c' ? fold.to : delTo;
-            const replaceFrom = e.key === 'c' ? fold.from : effectiveFrom;
-            const nextDoc = docStr.slice(0, replaceFrom) + docStr.slice(replaceTo);
-            const nextCur = Math.max(0, Math.min(replaceFrom, nextDoc.length));
-            isApplyingExternalRef.current = true;
-            view.dispatch({
-              changes: { from: replaceFrom, to: replaceTo, insert: '' },
-              selection: EditorSelection.cursor(nextCur),
-              effects: EditorView.scrollIntoView(nextCur, { y: 'nearest' }),
-            });
-            isApplyingExternalRef.current = false;
-            contentRef.current = nextDoc;
-            cursorRef.current = nextCur;
-            lastReportedCursorRef.current = nextCur;
-            const nextVim: VimState = {
-              ...currentVim,
-              subMode: e.key === 'c' ? 'insert' : 'normal',
-              pending: '',
-              register: blockText,
-              registerLinewise: !isDeleteToEol,
-              lastHudKey: isDeleteToEol ? 'D' : `${e.key}${e.key}`,
-            };
-            vimRef.current = nextVim;
-            recordDocEcho(nextDoc, nextCur);
-            onChangeContentRef.current(nextDoc, nextCur);
-            onVimChangeRef.current(nextVim);
-            onStatusToastRef.current(
-              `${e.key === 'c' ? 'Changed' : 'Deleted'} folded block (${totalFoldLines} lines)`
-            );
-            return;
-          }
+          return;
         }
 
         const res = handleVimKey(
@@ -858,29 +607,11 @@ export function useEditorKeydown({
                     ? EditorSelection.range(anchorPos, Math.min(nextCur + 1, nextDoc.length))
                     : EditorSelection.range(Math.min(anchorPos + 1, nextDoc.length), nextCur);
                 })()
-              : // In normal, insert, and visual_line modes keep CM6 caret on exact nextCur;
-                // visual_line renders uniform full-width line highlights via visualLinesDecorations.
-                EditorSelection.cursor(nextCur);
+              : EditorSelection.cursor(nextCur);
 
-          let visualLinesRange: { fromLine: number; toLine: number } | null = null;
-          if (isVisualLine) {
-            const anchorPos = Math.max(0, Math.min(res.vim.anchor ?? nextCur, nextDoc.length));
-            if (nextDoc === docStr) {
-              const l1 = view.state.doc.lineAt(anchorPos).number;
-              const l2 = view.state.doc.lineAt(nextCur).number;
-              const expanded = expandLineRangeForFolds(view.state, l1, l2);
-              visualLinesRange = { fromLine: expanded.startLine, toLine: expanded.endLine };
-            } else {
-              const countLine = (offset: number) => {
-                let ln = 1;
-                for (let i = 0; i < offset; i++) if (nextDoc.charCodeAt(i) === 10) ln++;
-                return ln;
-              };
-              const l1 = countLine(anchorPos);
-              const l2 = countLine(nextCur);
-              visualLinesRange = { fromLine: Math.min(l1, l2), toLine: Math.max(l1, l2) };
-            }
-          }
+          const visualLinesRange = isVisualLine
+            ? computeVisualLinesRange(view, docStr, nextDoc, res.vim.anchor, nextCur)
+            : null;
 
           isApplyingExternalRef.current = true;
           if (nextDoc !== docStr) {
@@ -910,6 +641,7 @@ export function useEditorKeydown({
           }
           isApplyingExternalRef.current = false;
           vimRef.current = res.vim;
+
           const isSimpleMotion =
             !mod &&
             !e.altKey &&
@@ -961,49 +693,15 @@ export function useEditorKeydown({
         }
       }
 
-      // Live Insert-mode autocomplete trigger (debounced for 98+ WPM bursts so rapid typing
-      // never serializes doc.toString() or forces coordsAtPos/getBoundingClientRect reflow mid-word)
       if (currentVim.subMode === 'insert' && !mod && !e.altKey) {
-        const isImmediateTrigger =
-          e.key === '!' ||
-          e.key === '.' ||
-          e.key === '<' ||
-          e.key === ':' ||
-          e.key === '*' ||
-          (e.key >= '0' && e.key <= '9');
-        if (e.key.length === 1 && /[A-Za-z0-9_$.\/[\]<:!#@*+>-]/.test(e.key)) {
-          if (acTimerRef.current !== null) window.clearTimeout(acTimerRef.current);
-          acTimerRef.current = window.setTimeout(() => {
-            acTimerRef.current = null;
-            const liveView = viewRef.current;
-            if (!liveView) return;
-            const head = liveView.state.selection.main.head;
-            // Fast active-line check avoids serializing doc.toString() on single-char bursts
-            if (!isImmediateTrigger) {
-              const line = liveView.state.doc.lineAt(head);
-              const lineBefore = line.text.slice(0, head - line.from);
-              if (!/[A-Za-z0-9_]{2,}$|[!.<:*\/[\]-]$/.test(lineBefore)) {
-                if (autocomplete) setAutocomplete(null);
-                return;
-              }
-            }
-            updateAutocompleteAt(liveView.state.doc.toString(), head, false);
-          }, isImmediateTrigger ? 40 : 180);
-        } else if (e.key === 'Backspace' && autocomplete) {
-          if (acTimerRef.current !== null) window.clearTimeout(acTimerRef.current);
-          acTimerRef.current = window.setTimeout(() => {
-            acTimerRef.current = null;
-            const liveView = viewRef.current;
-            if (!liveView) return;
-            updateAutocompleteAt(liveView.state.doc.toString(), liveView.state.selection.main.head, false);
-          }, 120);
-        } else if (e.key === ' ' || e.key === ';' || e.key === ',') {
-          if (acTimerRef.current !== null) {
-            window.clearTimeout(acTimerRef.current);
-            acTimerRef.current = null;
-          }
-          if (autocomplete) setAutocomplete(null);
-        }
+        scheduleInsertAutocomplete({
+          key: e.key,
+          acTimerRef,
+          viewRef,
+          updateAutocompleteAt,
+          hasOpenAutocomplete: Boolean(autocomplete),
+          onDismiss: () => setAutocomplete(null),
+        });
       }
     },
     [

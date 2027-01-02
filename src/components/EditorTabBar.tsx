@@ -10,6 +10,7 @@ import { AppMode, FileWithPath, OpenTab, ThemePalette } from '../types';
 import { hexWithAlpha } from '../data/themes';
 import { getLanguageBadge, inferLanguageFromName } from '../utils/workspace';
 import { FileIconThemeId, getActiveIconTheme } from '../features/explorer/iconThemeStore';
+import { onAppEvent } from '../utils/appEventBus';
 import { MenuContainer, MenuEntry } from './ui';
 import { MINDFORGE_DRAG_MIME, getActiveMindforgeDrag, setActiveMindforgeDrag } from '../utils/dragBus';
 import { getViewTabKind, isAppModeMatchingViewTab, VIEW_TAB_IDS } from '../utils/viewTabs';
@@ -95,12 +96,9 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = React.memo(({
   const [iconTheme, setIconTheme] = useState<FileIconThemeId>(() => getActiveIconTheme());
 
   useEffect(() => {
-    const onIconTheme = (ev: Event) => {
-      const detail = (ev as CustomEvent<FileIconThemeId>).detail;
-      setIconTheme(detail || getActiveIconTheme());
-    };
-    window.addEventListener('mindforge:icon-theme-changed', onIconTheme);
-    return () => window.removeEventListener('mindforge:icon-theme-changed', onIconTheme);
+    return onAppEvent('mindforge:icon-theme-changed', (detail) => {
+      setIconTheme((detail as FileIconThemeId) || getActiveIconTheme());
+    });
   }, []);
 
   const registerTabEl = useCallback((fileId: string, node: HTMLDivElement | null) => {

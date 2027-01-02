@@ -4,6 +4,7 @@
  * the high-contrast right `SettingPanel` container, and every dedicated `Setting*` tab module.
  */
 import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { onAppEvent } from '../../utils/appEventBus';
 import {
   BookOpen,
   Cpu,
@@ -109,12 +110,10 @@ export const Setting: React.FC<SettingProps> = React.memo(({
   }, [initialSection]);
 
   useEffect(() => {
-    const onSwitchTab = (ev: Event) => {
-      const section = (ev as CustomEvent<{ section?: Parameters<typeof mapSectionToTab>[0] }>).detail?.section;
+    return onAppEvent('mindforge:open-settings-tab', (detail) => {
+      const section = detail?.section as Parameters<typeof mapSectionToTab>[0] | undefined;
       if (section) setTab(mapSectionToTab(section));
-    };
-    window.addEventListener('mindforge:open-settings-tab', onSwitchTab);
-    return () => window.removeEventListener('mindforge:open-settings-tab', onSwitchTab);
+    });
   }, []);
 
   useEffect(() => {

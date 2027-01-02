@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { PluginManifest, ThemePalette } from '../../types';
 import { hexWithAlpha } from '../../data/themes';
+import { onAppEvent } from '../../utils/appEventBus';
 import { PulseLoader } from '../screenloader';
 import { MarkdownRenderer } from '../../utils/markdown';
 import { LspServerId, LspServerSpec, LspServerStatus } from '../lsp/lspRegistry';
@@ -102,11 +103,11 @@ export const MarketplaceDetailPane: React.FC<MarketplaceDetailPaneProps> = React
   const [activeIconTheme, setActiveIconThemeState] = useState<FileIconThemeId>(() => getActiveIconTheme());
   useEffect(() => {
     const sync = () => setActiveIconThemeState(getActiveIconTheme());
-    window.addEventListener('mindforge:icon-theme-changed', sync);
-    window.addEventListener('mindforge:extensions-changed', sync);
+    const offIconTheme = onAppEvent('mindforge:icon-theme-changed', sync);
+    const offExtensions = onAppEvent('mindforge:extensions-changed', sync);
     return () => {
-      window.removeEventListener('mindforge:icon-theme-changed', sync);
-      window.removeEventListener('mindforge:extensions-changed', sync);
+      offIconTheme();
+      offExtensions();
     };
   }, []);
 

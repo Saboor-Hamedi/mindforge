@@ -39,6 +39,7 @@ import {
 } from '../../utils/tauriBridge';
 import { isPathExcluded } from '../../utils/excludeFilter';
 import { MenuContainer, MenuEntry } from '../../components/ui';
+import { emitAppEvent } from '../../utils/appEventBus';
 import { ContextMenuState, ExplorerSortOrder } from './explorerTypes';
 
 export interface ExplorerMenusProps {
@@ -393,7 +394,7 @@ export const ExplorerMenus: React.FC<ExplorerMenusProps> = ({
               label: 'Live Server: Go Live',
               icon: <Globe className="h-3.5 w-3.5" />,
               onSelect: () => {
-                window.dispatchEvent(new CustomEvent('mindforge:toggle-live-preview'));
+                emitAppEvent('mindforge:toggle-live-preview');
               },
             },
             {

@@ -9,6 +9,7 @@ import { Check, Copy, CornerDownLeft, Hash, WrapText } from 'lucide-react';
 import type { FileWithPath, ThemePalette } from '../../types';
 import { hexWithAlpha } from '../../data/themes';
 import { getTokenColor, tokenizeDocument } from '../../utils/syntaxHighlighter';
+import { emitAppEvent } from '../../utils/appEventBus';
 
 function mapFenceLang(lang: string) {
   const l = lang.toLowerCase();
@@ -116,9 +117,7 @@ export const AgentCodeWrapper: React.FC<AgentCodeWrapperProps> = React.memo(
             <button
               type="button"
               onClick={() => {
-                window.dispatchEvent(
-                  new CustomEvent('mindforge:insert-snippet', { detail: { code, lang: displayLang } })
-                );
+                emitAppEvent('mindforge:insert-snippet', { code, lang: displayLang });
                 setInserted(true);
                 window.setTimeout(() => setInserted(false), 1400);
               }}

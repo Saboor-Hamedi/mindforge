@@ -8,6 +8,7 @@ import { Download, Minimize2, Minus, Radio, Square, X } from 'lucide-react';
 import { AppSettings, FileWithPath, ThemePalette } from '../../types';
 import { hexWithAlpha } from '../../data/themes';
 import { isTauriRuntime, tauriCloseWindow, tauriMinimizeWindow } from '../../utils/tauriBridge';
+import { emitAppEvent } from '../../utils/appEventBus';
 import { resolveDynamicTitleMenuItems } from '../../features/menus/dynamicMenuRegistry';
 import type { StudioMenuItem } from '../../features/menus/StudioMenuDropdown';
 
@@ -61,14 +62,14 @@ export function buildDynamicTitleMenuItems({
     onClick: () => {
       if (dyn.kind === 'run-live') {
         if (activeFileObj && /\.html?$/i.test(activeFileObj.name)) {
-          window.dispatchEvent(new CustomEvent('mindforge:toggle-live-preview'));
+          emitAppEvent('mindforge:toggle-live-preview');
           return;
         }
         const htmlFile = files.find((f) => /\.html?$/i.test(f.name));
         if (htmlFile) {
           openFileById(htmlFile.id);
           window.setTimeout(
-            () => window.dispatchEvent(new CustomEvent('mindforge:toggle-live-preview')),
+            () => emitAppEvent('mindforge:toggle-live-preview'),
             60
           );
         } else {
@@ -80,11 +81,7 @@ export function buildDynamicTitleMenuItems({
         if (onInstallPlugin) {
           onInstallPlugin(dyn.pluginId);
         } else {
-          window.dispatchEvent(
-            new CustomEvent('mindforge:install-plugin', {
-              detail: { pluginId: dyn.pluginId },
-            })
-          );
+          emitAppEvent('mindforge:install-plugin', { pluginId: dyn.pluginId });
         }
         return;
       }

@@ -25,6 +25,7 @@ import { formatSqlCode } from '../../../utils/sqlEngine';
 import { formatCss, formatHtml, formatJson } from '../utils/webFormatter';
 import { fsWriteTextFile, joinDiskPath } from '../../../utils/tauriBridge';
 import { formatKeyComboDisplay } from '../../../utils/vscodeImport';
+import { emitAppEvent } from '../../../utils/appEventBus';
 import { MenuContainer, MenuEntry } from '../../../components/ui';
 
 /**
@@ -196,9 +197,7 @@ export const EditorContextMenu: React.FC<EditorContextMenuProps> = React.memo(({
         shortcut: kb('openShortcuts', 'ctrl+?'),
         icon: <Keyboard className="h-3.5 w-3.5" />,
         onSelect: () => {
-          window.dispatchEvent(
-            new CustomEvent('mindforge:open-settings-tab', { detail: { section: 'keybindings' } })
-          );
+          emitAppEvent('mindforge:open-settings-tab', { section: 'keybindings' });
         },
       }
     );

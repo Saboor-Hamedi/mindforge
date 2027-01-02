@@ -18,6 +18,7 @@ import {
   testLiveDatabaseConnection,
 } from '../../utils/sqlEngine';
 import { formatSelectPreviewQuery } from './sqlStatement';
+import { onAppEvent } from '../../utils/appEventBus';
 
 interface DatabaseExplorerPanelProps {
   connections: DatabaseConnection[];
@@ -77,13 +78,11 @@ export const DatabaseExplorerPanel: React.FC<DatabaseExplorerPanelProps> = ({
 
   // Listen for Ctrl+R refresh event without ever leaving the DB tab
   useEffect(() => {
-    const onRefresh = () => {
+    return onAppEvent('mindforge:db-refresh', () => {
       if (activeConn && !disconnected) {
         void handleConnect(activeConn);
       }
-    };
-    window.addEventListener('mindforge:db-refresh', onRefresh);
-    return () => window.removeEventListener('mindforge:db-refresh', onRefresh);
+    });
   }, [activeConn, disconnected]);
 
   const handleNewQueryFile = (conn: DatabaseConnection, tableName?: string) => {

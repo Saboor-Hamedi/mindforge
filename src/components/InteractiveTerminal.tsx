@@ -12,6 +12,7 @@
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { onAppEvent } from '../utils/appEventBus';
 import {
   FileWithPath,
   TerminalSessionConfig,
@@ -218,12 +219,10 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
   }, [activeTab]);
 
   useEffect(() => {
-    const onShowProblemsTab = (ev: Event) => {
-      const explicit = (ev as CustomEvent<{ open?: boolean }>).detail?.open;
+    return onAppEvent('mindforge:toggle-problems', (detail) => {
+      const explicit = detail?.open;
       setActiveTab((prev) => (explicit === false ? 'terminal' : prev === 'problems' && explicit === undefined ? 'terminal' : 'problems'));
-    };
-    window.addEventListener('mindforge:toggle-problems', onShowProblemsTab);
-    return () => window.removeEventListener('mindforge:toggle-problems', onShowProblemsTab);
+    });
   }, []);
 
   // Rename / context menu / color picker state
@@ -240,13 +239,12 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
     void fetchShellProfiles(false).then((detected) => {
       if (alive && detected.length > 0) setProfiles(detected);
     });
-    const onDefaultChanged = (ev: Event) => {
-      setSavedDefaultProfileId((ev as CustomEvent<string | null>).detail ?? null);
-    };
-    window.addEventListener('mindforge:terminal-default-profile-changed', onDefaultChanged);
+    const offDefault = onAppEvent('mindforge:terminal-default-profile-changed', (detail) => {
+      setSavedDefaultProfileId(detail ?? null);
+    });
     return () => {
       alive = false;
-      window.removeEventListener('mindforge:terminal-default-profile-changed', onDefaultChanged);
+      offDefault();
     };
   }, []);
 

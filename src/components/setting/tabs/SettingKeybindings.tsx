@@ -5,6 +5,7 @@
  * for `init.lua`, and opens KeybindingRecorderModal on row click.
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { onAppEvent } from '../../../utils/appEventBus';
 import { Check, Copy, Download, RotateCcw, Search, Upload, X } from 'lucide-react';
 import { IdeKeybinding, KeybindingActionId, ThemePalette } from '../../../types';
 import { hexWithAlpha } from '../../../data/themes';
@@ -75,16 +76,14 @@ export const SettingKeybindings: React.FC<SettingKeybindingsProps> = ({
       el.select();
     };
     const raf = window.requestAnimationFrame(focusFilter);
-    const onSwitchTab = (ev: Event) => {
-      const section = (ev as CustomEvent<{ section?: string }>).detail?.section;
-      if (section === 'keybindings') {
+    const offSwitchTab = onAppEvent('mindforge:open-settings-tab', (detail) => {
+      if (detail?.section === 'keybindings') {
         window.requestAnimationFrame(focusFilter);
       }
-    };
-    window.addEventListener('mindforge:open-settings-tab', onSwitchTab);
+    });
     return () => {
       window.cancelAnimationFrame(raf);
-      window.removeEventListener('mindforge:open-settings-tab', onSwitchTab);
+      offSwitchTab();
     };
   }, []);
 

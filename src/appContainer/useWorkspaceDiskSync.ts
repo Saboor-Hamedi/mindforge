@@ -21,6 +21,7 @@ import {
   saveWorkspaceSessionTabs,
 } from '../utils/storage';
 import { fsReadWorkspaceDir, isTauriRuntime } from '../utils/tauriBridge';
+import { emitAppEvent } from '../utils/appEventBus';
 import { buildDiskWorkspaceNodes } from './workspaceDiskTreeBuilder';
 
 export interface UseWorkspaceDiskSyncArgs {
@@ -619,7 +620,7 @@ export function useWorkspaceDiskSync({
               });
             }
           }
-          window.dispatchEvent(new CustomEvent('mindforge:git-refresh'));
+          emitAppEvent('mindforge:git-refresh');
         } catch {
           // Non-fatal background sync failure
         }

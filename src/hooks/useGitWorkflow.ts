@@ -19,6 +19,7 @@ import {
   setGitRemote,
 } from '../utils/localGit';
 import { isTauriRuntime, tauriRunGitCommand } from '../utils/tauriBridge';
+import { onAppEvent } from '../utils/appEventBus';
 import {
   AheadBehindCount,
   CommitFileStat,
@@ -231,11 +232,9 @@ export function useGitWorkflow({
 
   // Listen to explicit refresh events (Ctrl+Alt+E / Git toolbar refresh)
   useEffect(() => {
-    const onRefresh = () => {
+    return onAppEvent('mindforge:git-refresh', () => {
       void refreshDiskGitInfo();
-    };
-    window.addEventListener('mindforge:git-refresh', onRefresh);
-    return () => window.removeEventListener('mindforge:git-refresh', onRefresh);
+    });
   }, [refreshDiskGitInfo]);
 
   const loadMoreDiskCommits = useCallback(() => {

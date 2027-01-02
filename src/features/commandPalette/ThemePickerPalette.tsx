@@ -15,6 +15,7 @@ import {
   loadInstalledOpenVsxThemes,
 } from '../marketplace/openVsxThemes';
 import { fuzzyScore } from '../../utils/wikilinks';
+import { emitAppEvent } from '../../utils/appEventBus';
 
 export interface ThemePickerChoice {
   id: string;
@@ -214,7 +215,7 @@ export const ThemePickerPalette: React.FC<ThemePickerPaletteProps> = ({
       }
       onClose();
       if (onOpenMarketplace) onOpenMarketplace();
-      else window.dispatchEvent(new CustomEvent('mindforge:open-marketplace'));
+      else emitAppEvent('mindforge:open-marketplace');
       return;
     }
     committedRef.current = true;

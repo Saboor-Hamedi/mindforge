@@ -16,29 +16,22 @@ import {
   highlightActiveLine,
   highlightActiveLineGutter,
   highlightSpecialChars,
-  keymap,
   rectangularSelection,
 } from '@codemirror/view';
 import { bracketMatching, indentOnInput, indentUnit } from '@codemirror/language';
-import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
+import { history } from '@codemirror/commands';
 import {
   findNext,
   findPrevious,
-  getSearchQuery,
   highlightSelectionMatches,
   replaceAll,
   replaceNext,
   search,
-  SearchQuery,
-  selectNextOccurrence,
-  setSearchQuery,
 } from '@codemirror/search';
-import { closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete';
-import { Diagnostic as CmDiagnostic, setDiagnostics as setCmDiagnostics } from '@codemirror/lint';
+import { closeBrackets } from '@codemirror/autocomplete';
+import { setDiagnostics as setCmDiagnostics } from '@codemirror/lint';
 import { AppSettings, CodeDiagnostic, FileWithPath, ThemePalette } from '../../../types';
 import { VimState } from '../../../utils/vimEngine';
-import { getIdentifierAtOffset } from '../../../utils/symbolNav';
-import { hexWithAlpha } from '../../../data/themes';
 import { buildMfEditorTheme } from '../cm6/cmTheme';
 import { getCmLanguageExtension } from '../cm6/cmLanguages';
 import {
@@ -58,7 +51,6 @@ import {
   setVisualLinesEffect,
   visualLinesDecorations,
 } from '../cm6/cmExtensions';
-import { computeMinimalChange } from '../cm6/editorDiff';
 import { getEditorPerfProfile } from '../cm6/largeFileGuard';
 import { createMergeConflictExtension } from '../cm6/mergeConflictExtension';
 import { createGitDiffGutter, setGitBaselineEffect } from '../cm6/gitGutterExtension';
@@ -74,7 +66,17 @@ import {
 import { LspHoverCardState } from './useEditorIntelligence';
 import { reportAppError } from '../../errors/GlobalErrorBell';
 import { useEditorStore } from '../../../stores/useEditorStore';
-import { setEditorSelectionSnapshot } from '../../agent/editorSelectionStore';
+import {
+  applyVimCaretStyles,
+  buildCmDiagnostics,
+  buildExternalDocSyncPatch,
+  countCurrentSearchMatches,
+  createEditorDomEventHandlers,
+  createEditorUpdateListener,
+  createMfEditorKeymap,
+  createSelfCursorTracker,
+  syncSearchQueryToView,
+} from './cmViewHelpers';
 
 interface UseCodeMirrorViewArgs {
   file: FileWithPath;
@@ -187,7 +189,7 @@ export function useCodeMirrorView({
 }: UseCodeMirrorViewArgs) {
   const activeFilePathRef = useRef(file.path);
   activeFilePathRef.current = file.path;
-  // Dynamic CM6 Compartments (reconfigure in place without rebuilding EditorView)
+
   const themeComp = useRef(new Compartment()).current;
   const langComp = useRef(new Compartment()).current;
   const lineNumbersComp = useRef(new Compartment()).current;
@@ -200,47 +202,23 @@ export function useCodeMirrorView({
   const mergeConflictComp = useRef(new Compartment()).current;
   const gitGutterComp = useRef(new Compartment()).current;
   const bracketColorComp = useRef(new Compartment()).current;
+
   const scheduleCursorSyncRef = useRef<((pos: number) => void) | null>(null);
   const contentSyncTimerRef = useRef<number | null>(null);
   const fastDiagTimerRef = useRef<number | null>(null);
   const metricsRafRef = useRef<number | null>(null);
   const pendingContentSyncRef = useRef<{ cursor: number } | null>(null);
-  // Only treat an actual cursor prop change as an external navigation request.
-  // The parent may re-render for diagnostics, streaming, or other state while the
-  // throttled cursor report is pending; replaying that unchanged prop snaps CM6 back.
   const previousCursorPropRef = useRef(cursor);
-  // Exact self-emitted cursor positions (never wiped out by out-of-order FIFO splice)
-  // so delayed React commits or auto-save re-renders never yank the caret backwards.
-  const selfEmittedCursorsRef = useRef<Map<number, number>>(new Map());
-  const SELF_CURSOR_TTL_MS = 15000;
-
-  const markSelfCursor = (cur: number) => {
-    const now = Date.now();
-    const map = selfEmittedCursorsRef.current;
-    map.set(cur, now);
-    if (map.size > 128) {
-      for (const [k, ts] of map) {
-        if (now - ts > SELF_CURSOR_TTL_MS) map.delete(k);
-      }
-    }
-  };
-
-  const consumeSelfCursor = (cur: number): boolean => {
-    const map = selfEmittedCursorsRef.current;
-    const ts = map.get(cur);
-    if (ts === undefined) return false;
-    map.delete(cur);
-    return Date.now() - ts <= SELF_CURSOR_TTL_MS;
-  };
+  const selfCursorsRef = useRef(createSelfCursorTracker(15000));
 
   const recordEchoDoc = (text: string, cur: number) => {
     recordDocEchoEntry(pendingDocEchoesRef.current, pendingCursorEchoesRef.current, text, cur);
-    markSelfCursor(cur);
+    selfCursorsRef.current.mark(cur);
   };
 
   const recordEchoCursor = (cur: number) => {
     recordCursorEchoEntry(pendingCursorEchoesRef.current, cur);
-    markSelfCursor(cur);
+    selfCursorsRef.current.mark(cur);
   };
 
   const scheduleCursorMetrics = useCallback(() => {
@@ -303,10 +281,7 @@ export function useCodeMirrorView({
   }, [viewRef, contentRef, cursorRef, lastReportedCursorRef, onChangeContentRef]);
 
   const scheduleContentSync = (nextCursor: number) => {
-    // Only record cursor flag on the hot keystroke path — NEVER call doc.toString() per keystroke!
     pendingContentSyncRef.current = { cursor: nextCursor };
-
-    // Fast 80ms diagnostic snapshot so JSON/syntax squiggles feel truly instantaneous while typing
     if (fastDiagTimerRef.current !== null) {
       window.clearTimeout(fastDiagTimerRef.current);
     }
@@ -334,6 +309,7 @@ export function useCodeMirrorView({
 
     const initialDoc = contentRef.current;
     const initialCursor = Math.max(0, Math.min(cursorRef.current, initialDoc.length));
+    const perf = getEditorPerfProfile(file.content);
 
     const startState = EditorState.create({
       doc: initialDoc,
@@ -372,30 +348,16 @@ export function useCodeMirrorView({
               : ' '.repeat(resolvedTabSize ?? settingsRef.current.tabSize)
           ),
         ]),
-        dimComp.of(createDimInactiveLines(Boolean(settingsRef.current.dimInactiveLines) && getEditorPerfProfile(file.content).enableDimInactive)),
+        dimComp.of(createDimInactiveLines(Boolean(settingsRef.current.dimInactiveLines) && perf.enableDimInactive)),
         markupComp.of(
-          getEditorPerfProfile(file.content).enableInlineMarkup
+          perf.enableInlineMarkup
             ? createInlineMarkupPlugin(settingsRef.current.wikilinksInComments, true)
             : []
         ),
-        indentComp.of(
-          createIndentGuides(
-            resolvedTabSize ?? settingsRef.current.tabSize,
-            getEditorPerfProfile(file.content).enableIndentGuides
-          )
-        ),
-        mergeConflictComp.of(
-          getEditorPerfProfile(file.content).enableMergeConflictLens
-            ? createMergeConflictExtension()
-            : []
-        ),
-        gitGutterComp.of(createGitDiffGutter(getEditorPerfProfile(file.content).enableLiveDiagnostics)),
-        bracketColorComp.of(
-          createBracketPairColorizer(
-            getEditorPerfProfile(file.content).enableIndentGuides,
-            Boolean(palette.isLight)
-          )
-        ),
+        indentComp.of(createIndentGuides(resolvedTabSize ?? settingsRef.current.tabSize, perf.enableIndentGuides)),
+        mergeConflictComp.of(perf.enableMergeConflictLens ? createMergeConflictExtension() : []),
+        gitGutterComp.of(createGitDiffGutter(perf.enableLiveDiagnostics)),
+        bracketColorComp.of(createBracketPairColorizer(perf.enableIndentGuides, Boolean(palette.isLight))),
         langComp.of(getCmLanguageExtension(file.language, file.name, settingsRef.current.sqlDialect)),
         themeComp.of(
           buildMfEditorTheme({
@@ -405,30 +367,7 @@ export function useCodeMirrorView({
             vimSubMode: vimRef.current.subMode,
           })
         ),
-        keymap.of([
-          {
-            key: 'Mod-a',
-            preventDefault: true,
-            run: (view) => {
-              const docLen = view.state.doc.length;
-              if (docLen === 0) return true;
-              view.dom.classList.add('mf-select-all');
-              view.dispatch({
-                selection: EditorSelection.single(0, docLen),
-                effects: setVisualLinesEffect.of({ fromLine: 1, toLine: view.state.doc.lines }),
-              });
-              return true;
-            },
-          },
-          { key: 'Mod-d', run: selectNextOccurrence, preventDefault: true },
-          // Reserve Ctrl+? (Ctrl+Shift+/) strictly for Keyboard Shortcuts — never comment
-          { key: 'Mod-Shift-/', run: () => true, preventDefault: true },
-          { key: 'Mod-?', run: () => true, preventDefault: true },
-          ...closeBracketsKeymap,
-          ...historyKeymap,
-          indentWithTab,
-          ...defaultKeymap,
-        ]),
+        createMfEditorKeymap(),
         EditorView.contentAttributes.of({
           'data-editor-input': 'true',
           spellcheck: 'false',
@@ -436,135 +375,28 @@ export function useCodeMirrorView({
           autocomplete: 'off',
           autocorrect: 'off',
         }),
-        EditorView.updateListener.of((update) => {
-          if (isApplyingExternalRef.current) return;
-          if (update.view.dom.classList.contains('mf-select-all')) {
-            const main = update.state.selection.main;
-            if (!(main.from === 0 && main.to === update.state.doc.length && update.state.doc.length > 0)) {
-              update.view.dom.classList.remove('mf-select-all');
-              if (vimRef.current.subMode !== 'visual_line') {
-                const liveView = update.view;
-                queueMicrotask(() => {
-                  if (!liveView.dom.classList.contains('mf-select-all') && vimRef.current.subMode !== 'visual_line') {
-                    liveView.dispatch({ effects: setVisualLinesEffect.of(null) });
-                  }
-                });
-              }
-            }
-          }
-          if (update.docChanged) {
-            const main = update.state.selection.main;
-            const nextCur = main.head;
-            cursorRef.current = nextCur;
-            lastReportedCursorRef.current = nextCur;
-            scheduleCursorMetrics();
-            scheduleContentSync(nextCur);
-            if (main.from !== main.to) {
-              const sLine = update.state.doc.lineAt(main.from).number;
-              const eLine = update.state.doc.lineAt(main.to).number;
-              setEditorSelectionSnapshot({
-                filePath: activeFilePathRef.current,
-                startLine: sLine,
-                endLine: eLine,
-                text: update.state.sliceDoc(main.from, main.to),
-              });
-            } else {
-              setEditorSelectionSnapshot(null);
-            }
-          } else if (update.selectionSet) {
-            const main = update.state.selection.main;
-            const nextCur = main.head;
-            if (main.from !== main.to) {
-              const sLine = update.state.doc.lineAt(main.from).number;
-              const eLine = update.state.doc.lineAt(main.to).number;
-              setEditorSelectionSnapshot({
-                filePath: activeFilePathRef.current,
-                startLine: sLine,
-                endLine: eLine,
-                text: update.state.sliceDoc(main.from, main.to),
-              });
-            } else {
-              setEditorSelectionSnapshot(null);
-            }
-            if (nextCur !== cursorRef.current) {
-              if (main.from !== main.to) {
-                cursorRef.current = nextCur;
-                lastReportedCursorRef.current = nextCur;
-                scheduleCursorMetrics();
-              } else {
-                scheduleCursorSyncRef.current?.(nextCur);
-              }
-            }
-          }
+        createEditorUpdateListener({
+          isApplyingExternalRef,
+          vimRef,
+          cursorRef,
+          lastReportedCursorRef,
+          activeFilePathRef,
+          scheduleCursorMetrics,
+          scheduleContentSync,
+          scheduleCursorSyncRef,
         }),
-        EditorView.domEventHandlers({
-          mousedown: (e, view) => {
-            onFocusPaneRef.current?.();
-            setLspHoverCard(null);
-            if ((e.ctrlKey || e.metaKey) && !e.altKey) {
-              const pos = view.posAtCoords({ x: e.clientX, y: e.clientY });
-              if (pos !== null) {
-                const wikiHit = wikilinksRef.current.find((w) => pos >= w.start && pos <= w.end);
-                if (wikiHit) {
-                  e.preventDefault();
-                  onOpenWikilinkRef.current(wikiHit.target);
-                  return true;
-                }
-                const line = view.state.doc.lineAt(pos);
-                const ident = getIdentifierAtOffset(line.text, pos - line.from);
-                if (ident) {
-                  e.preventDefault();
-                  void jumpToDefRef.current(pos, ident.name);
-                  return true;
-                }
-              }
-            }
-            return false;
-          },
-          mousemove: (e, view) => {
-            if (hoverTimerRef.current !== null) {
-              window.clearTimeout(hoverTimerRef.current);
-              hoverTimerRef.current = null;
-            }
-            const clientX = e.clientX;
-            const clientY = e.clientY;
-            hoverTimerRef.current = window.setTimeout(() => {
-              hoverTimerRef.current = null;
-              const pos = view.posAtCoords({ x: clientX, y: clientY });
-              if (pos === null) return;
-              const wikiHit = wikilinksRef.current.find((w) => pos >= w.start && pos <= w.end);
-              if (wikiHit) {
-                showPopoverRef.current(wikiHit.target, clientX, clientY + 8, wikiHit.inComment, false);
-                return;
-              }
-              const line = view.state.doc.lineAt(pos);
-              const rel = pos - line.from;
-              const ch = line.text[rel] ?? line.text[rel - 1] ?? '';
-              // Trigger rich hover for identifiers, CSS hyphenated tokens, JSON keys, and quoted import paths
-              const isHoverableToken =
-                Boolean(getIdentifierAtOffset(line.text, rel)) ||
-                /[A-Za-z0-9_./"'`-]/i.test(ch);
-              if (!isHoverableToken) return;
-              const cRect = containerRef.current?.getBoundingClientRect();
-              const left = cRect ? clientX - cRect.left : 60;
-              const top = cRect ? clientY - cRect.top + 22 : 60;
-              void triggerHoverRef.current(pos, left, top, true);
-            }, 260);
-            return false;
-          },
-          mouseleave: (e) => {
-            if (hoverTimerRef.current !== null) {
-              window.clearTimeout(hoverTimerRef.current);
-              hoverTimerRef.current = null;
-            }
-            const rel = e.relatedTarget as HTMLElement | null;
-            if (!rel?.closest?.('[data-lsp-hover-card="true"]')) {
-              if (scheduleHideHoverCard) scheduleHideHoverCard();
-              else setLspHoverCard(null);
-            }
-            scheduleHidePopover();
-            return false;
-          },
+        createEditorDomEventHandlers({
+          containerRef,
+          hoverTimerRef,
+          wikilinksRef,
+          jumpToDefRef,
+          triggerHoverRef,
+          showPopoverRef,
+          onOpenWikilinkRef,
+          onFocusPaneRef,
+          setLspHoverCard,
+          scheduleHidePopover,
+          scheduleHideHoverCard,
         }),
       ],
     });
@@ -632,48 +464,12 @@ export function useCodeMirrorView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Toggle Vim mode / caret style via CSS custom properties on view.dom (0ms, zero theme rebuilds,
-  // zero selector-prefixing bugs — exact block, underline, and beam carets in every mode!)
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return;
-    const cl = view.dom.classList;
-    cl.remove('mf-vim-normal', 'mf-vim-insert', 'mf-vim-visual', 'mf-vim-visual_line');
-    cl.add(`mf-vim-${vim.subMode}`);
+    applyVimCaretStyles(view, vim.subMode, settings.caretKind, palette);
+  }, [vim.subMode, settings.caretKind, palette, viewRef]);
 
-    const isLight = Boolean(palette.isLight);
-    const isBlockCaret =
-      vim.subMode === 'normal' ||
-      vim.subMode === 'visual' ||
-      vim.subMode === 'visual_line' ||
-      (vim.subMode === 'insert' && settings.caretKind === 'block');
-    const isUnderlineCaret = vim.subMode === 'insert' && settings.caretKind === 'underline';
-
-    const style = view.dom.style;
-    if (isBlockCaret) {
-      style.setProperty('--mf-cursor-bl', `0.62em solid ${hexWithAlpha(palette.accent, isLight ? 0.42 : 0.48)}`);
-      style.setProperty('--mf-cursor-bb', 'none');
-      style.setProperty('--mf-cursor-w', 'auto');
-      style.setProperty('--mf-cursor-ml', '0');
-    } else if (isUnderlineCaret) {
-      style.setProperty('--mf-cursor-bl', 'none');
-      style.setProperty('--mf-cursor-bb', `2px solid ${palette.accent}`);
-      style.setProperty('--mf-cursor-w', '0.62em');
-      style.setProperty('--mf-cursor-ml', '0');
-    } else {
-      style.setProperty('--mf-cursor-bl', `2px solid ${palette.accent}`);
-      style.setProperty('--mf-cursor-bb', 'none');
-      style.setProperty('--mf-cursor-w', 'auto');
-      style.setProperty('--mf-cursor-ml', '-1px');
-    }
-
-    if (vim.subMode !== 'visual_line') {
-      cl.remove('mf-select-all');
-      view.dispatch({ effects: setVisualLinesEffect.of(null) });
-    }
-  }, [vim.subMode, settings.caretKind, palette.accent, palette.isLight, viewRef]);
-
-  // Reconfigure CM6 theme only when visual palette/settings/font actually change (never on Vim mode switches).
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return;
@@ -731,22 +527,17 @@ export function useCodeMirrorView({
         indentComp.reconfigure(createIndentGuides(effectiveTabSize, perf.enableIndentGuides)),
         mergeConflictComp.reconfigure(perf.enableMergeConflictLens ? createMergeConflictExtension() : []),
         gitGutterComp.reconfigure(createGitDiffGutter(perf.enableLiveDiagnostics)),
-        bracketColorComp.reconfigure(
-          createBracketPairColorizer(perf.enableIndentGuides, Boolean(palette.isLight))
-        ),
+        bracketColorComp.reconfigure(createBracketPairColorizer(perf.enableIndentGuides, Boolean(palette.isLight))),
       ],
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [effectiveTabSize, effectiveIndentStr, perfTier, palette.isLight, file.id, tabSizeComp, indentComp, mergeConflictComp, gitGutterComp, bracketColorComp, viewRef]);
 
-  // Keep inline Git/baseline diff gutter synced with saved baseline
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return;
     if (getEditorPerfProfile(file.content).enableLiveDiagnostics) {
-      view.dispatch({
-        effects: setGitBaselineEffect.of(savedContentBaseline ?? ''),
-      });
+      view.dispatch({ effects: setGitBaselineEffect.of(savedContentBaseline ?? '') });
     }
   }, [savedContentBaseline, file.id, file.content.length, viewRef]);
 
@@ -780,7 +571,7 @@ export function useCodeMirrorView({
     });
   }, [file.language, file.name, settings.sqlDialect, langComp, viewRef]);
 
-  // Sync external document updates (NEVER replay stale self-emitted echoes during key repeat!)
+  // Sync external document updates without replaying stale self-emitted echoes
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return;
@@ -789,25 +580,18 @@ export function useCodeMirrorView({
     if (fileSwitched) {
       pendingDocEchoesRef.current = [];
       pendingCursorEchoesRef.current = [];
-      selfEmittedCursorsRef.current.clear();
+      selfCursorsRef.current.clear();
     } else {
       if (contentRef.current === file.content && view.state.doc.length === file.content.length) {
         consumeMatchingDocEcho(pendingDocEchoesRef.current, file.content);
         return;
       }
-      // If React just committed an earlier edit that CM6 emitted moments ago while the user
-      // kept holding Backspace or typing, consume it and keep CM6's newer live buffer intact.
-      if (consumeMatchingDocEcho(pendingDocEchoesRef.current, file.content)) {
-        return;
-      }
-      // Also guard while a debounced flush from CM6 is still waiting to land.
-      if (pendingContentSyncRef.current) {
-        return;
-      }
+      if (consumeMatchingDocEcho(pendingDocEchoesRef.current, file.content)) return;
+      if (pendingContentSyncRef.current) return;
     }
+
     const currentDoc = view.state.doc.toString();
     if (!fileSwitched && currentDoc === file.content) {
-      // Live CM6 document already matches React state — never cancel timers or touch selection.
       contentRef.current = file.content;
       return;
     }
@@ -816,37 +600,15 @@ export function useCodeMirrorView({
       contentSyncTimerRef.current = null;
     }
     pendingContentSyncRef.current = null;
+
     if (currentDoc !== file.content || fileSwitched) {
-      const clampedCur = Math.max(0, Math.min(cursorRef.current, file.content.length));
-      const rawChange = fileSwitched
-        ? { from: 0, to: currentDoc.length, insert: file.content }
-        : computeMinimalChange(currentDoc, file.content);
-      const change = rawChange
-        ? {
-            from: Math.max(0, Math.min(rawChange.from, currentDoc.length)),
-            to: Math.max(0, Math.min(rawChange.to, currentDoc.length)),
-            insert: rawChange.insert,
-          }
-        : null;
-      if (change && change.to < change.from) change.to = change.from;
-      let nextSelection = EditorSelection.single(clampedCur);
-      let nextHead = clampedCur;
-      if (!fileSwitched) {
-        const liveSel = view.state.selection.main;
-        if (change) {
-          const cs = view.state.changes(change);
-          const mappedAnchor = Math.max(0, Math.min(cs.mapPos(liveSel.anchor), file.content.length));
-          const mappedHead = Math.max(0, Math.min(cs.mapPos(liveSel.head), file.content.length));
-          nextSelection =
-            mappedAnchor === mappedHead
-              ? EditorSelection.single(mappedHead)
-              : EditorSelection.single(mappedAnchor, mappedHead);
-          nextHead = mappedHead;
-        } else {
-          nextHead = Math.max(0, Math.min(liveSel.head, file.content.length));
-          nextSelection = EditorSelection.single(nextHead);
-        }
-      }
+      const { change, nextSelection, nextHead } = buildExternalDocSyncPatch(
+        view,
+        currentDoc,
+        file.content,
+        fileSwitched,
+        cursorRef.current
+      );
       isApplyingExternalRef.current = true;
       try {
         view.dispatch({
@@ -860,7 +622,6 @@ export function useCodeMirrorView({
           message: err instanceof Error ? err.message : String(err),
           stack: err instanceof Error ? err.stack : undefined,
         });
-        // Safe recovery: replace full doc with valid cursor 0
         view.dispatch({
           changes: { from: 0, to: view.state.doc.length, insert: file.content },
           selection: EditorSelection.cursor(Math.min(nextHead, file.content.length)),
@@ -875,9 +636,7 @@ export function useCodeMirrorView({
     }
   }, [file.id, file.content, viewRef, lastFileIdRef, isApplyingExternalRef, contentRef, cursorRef, pendingDocEchoesRef, pendingCursorEchoesRef, lastReportedCursorRef]);
 
-  // Sync external cursor jumps (Ctrl+G Go to Line, Ctrl+Shift+O Symbols, F12 Go to Definition, etc.)
-  // Ignore echoed cursors emitted by CM6 or Vim keydown so rapid typing, auto-save, held Backspace,
-  // and held j/k/Arrow keys NEVER snap the caret back or center-jitter the viewport.
+  // Sync external cursor jumps (Ctrl+G, Ctrl+Shift+O, F12, etc.)
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return;
@@ -885,13 +644,10 @@ export function useCodeMirrorView({
     previousCursorPropRef.current = cursor;
     if (!cursorPropChanged) return;
     const matchedFifo = consumeMatchingCursorEcho(pendingCursorEchoesRef.current, cursor);
-    const matchedSelf = consumeSelfCursor(cursor);
-    if (matchedFifo || matchedSelf || cursor === lastReportedCursorRef.current) {
-      return;
-    }
-    if (pendingContentSyncRef.current || cursorSyncRafRef.current !== null) {
-      return;
-    }
+    const matchedSelf = selfCursorsRef.current.consume(cursor);
+    if (matchedFifo || matchedSelf || cursor === lastReportedCursorRef.current) return;
+    if (pendingContentSyncRef.current || cursorSyncRafRef.current !== null) return;
+
     const currentHead = view.state.selection.main.head;
     const target = Math.max(0, Math.min(cursor, view.state.doc.length));
     if (target !== currentHead) {
@@ -901,13 +657,9 @@ export function useCodeMirrorView({
         effects: EditorView.scrollIntoView(target, { y: 'center' }),
       });
       isApplyingExternalRef.current = false;
-      cursorRef.current = target;
-      lastReportedCursorRef.current = target;
     }
-    if (target === currentHead) {
-      cursorRef.current = target;
-      lastReportedCursorRef.current = target;
-    }
+    cursorRef.current = target;
+    lastReportedCursorRef.current = target;
   }, [cursor, viewRef, cursorRef, cursorSyncRafRef, lastReportedCursorRef, isApplyingExternalRef, pendingCursorEchoesRef]);
 
   // Sync breakpoints, debug line, gutter tests, and diagnostics into CM6
@@ -922,51 +674,7 @@ export function useCodeMirrorView({
         setDiagnosticsEffect.of(diagnostics),
       ],
     });
-    const docLen = view.state.doc.length;
-    const cmDiags: CmDiagnostic[] = [];
-    if (docLen > 0) {
-      for (const d of diagnostics) {
-        if (d.line < 1 || d.line > view.state.doc.lines) continue;
-        const line = view.state.doc.line(d.line);
-        let from = line.from;
-        let to = line.to;
-        if (typeof d.col === 'number' && d.col >= 1) {
-          const lineLen = line.to - line.from;
-          const startOff = Math.min(Math.max(0, d.col - 1), lineLen);
-          const endOff =
-            typeof d.endCol === 'number' && d.endCol > d.col
-              ? Math.min(d.endCol - 1, lineLen)
-              : Math.min(startOff + 1, lineLen);
-          from = line.from + startOff;
-          to = line.from + endOff;
-          if (from === to && line.from < line.to) {
-            from = Math.max(line.from, line.to - 1);
-            to = line.to;
-          }
-        } else if (d.symbol) {
-          const idx = line.text.indexOf(d.symbol);
-          if (idx !== -1) {
-            from = line.from + idx;
-            to = from + d.symbol.length;
-          }
-        } else {
-          const trimmedStart = line.text.search(/\S/);
-          if (trimmedStart !== -1) from = line.from + trimmedStart;
-        }
-        const safeFrom = Math.max(0, Math.min(from, docLen));
-        let safeTo = Math.max(safeFrom, Math.min(to, docLen));
-        if (safeTo === safeFrom && safeFrom < docLen) {
-          safeTo = safeFrom + 1;
-        }
-        cmDiags.push({
-          from: safeFrom,
-          to: safeTo,
-          severity: d.severity === 'error' ? 'error' : d.severity === 'warning' ? 'warning' : 'info',
-          source: d.source,
-          message: d.message,
-        });
-      }
-    }
+    const cmDiags = buildCmDiagnostics(view.state, diagnostics);
     try {
       view.dispatch(setCmDiagnostics(view.state, cmDiags));
     } catch {
@@ -980,7 +688,6 @@ export function useCodeMirrorView({
     }
   }, [editorFocusSignal, viewRef]);
 
-  // Restore CM6 focus & caret when returning from external browser preview (e.g. HTML Run)
   useEffect(() => {
     const onWinFocus = () => {
       const view = viewRef.current;
@@ -1001,68 +708,23 @@ export function useCodeMirrorView({
     return () => window.removeEventListener('focus', onWinFocus);
   }, [viewRef, containerRef]);
 
-  // Sync Find Bar -> native @codemirror/search SearchQuery
   const wasSearchActiveRef = useRef(false);
   const lastSearchQueryKeyRef = useRef('');
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return;
-    if (!searchOpen || !searchInput) {
-      const sel = view.state.selection.main;
-      const shouldCollapse = wasSearchActiveRef.current && sel.from !== sel.to;
-      wasSearchActiveRef.current = false;
-      lastSearchQueryKeyRef.current = '';
-      view.dispatch({
-        effects: setSearchQuery.of(new SearchQuery({ search: '' })),
-        ...(shouldCollapse ? { selection: EditorSelection.cursor(sel.from) } : {}),
-      });
-      setMatchStats({ count: 0, active: 0, error: null });
-      return;
-    }
-    const queryKey = JSON.stringify([searchOpen, searchInput, searchCaseSensitive, searchWholeWord, searchRegex]);
-    const shouldJumpToMatch = !wasSearchActiveRef.current || queryKey !== lastSearchQueryKeyRef.current;
-    wasSearchActiveRef.current = true;
-    lastSearchQueryKeyRef.current = queryKey;
-    if (searchRegex) {
-      try {
-        new RegExp(searchInput, searchCaseSensitive ? 'g' : 'gi');
-      } catch (err) {
-        setMatchStats({ count: 0, active: 0, error: err instanceof Error ? err.message : 'Invalid regex' });
-        return;
-      }
-    }
-    const query = new SearchQuery({
-      search: searchInput,
-      caseSensitive: searchCaseSensitive,
-      wholeWord: searchWholeWord,
-      regexp: searchRegex,
-      replace: replaceInput,
+    const stats = syncSearchQueryToView({
+      view,
+      searchOpen,
+      searchInput,
+      replaceInput,
+      searchCaseSensitive,
+      searchWholeWord,
+      searchRegex,
+      wasSearchActiveRef,
+      lastSearchQueryKeyRef,
     });
-    view.dispatch({ effects: setSearchQuery.of(query) });
-    const cursorIt = query.getCursor(view.state.doc);
-    let count = 0;
-    let active = 0;
-    let firstMatch: { from: number; to: number } | null = null;
-    let targetMatch: { from: number; to: number } | null = null;
-    const selFrom = view.state.selection.main.from;
-    let step = cursorIt.next();
-    while (!step.done && count < 5000) {
-      count++;
-      if (!firstMatch) firstMatch = { from: step.value.from, to: step.value.to };
-      if (!targetMatch && step.value.from >= selFrom) {
-        active = count;
-        targetMatch = { from: step.value.from, to: step.value.to };
-      }
-      step = cursorIt.next();
-    }
-    const chosen = targetMatch ?? firstMatch;
-    if (chosen && shouldJumpToMatch) {
-      view.dispatch({
-        selection: EditorSelection.single(chosen.from, chosen.to),
-        effects: EditorView.scrollIntoView(chosen.from, { y: 'center' }),
-      });
-    }
-    setMatchStats({ count, active: active || (count > 0 ? 1 : 0), error: null });
+    setMatchStats(stats);
   }, [searchOpen, searchInput, replaceInput, searchCaseSensitive, searchWholeWord, searchRegex, file.content, viewRef, setMatchStats]);
 
   const handleJumpMatch = useCallback(
@@ -1071,22 +733,15 @@ export function useCodeMirrorView({
       if (!view) return;
       if (dir === 1) findNext(view);
       else findPrevious(view);
-      const q = getSearchQuery(view.state);
-      if (q.valid && q.search) {
-        const it = q.getCursor(view.state.doc);
-        let count = 0;
-        let active = 0;
+      const counts = countCurrentSearchMatches(view);
+      if (counts) {
         const selFrom = view.state.selection.main.from;
-        let step = it.next();
-        while (!step.done && count < 5000) {
-          count++;
-          if (step.value.from === selFrom) active = count;
-          step = it.next();
-        }
-        view.dispatch({
-          effects: EditorView.scrollIntoView(selFrom, { y: 'center' }),
-        });
-        setMatchStats((prev) => ({ ...prev, count, active: active || prev.active }));
+        view.dispatch({ effects: EditorView.scrollIntoView(selFrom, { y: 'center' }) });
+        setMatchStats((prev) => ({
+          ...prev,
+          count: counts.count,
+          active: counts.active || prev.active,
+        }));
       }
       if (!keepFocus) view.focus();
     },

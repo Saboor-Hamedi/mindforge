@@ -12,6 +12,7 @@ import { filterVisibleFiles, filterWorkspaceUserFiles } from '../utils/excludeFi
 import { MINDFORGE_DRAG_MIME } from '../utils/dragBus';
 import { getWorkspaceFolderName } from '../utils/workspacePath';
 import { FileIconThemeId, getActiveIconTheme } from '../features/explorer/iconThemeStore';
+import { onAppEvent } from '../utils/appEventBus';
 import {
   computeExplorerTreeCache,
   ContextMenuState,
@@ -97,11 +98,9 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
 
   const [iconTheme, setIconTheme] = useState<FileIconThemeId>(() => getActiveIconTheme());
   useEffect(() => {
-    const onIconTheme = (ev: Event) => {
-      setIconTheme((ev as CustomEvent<FileIconThemeId>).detail || getActiveIconTheme());
-    };
-    window.addEventListener('mindforge:icon-theme-changed', onIconTheme);
-    return () => window.removeEventListener('mindforge:icon-theme-changed', onIconTheme);
+    return onAppEvent('mindforge:icon-theme-changed', (detail) => {
+      setIconTheme((detail as FileIconThemeId) || getActiveIconTheme());
+    });
   }, []);
 
   // Smart large-repo folder expansion: compact on large React/Rust repos, fully open on small workspaces.

@@ -33,6 +33,7 @@ import { GlobalTooltipLayer } from '../components/IdeTooltip';
 import { NvimCmdlinePopup } from '../features/nvim/NvimCmdlinePopup';
 import { RecorderCountdownHud, RecorderPanel } from '../features/recorder';
 import { ZoomHudOverlay } from '../components/ZoomHudOverlay';
+import { onAppEvent } from '../utils/appEventBus';
 
 const CommandPalette = React.lazy(() =>
   import('../features/commandPalette/CommandPalette').then((m) => ({ default: m.CommandPalette }))
@@ -128,9 +129,7 @@ export const AppModalsLayer: React.FC<AppModalsLayerProps> = ({
   const [recorderOpen, setRecorderOpen] = useState(false);
 
   useEffect(() => {
-    const onToggleRecorder = () => setRecorderOpen((v) => !v);
-    window.addEventListener('mindforge:toggle-recorder', onToggleRecorder);
-    return () => window.removeEventListener('mindforge:toggle-recorder', onToggleRecorder);
+    return onAppEvent('mindforge:toggle-recorder', () => setRecorderOpen((v) => !v));
   }, []);
 
   return (

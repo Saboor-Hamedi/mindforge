@@ -11,6 +11,7 @@ import { AiMessage, AppDataIndexSnapshot, FileWithPath, RightPaneTab, SqlDialect
 import { buildAgentIdeKnowledgeContext } from '../../utils/appDataIndex';
 import { isPathExcluded } from '../../utils/excludeFilter';
 import { getAppConfig, setAppConfig } from '../../utils/appConfigStore';
+import { onAppEvent } from '../../utils/appEventBus';
 import { scanWorkspaceDiagnostics } from '../diagnostics/workspaceDiagnostics';
 import { isHtmlResponseText, runDirectAgent } from './directAgentClient';
 import { extractInlineToolCalls } from './inlineToolCalls';
@@ -114,11 +115,9 @@ export function useAgentChatController({
   const lastSentFileHashesRef = useRef<Map<string, string>>(new Map());
 
   useEffect(() => {
-    const onWorkspaceSwitched = () => {
+    return onAppEvent('mindforge:workspace-switched', () => {
       lastSentFileHashesRef.current.clear();
-    };
-    window.addEventListener('mindforge:workspace-switched', onWorkspaceSwitched);
-    return () => window.removeEventListener('mindforge:workspace-switched', onWorkspaceSwitched);
+    });
   }, []);
 
   // Refresh saved provider config once per panel activation without blocking first paint.

@@ -14,6 +14,7 @@ import { Clock, CornerDownLeft, Terminal, Video } from 'lucide-react';
 import { ThemePalette } from '../../types';
 import { hexWithAlpha } from '../../data/themes';
 import { findCommandDoc, getCommandSuggestions } from '../../utils/commands';
+import { emitAppEvent } from '../../utils/appEventBus';
 
 export interface NvimCmdlinePopupProps {
   open: boolean;
@@ -331,7 +332,7 @@ export const NvimCmdlinePopup: React.FC<NvimCmdlinePopupProps> = React.memo(({
           type="button"
           onMouseDown={(e) => {
             e.preventDefault();
-            window.dispatchEvent(new CustomEvent('mindforge:toggle-recorder'));
+            emitAppEvent('mindforge:toggle-recorder');
             onClose();
           }}
           data-tooltip="IDE Screen Recorder (:record · Ctrl+Shift+R)"

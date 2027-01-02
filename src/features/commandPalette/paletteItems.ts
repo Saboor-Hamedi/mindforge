@@ -17,6 +17,7 @@ import { extractFileSymbols, getLanguageBadge } from '../../utils/workspace';
 import { formatKeyComboDisplay } from '../../utils/vscodeImport';
 import { detectProjectTasks } from '../config/projectTasks';
 import { dispatchToLivePty } from '../terminal/ptyCommandBus';
+import { emitAppEvent } from '../../utils/appEventBus';
 
 export type PaletteMode =
   | 'files'
@@ -503,7 +504,7 @@ export function buildPaletteItems({
           } else if (e.cmd === 'wsym' && onOpenWorkspaceSymbols) {
             onOpenWorkspaceSymbols();
           } else if (e.cmd === 'problems') {
-            window.dispatchEvent(new CustomEvent('mindforge:toggle-problems'));
+            emitAppEvent('mindforge:toggle-problems');
           } else {
             onRunCommand(`:${e.cmd}`);
           }

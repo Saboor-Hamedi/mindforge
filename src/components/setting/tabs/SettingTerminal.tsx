@@ -8,6 +8,7 @@ import { Check, RefreshCw, RotateCcw } from 'lucide-react';
 import { AppSettings, TerminalShellProfile, ThemePalette } from '../../../types';
 import { hexWithAlpha } from '../../../data/themes';
 import { getAppConfig, setAppConfig } from '../../../utils/appConfigStore';
+import { emitAppEvent } from '../../../utils/appEventBus';
 import {
   fetchShellProfiles,
   getFallbackProfiles,
@@ -78,7 +79,7 @@ export const SettingTerminal: React.FC<SettingTerminalProps> = ({
     saveDefaultProfileId(prof.id);
     setSavedDefaultId(prof.id);
     onUpdateSettings({ terminalDefaultProfile: prof.id });
-    window.dispatchEvent(new CustomEvent('mindforge:terminal-default-profile-changed', { detail: prof.id }));
+    emitAppEvent('mindforge:terminal-default-profile-changed', prof.id);
     onStatusToast?.(`Default terminal profile set to ${prof.name}`);
   };
 
@@ -86,7 +87,7 @@ export const SettingTerminal: React.FC<SettingTerminalProps> = ({
     saveDefaultProfileId(null);
     setSavedDefaultId(null);
     onUpdateSettings({ terminalDefaultProfile: null });
-    window.dispatchEvent(new CustomEvent('mindforge:terminal-default-profile-changed', { detail: null }));
+    emitAppEvent('mindforge:terminal-default-profile-changed', null);
     onStatusToast?.('Default terminal profile reset to OS auto-detect');
   };
 

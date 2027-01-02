@@ -6,6 +6,7 @@
  * history so uninstalling an active icon theme reverts to the previous icon theme.
  */
 import { getAppConfig, getAppConfigString, setAppConfig } from '../../utils/appConfigStore';
+import { emitAppEvent } from '../../utils/appEventBus';
 
 export type BuiltinIconThemeId = 'material' | 'vscode' | 'seti' | 'catppuccin' | 'symbols' | 'minimal';
 export type FileIconThemeId = BuiltinIconThemeId | (string & {});
@@ -161,9 +162,7 @@ export function setActiveIconTheme(
     pushIconHistory(current);
   }
   setAppConfig(ICON_THEME_KEY, theme);
-  if (typeof window !== 'undefined') {
-    window.dispatchEvent(new CustomEvent('mindforge:icon-theme-changed', { detail: theme }));
-  }
+  emitAppEvent('mindforge:icon-theme-changed', theme);
 }
 
 /**

@@ -21,6 +21,7 @@ import { VIEW_TAB_IDS } from '../utils/viewTabs';
 import { loadTabs } from '../utils/storage';
 import { popPreviousAppMode, recordAppModeTransition } from '../utils/appModeHistory';
 import { hexWithAlpha } from '../data/themes';
+import { emitAppEvent } from '../utils/appEventBus';
 import { GlobalViewLoader } from './ui/GlobalViewLoader';
 
 /**
@@ -325,7 +326,7 @@ export const StudioMainSurface: React.FC<StudioMainSurfaceProps> = ({
                   openFileById(id);
                   updateSettings({ sidebarOpen: true });
                   window.setTimeout(() => {
-                    window.dispatchEvent(new CustomEvent('mindforge:reveal-node', { detail: { nodeId: id } }));
+                    emitAppEvent('mindforge:reveal-node', { nodeId: id });
                   }, 40);
                 }}
                 onOpenFileInBackground={onOpenFileInBackground}
@@ -333,7 +334,7 @@ export const StudioMainSurface: React.FC<StudioMainSurfaceProps> = ({
                   setAppMode('normal');
                   updateSettings({ sidebarOpen: true });
                   window.setTimeout(() => {
-                    window.dispatchEvent(new CustomEvent('mindforge:reveal-node', { detail: { nodeId: folderId } }));
+                    emitAppEvent('mindforge:reveal-node', { nodeId: folderId });
                   }, 60);
                 }}
                 onClose={() => {

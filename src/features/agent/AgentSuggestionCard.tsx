@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import type { ThemePalette } from '../../types';
 import { hexWithAlpha } from '../../data/themes';
+import { emitAppEvent } from '../../utils/appEventBus';
 import { computeSuggestionDiffLines, computeSuggestionKey } from './applySuggestion';
 import type { SuggestionDiagnosticDelta } from './suggestionCheckpointStore';
 import { formatDiagnosticDeltaLabel } from './verifySuggestionPatch';
@@ -339,11 +340,10 @@ export const AgentSuggestionCard: React.FC<AgentSuggestionCardProps> = React.mem
             <button
               type="button"
               onClick={() => {
-                window.dispatchEvent(
-                  new CustomEvent('mindforge:insert-snippet', {
-                    detail: { code: suggestion.after, lang: suggestion.language || '' },
-                  })
-                );
+                emitAppEvent('mindforge:insert-snippet', {
+                  code: suggestion.after,
+                  lang: suggestion.language || '',
+                });
                 setInserted(true);
                 window.setTimeout(() => setInserted(false), 1400);
               }}

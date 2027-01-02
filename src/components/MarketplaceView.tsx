@@ -14,6 +14,7 @@ import { RefreshCw, Search, Settings2, X } from 'lucide-react';
 import { PluginManifest, ThemePalette } from '../types';
 import { MARKETPLACE_PLUGINS } from '../data/plugins';
 import { hexWithAlpha } from '../data/themes';
+import { onAppEvent } from '../utils/appEventBus';
 import { WorkbenchSplitView } from './WorkbenchSplitView';
 import {
   InstalledOpenVsxTheme,
@@ -180,12 +181,12 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = React.memo(({
       const active = document.activeElement as HTMLElement | null;
       if (!active || active === document.body || active.closest('.cm-editor')) focusSearch();
     }, 180);
-    window.addEventListener('mindforge:focus-marketplace-search', onFocusEvent);
+    const offFocusEvent = onAppEvent('mindforge:focus-marketplace-search', onFocusEvent);
     return () => {
       window.cancelAnimationFrame(raf);
       window.clearTimeout(t1);
       window.clearTimeout(t2);
-      window.removeEventListener('mindforge:focus-marketplace-search', onFocusEvent);
+      offFocusEvent();
     };
   }, [isActive]);
 

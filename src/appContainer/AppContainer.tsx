@@ -26,6 +26,7 @@ import { syncAppDataIndex } from '../utils/appDataIndex';
 import { FileSnapshot, loadFileHistory } from '../utils/fileHistory';
 import { formatKeyComboDisplay } from '../utils/vscodeImport';
 import { createInitialVimState, VimState } from '../utils/vimEngine';
+import { emitAppEvent } from '../utils/appEventBus';
 import { setEditorSelectionSnapshot } from '../features/agent/editorSelectionStore';
 import {
   loadTerminalOpenForWorkspace,
@@ -291,9 +292,7 @@ export function AppContainer() {
     setEditorSelectionSnapshot(null);
     setSettings((prev) => (prev.sidebarOpen ? prev : { ...prev, sidebarOpen: true }));
     setSidebarView('explorer');
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('mindforge:workspace-switched', { detail: { rootPath: nextRootPath } }));
-    }
+    emitAppEvent('mindforge:workspace-switched', { rootPath: nextRootPath });
     const parts = nextRootPath.replace(/\\/g, '/').replace(/\/+$/, '').split('/').filter(Boolean);
     showToast(`Switched to ${parts[parts.length - 1] || nextRootPath}`);
   }, [showToast]);

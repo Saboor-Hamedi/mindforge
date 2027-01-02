@@ -28,6 +28,7 @@ import {
   tauriToggleMaximizeWindow,
 } from '../utils/tauriBridge';
 import { loadWorkspaceRootPath } from '../utils/storage';
+import { onAppEvent } from '../utils/appEventBus';
 
 export interface UseAppFocusAndWindowArgs {
   appMode: AppMode;
@@ -290,16 +291,16 @@ export function useAppFocusAndWindow({
 
   // Global custom events for one-click marketplace opening & dynamic plugin installation
   useEffect(() => {
-    const onOpenMarketplace = () => setAppMode('marketplace');
-    const onInstallEvent = (evt: Event) => {
-      const pluginId = (evt as CustomEvent<{ pluginId?: string }>).detail?.pluginId;
+    const offOpenMarketplace = onAppEvent('mindforge:open-marketplace', () => {
+      setAppMode('marketplace');
+    });
+    const offInstallEvent = onAppEvent('mindforge:install-plugin', (detail) => {
+      const pluginId = detail?.pluginId;
       if (pluginId) onInstallPluginById(pluginId);
-    };
-    window.addEventListener('mindforge:open-marketplace', onOpenMarketplace);
-    window.addEventListener('mindforge:install-plugin', onInstallEvent);
+    });
     return () => {
-      window.removeEventListener('mindforge:open-marketplace', onOpenMarketplace);
-      window.removeEventListener('mindforge:install-plugin', onInstallEvent);
+      offOpenMarketplace();
+      offInstallEvent();
     };
   }, [setAppMode, onInstallPluginById]);
 

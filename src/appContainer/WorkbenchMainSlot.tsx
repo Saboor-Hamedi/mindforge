@@ -7,6 +7,7 @@
  * @calledBy src/appContainer/AppWorkbenchLayout.tsx
  */
 import React, { Suspense, useEffect, useRef, useState } from 'react';
+import { onAppEvent } from '../utils/appEventBus';
 import { StudioMainSurface } from '../components/StudioMainSurface';
 import type { InteractiveTerminal as InteractiveTerminalComponent } from '../components/InteractiveTerminal';
 import { PaneErrorBoundary } from '../features/errors/GlobalErrorBell';
@@ -45,15 +46,13 @@ export const WorkbenchMainSlot: React.FC<WorkbenchMainSlotProps> = ({
   const killedExplicitlyRef = useRef(false);
 
   useEffect(() => {
-    const onToggleProblems = (ev: Event) => {
-      const explicit = (ev as CustomEvent<{ open?: boolean }>).detail?.open;
+    return onAppEvent('mindforge:toggle-problems', (detail) => {
+      const explicit = detail?.open;
       if (explicit !== false && !hasOpenedTerminal) {
         killedExplicitlyRef.current = false;
         setHasOpenedTerminal(true);
       }
-    };
-    window.addEventListener('mindforge:toggle-problems', onToggleProblems);
-    return () => window.removeEventListener('mindforge:toggle-problems', onToggleProblems);
+    });
   }, [hasOpenedTerminal]);
 
   useEffect(() => {

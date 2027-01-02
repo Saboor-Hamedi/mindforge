@@ -8,6 +8,7 @@
  */
 import React, { useCallback, useEffect } from 'react';
 import { WorkspaceNode } from '../../types';
+import { onAppEvent } from '../../utils/appEventBus';
 import { ContextMenuState, InlineCreateState } from './explorerTypes';
 
 interface UseExplorerSidebarEffectsParams {
@@ -65,8 +66,8 @@ export function useExplorerSidebarEffects({
 }: UseExplorerSidebarEffectsParams) {
   // Reveal-node global event (O(1) ancestor lookup via nodesById)
   useEffect(() => {
-    const onRevealNode = (ev: Event) => {
-      const nodeId = (ev as CustomEvent<{ nodeId?: string }>).detail?.nodeId;
+    return onAppEvent('mindforge:reveal-node', (detail) => {
+      const nodeId = detail?.nodeId;
       if (!nodeId) return;
       const target = nodesById.get(nodeId);
       if (!target) return;
@@ -90,9 +91,7 @@ export function useExplorerSidebarEffects({
       }
       setLastClickedId(target.id);
       window.setTimeout(() => scrollToNode(target.id, 'center'), 60);
-    };
-    window.addEventListener('mindforge:reveal-node', onRevealNode);
-    return () => window.removeEventListener('mindforge:reveal-node', onRevealNode);
+    });
   }, [nodesById, scrollToNode, setExpanded, setFocusedFolderId, setLastClickedId]);
 
   useEffect(() => {
@@ -123,8 +122,7 @@ export function useExplorerSidebarEffects({
 
   // Global shortcut event to trigger inline file/folder creation from Command Dock or menus
   useEffect(() => {
-    const onGlobalInlineCreate = (ev: Event) => {
-      const detail = (ev as CustomEvent<{ kind?: 'file' | 'folder'; parentId?: string | null }>).detail;
+    return onAppEvent('mindforge:explorer-inline-create', (detail) => {
       const kind = detail?.kind === 'folder' ? 'folder' : 'file';
       const targetParent = detail?.parentId !== undefined ? detail.parentId : focusedFolderId;
       if (targetParent) setExpanded((p) => ({ ...p, [targetParent]: true }));
@@ -133,9 +131,7 @@ export function useExplorerSidebarEffects({
       setContextMenu(null);
       setBodyContextMenu(null);
       setInlineCreate({ kind, parentId: targetParent });
-    };
-    window.addEventListener('mindforge:explorer-inline-create', onGlobalInlineCreate);
-    return () => window.removeEventListener('mindforge:explorer-inline-create', onGlobalInlineCreate);
+    });
   }, [
     focusedFolderId,
     setBodyContextMenu,

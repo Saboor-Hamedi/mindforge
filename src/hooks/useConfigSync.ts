@@ -10,6 +10,7 @@ import {
 import { MARKETPLACE_PLUGINS, normalizePluginId } from '../data/plugins';
 import { PACK_THEME_KINDS } from '../data/themes';
 import { setAppConfig } from '../utils/appConfigStore';
+import { emitAppEvent } from '../utils/appEventBus';
 import { saveDefaultProfileId } from '../features/terminal/terminalProfiles';
 import {
   createWorkspaceLuaModuleResolver,
@@ -88,11 +89,7 @@ export function useConfigSync({
   useEffect(() => {
     if (settings.terminalDefaultProfile !== undefined) {
       saveDefaultProfileId(settings.terminalDefaultProfile ?? null);
-      window.dispatchEvent(
-        new CustomEvent('mindforge:terminal-default-profile-changed', {
-          detail: settings.terminalDefaultProfile ?? null,
-        })
-      );
+      emitAppEvent('mindforge:terminal-default-profile-changed', settings.terminalDefaultProfile ?? null);
     }
   }, [settings.terminalDefaultProfile]);
 
@@ -291,9 +288,7 @@ export function useConfigSync({
     if (settings.terminalDefaultProfile !== undefined) {
       const nextProf = settings.terminalDefaultProfile ?? null;
       saveDefaultProfileId(nextProf);
-      window.dispatchEvent(
-        new CustomEvent('mindforge:terminal-default-profile-changed', { detail: nextProf })
-      );
+      emitAppEvent('mindforge:terminal-default-profile-changed', nextProf);
     }
   }, [settings.terminalDefaultProfile]);
 
