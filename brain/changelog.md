@@ -1,5 +1,10 @@
 # MF IDE Release Notes
 
+## v1.5.5 (2027-01-02)
+
+### Highlights
+- Several critical issues have solved including graphs, sidebars, and tabs.
+
 ## v1.5.3 (2027-01-01)
 
 ### Highlights
