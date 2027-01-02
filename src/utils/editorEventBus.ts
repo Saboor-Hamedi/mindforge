@@ -1,31 +1,33 @@
 /**
  * @file src/utils/editorEventBus.ts
- * @description Typed event bus for cross-component editor commands (find, replace, step, close)
- * so global keybindings and editor panes share a single contract and never silently drop listeners.
+ * @description Backwards-compatible editor subset re-exporting from `appEventBus.ts`.
+ * Aligned payload shapes (`{ replace?: boolean }`, `{ dir?: 1 | -1 }`) with actual callers.
  */
+import { emitAppEvent, onAppEvent, type AppEventMap } from './appEventBus';
 
-export interface EditorEventMap {
-  'mindforge:find-in-file': { mode?: 'find' | 'replace' };
-  'mindforge:find-step': { direction: 'next' | 'prev' };
-  'mindforge:close-find-bar': Record<string, never>;
-}
+export type EditorEventMap = Pick<
+  AppEventMap,
+  'mindforge:find-in-file' | 'mindforge:find-step' | 'mindforge:close-find-bar'
+>;
 
 export type EditorEventName = keyof EditorEventMap;
 
 export function emitEditorEvent<K extends EditorEventName>(
   name: K,
-  detail: EditorEventMap[K]
+  detail?: EditorEventMap[K]
 ): void {
-  window.dispatchEvent(new CustomEvent(name, { detail }));
+  if (name === 'mindforge:close-find-bar') {
+    emitAppEvent('mindforge:close-find-bar');
+  } else if (name === 'mindforge:find-in-file') {
+    emitAppEvent('mindforge:find-in-file', detail as EditorEventMap['mindforge:find-in-file']);
+  } else {
+    emitAppEvent('mindforge:find-step', detail as EditorEventMap['mindforge:find-step']);
+  }
 }
 
 export function onEditorEvent<K extends EditorEventName>(
   name: K,
   handler: (detail: EditorEventMap[K]) => void
 ): () => void {
-  const listener = (evt: Event) => {
-    handler((evt as CustomEvent<EditorEventMap[K]>).detail);
-  };
-  window.addEventListener(name, listener);
-  return () => window.removeEventListener(name, listener);
+  return onAppEvent(name, handler);
 }

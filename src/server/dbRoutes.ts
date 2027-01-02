@@ -23,6 +23,26 @@ export interface DbConnPayload {
   readOnly?: boolean;
 }
 
+/** Builds driver SSL options, enforcing certificate verification for both `require` and `verify-full`. */
+export function buildSslConfig(
+  sslMode: DbConnPayload['sslMode'],
+  dialect: 'mysql' | 'mariadb'
+): { rejectUnauthorized: boolean } | undefined;
+export function buildSslConfig(
+  sslMode?: DbConnPayload['sslMode'],
+  dialect?: DbConnPayload['dialect']
+): false | { rejectUnauthorized: boolean } | undefined;
+export function buildSslConfig(
+  sslMode?: DbConnPayload['sslMode'],
+  dialect?: DbConnPayload['dialect']
+): false | { rejectUnauthorized: boolean } | undefined {
+  if (sslMode === 'disable') return dialect === 'postgresql' ? false : undefined;
+  if (sslMode === 'require' || sslMode === 'verify-full') {
+    return { rejectUnauthorized: true };
+  }
+  return undefined;
+}
+
 export function formatAsciiTable(columns: string[], rows: Array<Record<string, unknown>>): string {
   if (columns.length === 0) return '(0 rows)';
   const widths = columns.map((col) =>
@@ -66,12 +86,7 @@ export function createDbRouter(baseDir: string): express.Router {
     try {
       if (conn.dialect === 'postgresql') {
         const { Client } = await import('pg');
-        const ssl =
-          conn.sslMode === 'disable'
-            ? false
-            : conn.sslMode === 'require' || conn.sslMode === 'verify-full'
-              ? { rejectUnauthorized: conn.sslMode === 'verify-full' }
-              : undefined;
+        const ssl = buildSslConfig(conn.sslMode, conn.dialect);
         const client = new Client({
           host: conn.host || '127.0.0.1',
           port: Number(conn.port) || 5432,
@@ -195,10 +210,7 @@ export function createDbRouter(baseDir: string): express.Router {
           user: conn.username || 'root',
           password: conn.password || undefined,
           connectTimeout: timeoutMs,
-          ssl:
-            conn.sslMode === 'require' || conn.sslMode === 'verify-full'
-              ? { rejectUnauthorized: conn.sslMode === 'verify-full' }
-              : undefined,
+          ssl: buildSslConfig(conn.sslMode, conn.dialect),
         });
         try {
           const [verRows] = await connection.query('SELECT VERSION() AS version');
@@ -414,12 +426,7 @@ export function createDbRouter(baseDir: string): express.Router {
 
       if (conn.dialect === 'postgresql') {
         const { Client } = await import('pg');
-        const ssl =
-          conn.sslMode === 'disable'
-            ? false
-            : conn.sslMode === 'require' || conn.sslMode === 'verify-full'
-              ? { rejectUnauthorized: conn.sslMode === 'verify-full' }
-              : undefined;
+        const ssl = buildSslConfig(conn.sslMode, conn.dialect);
         const client = new Client({
           host: conn.host || '127.0.0.1',
           port: Number(conn.port) || 5432,
@@ -461,10 +468,7 @@ export function createDbRouter(baseDir: string): express.Router {
           user: conn.username || 'root',
           password: conn.password || undefined,
           connectTimeout: timeoutMs,
-          ssl:
-            conn.sslMode === 'require' || conn.sslMode === 'verify-full'
-              ? { rejectUnauthorized: conn.sslMode === 'verify-full' }
-              : undefined,
+          ssl: buildSslConfig(conn.sslMode, conn.dialect),
         });
         try {
           for (let i = 0; i < statements.length; i++) {

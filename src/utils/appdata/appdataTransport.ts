@@ -36,17 +36,20 @@ export function isAppDataFileCorrupt(name: AppDataFileName): boolean {
   return frozenCorruptFiles.has(name);
 }
 
+const writeQueues = new Map<AppDataFileName, Promise<void>>();
+
 /** Lightweight JSONC comment & trailing-comma stripper (zero external imports). */
 export function stripJsoncComments(input: string): string {
-  let out = '';
+  const chunks: string[] = [];
   let inString = false;
   let escape = false;
+  let pendingCommaIdx = -1;
   let i = 0;
   while (i < input.length) {
     const ch = input[i];
     const next = input[i + 1];
     if (inString) {
-      out += ch;
+      chunks.push(ch);
       if (escape) escape = false;
       else if (ch === '\\') escape = true;
       else if (ch === '"') inString = false;
@@ -55,7 +58,8 @@ export function stripJsoncComments(input: string): string {
     }
     if (ch === '"') {
       inString = true;
-      out += ch;
+      pendingCommaIdx = -1;
+      chunks.push(ch);
       i++;
       continue;
     }
@@ -66,16 +70,34 @@ export function stripJsoncComments(input: string): string {
     if (ch === '/' && next === '*') {
       i += 2;
       while (i < input.length && !(input[i] === '*' && input[i + 1] === '/')) {
-        if (input[i] === '\n') out += '\n';
+        if (input[i] === '\n') chunks.push('\n');
         i++;
       }
       i += 2;
       continue;
     }
-    out += ch;
+    if (ch === ',') {
+      pendingCommaIdx = chunks.length;
+      chunks.push(ch);
+      i++;
+      continue;
+    }
+    if (ch === '}' || ch === ']') {
+      if (pendingCommaIdx !== -1) {
+        chunks[pendingCommaIdx] = '';
+        pendingCommaIdx = -1;
+      }
+      chunks.push(ch);
+      i++;
+      continue;
+    }
+    if (ch !== ' ' && ch !== '\t' && ch !== '\r' && ch !== '\n') {
+      pendingCommaIdx = -1;
+    }
+    chunks.push(ch);
     i++;
   }
-  return out.replace(/,\s*([}\]])/g, '$1');
+  return chunks.join('');
 }
 
 /** Reads a whitelisted AppData file from Tauri (or returns empty default in web dev). */
@@ -93,7 +115,7 @@ export async function readAppDataFileFromDisk(name: AppDataFileName): Promise<st
   return empty;
 }
 
-async function writeSingleFileNow(name: AppDataFileName): Promise<void> {
+async function executeSingleFileWrite(name: AppDataFileName): Promise<void> {
   if (!dirtyFiles.has(name) || frozenCorruptFiles.has(name) || typeof window === 'undefined') return;
   const serialize = serializers.get(name);
   if (!serialize) return;
@@ -112,6 +134,16 @@ async function writeSingleFileNow(name: AppDataFileName): Promise<void> {
   } catch {
     // Keep file dirty so the next scheduled flush or unload retries cleanly.
   }
+}
+
+function writeSingleFileNow(name: AppDataFileName): Promise<void> {
+  const prev = writeQueues.get(name) ?? Promise.resolve();
+  const next = prev.then(
+    () => executeSingleFileWrite(name),
+    () => executeSingleFileWrite(name)
+  );
+  writeQueues.set(name, next);
+  return next;
 }
 
 export async function flushAllAppDataNow(): Promise<void> {

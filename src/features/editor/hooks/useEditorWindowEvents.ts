@@ -12,6 +12,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { EditorView } from '@codemirror/view';
+import { onAppEvent } from '../../../utils/appEventBus';
 import {
   AppSettings,
   CustomKeymap,
@@ -167,38 +168,32 @@ export function useEditorWindowEvents({
       return Boolean(active && container.contains(active));
     };
 
-    const onFindInFile = (ev: Event) => {
-      if (!isTargetPane()) return;
-      const wantReplace = Boolean((ev as CustomEvent<{ replace?: boolean }>).detail?.replace);
-      const view = viewRef.current;
-      if (view) {
-        const sel = view.state.sliceDoc(view.state.selection.main.from, view.state.selection.main.to);
-        if (sel && !sel.includes('\n')) setSearchInput(sel);
-      }
-      setSearchOpen(true);
-      if (wantReplace) setReplaceOpen(true);
-      setSearchFocusSignal((s) => s + 1);
-    };
-
-    const onFindStep = (ev: Event) => {
-      if (!searchOpen || !isTargetPane()) return;
-      const dir = (ev as CustomEvent<{ dir?: number }>).detail?.dir === -1 ? -1 : 1;
-      handleJumpMatch(dir);
-    };
-
-    const onCloseFindBar = () => {
-      if (!searchOpen || !isTargetPane()) return;
-      setSearchOpen(false);
-      focusEditor();
-    };
-
-    window.addEventListener('mindforge:find-in-file', onFindInFile);
-    window.addEventListener('mindforge:find-step', onFindStep);
-    window.addEventListener('mindforge:close-find-bar', onCloseFindBar);
+    const offs = [
+      onAppEvent('mindforge:find-in-file', (detail) => {
+        if (!isTargetPane()) return;
+        const wantReplace = Boolean(detail?.replace);
+        const view = viewRef.current;
+        if (view) {
+          const sel = view.state.sliceDoc(view.state.selection.main.from, view.state.selection.main.to);
+          if (sel && !sel.includes('\n')) setSearchInput(sel);
+        }
+        setSearchOpen(true);
+        if (wantReplace) setReplaceOpen(true);
+        setSearchFocusSignal((s) => s + 1);
+      }),
+      onAppEvent('mindforge:find-step', (detail) => {
+        if (!searchOpen || !isTargetPane()) return;
+        const dir = detail?.dir === -1 ? -1 : 1;
+        handleJumpMatch(dir);
+      }),
+      onAppEvent('mindforge:close-find-bar', () => {
+        if (!searchOpen || !isTargetPane()) return;
+        setSearchOpen(false);
+        focusEditor();
+      }),
+    ];
     return () => {
-      window.removeEventListener('mindforge:find-in-file', onFindInFile);
-      window.removeEventListener('mindforge:find-step', onFindStep);
-      window.removeEventListener('mindforge:close-find-bar', onCloseFindBar);
+      for (const off of offs) off();
     };
   }, [
     containerRef,
@@ -214,7 +209,7 @@ export function useEditorWindowEvents({
 
   // Keyboard shortcut for opening the editor context menu at caret coordinates
   useEffect(() => {
-    const onOpenEditorMenu = () => {
+    return onAppEvent('mindforge:open-editor-menu', () => {
       const container = containerRef.current;
       if (!container) return;
       const allEditors = document.querySelectorAll('.cm-editor');
@@ -226,9 +221,7 @@ export function useEditorWindowEvents({
         x: coords ? coords.left : rect ? rect.left + 80 : 120,
         y: coords ? coords.bottom + 4 : rect ? rect.top + 80 : 120,
       });
-    };
-    window.addEventListener('mindforge:open-editor-menu', onOpenEditorMenu);
-    return () => window.removeEventListener('mindforge:open-editor-menu', onOpenEditorMenu);
+    });
   }, [cmHostRef, containerRef, setEditorCtxMenu, viewRef]);
 
   return stickyScopes;

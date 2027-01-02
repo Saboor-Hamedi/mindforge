@@ -32,6 +32,7 @@ import { createSystemRouter } from './src/server/systemRoutes.ts';
 import { createProductionStaticRouter } from './src/server/staticHandler.ts';
 import { searchBrainFts } from './scripts/agentDb.ts';
 import {
+  createApiOriginGuard,
   createApiRateLimiter,
   jsonBodyErrorHandler,
   securityHeadersMiddleware,
@@ -39,7 +40,7 @@ import {
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
-const HOST = '0.0.0.0';
+const HOST = process.env.HOST || '0.0.0.0';
 
 type ServerAgentProviderId = 'gemini' | 'ai_studio' | 'openai' | 'deepseek' | 'opencode';
 
@@ -1208,6 +1209,7 @@ async function startServer() {
   const app = express();
   app.disable('x-powered-by');
   app.use(securityHeadersMiddleware());
+  app.use('/api', createApiOriginGuard());
   app.use('/api', createApiRateLimiter());
   const defaultJsonParser = express.json({ limit: '4mb' });
   const aiJsonParser = express.json({ limit: '10mb' });
@@ -1300,6 +1302,17 @@ async function startServer() {
     res.json({ homeDir, defaultProjectsDir, cwd: process.cwd() });
   });
 
+  const registeredWorkspaceRoots = new Set<string>();
+  const registerWorkspaceRoot = (dirPath: string | null | undefined) => {
+    if (!dirPath) return;
+    const trimmed = dirPath.trim();
+    if (!trimmed || trimmed.includes('\0')) return;
+    const resolved = path.resolve(trimmed);
+    if (!isBlockedSystemPath(resolved)) {
+      registeredWorkspaceRoots.add(resolved);
+    }
+  };
+
   app.post('/api/fs/pick-folder', async (_req, res) => {
     try {
       if (process.platform === 'win32') {
@@ -1313,7 +1326,9 @@ async function startServer() {
         const { stdout } = await execFileAsync('powershell', ['-NoProfile', '-STA', '-Command', script], {
           timeout: 120000,
         });
-        res.json({ path: stdout.trim() || null });
+        const picked = stdout.trim() || null;
+        registerWorkspaceRoot(picked);
+        res.json({ path: picked });
         return;
       }
       if (process.platform === 'darwin') {
@@ -1321,11 +1336,15 @@ async function startServer() {
           '-e',
           'POSIX path of (choose folder with prompt "Choose a project folder for MindForge IDE")',
         ]);
-        res.json({ path: stdout.trim() || null });
+        const picked = stdout.trim() || null;
+        registerWorkspaceRoot(picked);
+        res.json({ path: picked });
         return;
       }
       const { stdout } = await execFileAsync('zenity', ['--file-selection', '--directory']);
-      res.json({ path: stdout.trim() || null });
+      const picked = stdout.trim() || null;
+      registerWorkspaceRoot(picked);
+      res.json({ path: picked });
     } catch {
       res.json({ path: null });
     }
@@ -1337,23 +1356,6 @@ async function startServer() {
       ? ['C:\\Windows', 'C:\\Program Files', 'C:\\Program Files (x86)']
       : ['/etc', '/proc', '/sys', '/dev', '/boot', '/bin', '/sbin', '/usr', '/lib', '/lib64', '/var/run', '/root'];
 
-  const getAllowedBaseRoots = (extraRoot?: string): string[] => {
-    const home = os.homedir();
-    const roots = [
-      path.resolve(process.cwd()),
-      path.resolve(path.join(home, 'Documents', 'MindForgeProjects')),
-      path.resolve(path.join(home, '.mindforge')),
-      path.resolve(os.tmpdir()),
-    ];
-    if (extraRoot && extraRoot.trim() && !extraRoot.includes('\0')) {
-      const resolvedExtra = path.resolve(extraRoot.trim());
-      if (!isBlockedSystemPath(resolvedExtra)) {
-        roots.unshift(resolvedExtra);
-      }
-    }
-    return Array.from(new Set(roots));
-  };
-
   const isBlockedSystemPath = (absPath: string): boolean => {
     const norm = process.platform === 'win32' ? absPath.toLowerCase() : absPath;
     if (norm === path.parse(norm).root) return true;
@@ -1362,6 +1364,18 @@ async function startServer() {
       if (norm === pNorm || norm.startsWith(pNorm + path.sep)) return true;
     }
     return false;
+  };
+
+  const getAllowedBaseRoots = (): string[] => {
+    const home = os.homedir();
+    const roots = [
+      path.resolve(process.cwd()),
+      path.resolve(path.join(home, 'Documents', 'MindForgeProjects')),
+      path.resolve(path.join(home, '.mindforge')),
+      path.resolve(os.tmpdir()),
+      ...registeredWorkspaceRoots,
+    ];
+    return Array.from(new Set(roots));
   };
 
   const isPathInsideRoot = (candidate: string, root: string): boolean => {
@@ -1379,10 +1393,18 @@ async function startServer() {
     if (!trimmed || trimmed.includes('\0')) {
       return { ok: false, status: 400, error: 'A valid file path is required.' };
     }
-    const baseRoots = opts?.allowedRoots ?? getAllowedBaseRoots(opts?.rootHint);
+    const baseRoots = opts?.allowedRoots ?? getAllowedBaseRoots();
+    const hintResolved =
+      opts?.rootHint && opts.rootHint.trim() && !opts.rootHint.includes('\0')
+        ? path.resolve(opts.rootHint.trim())
+        : null;
+    const safeHint =
+      hintResolved && baseRoots.some((r) => isPathInsideRoot(hintResolved, r))
+        ? hintResolved
+        : process.cwd();
     const resolved = path.isAbsolute(trimmed)
       ? path.resolve(trimmed)
-      : path.resolve(opts?.rootHint ? path.resolve(opts.rootHint) : process.cwd(), trimmed);
+      : path.resolve(safeHint, trimmed);
 
     if (isBlockedSystemPath(resolved)) {
       return { ok: false, status: 403, error: 'Access to protected system folders is blocked.' };
@@ -1516,21 +1538,13 @@ async function startServer() {
   app.post('/api/fs/read-file', async (req, res) => {
     try {
       const rawPath = typeof req.body?.filePath === 'string' ? req.body.filePath.trim() : '';
-      const rawRoot = typeof req.body?.rootPath === 'string' ? req.body.rootPath.trim() : '';
-      if (!rawPath || rawPath.includes('\0')) {
-        res.status(400).json({ error: 'Valid filePath is required' });
+      const rawRoot = typeof req.body?.rootPath === 'string' ? req.body.rootPath.trim() : undefined;
+      const check = await resolveConfinedPath(rawPath, { rootHint: rawRoot, allowRoot: false });
+      if (!check.ok) {
+        res.status(check.status).json({ error: check.error });
         return;
       }
-      const rootDir = rawRoot ? path.resolve(rawRoot) : path.resolve(process.cwd());
-      const resolved = path.isAbsolute(rawPath)
-        ? path.resolve(rawPath)
-        : path.resolve(rootDir, rawPath);
-      const relCheck = path.relative(rootDir, resolved);
-      if (relCheck.startsWith('..') || path.isAbsolute(relCheck)) {
-        res.status(403).json({ error: 'Access outside workspace root is denied' });
-        return;
-      }
-      const stat = await fs.stat(resolved);
+      const stat = await fs.stat(check.path);
       if (!stat.isFile()) {
         res.status(404).json({ error: 'File not found' });
         return;
@@ -1539,8 +1553,8 @@ async function startServer() {
         res.status(413).json({ error: 'File exceeds 512 KB limit' });
         return;
       }
-      const content = await fs.readFile(resolved, 'utf-8');
-      res.json({ path: resolved, content });
+      const content = await fs.readFile(check.path, 'utf-8');
+      res.json({ path: check.path, content });
     } catch (err) {
       res.status(404).json({ error: err instanceof Error ? err.message : 'Failed reading file' });
     }
@@ -1600,10 +1614,12 @@ async function startServer() {
 
       const candidateRoots: Array<{ root: string; rel: string }> = [];
       if (rawRoot) {
-        const r = path.resolve(rawRoot);
-        candidateRoots.push({ root: r, rel: cleanRel });
-        if (!cleanRel.startsWith('public/')) {
-          candidateRoots.push({ root: path.join(r, 'public'), rel: cleanRel });
+        const rootCheck = await resolveConfinedPath(rawRoot, { allowRoot: true });
+        if (rootCheck.ok) {
+          candidateRoots.push({ root: rootCheck.path, rel: cleanRel });
+          if (!cleanRel.startsWith('public/')) {
+            candidateRoots.push({ root: path.join(rootCheck.path, 'public'), rel: cleanRel });
+          }
         }
       }
       const cwdRoot = path.resolve(process.cwd());

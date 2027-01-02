@@ -4,19 +4,22 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import {
-  cancelCountdown,
   clampVolumePercent,
   formatRecorderTime,
-  getRecorderSnapshot,
-  RecorderCountdownHud,
-  RecorderPanel,
   saveRecordingBlob,
   startIdeRecording,
+} from '../src/features/recorder/recorderEngine';
+import {
+  _resetRecorderStoreForTest,
+  cancelCountdown,
+  getRecorderSnapshot,
   subscribeRecorder,
   updateRecorderPrefs,
-} from '../src/features/recorder';
-import { _resetRecorderStoreForTest } from '../src/features/recorder/recorderStore';
+} from '../src/features/recorder/recorderStore';
+import { RecorderCountdownHud } from '../src/features/recorder/RecorderCountdownHud';
 
 test('clampVolumePercent clamps safely between 0% and 300%', () => {
   assert.equal(clampVolumePercent(-50), 0);
@@ -54,7 +57,9 @@ test('recorderStore updates prefs cleanly and notifies subscribers outside React
 });
 
 test('recorder module exports RecorderPanel, RecorderCountdownHud, and engine helpers cleanly', () => {
-  assert.ok(RecorderPanel);
+  const indexSrc = fs.readFileSync(path.resolve('src/features/recorder/index.ts'), 'utf8');
+  assert.match(indexSrc, /export\s*\{\s*RecorderPanel\s*\}/);
+  assert.match(indexSrc, /export\s*\{\s*RecorderCountdownHud\s*\}/);
   assert.ok(RecorderCountdownHud);
   assert.equal(typeof startIdeRecording, 'function');
   assert.equal(typeof saveRecordingBlob, 'function');

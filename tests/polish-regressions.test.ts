@@ -58,8 +58,8 @@ describe('Git commit graph & parsers', () => {
 });
 
 describe('Cross-platform keybindings & init.lua overrides', () => {
-  it('has 85 unique, conflict-free default keybindings including Alt+M only for terminal cycling', () => {
-    assert.equal(DEFAULT_KEYBINDINGS.length, 85);
+  it('has 86 unique, conflict-free default keybindings including Alt+M only for terminal cycling', () => {
+    assert.equal(DEFAULT_KEYBINDINGS.length, 86);
     const seen = new Map<string, string>();
     for (const kb of DEFAULT_KEYBINDINGS) {
       if (!kb.keys) continue;

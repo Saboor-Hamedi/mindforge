@@ -32,6 +32,45 @@ export function securityHeadersMiddleware(): RequestHandler {
   };
 }
 
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1', 'tauri.localhost']);
+
+/**
+ * Blocks cross-site browser requests to `/api/*` while allowing same-origin requests
+ * (including reverse-proxied preview hosts), loopback desktop origins, and non-browser
+ * clients that omit the `Origin` header.
+ */
+export function createApiOriginGuard(): RequestHandler {
+  return (req: Request, res: Response, next: NextFunction) => {
+    const rawOrigin = req.get('origin');
+    if (!rawOrigin || rawOrigin === 'null') {
+      next();
+      return;
+    }
+    let parsed: URL;
+    try {
+      parsed = new URL(rawOrigin);
+    } catch {
+      res.status(403).json({ error: 'Invalid request origin.' });
+      return;
+    }
+    const originHost = parsed.host.toLowerCase();
+    const originHostname = parsed.hostname.toLowerCase();
+    const forwardedHost = (req.get('x-forwarded-host') || '').split(',')[0].trim().toLowerCase();
+    const hostHeader = (req.get('host') || '').trim().toLowerCase();
+
+    if (
+      (forwardedHost && originHost === forwardedHost) ||
+      (hostHeader && originHost === hostHeader) ||
+      LOOPBACK_HOSTS.has(originHostname)
+    ) {
+      next();
+      return;
+    }
+
+    res.status(403).json({ error: 'Cross-origin API request blocked.' });
+  };
+}
+
 interface RateBucket {
   count: number;
   resetAt: number;

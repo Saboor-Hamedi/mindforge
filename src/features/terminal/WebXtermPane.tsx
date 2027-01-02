@@ -6,15 +6,15 @@
  * and no "Ready in ~" banner.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Terminal, type ITheme } from '@xterm/xterm';
+import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import { SearchAddon } from '@xterm/addon-search';
 import '@xterm/xterm/css/xterm.css';
 import { ThemePalette } from '../../types';
-import { hexWithAlpha } from '../../data/themes';
 import { MINDFORGE_DRAG_MIME } from '../../utils/dragBus';
-import { TerminalSearchBar, type TerminalSearchOptions } from './TerminalSearchBar';
+import { onAppEvent } from '../../utils/appEventBus';
+import { TerminalSearchBar } from './TerminalSearchBar';
 import { registerActivePtyHandle } from './ptyCommandBus';
 import { formatShortCwd, MAX_HISTORY_ENTRIES, readSseStream } from './terminalHelpers';
 import {
@@ -22,6 +22,16 @@ import {
   recordTerminalExit,
   recordTerminalOutput,
 } from '../agent/terminalContextStore';
+import {
+  buildXtermTheme,
+  clampXtermFontSize,
+  clampXtermScrollback,
+  extractDroppedFilePath,
+  formatXtermFontFamily,
+  quoteShellPath,
+  useXtermSearch,
+  useXtermThemeOptionsSync,
+} from './xtermShared';
 
 interface WebXtermPaneProps {
   sessionId: string;
@@ -46,34 +56,6 @@ interface WebXtermPaneProps {
   onRunningChange?: (running: boolean, exitCode?: number, elapsedMs?: number) => void;
   onSpecialCommand?: (cmd: string) => boolean;
   onExit?: () => void;
-}
-
-function buildXtermTheme(palette: ThemePalette): ITheme {
-  const isLight = Boolean(palette.isLight);
-  return {
-    background: palette.bg,
-    foreground: palette.text,
-    cursor: palette.accent,
-    cursorAccent: palette.bg,
-    selectionBackground: hexWithAlpha(palette.accent, isLight ? 0.28 : 0.34),
-    selectionForeground: undefined,
-    black: isLight ? '#1E293B' : '#0F172A',
-    red: isLight ? '#DC2626' : '#F87171',
-    green: isLight ? '#16A34A' : '#4ADE80',
-    yellow: isLight ? '#CA8A04' : '#FACC15',
-    blue: isLight ? '#2563EB' : '#60A5FA',
-    magenta: isLight ? '#9333EA' : '#C084FC',
-    cyan: isLight ? '#0891B2' : '#22D3EE',
-    white: isLight ? '#475569' : '#E2E8F0',
-    brightBlack: '#64748B',
-    brightRed: isLight ? '#EF4444' : '#FB7185',
-    brightGreen: isLight ? '#22C55E' : '#86EFAC',
-    brightYellow: isLight ? '#EAB308' : '#FDE047',
-    brightBlue: isLight ? '#3B82F6' : '#93C5FD',
-    brightMagenta: isLight ? '#A855F7' : '#D8B4FE',
-    brightCyan: isLight ? '#06B6D4' : '#67E8F9',
-    brightWhite: isLight ? '#0F172A' : '#F8FAFC',
-  };
 }
 
 function hexToRgbAnsi(hex: string): string {
@@ -156,19 +138,20 @@ export const WebXtermPane: React.FC<WebXtermPaneProps> = React.memo(({
 
   const [dragOver, setDragOver] = useState(false);
   const [fontZoomDelta, setFontZoomDelta] = useState(0);
-  const [searchOpen, setSearchOpen] = useState(false);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [searchOpts, setSearchOpts] = useState<TerminalSearchOptions>({
-    caseSensitive: false,
-    wholeWord: false,
-    regex: false,
-  });
-  const [searchResults, setSearchResults] = useState<{ index: number; count: number }>({
-    index: -1,
-    count: 0,
-  });
+  const {
+    searchOpen,
+    setSearchOpen,
+    searchQuery,
+    setSearchQuery,
+    searchOpts,
+    setSearchOpts,
+    searchResults,
+    setSearchResults,
+    runSearch,
+    closeSearch,
+  } = useXtermSearch(termRef, searchAddonRef, palette.accent, visible, searchOpenSignal);
 
-  const clampedFontSize = Math.max(10, Math.min(22, Math.round(fontSize + fontZoomDelta)));
+  const clampedFontSize = clampXtermFontSize(fontSize, fontZoomDelta);
   const xtermTheme = useMemo(() => buildXtermTheme(palette), [palette]);
 
   useEffect(() => {
@@ -367,11 +350,11 @@ export const WebXtermPane: React.FC<WebXtermPaneProps> = React.memo(({
     const term = new Terminal({
       cursorBlink,
       cursorStyle,
-      fontFamily: `"${fontFamily}", "JetBrains Mono", "Fira Code", Menlo, Consolas, monospace`,
+      fontFamily: formatXtermFontFamily(fontFamily),
       fontSize: clampedFontSize,
       lineHeight: 1.24,
       letterSpacing: 0,
-      scrollback: Math.max(1000, Math.min(50000, scrollback)),
+      scrollback: clampXtermScrollback(scrollback),
       smoothScrollDuration: 0,
       fastScrollSensitivity: 5,
       convertEol: false,
@@ -685,22 +668,14 @@ export const WebXtermPane: React.FC<WebXtermPaneProps> = React.memo(({
   }, []);
 
   // Sync theme, cursor & scrollback live
-  useEffect(() => {
-    const term = termRef.current;
-    if (!term) return;
-    term.options.theme = xtermTheme;
-    term.options.cursorStyle = cursorStyle;
-    term.options.cursorBlink = cursorBlink;
-    term.options.scrollback = Math.max(1000, Math.min(50000, scrollback));
-    if (term.rows > 0) term.refresh(0, term.rows - 1);
-  }, [xtermTheme, cursorStyle, cursorBlink, scrollback]);
+  useXtermThemeOptionsSync(termRef, xtermTheme, cursorStyle, cursorBlink, scrollback);
 
   // Sync font family & size live
   useEffect(() => {
     const term = termRef.current;
     const fit = fitRef.current;
     if (!term || !fit) return;
-    term.options.fontFamily = `"${fontFamily}", "JetBrains Mono", "Fira Code", Menlo, Consolas, monospace`;
+    term.options.fontFamily = formatXtermFontFamily(fontFamily);
     term.options.fontSize = clampedFontSize;
     if (visible) {
       const timer = window.setTimeout(() => {
@@ -722,15 +697,6 @@ export const WebXtermPane: React.FC<WebXtermPaneProps> = React.memo(({
       if (!runningRef.current) redrawLine(termRef.current, lineRef.current, cursorRef.current);
     }
   }, [clearSignal, redrawLine]);
-
-  // External search trigger
-  useEffect(() => {
-    if (searchOpenSignal > 0 && visible) {
-      const sel = termRef.current?.getSelection().trim();
-      if (sel && !sel.includes('\n')) setSearchQuery(sel);
-      setSearchOpen(true);
-    }
-  }, [searchOpenSignal, visible]);
 
   // Focus & fit when becoming visible/active
   useEffect(() => {
@@ -764,69 +730,18 @@ export const WebXtermPane: React.FC<WebXtermPaneProps> = React.memo(({
 
   // Focus listener for global focusTerminal keybinding
   useEffect(() => {
-    const onFocusEv = () => {
+    return onAppEvent('mindforge:focus-terminal', () => {
       if (visibleRef.current && focusedRef.current) termRef.current?.focus();
-    };
-    window.addEventListener('mindforge:focus-terminal', onFocusEv);
-    return () => window.removeEventListener('mindforge:focus-terminal', onFocusEv);
+    });
   }, []);
-
-  const runSearch = useCallback(
-    (direction: 'next' | 'prev', query: string, opts: TerminalSearchOptions, incremental = false) => {
-      const addon = searchAddonRef.current;
-      if (!addon) return;
-      if (!query) {
-        addon.clearDecorations();
-        setSearchResults({ index: -1, count: 0 });
-        return;
-      }
-      const searchOptions = {
-        caseSensitive: opts.caseSensitive,
-        wholeWord: opts.wholeWord,
-        regex: opts.regex,
-        incremental,
-        decorations: {
-          matchOverviewRuler: hexWithAlpha(palette.accent, 0.55),
-          activeMatchColorOverviewRuler: palette.accent,
-          matchBackground: hexWithAlpha(palette.accent, 0.25),
-          activeMatchBackground: hexWithAlpha(palette.accent, 0.55),
-        },
-      };
-      if (direction === 'next') addon.findNext(query, searchOptions);
-      else addon.findPrevious(query, searchOptions);
-    },
-    [palette.accent]
-  );
-
-  useEffect(() => {
-    if (!searchOpen) return;
-    runSearch('next', searchQuery, searchOpts, true);
-  }, [searchOpen, searchQuery, searchOpts, runSearch]);
 
   const handleDropPath = (e: React.DragEvent<HTMLDivElement>) => {
     setDragOver(false);
-    let droppedPath = '';
-    const mfRaw = e.dataTransfer.getData(MINDFORGE_DRAG_MIME);
-    if (mfRaw) {
-      try {
-        const parsed = JSON.parse(mfRaw) as { path?: string; name?: string };
-        const rel = parsed.path || parsed.name || '';
-        if (rel) {
-          droppedPath = workspaceRootPath
-            ? `${workspaceRootPath.replace(/[\\/]+$/, '')}/${rel.replace(/^[\\/]+/, '')}`
-            : rel;
-        }
-      } catch {
-        // ignore
-      }
-    }
-    if (!droppedPath) {
-      droppedPath = e.dataTransfer.getData('text/plain').trim();
-    }
+    const droppedPath = extractDroppedFilePath(e, workspaceRootPath);
     if (!droppedPath || !termRef.current || runningRef.current) return;
     e.preventDefault();
     e.stopPropagation();
-    const quoted = /\s/.test(droppedPath) ? `"${droppedPath.replace(/"/g, '\\"')}"` : droppedPath;
+    const quoted = quoteShellPath(droppedPath, 'bash');
     const before = lineRef.current.slice(0, cursorRef.current);
     const after = lineRef.current.slice(cursorRef.current);
     redrawLine(termRef.current, `${before}${quoted} ${after}`, before.length + quoted.length + 1);
@@ -888,11 +803,7 @@ export const WebXtermPane: React.FC<WebXtermPaneProps> = React.memo(({
         onToggleOption={(key) => setSearchOpts((prev) => ({ ...prev, [key]: !prev[key] }))}
         onFindNext={() => runSearch('next', searchQuery, searchOpts, false)}
         onFindPrev={() => runSearch('prev', searchQuery, searchOpts, false)}
-        onClose={() => {
-          setSearchOpen(false);
-          searchAddonRef.current?.clearDecorations();
-          termRef.current?.focus();
-        }}
+        onClose={closeSearch}
       />
     </div>
   );

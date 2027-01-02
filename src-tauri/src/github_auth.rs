@@ -3,7 +3,8 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::process::Command;
+use std::io::Write;
+use std::process::{Command, Stdio};
 
 #[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
@@ -83,7 +84,47 @@ fn parse_github_response(stdout: &str) -> Result<Value, String> {
     ))
 }
 
+fn escape_curl_config_value(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '\0' => {}
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
 fn curl_post_json(url: &str, body: &str, bearer: Option<&str>) -> Result<Value, String> {
+    if !(url.starts_with("https://github.com/") || url.starts_with("https://api.github.com/"))
+        || url.contains('\r')
+        || url.contains('\n')
+        || url.contains('\0')
+    {
+        return Err("Refusing request to unexpected GitHub endpoint.".to_string());
+    }
+
+    let mut config = String::from(
+        "header = \"Accept: application/json\"\n\
+         header = \"Content-Type: application/json\"\n\
+         header = \"User-Agent: MindForge-IDE\"\n",
+    );
+    if let Some(tok) = bearer {
+        if tok.contains('\r') || tok.contains('\n') || tok.contains('\0') {
+            return Err("Invalid GitHub authorization token format.".to_string());
+        }
+        config.push_str(&format!(
+            "header = \"Authorization: Bearer {}\"\n",
+            escape_curl_config_value(tok)
+        ));
+    }
+    config.push_str(&format!("data-raw = \"{}\"\n", escape_curl_config_value(body)));
+
     let mut cmd = hidden_command("curl");
     cmd.args([
         "-sS",
@@ -91,22 +132,25 @@ fn curl_post_json(url: &str, body: &str, bearer: Option<&str>) -> Result<Value, 
         "20",
         "-X",
         "POST",
+        "--config",
+        "-",
         url,
-        "-H",
-        "Accept: application/json",
-        "-H",
-        "Content-Type: application/json",
-        "-H",
-        "User-Agent: MindForge-IDE",
-    ]);
-    if let Some(tok) = bearer {
-        cmd.arg("-H").arg(format!("Authorization: Bearer {tok}"));
-    }
-    cmd.args(["-d", body]);
+    ])
+    .stdin(Stdio::piped())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped());
 
-    let out = cmd
-        .output()
+    let mut child = cmd
+        .spawn()
         .map_err(|e| format!("Failed to invoke curl: {e}"))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin
+            .write_all(config.as_bytes())
+            .map_err(|e| format!("Failed to pass request config to curl: {e}"))?;
+    }
+    let out = child
+        .wait_with_output()
+        .map_err(|e| format!("Failed waiting for curl: {e}"))?;
     let stdout = String::from_utf8_lossy(&out.stdout).to_string();
     if !out.status.success() && stdout.trim().is_empty() {
         let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();

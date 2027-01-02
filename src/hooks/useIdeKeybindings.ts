@@ -21,6 +21,7 @@ import { requestConfirmDialog } from '../utils/confirmDialog';
 import { resolveEditorConfigForPath } from '../features/config/editorConfig';
 import { applySaveHygiene } from '../features/config/saveHygiene';
 import { shouldOpenCmdlineOnColon } from '../features/nvim/cmdlineTrigger';
+import { emitAppEvent } from '../utils/appEventBus';
 
 interface UseIdeKeybindingsOptions {
   nodes: WorkspaceNode[];
@@ -222,9 +223,7 @@ export function useIdeKeybindings(options: UseIdeKeybindingsOptions) {
         if (e.repeat) return;
         setSettingsInitialSection('keybindings');
         setAppMode('settings');
-        window.dispatchEvent(
-          new CustomEvent('mindforge:open-settings-tab', { detail: { section: 'keybindings' } })
-        );
+        emitAppEvent('mindforge:open-settings-tab', { section: 'keybindings' });
         return;
       }
 
@@ -257,7 +256,7 @@ export function useIdeKeybindings(options: UseIdeKeybindingsOptions) {
         if (e.repeat) return;
         setTerminalOpen(true);
         window.requestAnimationFrame(() => {
-          window.dispatchEvent(new CustomEvent('mindforge:cycle-terminal-session', { detail: { dir: 1 } }));
+          emitAppEvent('mindforge:cycle-terminal-session', { dir: 1 });
         });
         return;
       }
@@ -272,7 +271,7 @@ export function useIdeKeybindings(options: UseIdeKeybindingsOptions) {
         if (matchedAction === 'closeFindBar') {
           if (document.querySelector('[data-mindforge-find-bar="true"]')) {
             e.preventDefault();
-            window.dispatchEvent(new CustomEvent('mindforge:close-find-bar'));
+            emitAppEvent('mindforge:close-find-bar');
             return;
           }
         } else if (matchedAction === 'quickFix') {
@@ -391,9 +390,7 @@ export function useIdeKeybindings(options: UseIdeKeybindingsOptions) {
             setSidebarView('explorer');
             updateSettings({ sidebarOpen: true });
             window.requestAnimationFrame(() => {
-              window.dispatchEvent(
-                new CustomEvent('mindforge:explorer-inline-create', { detail: { kind: 'file' } })
-              );
+              emitAppEvent('mindforge:explorer-inline-create', { kind: 'file' });
             });
             return;
           case 'newFolder':
@@ -401,9 +398,7 @@ export function useIdeKeybindings(options: UseIdeKeybindingsOptions) {
             setSidebarView('explorer');
             updateSettings({ sidebarOpen: true });
             window.requestAnimationFrame(() => {
-              window.dispatchEvent(
-                new CustomEvent('mindforge:explorer-inline-create', { detail: { kind: 'folder' } })
-              );
+              emitAppEvent('mindforge:explorer-inline-create', { kind: 'folder' });
             });
             return;
           case 'closeTab':
@@ -436,9 +431,7 @@ export function useIdeKeybindings(options: UseIdeKeybindingsOptions) {
             if (e.repeat) return;
             setSettingsInitialSection('keybindings');
             setAppMode('settings');
-            window.dispatchEvent(
-              new CustomEvent('mindforge:open-settings-tab', { detail: { section: 'keybindings' } })
-            );
+            emitAppEvent('mindforge:open-settings-tab', { section: 'keybindings' });
             return;
           case 'toggleSidebar': {
             const nextOpen = !settings.sidebarOpen;
@@ -461,43 +454,43 @@ export function useIdeKeybindings(options: UseIdeKeybindingsOptions) {
           case 'focusTerminal':
             setTerminalOpen(true);
             window.requestAnimationFrame(() => {
-              window.dispatchEvent(new CustomEvent('mindforge:focus-terminal'));
+              emitAppEvent('mindforge:focus-terminal');
             });
             return;
           case 'cycleTerminalSession':
             setTerminalOpen(true);
             window.requestAnimationFrame(() => {
-              window.dispatchEvent(new CustomEvent('mindforge:cycle-terminal-session', { detail: { dir: 1 } }));
+              emitAppEvent('mindforge:cycle-terminal-session', { dir: 1 });
             });
             return;
           case 'prevTerminalSession':
             setTerminalOpen(true);
             window.requestAnimationFrame(() => {
-              window.dispatchEvent(new CustomEvent('mindforge:cycle-terminal-session', { detail: { dir: -1 } }));
+              emitAppEvent('mindforge:cycle-terminal-session', { dir: -1 });
             });
             return;
           case 'newTerminalSession':
             setTerminalOpen(true);
             window.requestAnimationFrame(() => {
-              window.dispatchEvent(new CustomEvent('mindforge:new-terminal-session'));
+              emitAppEvent('mindforge:new-terminal-session');
             });
             return;
           case 'splitTerminal':
             setTerminalOpen(true);
             window.requestAnimationFrame(() => {
-              window.dispatchEvent(new CustomEvent('mindforge:split-terminal'));
+              emitAppEvent('mindforge:split-terminal');
             });
             return;
           case 'clearTerminal':
-            window.dispatchEvent(new CustomEvent('mindforge:clear-terminal'));
+            emitAppEvent('mindforge:clear-terminal');
             return;
           case 'closeTerminalSession':
-            window.dispatchEvent(new CustomEvent('mindforge:close-terminal-session'));
+            emitAppEvent('mindforge:close-terminal-session');
             return;
           case 'toggleTerminalSessions':
             setTerminalOpen(true);
             window.requestAnimationFrame(() => {
-              window.dispatchEvent(new CustomEvent('mindforge:toggle-terminal-sessions'));
+              emitAppEvent('mindforge:toggle-terminal-sessions');
             });
             return;
           case 'openDbView':
@@ -528,7 +521,7 @@ export function useIdeKeybindings(options: UseIdeKeybindingsOptions) {
             return;
           case 'toggleRecorder':
             if (e.repeat) return;
-            window.dispatchEvent(new CustomEvent('mindforge:toggle-recorder'));
+            emitAppEvent('mindforge:toggle-recorder');
             return;
           case 'goToLine':
             if (e.repeat) return;
@@ -543,7 +536,7 @@ export function useIdeKeybindings(options: UseIdeKeybindingsOptions) {
             } else {
               setAppMode('marketplace');
               window.setTimeout(() => {
-                window.dispatchEvent(new CustomEvent('mindforge:focus-marketplace-search'));
+                emitAppEvent('mindforge:focus-marketplace-search');
               }, 80);
             }
             return;
@@ -578,7 +571,7 @@ export function useIdeKeybindings(options: UseIdeKeybindingsOptions) {
             handleNavigateBack();
             return;
           case 'openEditorMenu':
-            window.dispatchEvent(new CustomEvent('mindforge:open-editor-menu'));
+            emitAppEvent('mindforge:open-editor-menu');
             return;
           case 'openGitProfile':
             setAppMode((m) => (m === 'stats' ? 'normal' : 'stats'));
@@ -610,19 +603,19 @@ export function useIdeKeybindings(options: UseIdeKeybindingsOptions) {
             }
             return;
           case 'findInFile':
-            window.dispatchEvent(new CustomEvent('mindforge:find-in-file', { detail: { replace: false } }));
+            emitAppEvent('mindforge:find-in-file', { replace: false });
             return;
           case 'replaceInFile':
-            window.dispatchEvent(new CustomEvent('mindforge:find-in-file', { detail: { replace: true } }));
+            emitAppEvent('mindforge:find-in-file', { replace: true });
             return;
           case 'findNext':
             if (document.querySelector('[data-mindforge-find-bar="true"]')) {
-              window.dispatchEvent(new CustomEvent('mindforge:find-step', { detail: { dir: 1 } }));
+              emitAppEvent('mindforge:find-step', { dir: 1 });
             }
             return;
           case 'findPrev':
             if (document.querySelector('[data-mindforge-find-bar="true"]')) {
-              window.dispatchEvent(new CustomEvent('mindforge:find-step', { detail: { dir: -1 } }));
+              emitAppEvent('mindforge:find-step', { dir: -1 });
             }
             return;
           case 'goToSymbol':
@@ -685,12 +678,12 @@ export function useIdeKeybindings(options: UseIdeKeybindingsOptions) {
             return;
           case 'openThemePicker':
             if (e.repeat) return;
-            window.dispatchEvent(new CustomEvent('mindforge:open-theme-picker'));
+            emitAppEvent('mindforge:open-theme-picker');
             setPaletteModal({ open: true, mode: 'commands' });
             return;
           case 'openIconThemePicker':
             if (e.repeat) return;
-            window.dispatchEvent(new CustomEvent('mindforge:open-icon-theme-picker'));
+            emitAppEvent('mindforge:open-icon-theme-picker');
             setPaletteModal({ open: true, mode: 'commands' });
             return;
           case 'toggleLineNumbers': {
@@ -715,7 +708,7 @@ export function useIdeKeybindings(options: UseIdeKeybindingsOptions) {
             toggleSidebarView('git');
             return;
           case 'gitRefresh':
-            window.dispatchEvent(new CustomEvent('mindforge:git-refresh'));
+            emitAppEvent('mindforge:git-refresh');
             showToast('Refreshed Git status');
             return;
           case 'openInitLua':
@@ -773,7 +766,7 @@ export function useIdeKeybindings(options: UseIdeKeybindingsOptions) {
             Boolean(target.closest('.cm-editor')));
         if (!inEditorInput) {
           e.preventDefault();
-          window.dispatchEvent(new CustomEvent('mindforge:db-refresh'));
+          emitAppEvent('mindforge:db-refresh');
           return;
         }
       }

@@ -8,6 +8,7 @@ import React, { useCallback, useEffect } from 'react';
 import type { EditorView } from '@codemirror/view';
 import type { CompletionItem, CompletionKind, FileWithPath } from '../../../types';
 import { getIdentifierAtOffset, SymbolLocation } from '../../../utils/symbolNav';
+import { onAppEvent } from '../../../utils/appEventBus';
 import { fsReadTextFile, fsWriteTextFile } from '../../../utils/tauriBridge';
 import { LspCompletionResultItem, requestLspDefinition, requestLspRename } from '../../lsp/lspClient';
 import { offsetToLspPosition } from '../cm6/editorHelpers';
@@ -336,8 +337,7 @@ export function useEditorLspActions({
         openRenameAtCursor();
       }
     };
-    window.addEventListener('mindforge:rename-symbol', handler);
-    return () => window.removeEventListener('mindforge:rename-symbol', handler);
+    return onAppEvent('mindforge:rename-symbol', handler);
   }, [viewRef, openRenameAtCursor]);
 
   return { handleLspJumpToDefinition, openRenameAtCursor, submitRename };

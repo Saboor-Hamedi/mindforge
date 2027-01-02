@@ -18,6 +18,7 @@ import { parseSoundProfile } from '../utils/soundEngine';
 import { serializeSettingsToLua } from '../utils/luaEngine';
 import { formatPythonCode } from '../utils/pythonEngine';
 import { formatSqlCode } from '../utils/sqlEngine';
+import { emitAppEvent } from '../utils/appEventBus';
 import { formatCss, formatHtml, formatJson } from '../features/editor/utils/webFormatter';
 import { createNewWindowUrl, saveSettings, saveWorkspace } from '../utils/storage';
 import { popPreviousAppMode } from '../utils/appModeHistory';
@@ -242,7 +243,7 @@ export function useCommandExecutor({
         case 'rn':
         case 'renamesymbol':
           if (!activeFile) break;
-          window.dispatchEvent(new CustomEvent('mindforge:rename-symbol'));
+          emitAppEvent('mindforge:rename-symbol');
           break;
         case 'd':
         case 'delete':
@@ -341,12 +342,12 @@ export function useCommandExecutor({
           break;
         case 'live':
         case 'liveserver':
-          window.dispatchEvent(new CustomEvent('mindforge:toggle-live-preview'));
+          emitAppEvent('mindforge:toggle-live-preview');
           break;
         case 'record':
         case 'rec':
         case 'recorder':
-          window.dispatchEvent(new CustomEvent('mindforge:toggle-recorder'));
+          emitAppEvent('mindforge:toggle-recorder');
           break;
         case 'icontheme': {
           void import('../features/explorer/iconThemeStore').then(({ getAllIconThemes, getActiveIconTheme, setActiveIconTheme }) => {

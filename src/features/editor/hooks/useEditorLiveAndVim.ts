@@ -9,6 +9,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { EditorSelection } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { FileWithPath } from '../../../types';
+import { emitAppEvent, onAppEvent } from '../../../utils/appEventBus';
 import { VimState } from '../../../utils/vimEngine';
 import {
   DynamicMenuAction,
@@ -66,25 +67,19 @@ export function useEditorLiveAndVim({
   // Listen for dynamic Live Server toggle events from Studio menu, Explorer, Command Palette, or Status Bar
   useEffect(() => {
     if (!isHtmlFile) return;
-    const onToggleLive = () => {
+    return onAppEvent('mindforge:toggle-live-preview', () => {
       if (!isLiveServerInstalled(activePlugins)) {
-        window.dispatchEvent(
-          new CustomEvent('mindforge:install-plugin', {
-            detail: { pluginId: LIVE_SERVER_PLUGIN_ID },
-          })
-        );
+        emitAppEvent('mindforge:install-plugin', { pluginId: LIVE_SERVER_PLUGIN_ID });
         return;
       }
       setLivePreviewOpen((prev) => !prev);
-    };
-    window.addEventListener('mindforge:toggle-live-preview', onToggleLive);
-    return () => window.removeEventListener('mindforge:toggle-live-preview', onToggleLive);
+    });
   }, [activePlugins, isHtmlFile]);
 
   // Insert snippets sent from the Mentor panel's one-click "Insert" button at the active caret
   useEffect(() => {
-    const onInsertSnippet = (evt: Event) => {
-      const code = (evt as CustomEvent<{ code?: string }>).detail?.code;
+    return onAppEvent('mindforge:insert-snippet', (detail) => {
+      const code = detail?.code;
       if (!code || typeof code !== 'string') return;
       const view = viewRef.current;
       const hasMultipleEditors = document.querySelectorAll('.cm-editor').length > 1;
@@ -105,9 +100,7 @@ export function useEditorLiveAndVim({
         onChangeContent(before + code + after, cursor + code.length);
       }
       onStatusToast('Inserted snippet at cursor');
-    };
-    window.addEventListener('mindforge:insert-snippet', onInsertSnippet);
-    return () => window.removeEventListener('mindforge:insert-snippet', onInsertSnippet);
+    });
   }, [containerRef, viewRef, file.content, cursor, onChangeContent, onStatusToast]);
 
   // Record persistent cross-file Vim jump history entries on meaningful caret moves
@@ -173,11 +166,9 @@ export function useEditorLiveAndVim({
           return next;
         });
       } else if (action.kind === 'install-plugin') {
-        window.dispatchEvent(
-          new CustomEvent('mindforge:install-plugin', { detail: { pluginId: action.pluginId } })
-        );
+        emitAppEvent('mindforge:install-plugin', { pluginId: action.pluginId });
       } else if (action.kind === 'open-marketplace') {
-        window.dispatchEvent(new CustomEvent('mindforge:open-marketplace'));
+        emitAppEvent('mindforge:open-marketplace');
       }
     },
     [onStatusToast]

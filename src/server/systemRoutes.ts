@@ -238,7 +238,11 @@ export function createSystemRouter(deps: SystemRouteDeps): express.Router {
       await fs.access(check.path);
       const child =
         process.platform === 'win32'
-          ? spawn('cmd', ['/C', 'start', '', check.path], { detached: true, stdio: 'ignore', windowsHide: true })
+          ? ext === '.msi'
+            ? spawn('msiexec.exe', ['/i', check.path], { detached: true, stdio: 'ignore', windowsHide: true })
+            : ext === '.exe'
+              ? spawn(check.path, [], { detached: true, stdio: 'ignore' })
+              : spawn('explorer.exe', [check.path], { detached: true, stdio: 'ignore', windowsHide: true })
           : process.platform === 'darwin'
             ? spawn('open', [check.path], { detached: true, stdio: 'ignore' })
             : spawn('xdg-open', [check.path], { detached: true, stdio: 'ignore' });

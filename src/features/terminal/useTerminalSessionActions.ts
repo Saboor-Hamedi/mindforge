@@ -7,6 +7,7 @@
  */
 
 import React, { useCallback, useEffect, useRef } from 'react';
+import { onAppEvent } from '../../utils/appEventBus';
 import { invoke } from '@tauri-apps/api/core';
 import { TerminalSessionConfig, TerminalShellProfile } from '../../types';
 import { getAppConfig, setAppConfig } from '../../utils/appConfigStore';
@@ -356,39 +357,33 @@ export function useTerminalSessionActions(p: UseTerminalSessionActionsParams) {
   termActionsRef.current.handleCloseSession = handleCloseSession;
 
   useEffect(() => {
-    const onCycle = (ev: Event) => {
-      const dir = (ev as CustomEvent<{ dir?: number }>).detail?.dir === -1 ? -1 : 1;
-      const list = visibleSessionsRef.current;
-      if (list.length <= 1) return;
-      const curId = termActionsRef.current.activeSessionId;
-      const curIdx = Math.max(0, list.findIndex((s) => s.id === curId));
-      const nextIdx = (curIdx + dir + list.length) % list.length;
-      const target = list[nextIdx];
-      if (target) {
-        activeSessionByWsRef.current[activeWorkspaceKeyRef.current] = target.id;
-        setActiveSessionId(target.id);
-        setFocusedPane('primary');
-      }
-    };
-    const onNew = () => termActionsRef.current.handleAddDefaultSession();
-    const onSplit = () => termActionsRef.current.handleToggleSplitTerminal();
-    const onClearEv = () => termActionsRef.current.handleClearSession(termActionsRef.current.activeSessionId);
-    const onCloseEv = () => termActionsRef.current.handleCloseSession(termActionsRef.current.activeSessionId);
-    const onToggleSessions = () => setSessionsOpen((v) => !v);
-
-    window.addEventListener('mindforge:cycle-terminal-session', onCycle);
-    window.addEventListener('mindforge:new-terminal-session', onNew);
-    window.addEventListener('mindforge:split-terminal', onSplit);
-    window.addEventListener('mindforge:clear-terminal', onClearEv);
-    window.addEventListener('mindforge:close-terminal-session', onCloseEv);
-    window.addEventListener('mindforge:toggle-terminal-sessions', onToggleSessions);
+    const offs = [
+      onAppEvent('mindforge:cycle-terminal-session', (detail) => {
+        const dir = detail?.dir === -1 ? -1 : 1;
+        const list = visibleSessionsRef.current;
+        if (list.length <= 1) return;
+        const curId = termActionsRef.current.activeSessionId;
+        const curIdx = Math.max(0, list.findIndex((s) => s.id === curId));
+        const nextIdx = (curIdx + dir + list.length) % list.length;
+        const target = list[nextIdx];
+        if (target) {
+          activeSessionByWsRef.current[activeWorkspaceKeyRef.current] = target.id;
+          setActiveSessionId(target.id);
+          setFocusedPane('primary');
+        }
+      }),
+      onAppEvent('mindforge:new-terminal-session', () => termActionsRef.current.handleAddDefaultSession()),
+      onAppEvent('mindforge:split-terminal', () => termActionsRef.current.handleToggleSplitTerminal()),
+      onAppEvent('mindforge:clear-terminal', () =>
+        termActionsRef.current.handleClearSession(termActionsRef.current.activeSessionId)
+      ),
+      onAppEvent('mindforge:close-terminal-session', () =>
+        termActionsRef.current.handleCloseSession(termActionsRef.current.activeSessionId)
+      ),
+      onAppEvent('mindforge:toggle-terminal-sessions', () => setSessionsOpen((v) => !v)),
+    ];
     return () => {
-      window.removeEventListener('mindforge:cycle-terminal-session', onCycle);
-      window.removeEventListener('mindforge:new-terminal-session', onNew);
-      window.removeEventListener('mindforge:split-terminal', onSplit);
-      window.removeEventListener('mindforge:clear-terminal', onClearEv);
-      window.removeEventListener('mindforge:close-terminal-session', onCloseEv);
-      window.removeEventListener('mindforge:toggle-terminal-sessions', onToggleSessions);
+      for (const off of offs) off();
     };
   }, [activeSessionByWsRef, activeWorkspaceKeyRef, setActiveSessionId, setFocusedPane, setSessionsOpen, visibleSessionsRef]);
 
