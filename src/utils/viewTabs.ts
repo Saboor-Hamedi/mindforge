@@ -65,3 +65,39 @@ export function isAppModeMatchingViewTab(appMode: AppMode, tab: OpenTab): boolea
   const kind = getViewTabKind(tab);
   return kind !== null && appMode === kind;
 }
+
+export interface TabCloseResolution {
+  nextTabs: OpenTab[];
+  adjacentTab: OpenTab | null;
+  adjacentViewKind: UnifiedViewTabKind | null;
+  fallbackFileTab: OpenTab | null;
+}
+
+/** Compute surviving tabs and next active target when closing any tab (file or view). */
+export function resolveNextTabAfterClose(prevTabs: OpenTab[], closingFileId: string): TabCloseResolution {
+  const idx = prevTabs.findIndex((t) => t.fileId === closingFileId);
+  const nextTabs = prevTabs.filter((t) => t.fileId !== closingFileId);
+  if (idx === -1) {
+    return {
+      nextTabs,
+      adjacentTab: null,
+      adjacentViewKind: null,
+      fallbackFileTab: null,
+    };
+  }
+  const clampedIdx = Math.min(idx, nextTabs.length);
+  const adjacentTab = nextTabs[Math.min(idx, nextTabs.length - 1)] ?? null;
+  const adjacentViewKind = adjacentTab ? getViewTabKind(adjacentTab) : null;
+  const fallbackFileTab =
+    nextTabs.slice(clampedIdx).find((t) => !isViewTab(t)) ??
+    [...nextTabs.slice(0, clampedIdx)].reverse().find((t) => !isViewTab(t)) ??
+    null;
+
+  return {
+    nextTabs,
+    adjacentTab,
+    adjacentViewKind,
+    fallbackFileTab,
+  };
+}
+

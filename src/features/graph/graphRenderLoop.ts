@@ -63,8 +63,8 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): GraphRender
   const labelCtx = labelCanvas.getContext('2d');
   if (!edgeCtx || !labelCtx) return { dispose: () => {}, wake: () => {} };
 
-  const glRes = gl ? initGraphGlResources(gl) : null;
-  const canDrawGlEdges = Boolean(gl && !gl.isContextLost() && glRes);
+  let glRes = gl ? initGraphGlResources(gl) : null;
+  let glContextLost = Boolean(gl && gl.isContextLost());
   const minimap = createMinimapDrawer(minimapCanvasRef);
 
   let nodeCap = 256;
@@ -191,6 +191,8 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): GraphRender
 
   let rafId = 0;
   let disposed = false;
+  let wasHidden = Boolean(isActiveRef && !isActiveRef.current);
+  let forceRedraw = false;
   let lastGeoSig = '';
   let lastCamSig = '';
   let lastZoomEl: HTMLButtonElement | null = null;
@@ -212,10 +214,40 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): GraphRender
 
   const wake = () => {
     if (disposed) return;
-    if (isActiveRef && !isActiveRef.current) return;
+    if (isActiveRef && !isActiveRef.current) {
+      wasHidden = true;
+      return;
+    }
+    if (wasHidden) {
+      wasHidden = false;
+      rectDirty = true;
+      forceRedraw = true;
+      hullsDirty = true;
+    }
     lastFrameMs = performance.now();
     scheduleNextFrame();
   };
+
+  const onContextLost = (e: Event) => {
+    e.preventDefault();
+    glContextLost = true;
+    uploadedEdgeCount = 0;
+  };
+  const onContextRestored = () => {
+    glContextLost = false;
+    glRes = gl ? initGraphGlResources(gl) : null;
+    glEdgePosCap = 0;
+    glEdgeColCap = 0;
+    glPulsePosCap = 0;
+    glPulseSizeCap = 0;
+    glPulseColCap = 0;
+    uploadedEdgeCount = 0;
+    forceRedraw = true;
+    hullsDirty = true;
+    wake();
+  };
+  glCanvas.addEventListener('webglcontextlost', onContextLost);
+  glCanvas.addEventListener('webglcontextrestored', onContextRestored);
 
   const ro = new ResizeObserver(() => {
     rectDirty = true;
@@ -238,7 +270,7 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): GraphRender
   };
 
   const drawGlScene = (w: number, h: number, dpr: number, sim: GraphSimState, pulseCount: number) => {
-    if (!gl || !glRes) return;
+    if (!gl || !glRes || glContextLost || gl.isContextLost()) return;
     gl.viewport(0, 0, glCanvas.width, glCanvas.height);
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
@@ -438,13 +470,15 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): GraphRender
 
     const camSig = `${w}|${h}|${dpr}|${Math.round(sim.camX * 2)}|${Math.round(sim.camY * 2)}|${Math.round(sim.scale * 1000)}|${isMovingCamera ? 1 : 0}|${fontFamilyRef.current}`;
 
-    const geometryDirty = graphReplaced || positionsChanged || geoSig !== lastGeoSig;
-    const cameraDirty = resized || camMoved || movementJustStopped || camSig !== lastCamSig;
+    const canDrawGlEdges = Boolean(gl && !glContextLost && !gl.isContextLost() && glRes);
+    const geometryDirty = forceRedraw || graphReplaced || positionsChanged || geoSig !== lastGeoSig;
+    const cameraDirty = forceRedraw || resized || camMoved || movementJustStopped || camSig !== lastCamSig;
+    forceRedraw = false;
 
     const allowMotion =
       typeof window !== 'undefined' &&
       !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    const hasPulses = allowMotion && Boolean(gl && glRes && flowEdgeCache.length > 0);
+    const hasPulses = allowMotion && Boolean(canDrawGlEdges && flowEdgeCache.length > 0);
 
     if (!geometryDirty && !cameraDirty) {
       minimap.syncIfNewlyMounted(sim, g, pal, w, h, dpr, focusIdx);
@@ -583,6 +617,8 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): GraphRender
       if (rafId !== 0) window.cancelAnimationFrame(rafId);
       ro.disconnect();
       window.removeEventListener('resize', onWinResize);
+      glCanvas.removeEventListener('webglcontextlost', onContextLost);
+      glCanvas.removeEventListener('webglcontextrestored', onContextRestored);
     },
   };
 }

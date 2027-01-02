@@ -1,6 +1,6 @@
 import { useCallback } from 'react';
 import { AppMode, FileWithPath, OpenTab } from '../types';
-import { getViewTabKind, isViewTab } from '../utils/viewTabs';
+import { getViewTabKind, isViewTab, resolveNextTabAfterClose } from '../utils/viewTabs';
 
 interface UseWorkspaceTabsOptions {
   tabs: OpenTab[];
@@ -54,49 +54,66 @@ export function useWorkspaceTabs({
         setClosedTabsHistory((hist) => [fileId, ...hist.filter((id) => id !== fileId)].slice(0, 25));
       }
       setTabs((prev) => {
-        const idx = prev.findIndex((t) => t.fileId === fileId);
-        const next = prev.filter((t) => t.fileId !== fileId);
+        const { nextTabs, adjacentTab, adjacentViewKind, fallbackFileTab } = resolveNextTabAfterClose(prev, fileId);
 
         if (closingViewKind) {
           if (appMode === closingViewKind) {
-            const neighbor = next[Math.min(idx, next.length - 1)] ?? null;
-            const neighborView = neighbor ? getViewTabKind(neighbor) : null;
-            if (neighborView) {
-              setAppMode(neighborView);
+            if (adjacentViewKind) {
+              setAppMode(adjacentViewKind);
             } else {
               setAppMode('normal');
-              if (neighbor) setActiveFileId(neighbor.fileId);
+              if (adjacentTab) setActiveFileId(adjacentTab.fileId);
             }
           }
-          return next;
+          return nextTabs;
         }
 
         if (activeFileId === fileId) {
-          const fallbackFileTab =
-            next.slice(Math.min(idx, next.length)).find((t) => !isViewTab(t)) ??
-            [...next.slice(0, Math.min(idx, next.length))].reverse().find((t) => !isViewTab(t)) ??
-            null;
-          if (fallbackFileTab) {
-            setActiveFileId(fallbackFileTab.fileId);
-          } else if (splitFileId && splitFileId !== fileId) {
-            // Promote the surviving split pane cleanly to be the sole primary tab (never close both!)
-            const splitNode = files.find((f) => f.id === splitFileId);
-            setActiveFileId(splitFileId);
-            setSplitFileId(null);
-            setActivePane('primary');
-            setEditorFocusSignal((s) => s + 1);
-            if (splitNode) {
-              return [...next, { fileId: splitNode.id, title: splitNode.name, path: splitNode.path, isDirty: false }];
+          if (appMode === 'normal') {
+            if (adjacentViewKind && !(splitFileId && splitFileId !== fileId && !fallbackFileTab)) {
+              // Return directly to the adjacent open view tab (e.g. Project Graph) instead of showing an empty editor.
+              setAppMode(adjacentViewKind);
+              setActiveFileId(fallbackFileTab?.fileId ?? null);
+              if (splitFileId === fileId) {
+                setSplitFileId(null);
+                setActivePane('primary');
+              }
+            } else if (fallbackFileTab) {
+              setActiveFileId(fallbackFileTab.fileId);
+              if (splitFileId === fileId) {
+                setSplitFileId(null);
+                setActivePane('primary');
+              }
+            } else if (splitFileId && splitFileId !== fileId) {
+              // Promote the surviving split pane cleanly to be the sole primary tab (never close both!)
+              const splitNode = files.find((f) => f.id === splitFileId);
+              setActiveFileId(splitFileId);
+              setSplitFileId(null);
+              setActivePane('primary');
+              setEditorFocusSignal((s) => s + 1);
+              if (splitNode) {
+                return [...nextTabs, { fileId: splitNode.id, title: splitNode.name, path: splitNode.path, isDirty: false }];
+              }
+            } else {
+              setActiveFileId(null);
+              if (splitFileId) {
+                setSplitFileId(null);
+                setActivePane('primary');
+              }
             }
           } else {
-            setActiveFileId(null);
-            if (splitFileId) {
+            // Stay in the active view mode (e.g. Graph/Settings) while clearing the closed activeFileId reference.
+            setActiveFileId(fallbackFileTab?.fileId ?? null);
+            if (splitFileId === fileId) {
               setSplitFileId(null);
               setActivePane('primary');
             }
           }
+        } else if (splitFileId === fileId) {
+          setSplitFileId(null);
+          setActivePane('primary');
         }
-        return next;
+        return nextTabs;
       });
     },
     [
@@ -154,6 +171,10 @@ export function useWorkspaceTabs({
         if (activeFileId && removedFileIds.includes(activeFileId)) {
           const fallbackFile = [...kept].reverse().find((t) => !isViewTab(t));
           setActiveFileId(fallbackFile?.fileId ?? null);
+          if (appMode === 'normal' && !fallbackFile) {
+            const fallbackView = [...kept].reverse().map(getViewTabKind).find((k) => k !== null);
+            if (fallbackView) setAppMode(fallbackView);
+          }
         }
         return kept;
       });
@@ -184,10 +205,14 @@ export function useWorkspaceTabs({
       if (activeFileId && !next.some((t) => t.fileId === activeFileId)) {
         const firstFile = next.find((t) => !isViewTab(t));
         setActiveFileId(firstFile?.fileId ?? null);
+        if (appMode === 'normal' && !firstFile) {
+          const firstView = next.map(getViewTabKind).find((k) => k !== null);
+          if (firstView) setAppMode(firstView);
+        }
       }
       return next;
     });
-  }, [files, savedBaselines, activeFileId, setTabs, setClosedTabsHistory, setActiveFileId]);
+  }, [appMode, files, savedBaselines, activeFileId, setTabs, setClosedTabsHistory, setActiveFileId, setAppMode]);
 
   const closeAllTabs = useCallback(() => {
     setTabs((prev) => {

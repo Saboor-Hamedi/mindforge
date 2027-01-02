@@ -37,6 +37,7 @@ import {
   isAppModeMatchingViewTab,
   isViewTab,
   makeViewTab,
+  resolveNextTabAfterClose,
 } from '../src/utils/viewTabs';
 import {
   buildGraphTopologyAsync,
@@ -408,6 +409,42 @@ test('viewTabs helpers identify unified special view tabs and map appMode cleanl
   assert.equal(isAppModeMatchingViewTab('normal', graphTab), false);
   assert.equal(isAppModeMatchingViewTab('stats', statsTab), true);
   assert.equal(isAppModeMatchingViewTab('schema', schemaTab), true);
+});
+
+test('resolveNextTabAfterClose returns to open graph/view tab when closing the file tab', () => {
+  const graphTab = makeViewTab('graph');
+  const fileA = { fileId: 'file_a', title: 'a.ts', path: 'a.ts', isDirty: false };
+  const fileB = { fileId: 'file_b', title: 'b.ts', path: 'b.ts', isDirty: false };
+
+  // [Project Graph, fileA] -> close fileA -> activates Project Graph with no dangling fileId
+  const afterOnlyFile = resolveNextTabAfterClose([graphTab, fileA], fileA.fileId);
+  assert.deepEqual(afterOnlyFile.nextTabs, [graphTab]);
+  assert.equal(afterOnlyFile.adjacentViewKind, 'graph');
+  assert.equal(afterOnlyFile.fallbackFileTab, null);
+
+  // [fileA, Project Graph] -> close fileA -> activates Project Graph
+  const afterLeftFile = resolveNextTabAfterClose([fileA, graphTab], fileA.fileId);
+  assert.deepEqual(afterLeftFile.nextTabs, [graphTab]);
+  assert.equal(afterLeftFile.adjacentViewKind, 'graph');
+  assert.equal(afterLeftFile.fallbackFileTab, null);
+
+  // [fileA, Project Graph, fileB] -> close fileB -> activates adjacent Project Graph while keeping fileA fallback
+  const afterNodeFile = resolveNextTabAfterClose([fileA, graphTab, fileB], fileB.fileId);
+  assert.deepEqual(afterNodeFile.nextTabs, [fileA, graphTab]);
+  assert.equal(afterNodeFile.adjacentViewKind, 'graph');
+  assert.equal(afterNodeFile.fallbackFileTab?.fileId, fileA.fileId);
+
+  // [Project Graph, fileA, fileB] -> close fileA -> activates right neighbor fileB
+  const afterMiddleFile = resolveNextTabAfterClose([graphTab, fileA, fileB], fileA.fileId);
+  assert.deepEqual(afterMiddleFile.nextTabs, [graphTab, fileB]);
+  assert.equal(afterMiddleFile.adjacentViewKind, null);
+  assert.equal(afterMiddleFile.adjacentTab?.fileId, fileB.fileId);
+
+  // [Project Graph, fileA] -> close Project Graph -> activates fileA
+  const afterGraph = resolveNextTabAfterClose([graphTab, fileA], graphTab.fileId);
+  assert.deepEqual(afterGraph.nextTabs, [fileA]);
+  assert.equal(afterGraph.adjacentViewKind, null);
+  assert.equal(afterGraph.adjacentTab?.fileId, fileA.fileId);
 });
 
 test('workspaceIndexClient async topology and diagnostics match sync fallback in Node', async () => {
