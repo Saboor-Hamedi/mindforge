@@ -3,11 +3,18 @@
  * @description Production-grade, lightweight IDE screen recorder using native WebRTC
  * and Web Audio APIs. Zero idle CPU/memory overhead.
  *
- * Audio DSP Chain (when mic + denoise are enabled):
- *   Mic -> High-pass 85Hz (kills rumble/desk bumps)
- *       -> Low-pass 14kHz (cuts mic hiss)
+ * Startup Architecture (zero dead gap on "GO"):
+ *   - `prepareIdeRecording()` acquires display + mic streams, warms and resumes the
+ *     `AudioContext`, and wires the DSP chain + live RMS meter BEFORE the 3-2-1 countdown.
+ *   - Calling `prepared.start()` invokes `MediaRecorder.start(500)` instantaneously so the
+ *     very first syllable spoken on "GO" is captured cleanly.
+ *
+ * Audio DSP Chain (when mic is enabled):
+ *   Mic (echoCancellation OFF so speech is never gated/muffled)
+ *       -> [when noiseRemoval ON]: High-pass 80Hz -> Low-pass 14kHz -> subtle 3kHz clarity EQ
+ *       -> Smooth speech compressor (ratio 3:1, threshold -18dB)
  *       -> GainNode (0–300% smooth ramp)
- *       -> DynamicsCompressorNode (broadcast limiter, prevents 300% clipping)
+ *       -> Safety peak limiter (-1.5dB) preventing clipping even at 300% boost
  *
  * Fault Tolerance:
  *   - `videoTrack.ended` ("Stop sharing") gracefully finalizes & saves captured video.
@@ -22,6 +29,8 @@ export interface RecorderOptions {
   /** Microphone gain percentage (0..300). 100 = unity gain. */
   volumePercent: number;
   fps?: 30 | 60;
+  /** Optional preferred microphone label or deviceId. */
+  audioDevice?: string;
   /** Called if the OS/browser ends capture externally or hits a fatal recorder error. */
   onUnexpectedStop?: (blob: Blob, extension: 'mp4' | 'webm', reason: string) => void;
 }
@@ -31,7 +40,21 @@ export interface RecorderSession {
   pause: () => void;
   resume: () => void;
   setMicEnabled: (enabled: boolean) => void;
+  setVolumePercent: (volumePercent: number) => void;
+  getMicLevel: () => number;
   getPartialBlob: () => Blob;
+  hasMic: boolean;
+  mimeType: string;
+  extension: 'mp4' | 'webm';
+}
+
+export interface PreparedRecorder {
+  start: () => RecorderSession;
+  cancel: () => void;
+  setMicEnabled: (enabled: boolean) => void;
+  setVolumePercent: (volumePercent: number) => void;
+  getMicLevel: () => number;
+  hasMic: boolean;
   mimeType: string;
   extension: 'mp4' | 'webm';
 }
@@ -72,13 +95,97 @@ export function clampVolumePercent(val: number): number {
   return Math.max(0, Math.min(300, Math.round(val)));
 }
 
-/** Start capturing the IDE window with optional studio-filtered, boosted microphone audio. */
-export async function startIdeRecording(options: RecorderOptions): Promise<RecorderSession> {
+/** Lists web microphone labels when exposed by the browser (never prompts for permission). */
+export async function listWebAudioDevices(): Promise<string[]> {
+  if (typeof navigator === 'undefined' || !navigator.mediaDevices?.enumerateDevices) {
+    return [];
+  }
+  try {
+    const all = await navigator.mediaDevices.enumerateDevices();
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const d of all) {
+      if (d.kind !== 'audioinput') continue;
+      const label = d.label.trim();
+      if (label && !seen.has(label)) {
+        seen.add(label);
+        out.push(label);
+      }
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+async function resolvePreferredDeviceId(audioDevice?: string): Promise<string | undefined> {
+  const desired = audioDevice?.trim();
+  if (!desired || typeof navigator === 'undefined' || !navigator.mediaDevices?.enumerateDevices) {
+    return undefined;
+  }
+  try {
+    const all = await navigator.mediaDevices.enumerateDevices();
+    const inputs = all.filter((d) => d.kind === 'audioinput');
+    const exactId = inputs.find((d) => d.deviceId === desired);
+    if (exactId) return exactId.deviceId;
+    const lower = desired.toLowerCase();
+    const exactLabel = inputs.find((d) => d.label.trim().toLowerCase() === lower);
+    if (exactLabel) return exactLabel.deviceId;
+    const partialLabel = inputs.find((d) => d.label.trim().toLowerCase().includes(lower));
+    return partialLabel?.deviceId;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Plays a subtle, crisp pre-recording cue (short soft sine blip).
+ * Call only for countdown ticks (or `go` when mic is muted) so it never bleeds into the recording.
+ */
+let cueCtx: AudioContext | null = null;
+export function playCountdownCue(kind: 'tick' | 'go' = 'tick'): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const Ctor =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!Ctor) return;
+    if (!cueCtx || cueCtx.state === 'closed') {
+      cueCtx = new Ctor();
+    }
+    if (cueCtx.state === 'suspended') {
+      void cueCtx.resume().catch(() => {});
+    }
+    const now = cueCtx.currentTime;
+    const osc = cueCtx.createOscillator();
+    const gain = cueCtx.createGain();
+    osc.type = 'sine';
+    const freq = kind === 'go' ? 880 : 520;
+    const dur = kind === 'go' ? 0.11 : 0.065;
+    osc.frequency.setValueAtTime(freq, now);
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(kind === 'go' ? 0.055 : 0.038, now + 0.008);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+    osc.connect(gain);
+    gain.connect(cueCtx.destination);
+    osc.start(now);
+    osc.stop(now + dur + 0.01);
+  } catch {
+    /* ignore audio cue errors in restricted contexts */
+  }
+}
+
+/**
+ * Acquires screen + microphone capture and warms the Web Audio DSP graph BEFORE the countdown.
+ * That eliminates the multi-second delay between clicking Start / seeing "GO" and actually
+ * recording the user's voice.
+ */
+export async function prepareIdeRecording(options: RecorderOptions): Promise<PreparedRecorder> {
   if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getDisplayMedia) {
     throw new Error('Screen recording is not supported in this runtime.');
   }
 
-  const fps = options.fps ?? 60;
+  const fps = options.fps ?? 30;
   const displayConstraints = {
     video: {
       frameRate: { ideal: fps, max: fps },
@@ -96,19 +203,18 @@ export async function startIdeRecording(options: RecorderOptions): Promise<Recor
 
   let micStream: MediaStream | null = null;
   let audioCtx: AudioContext | null = null;
-  let stopped = false;
+  let gainNode: GainNode | null = null;
+  let analyser: AnalyserNode | null = null;
+  let analyserBuf: Float32Array<ArrayBuffer> | null = null;
+  let micEnabled = options.includeMic;
+  let hasMic = false;
+  let cleaned = false;
+  let started = false;
   let finalizedByStop = false;
 
-  const onBeforeUnload = (e: BeforeUnloadEvent) => {
-    e.preventDefault();
-    e.returnValue = 'A screen recording is currently active. Are you sure you want to leave?';
-  };
-  window.addEventListener('beforeunload', onBeforeUnload);
-
   const cleanup = () => {
-    if (stopped) return;
-    stopped = true;
-    window.removeEventListener('beforeunload', onBeforeUnload);
+    if (cleaned) return;
+    cleaned = true;
     for (const t of displayStream.getTracks()) t.stop();
     if (micStream) {
       for (const t of micStream.getTracks()) t.stop();
@@ -116,28 +222,41 @@ export async function startIdeRecording(options: RecorderOptions): Promise<Recor
     if (audioCtx && audioCtx.state !== 'closed') {
       void audioCtx.close().catch(() => {});
     }
+    analyser = null;
+    analyserBuf = null;
+    gainNode = null;
   };
 
   if (options.includeMic && navigator.mediaDevices.getUserMedia) {
     try {
+      const deviceId = await resolvePreferredDeviceId(options.audioDevice);
+      const audioConstraints: MediaTrackConstraints = {
+        ...(deviceId ? { deviceId: { ideal: deviceId } } : {}),
+        // Echo cancellation aggressively gates/muffles solo narration mics — keep it off.
+        echoCancellation: false,
+        noiseSuppression: options.noiseRemoval,
+        autoGainControl: options.noiseRemoval,
+        sampleRate: { ideal: 48000 },
+        channelCount: { ideal: 1 },
+      };
       micStream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          noiseSuppression: options.noiseRemoval,
-          echoCancellation: options.noiseRemoval,
-          autoGainControl: options.noiseRemoval,
-        },
+        audio: audioConstraints,
         video: false,
       });
 
-      audioCtx = new AudioContext();
-      const source = audioCtx.createMediaStreamSource(micStream);
+      audioCtx = new AudioContext({ sampleRate: 48000 });
+      if (audioCtx.state === 'suspended') {
+        await audioCtx.resume().catch(() => {});
+      }
 
+      const source = audioCtx.createMediaStreamSource(micStream);
       let chainTail: AudioNode = source;
+
       if (options.noiseRemoval) {
-        // Remove low-end desk bumps / AC rumble (< 85 Hz)
+        // Remove low-end desk bumps / AC rumble (< 80 Hz)
         const highPass = audioCtx.createBiquadFilter();
         highPass.type = 'highpass';
-        highPass.frequency.value = 85;
+        highPass.frequency.value = 80;
         highPass.Q.value = 0.707;
 
         // Trim harsh upper hiss (> 14 kHz)
@@ -146,33 +265,58 @@ export async function startIdeRecording(options: RecorderOptions): Promise<Recor
         lowPass.frequency.value = 14000;
         lowPass.Q.value = 0.707;
 
+        // Subtle vocal presence boost for crisp intelligibility
+        const presence = audioCtx.createBiquadFilter();
+        presence.type = 'peaking';
+        presence.frequency.value = 3000;
+        presence.Q.value = 1.3;
+        presence.gain.value = 2.0;
+
+        // Smooth broadcast speech compressor (gentle ratio preserves natural voice)
+        const compressor = audioCtx.createDynamicsCompressor();
+        compressor.threshold.value = -18;
+        compressor.knee.value = 16;
+        compressor.ratio.value = 3;
+        compressor.attack.value = 0.008;
+        compressor.release.value = 0.14;
+
         chainTail.connect(highPass);
         highPass.connect(lowPass);
-        chainTail = lowPass;
+        lowPass.connect(presence);
+        presence.connect(compressor);
+        chainTail = compressor;
       }
 
-      const gainNode = audioCtx.createGain();
+      gainNode = audioCtx.createGain();
       const targetGain = clampVolumePercent(options.volumePercent) / 100;
       gainNode.gain.setValueAtTime(targetGain, audioCtx.currentTime);
 
-      // Broadcast peak limiter prevents distortion/clipping even at 300% boost
-      const compressor = audioCtx.createDynamicsCompressor();
-      compressor.threshold.value = -4;
-      compressor.knee.value = 10;
-      compressor.ratio.value = 12;
-      compressor.attack.value = 0.002;
-      compressor.release.value = 0.14;
+      // Transparent safety brickwall limiter prevents clipping even at 300% boost
+      const limiter = audioCtx.createDynamicsCompressor();
+      limiter.threshold.value = -1.5;
+      limiter.knee.value = 0;
+      limiter.ratio.value = 20;
+      limiter.attack.value = 0.003;
+      limiter.release.value = 0.05;
+
+      // Lightweight RMS meter node for real-time mic level feedback
+      analyser = audioCtx.createAnalyser();
+      analyser.fftSize = 256;
+      analyser.smoothingTimeConstant = 0.3;
+      analyserBuf = new Float32Array(new ArrayBuffer(analyser.fftSize * 4));
 
       const dest = audioCtx.createMediaStreamDestination();
       chainTail.connect(gainNode);
-      gainNode.connect(compressor);
-      compressor.connect(dest);
+      gainNode.connect(limiter);
+      limiter.connect(analyser);
+      limiter.connect(dest);
       tracks.push(...dest.stream.getAudioTracks());
+      hasMic = micStream.getAudioTracks().length > 0;
 
       // Never break video recording if user unplugs their microphone mid-session
       for (const mt of micStream.getAudioTracks()) {
         mt.addEventListener('ended', () => {
-          // Silently continue video-only capture
+          hasMic = false;
         });
       }
     } catch {
@@ -180,129 +324,208 @@ export async function startIdeRecording(options: RecorderOptions): Promise<Recor
     }
   }
 
-  const combined = new MediaStream(tracks);
   const { mimeType, extension } = pickBestMimeType();
-  const chunks: BlobPart[] = [];
   const resolvedType = mimeType || `video/${extension}`;
 
-  let recorder: MediaRecorder;
-  try {
-    recorder = new MediaRecorder(combined, {
-      ...(mimeType ? { mimeType } : {}),
-      videoBitsPerSecond: 8_000_000,
-      audioBitsPerSecond: 192_000,
-    });
-  } catch (err) {
-    cleanup();
-    throw err;
-  }
-
-  const getPartialBlob = () => new Blob(chunks, { type: resolvedType });
-
-  recorder.ondataavailable = (ev) => {
-    if (ev.data && ev.data.size > 0) chunks.push(ev.data);
-  };
-
-  // Recover gracefully if MediaRecorder throws mid-recording
-  recorder.onerror = () => {
-    if (finalizedByStop) return;
-    finalizedByStop = true;
-    const salvaged = getPartialBlob();
-    cleanup();
-    options.onUnexpectedStop?.(salvaged, extension, 'Recording interrupted — salvaged captured video.');
-  };
-
-  // Recover gracefully if user clicks browser "Stop sharing" outside the IDE
-  const primaryVideo = videoTracks[0];
-  if (primaryVideo) {
-    primaryVideo.addEventListener('ended', () => {
-      if (finalizedByStop) return;
-      finalizedByStop = true;
-      if (recorder.state !== 'inactive') {
-        recorder.onstop = () => {
-          const blob = getPartialBlob();
-          cleanup();
-          options.onUnexpectedStop?.(blob, extension, 'Capture ended — ready to save.');
-        };
-        try {
-          recorder.stop();
-        } catch {
-          const salvaged = getPartialBlob();
-          cleanup();
-          options.onUnexpectedStop?.(salvaged, extension, 'Capture ended — salvaged captured video.');
-        }
-      } else {
-        const blob = getPartialBlob();
-        cleanup();
-        options.onUnexpectedStop?.(blob, extension, 'Capture ended — ready to save.');
-      }
-    });
-  }
-
-  // 1000ms timeslice: 4x fewer main-thread callbacks than 250ms while preserving 1s crash recovery
-  recorder.start(1000);
-
-  const stop = () =>
-    new Promise<Blob>((resolve) => {
-      finalizedByStop = true;
-      if (recorder.state === 'inactive') {
-        cleanup();
-        resolve(getPartialBlob());
-        return;
-      }
-      recorder.onstop = () => {
-        const blob = getPartialBlob();
-        cleanup();
-        resolve(blob);
-      };
-      try {
-        recorder.stop();
-      } catch {
-        const salvaged = getPartialBlob();
-        cleanup();
-        resolve(salvaged);
-      }
-    });
-
-  const pause = () => {
-    try {
-      if (recorder.state === 'recording') recorder.pause();
-    } catch {
-      /* ignore */
-    }
-  };
-
-  const resume = () => {
-    try {
-      if (recorder.state === 'paused') recorder.resume();
-    } catch {
-      /* ignore */
-    }
-  };
-
   const setMicEnabled = (enabled: boolean) => {
+    micEnabled = enabled;
     if (!micStream) return;
     for (const t of micStream.getAudioTracks()) {
       t.enabled = enabled;
     }
   };
 
-  return { stop, pause, resume, setMicEnabled, getPartialBlob, mimeType: resolvedType, extension };
+  const setVolumePercent = (volumePercent: number) => {
+    if (!gainNode || !audioCtx || audioCtx.state === 'closed') return;
+    const targetGain = clampVolumePercent(volumePercent) / 100;
+    gainNode.gain.setTargetAtTime(targetGain, audioCtx.currentTime, 0.015);
+  };
+
+  const getMicLevel = (): number => {
+    if (!micEnabled || !hasMic || !analyser || !analyserBuf) return 0;
+    analyser.getFloatTimeDomainData(analyserBuf);
+    let sumSq = 0;
+    for (let i = 0; i < analyserBuf.length; i++) {
+      const sample = analyserBuf[i];
+      sumSq += sample * sample;
+    }
+    const rms = Math.sqrt(sumSq / analyserBuf.length);
+    // Boost visual response slightly so conversational speech sits nicely around 35-80%.
+    return Math.max(0, Math.min(1, rms * 3.6));
+  };
+
+  const cancel = () => {
+    if (started) return;
+    cleanup();
+  };
+
+  const start = (): RecorderSession => {
+    started = true;
+    const combined = new MediaStream(tracks);
+    const chunks: BlobPart[] = [];
+
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = 'A screen recording is currently active. Are you sure you want to leave?';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+
+    const teardown = () => {
+      window.removeEventListener('beforeunload', onBeforeUnload);
+      cleanup();
+    };
+
+    if (audioCtx && audioCtx.state === 'suspended') {
+      void audioCtx.resume().catch(() => {});
+    }
+
+    let recorder: MediaRecorder;
+    try {
+      recorder = new MediaRecorder(combined, {
+        ...(mimeType ? { mimeType } : {}),
+        videoBitsPerSecond: 8_000_000,
+        audioBitsPerSecond: 192_000,
+      });
+    } catch (err) {
+      teardown();
+      throw err;
+    }
+
+    const getPartialBlob = () => new Blob(chunks, { type: resolvedType });
+
+    recorder.ondataavailable = (ev) => {
+      if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+    };
+
+    recorder.onerror = () => {
+      if (finalizedByStop) return;
+      finalizedByStop = true;
+      const salvaged = getPartialBlob();
+      teardown();
+      options.onUnexpectedStop?.(
+        salvaged,
+        extension,
+        'Recording interrupted — salvaged captured video.'
+      );
+    };
+
+    const primaryVideo = videoTracks[0];
+    if (primaryVideo) {
+      primaryVideo.addEventListener('ended', () => {
+        if (finalizedByStop) return;
+        finalizedByStop = true;
+        if (recorder.state !== 'inactive') {
+          recorder.onstop = () => {
+            const blob = getPartialBlob();
+            teardown();
+            options.onUnexpectedStop?.(blob, extension, 'Capture ended — ready to save.');
+          };
+          try {
+            recorder.stop();
+          } catch {
+            const salvaged = getPartialBlob();
+            teardown();
+            options.onUnexpectedStop?.(salvaged, extension, 'Capture ended — salvaged captured video.');
+          }
+        } else {
+          const blob = getPartialBlob();
+          teardown();
+          options.onUnexpectedStop?.(blob, extension, 'Capture ended — ready to save.');
+        }
+      });
+    }
+
+    // 500ms timeslice flushes the opening syllable immediately while staying ultra-lightweight
+    recorder.start(500);
+
+    const stop = () =>
+      new Promise<Blob>((resolve) => {
+        finalizedByStop = true;
+        if (recorder.state === 'inactive') {
+          teardown();
+          resolve(getPartialBlob());
+          return;
+        }
+        recorder.onstop = () => {
+          const blob = getPartialBlob();
+          teardown();
+          resolve(blob);
+        };
+        try {
+          recorder.stop();
+        } catch {
+          const salvaged = getPartialBlob();
+          teardown();
+          resolve(salvaged);
+        }
+      });
+
+    const pause = () => {
+      try {
+        if (recorder.state === 'recording') recorder.pause();
+      } catch {
+        /* ignore */
+      }
+    };
+
+    const resume = () => {
+      try {
+        if (recorder.state === 'paused') recorder.resume();
+      } catch {
+        /* ignore */
+      }
+    };
+
+    return {
+      stop,
+      pause,
+      resume,
+      setMicEnabled,
+      setVolumePercent,
+      getMicLevel,
+      getPartialBlob,
+      hasMic,
+      mimeType: resolvedType,
+      extension,
+    };
+  };
+
+  return {
+    start,
+    cancel,
+    setMicEnabled,
+    setVolumePercent,
+    getMicLevel,
+    hasMic,
+    mimeType: resolvedType,
+    extension,
+  };
+}
+
+/** Start capturing the IDE window immediately with optional studio-filtered, boosted mic audio. */
+export async function startIdeRecording(options: RecorderOptions): Promise<RecorderSession> {
+  const prepared = await prepareIdeRecording(options);
+  return prepared.start();
 }
 
 /** Save recorded blob anywhere using the native Save As picker (or download fallback). */
-export async function saveRecordingBlob(blob: Blob, extension: 'mp4' | 'webm' = 'mp4'): Promise<boolean> {
+export async function saveRecordingBlob(
+  blob: Blob,
+  extension: 'mp4' | 'webm' = 'mp4'
+): Promise<boolean> {
   if (!blob || blob.size === 0) return false;
   const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
   const suggestedName = `mindforge-recording-${stamp}.${extension}`;
-  const picker = (window as unknown as {
-    showSaveFilePicker?: (opts: {
-      suggestedName: string;
-      types: Array<{ description: string; accept: Record<string, string[]> }>;
-    }) => Promise<{
-      createWritable: () => Promise<{ write: (data: Blob) => Promise<void>; close: () => Promise<void> }>;
-    }>;
-  }).showSaveFilePicker;
+  const picker = (
+    window as unknown as {
+      showSaveFilePicker?: (opts: {
+        suggestedName: string;
+        types: Array<{ description: string; accept: Record<string, string[]> }>;
+      }) => Promise<{
+        createWritable: () => Promise<{ write: (data: Blob) => Promise<void>; close: () => Promise<void> }>;
+      }>;
+    }
+  ).showSaveFilePicker;
 
   if (typeof picker === 'function') {
     try {

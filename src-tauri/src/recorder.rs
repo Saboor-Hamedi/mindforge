@@ -9,9 +9,9 @@
 //!   - Stop merges all segments via fast lossless `-f concat -c copy -movflags +faststart`
 //!     into a clean `.mp4`, with an automatic re-encode fallback if stream-copy ever fails.
 //! - Studio Voice DSP Chain (when Denoise is on):
-//!   `aresample=async=1:first_pts=0,highpass=f=80,lowpass=f=14000,afftdn=nr=12:nf=-28:tn=1,
-//!    acompressor=threshold=-20dB:ratio=3:attack=5:release=60,volume=<0..3.0>,
-//!    alimiter=limit=0.95:attack=3:release=40`
+//!   `aresample=48000,highpass=f=80,lowpass=f=14000,afftdn=nr=6:nf=-40:tn=0,
+//!    equalizer=f=3000:t=q:w=1.4:g=2,acompressor=threshold=-18dB:ratio=2.5:attack=10:release=120:makeup=2,
+//!    volume=<0..3.0>,alimiter=limit=0.95:attack=5:release=50`
 //! - Auto-saves directly to the configured folder (default: `Videos/MindForge` on Windows/Linux,
 //!   `Movies/MindForge` on macOS) with byte-by-byte progress events (`mindforge:recorder-progress`).
 
@@ -20,7 +20,7 @@ use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, State, Window};
 
@@ -199,16 +199,24 @@ fn readable_filename_timestamp() -> String {
     format!("{year:04}-{m:02}-{d:02}_{hour:02}-{min:02}-{sec:02}")
 }
 
-/// Checks whether `ffmpeg` is available on `PATH`.
+/// Checks whether `ffmpeg` is available on `PATH` (cached after first positive check).
 #[tauri::command]
 pub fn recorder_is_available() -> bool {
-    hidden_ffmpeg()
+    static FFMPEG_OK: OnceLock<bool> = OnceLock::new();
+    if let Some(&cached) = FFMPEG_OK.get() {
+        return cached;
+    }
+    let ok = hidden_ffmpeg()
         .arg("-version")
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
         .map(|s| s.success())
-        .unwrap_or(false)
+        .unwrap_or(false);
+    if ok {
+        let _ = FFMPEG_OK.set(true);
+    }
+    ok
 }
 
 #[cfg(target_os = "windows")]
@@ -280,26 +288,25 @@ fn pick_best_audio_device(requested: Option<&str>) -> Option<String> {
     devices.into_iter().next()
 }
 
-/// Broadcast-grade constant-level voice chain:
-/// - `aresample=48000` (no pitch-bending async stretch — rock-steady pitch & pace)
-/// - `highpass=85` + `lowpass=15000` + adaptive `afftdn` (clean noise removal)
-/// - Subtle vocal warmth (220Hz) & clarity (3.2kHz) EQ
-/// - `dynaudnorm` (keeps voice at a steady, even loudness — never dips or spikes)
-/// - User `volume` boost (0–300%) + transparent brickwall `alimiter`
+/// Clean, low-latency broadcast voice chain:
+/// - `aresample=48000` (rock-steady pitch & pace, no lookahead stretch)
+/// - When `noise_removal` is ON: gentle rumble/hiss filters, subtle static `afftdn` (no `tn=1`
+///   noise-tracking that eats consonants), mild 3 kHz vocal clarity, and smooth speech compression
+///   (zero multi-second `dynaudnorm` lookahead that swallows the start of speech)
+/// - When `noise_removal` is OFF: pure transparent resample + gain + safety limiter
 fn build_audio_filter(noise_removal: bool, volume_percent: u32) -> String {
     let clamped = volume_percent.min(300);
     let gain = (clamped as f32) / 100.0;
     let mut parts: Vec<String> = vec!["aresample=48000".to_string()];
     if noise_removal {
-        parts.push("highpass=f=85".to_string());
-        parts.push("lowpass=f=15000".to_string());
-        parts.push("afftdn=nr=14:nf=-30:tn=1".to_string());
+        parts.push("highpass=f=80".to_string());
+        parts.push("lowpass=f=14000".to_string());
+        parts.push("afftdn=nr=6:nf=-40:tn=0".to_string());
+        parts.push("equalizer=f=3000:t=q:w=1.4:g=2.0".to_string());
+        parts.push("acompressor=threshold=-18dB:ratio=2.5:attack=10:release=120:makeup=2".to_string());
     }
-    parts.push("equalizer=f=220:t=q:w=1.2:g=1.5".to_string());
-    parts.push("equalizer=f=3200:t=q:w=1.2:g=2.0".to_string());
-    parts.push("dynaudnorm=f=150:g=15:p=0.90:m=6:s=12".to_string());
     parts.push(format!("volume={:.2}", gain));
-    parts.push("alimiter=limit=0.95:attack=2:release=40".to_string());
+    parts.push("alimiter=limit=0.95:attack=5:release=50".to_string());
     parts.join(",")
 }
 
@@ -355,12 +362,26 @@ fn spawn_segment_inner(
         let mut has_real_mic = false;
         let mut mic_filter: Option<String> = None;
         if allow_real_mic && args.include_mic {
-            if let Some(mic_name) = pick_best_audio_device(args.audio_device.as_deref()) {
+            // Fast path: use the explicitly selected device without re-scanning all dshow devices.
+            let requested = args
+                .audio_device
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            let chosen_mic = requested.or_else(|| pick_best_audio_device(None));
+            if let Some(mic_name) = chosen_mic {
                 cmd.args([
                     "-thread_queue_size",
                     "1024",
                     "-rtbufsize",
                     "100M",
+                    "-probesize",
+                    "1000000",
+                    "-analyzeduration",
+                    "1000000",
+                    "-audio_buffer_size",
+                    "50",
                     "-f",
                     "dshow",
                     "-i",
@@ -470,8 +491,8 @@ fn spawn_segment_inner(
     Ok((child, temp_path, log_path))
 }
 
-/// Spawns a segment, automatically retrying with silent audio if a busy/unplugged
-/// microphone caused `dshow`/OS audio capture to fail on startup.
+/// Spawns a segment, falling back to auto-detected mic if an explicit device name is stale,
+/// and finally retrying with silent audio if a busy/unplugged microphone fails on startup.
 fn spawn_segment(
     session_id: &str,
     part_idx: usize,
@@ -481,6 +502,21 @@ fn spawn_segment(
     match spawn_segment_inner(session_id, part_idx, args, geom, true) {
         Ok(res) => Ok(res),
         Err(err) if args.include_mic => {
+            let had_explicit = args
+                .audio_device
+                .as_deref()
+                .map(str::trim)
+                .map(|s| !s.is_empty())
+                .unwrap_or(false);
+            if had_explicit {
+                let mut fallback_args = args.clone();
+                fallback_args.audio_device = None;
+                if let Ok(res) =
+                    spawn_segment_inner(session_id, part_idx, &fallback_args, geom, true)
+                {
+                    return Ok(res);
+                }
+            }
             // Retry without live mic so screen recording never fails because a headset is busy.
             spawn_segment_inner(session_id, part_idx, args, geom, false).map_err(|_| err)
         }

@@ -83,4 +83,25 @@ test('recorderStore tracks selectedAudioDevice, fps, countdownEnabled and clears
   assert.equal(getRecorderSnapshot().selectedAudioDevice, '');
   assert.equal(getRecorderSnapshot().fps, 30);
   assert.equal(getRecorderSnapshot().countdownEnabled, true);
+  assert.equal(getRecorderSnapshot().starting, false);
+  assert.equal(getRecorderSnapshot().showGo, false);
+  assert.equal(getRecorderSnapshot().micLevel, 0);
+  assert.equal(getRecorderSnapshot().hasLiveMeter, false);
 });
+
+test('recorder exports pre-warming capture & audio cue helpers and removes garbling dynaudnorm', () => {
+  const indexSrc = fs.readFileSync(path.resolve('src/features/recorder/index.ts'), 'utf8');
+  assert.match(indexSrc, /prepareIdeRecording/);
+  assert.match(indexSrc, /listWebAudioDevices/);
+  assert.match(indexSrc, /playCountdownCue/);
+
+  const engineSrc = fs.readFileSync(path.resolve('src/features/recorder/recorderEngine.ts'), 'utf8');
+  assert.match(engineSrc, /echoCancellation:\s*false/);
+  assert.match(engineSrc, /audioCtx\.resume\(\)/);
+
+  const rustSrc = fs.readFileSync(path.resolve('src-tauri/src/recorder.rs'), 'utf8');
+  assert.doesNotMatch(rustSrc, /dynaudnorm=/);
+  assert.doesNotMatch(rustSrc, /afftdn=nr=14:nf=-30:tn=1/);
+  assert.match(rustSrc, /-audio_buffer_size/);
+});
+

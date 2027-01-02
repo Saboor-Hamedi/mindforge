@@ -5,10 +5,13 @@ export type { RecorderCountdownHudProps } from './RecorderCountdownHud';
 export {
   clampVolumePercent,
   formatRecorderTime,
+  listWebAudioDevices,
+  playCountdownCue,
+  prepareIdeRecording,
   saveRecordingBlob,
   startIdeRecording,
 } from './recorderEngine';
-export type { RecorderOptions, RecorderSession } from './recorderEngine';
+export type { PreparedRecorder, RecorderOptions, RecorderSession } from './recorderEngine';
 export {
   cancelCountdown,
   getRecorderSnapshot,
