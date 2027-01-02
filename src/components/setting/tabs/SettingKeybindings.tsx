@@ -23,6 +23,7 @@ interface SettingKeybindingsProps {
   importNote?: { ok: boolean; msg: string } | null;
   onClearImportNote?: () => void;
   onPickVsCodeKeysFile?: () => void;
+  onAutoImportVsCodeKeys?: () => void;
   onImportVsCodeKeysText?: (raw: string) => void;
   onFilterChange: (next: string) => void;
   onStartRecording: (id: KeybindingActionId) => void;
@@ -51,6 +52,7 @@ export const SettingKeybindings: React.FC<SettingKeybindingsProps> = ({
   importNote,
   onClearImportNote,
   onPickVsCodeKeysFile,
+  onAutoImportVsCodeKeys,
   onImportVsCodeKeysText,
   onFilterChange,
   onStartRecording,
@@ -61,7 +63,9 @@ export const SettingKeybindings: React.FC<SettingKeybindingsProps> = ({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [pasteDraft, setPasteDraft] = useState('');
+  const [activeRowIdx, setActiveRowIdx] = useState<number>(-1);
   const filterInputRef = useRef<HTMLInputElement | null>(null);
+  const rowRefs = useRef<Map<string, HTMLDivElement>>(new Map());
 
   useEffect(() => {
     const focusFilter = () => {
@@ -126,6 +130,39 @@ export const SettingKeybindings: React.FC<SettingKeybindingsProps> = ({
     return groups;
   }, [visibleBindings]);
 
+  const flatOrdered = useMemo(
+    () => groupedBindings.flatMap((g) => g.items),
+    [groupedBindings]
+  );
+
+  useEffect(() => {
+    if (activeRowIdx >= flatOrdered.length) {
+      setActiveRowIdx(flatOrdered.length > 0 ? 0 : -1);
+    }
+  }, [flatOrdered.length, activeRowIdx]);
+
+  useEffect(() => {
+    if (activeRowIdx >= 0 && flatOrdered[activeRowIdx]) {
+      rowRefs.current.get(flatOrdered[activeRowIdx].id)?.scrollIntoView({ block: 'nearest' });
+    }
+  }, [activeRowIdx, flatOrdered]);
+
+  const handleListKeyDown = (e: React.KeyboardEvent) => {
+    if (recordingId || importOpen || flatOrdered.length === 0) return;
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      e.stopPropagation();
+      setActiveRowIdx((prev) => Math.min(flatOrdered.length - 1, prev + 1));
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      e.stopPropagation();
+      setActiveRowIdx((prev) => Math.max(0, prev <= 0 ? 0 : prev - 1));
+    } else if (e.key === 'Enter' && activeRowIdx >= 0 && flatOrdered[activeRowIdx]) {
+      e.preventDefault();
+      onStartRecording(flatOrdered[activeRowIdx].id);
+    }
+  };
+
   const handleCopyLua = (kb: IdeKeybinding, e: React.MouseEvent) => {
     e.stopPropagation();
     const snippet = `mindforge.keymap("${kb.id}", "${kb.keys}")`;
@@ -147,6 +184,7 @@ export const SettingKeybindings: React.FC<SettingKeybindingsProps> = ({
 
   const renderRow = (kb: IdeKeybinding, isLast: boolean) => {
     const isEditing = recordingId === kb.id;
+    const isArrowFocused = activeRowIdx >= 0 && flatOrdered[activeRowIdx]?.id === kb.id;
     const defaultKey = DEFAULT_KEYS_MAP.get(kb.id);
     const isModified = typeof defaultKey === 'string' && defaultKey !== kb.keys;
     const parts = kb.keys ? formatKeyComboDisplay(kb.keys).split('+') : [];
@@ -155,12 +193,22 @@ export const SettingKeybindings: React.FC<SettingKeybindingsProps> = ({
     return (
       <div
         key={kb.id}
+        ref={(el) => {
+          if (el) rowRefs.current.set(kb.id, el);
+          else rowRefs.current.delete(kb.id);
+        }}
         onClick={() => onStartRecording(kb.id)}
+        onMouseEnter={() => {
+          const idx = flatOrdered.findIndex((x) => x.id === kb.id);
+          if (idx >= 0) setActiveRowIdx(idx);
+        }}
         className="group flex cursor-pointer items-center justify-between gap-3 py-2.5 transition-colors duration-100 hover:bg-[var(--mf-hover)] px-2 -mx-2 rounded-[5px]"
         style={{
           backgroundColor: isEditing
             ? hexWithAlpha(palette.text, palette.isLight ? 0.055 : 0.065)
-            : undefined,
+            : isArrowFocused
+              ? hexWithAlpha(palette.accent, palette.isLight ? 0.1 : 0.13)
+              : undefined,
           borderBottom: isLast
             ? undefined
             : `1px solid ${hexWithAlpha(palette.border, palette.isLight ? 0.18 : 0.12)}`,
@@ -245,7 +293,7 @@ export const SettingKeybindings: React.FC<SettingKeybindingsProps> = ({
   };
 
   return (
-    <div>
+    <div onKeyDown={handleListKeyDown}>
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <div
           className="flex min-w-[200px] flex-1 items-center gap-2 rounded-[6px] px-3 py-1.5"
@@ -338,6 +386,20 @@ export const SettingKeybindings: React.FC<SettingKeybindingsProps> = ({
               </div>
             </div>
             <div className="flex items-center gap-1.5">
+              {onAutoImportVsCodeKeys && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onAutoImportVsCodeKeys();
+                    setImportOpen(false);
+                  }}
+                  className="flex cursor-pointer items-center gap-1.5 rounded-[6px] px-2.5 py-1 text-[11.5px] font-semibold transition-colors hover:brightness-110"
+                  style={{ backgroundColor: palette.accent, color: '#FFFFFF' }}
+                >
+                  <Upload className="h-3 w-3" />
+                  <span>Grab from VS Code</span>
+                </button>
+              )}
               {onPickVsCodeKeysFile && (
                 <button
                   type="button"

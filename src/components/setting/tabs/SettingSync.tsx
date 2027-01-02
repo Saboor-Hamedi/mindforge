@@ -20,6 +20,8 @@ interface SettingSyncProps {
   onPickImportFiles: () => void;
   onPickVsCodeSettings: () => void;
   onPickVsCodeKeys: () => void;
+  onAutoImportVsCodeSettings?: () => void;
+  onAutoImportVsCodeKeys?: () => void;
   onPickLuaFile: () => void;
   onApplyPaste: () => void;
   onSyncSettingsToLua: () => void;
@@ -43,6 +45,8 @@ export const SettingSync: React.FC<SettingSyncProps> = ({
   onPickImportFiles,
   onPickVsCodeSettings,
   onPickVsCodeKeys,
+  onAutoImportVsCodeSettings,
+  onAutoImportVsCodeKeys,
   onPickLuaFile,
   onApplyPaste,
   onSyncSettingsToLua,
@@ -169,9 +173,20 @@ export const SettingSync: React.FC<SettingSyncProps> = ({
       <SettingGroup label="VS Code Migration" palette={palette}>
         <SettingRow
           label="VS Code settings.json"
-          hint="Auto-maps theme, font, tabs, wrap, and editor preferences"
+          hint="Auto-detect from VS Code path, pick file, or paste JSONC"
           palette={palette}
         >
+          {onAutoImportVsCodeSettings && (
+            <button
+              type="button"
+              onClick={onAutoImportVsCodeSettings}
+              className="flex cursor-pointer items-center gap-1 rounded-[5px] px-2.5 py-1 text-[11px] font-semibold"
+              style={{ backgroundColor: palette.accent, color: '#FFFFFF' }}
+            >
+              <Upload className="h-3 w-3" />
+              <span>Grab</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={onPickVsCodeSettings}
@@ -196,10 +211,21 @@ export const SettingSync: React.FC<SettingSyncProps> = ({
 
         <SettingRow
           label="VS Code keybindings.json"
-          hint="Imports matching shortcuts safely without breaking IDE defaults"
+          hint="Auto-detect from VS Code path, pick file, or paste JSONC"
           palette={palette}
           last
         >
+          {onAutoImportVsCodeKeys && (
+            <button
+              type="button"
+              onClick={onAutoImportVsCodeKeys}
+              className="flex cursor-pointer items-center gap-1 rounded-[5px] px-2.5 py-1 text-[11px] font-semibold"
+              style={{ backgroundColor: palette.accent, color: '#FFFFFF' }}
+            >
+              <Upload className="h-3 w-3" />
+              <span>Grab</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={onPickVsCodeKeys}

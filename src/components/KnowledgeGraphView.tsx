@@ -77,7 +77,7 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
   const [disabledLayers, setDisabledLayers] = useState<Set<GraphEdgeKind>>(
     () => new Set<GraphEdgeKind>(['structure', 'symbol'])
   );
-  const [layoutMode, setLayoutMode] = useState<GraphLayoutMode>(() => initialPrefs?.layoutMode ?? 'force');
+  const [layoutMode, setLayoutMode] = useState<GraphLayoutMode>(() => initialPrefs?.layoutMode ?? 'radial');
   const [colorBy, setColorBy] = useState<GraphColorBy>(() => initialPrefs?.colorBy ?? 'folder');
   const [nodeFilter, setNodeFilter] = useState<GraphNodeFilter>('all');
   const [flowEnabled, setFlowEnabled] = useState(false);

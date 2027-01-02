@@ -278,11 +278,20 @@ export function useCommandExecutor({
           });
           break;
         }
+        case 'doc':
+        case 'docs':
+        case 'brain': {
+          setAppMode('doc');
+          if (arg) {
+            window.setTimeout(() => {
+              window.dispatchEvent(new CustomEvent('mf:open-doc', { detail: arg }));
+            }, 30);
+          }
+          break;
+        }
         case 'learn':
         case 'tutorial':
         case 'tutorials':
-        case 'doc':
-        case 'docs':
         case 'python.doc':
         case 'sqlite.doc':
         case 'postgresql.doc':
@@ -291,13 +300,17 @@ export function useCommandExecutor({
         case 'neovim.doc':
         case 'nvim.doc': {
           const targetDoc =
-            cmd.endsWith('.doc') ? (cmd === 'postgres.doc' ? 'postgresql.doc' : cmd === 'nvim.doc' ? 'neovim.doc' : cmd) : arg;
-          setAppMode('doc');
-          if (targetDoc) {
-            window.setTimeout(() => {
-              window.dispatchEvent(new CustomEvent('mf:open-doc', { detail: targetDoc }));
-            }, 40);
-          }
+            cmd.endsWith('.doc')
+              ? cmd === 'postgres.doc'
+                ? 'postgresql.doc'
+                : cmd === 'nvim.doc'
+                  ? 'neovim.doc'
+                  : cmd
+              : arg || 'python.doc';
+          setAppMode('official_docs');
+          window.setTimeout(() => {
+            window.dispatchEvent(new CustomEvent('mf:open-official-doc', { detail: targetDoc }));
+          }, 30);
           break;
         }
         case 'plugins':

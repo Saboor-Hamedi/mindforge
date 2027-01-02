@@ -15,6 +15,7 @@ import {
   importVsCodeSettingsJson,
   normalizeKeyCombo,
 } from '../../utils/vscodeImport';
+import { detectAndReadVsCodeConfig } from '../../features/settings/utils/vscodeAutoDetect';
 import { SettingTabId } from './SettingTypes';
 
 interface UseSettingActionsArgs {
@@ -279,6 +280,30 @@ export function useSettingActions({
     setCustomExcludeDraft('');
   };
 
+  const autoImportVsCodeSettings = async () => {
+    const detected = await detectAndReadVsCodeConfig('settings.json');
+    if (!detected.ok || !detected.content) {
+      setImportNote({ ok: false, msg: detected.error ?? 'Could not locate VS Code settings.json' });
+      return;
+    }
+    applyVsCodeSettingsText(detected.content);
+    if (detected.sourcePath) {
+      onStatusToast?.(`Loaded VS Code settings from ${detected.sourcePath}`);
+    }
+  };
+
+  const autoImportVsCodeKeybindings = async () => {
+    const detected = await detectAndReadVsCodeConfig('keybindings.json');
+    if (!detected.ok || !detected.content) {
+      setImportNote({ ok: false, msg: detected.error ?? 'Could not locate VS Code keybindings.json' });
+      return;
+    }
+    applyVsCodeKeybindingsText(detected.content);
+    if (detected.sourcePath) {
+      onStatusToast?.(`Loaded VS Code keybindings from ${detected.sourcePath}`);
+    }
+  };
+
   return {
     handleResetSection,
     commitRecordedKeybinding,
@@ -286,6 +311,8 @@ export function useSettingActions({
     resetSingleKeybinding,
     applyVsCodeSettingsText,
     applyVsCodeKeybindingsText,
+    autoImportVsCodeSettings,
+    autoImportVsCodeKeybindings,
     toggleExcludePattern,
     toggleExcludeWorkspacePath,
     addCustomExcludePattern,

@@ -41,6 +41,9 @@ const DatabaseSchemaDiagram = React.lazy(() =>
 const DocsHubView = React.lazy(() =>
   import('./DocsHubView').then((m) => ({ default: m.DocsHubView }))
 );
+const OfficialDocsView = React.lazy(() =>
+  import('../features/officialDocs/OfficialDocsView').then((m) => ({ default: m.OfficialDocsView }))
+);
 const ReleaseNotesView = React.lazy(() =>
   import('../features/changelog/ReleaseNotesView').then((m) => ({ default: m.ReleaseNotesView }))
 );
@@ -395,20 +398,25 @@ export const StudioMainSurface: React.FC<StudioMainSurfaceProps> = ({
           files={files}
           palette={palette}
           initialPageId={docsInitialPageId}
+          sidebarWidth={sidebarWidth}
+          onResizeSidebarWidth={onResizeSidebarWidth}
           onOpenFileById={openFileById}
-          onCreatePythonExample={(path, content) => createNodeByPath('file', null, path, content)}
           onOpenInitLua={() => (initLuaFile ? openFileById(initLuaFile.id) : executeCommand(':lua'))}
-          onOpenDatabaseSettings={() => {
-            setSettingsInitialSection('databases');
-            setAppMode('settings');
-          }}
-          onOpenUpdateWizard={() => setAppMode('changelog')}
-          onOpenMarketplace={() => setAppMode('marketplace')}
-          onOpenGraph={() => setAppMode('graph')}
+          onImportInitLuaSource={importInitLuaSource}
           onExecuteCommand={(cmd) => {
             executeCommand(cmd);
             setAppMode('normal');
           }}
+          onClose={() => setAppMode('normal')}
+        />
+      ) : appMode === 'official_docs' ? (
+        <OfficialDocsView
+          files={files}
+          palette={palette}
+          initialDocId={docsInitialPageId}
+          sidebarWidth={sidebarWidth}
+          onResizeSidebarWidth={onResizeSidebarWidth}
+          onOpenFileById={openFileById}
           onClose={() => setAppMode('normal')}
         />
       ) : appMode === 'changelog' ? (

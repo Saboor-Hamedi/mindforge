@@ -57,13 +57,29 @@ export function stepGraphPhysics(
       }
       let maxSpeed = 0;
       for (let i = 0; i < count; i++) {
-        if (pinned.has(g.nodes[i].id)) {
+        const node = g.nodes[i];
+        if (pinned.has(node.id)) {
           vx[i] = 0;
           vy[i] = 0;
           continue;
         }
-        vx[i] = (vx[i] - px[i] * 0.0018) * 0.66;
-        vy[i] = (vy[i] - py[i] * 0.0018) * 0.66;
+        if (node.isEntry) {
+          // Keep primary entry file anchored smoothly at center (0, 0)
+          vx[i] = (vx[i] - px[i] * 0.14) * 0.48;
+          vy[i] = (vy[i] - py[i] * 0.14) * 0.48;
+        } else {
+          // Push any non-entry node gently out of the center halo so nothing stacks on the main file
+          const distCenter = Math.hypot(px[i], py[i]);
+          if (distCenter < 140) {
+            const safeDist = Math.max(1, distCenter);
+            const push = (140 - distCenter) * 0.08;
+            vx[i] += (px[i] / safeDist) * push;
+            vy[i] += (py[i] / safeDist) * push;
+          }
+          const grav = node.degree === 0 ? 0.0004 : 0.002;
+          vx[i] = (vx[i] - px[i] * grav) * 0.66;
+          vy[i] = (vy[i] - py[i] * grav) * 0.66;
+        }
         if (Math.abs(vx[i]) < 0.05) vx[i] = 0;
         if (Math.abs(vy[i]) < 0.05) vy[i] = 0;
         const sp = Math.hypot(vx[i], vy[i]);
@@ -146,11 +162,11 @@ export function packEdgeAndFlowBuffers(params: {
 
   // Density-adaptive idle opacity keeps lines a clean backdrop even when all layers are enabled
   const edgeTotal = g.edges.length;
-  const structuredCalm = layoutMode === 'hierarchy' ? 0.62 : layoutMode === 'radial' ? 0.72 : 1.0;
+  const structuredCalm = layoutMode === 'hierarchy' ? 0.56 : layoutMode === 'radial' ? 0.66 : 0.92;
   const baseDepAlpha =
-    (edgeTotal > 750 ? 0.1 : edgeTotal > 300 ? 0.15 : edgeTotal > 100 ? 0.22 : 0.34) * structuredCalm;
+    (edgeTotal > 750 ? 0.085 : edgeTotal > 300 ? 0.13 : edgeTotal > 100 ? 0.2 : 0.32) * structuredCalm;
   const baseStructAlpha =
-    (edgeTotal > 750 ? 0.065 : edgeTotal > 300 ? 0.1 : edgeTotal > 100 ? 0.14 : 0.2) * structuredCalm;
+    (edgeTotal > 750 ? 0.055 : edgeTotal > 300 ? 0.09 : edgeTotal > 100 ? 0.13 : 0.18) * structuredCalm;
 
   for (let i = 0; i < edgeTotal; i++) {
     const e = g.edges[i];
@@ -322,11 +338,12 @@ export function packNodeBuffers(params: {
     nodeGlowScratch[i] =
       isFocus || isInPath ? 1.0
         : isInBlast ? 0.85
-          : isActiveFile ? 0.76
-            : dirtyGitMask[i] === 1 ? 0.62
-              : isInCycle ? 0.82
-                : isDirect ? 0.58
-                  : isTwoHop ? 0.26 : 0.1;
+          : n.isEntry ? 0.82
+            : isActiveFile ? 0.76
+              : dirtyGitMask[i] === 1 ? 0.62
+                : isInCycle ? 0.82
+                  : isDirect ? 0.58
+                    : isTwoHop ? 0.26 : 0.1;
     nodePinScratch[i] = pinned.has(n.id) ? 1.0 : 0.0;
     nodeColScratch[i * 4] = isInPath ? 0.13 : resolvedRgb[i * 3];
     nodeColScratch[i * 4 + 1] = isInPath ? 0.83 : resolvedRgb[i * 3 + 1];

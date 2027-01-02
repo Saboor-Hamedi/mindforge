@@ -14,6 +14,7 @@ import {
 import {
   ActiveGraph,
   CLUSTER_PALETTE,
+  detectEntryNodeIdx,
   GraphCluster,
   GraphEdge,
   GraphEdgeKind,
@@ -75,8 +76,7 @@ function buildFileLookupIndex(files: FileWithPath[]): FileLookupIndex {
 function resolveImportTargetFast(
   specifier: string,
   sourceFile: FileWithPath,
-  index: FileLookupIndex,
-  files: FileWithPath[]
+  index: FileLookupIndex
 ): FileWithPath | undefined {
   const clean = specifier.trim().replace(/['"`]/g, '');
   if (!clean) return undefined;
@@ -121,10 +121,6 @@ function resolveImportTargetFast(
     if (anyStem) return anyStem;
   }
 
-  if (slashForm.includes('/')) {
-    const suffix = `/${slashForm}`;
-    return files.find((f) => f.id !== sourceFile.id && stripExt(f.path).toLowerCase().endsWith(suffix));
-  }
   return undefined;
 }
 
@@ -352,7 +348,7 @@ export function buildGraphTopology(
 
     const importedIds = new Set<string>();
     for (const spec of extractImports(f)) {
-      const target = resolveImportTargetFast(spec, f, fileIndex, visibleFiles);
+      const target = resolveImportTargetFast(spec, f, fileIndex);
       if (target && nodeIndex.has(target.id)) {
         importedIds.add(target.id);
         addEdge(f.id, target.id, 'import', `imports ${spec}`);
@@ -590,12 +586,23 @@ export function buildActiveGraph(
     });
   }
 
-  return {
+  const activeGraph: ActiveGraph = {
     nodes: activeNodes,
     edges: activeEdges,
     idxMap,
     neighborSets,
     getTwoHopSet,
     clusters,
+    entryNodeId: null,
   };
+
+  // Spot the primary entry / main file and promote its visual weight subtly.
+  const entryIdx = detectEntryNodeIdx(activeGraph);
+  if (entryIdx >= 0 && activeNodes[entryIdx]?.kind === 'file') {
+    activeNodes[entryIdx].isEntry = true;
+    activeNodes[entryIdx].radius = Math.max(activeNodes[entryIdx].radius, 15.5);
+    activeGraph.entryNodeId = activeNodes[entryIdx].id;
+  }
+
+  return activeGraph;
 }

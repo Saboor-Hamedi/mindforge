@@ -832,7 +832,16 @@ export function useIdeKeybindings(options: UseIdeKeybindingsOptions) {
         else handleGoToDefinition();
         return;
       }
-      if (e.key === 'Escape' && appMode !== 'normal') {
+      // Unified workspace tabs (Graph, Stats, Schema) behave like real editor tabs — never close on Escape.
+      if (
+        e.key === 'Escape' &&
+        appMode !== 'normal' &&
+        appMode !== 'graph' &&
+        appMode !== 'stats' &&
+        appMode !== 'schema' &&
+        appMode !== 'doc' &&
+        appMode !== 'official_docs'
+      ) {
         const target = e.target as HTMLElement | null;
         if (
           !target ||

@@ -127,8 +127,9 @@ export const TerminalHeaderBar: React.FC<TerminalHeaderBarProps> = ({
         </button>
 
         <div
-          className="relative flex h-8 items-center gap-1.5 px-2.5 font-medium"
+          className="relative flex h-8 items-center gap-1.5 px-2 font-medium"
           style={{ color: palette.text }}
+          title={profileSummary}
         >
           <TerminalIcon
             className="h-3 w-3 opacity-80"
@@ -140,21 +141,6 @@ export const TerminalHeaderBar: React.FC<TerminalHeaderBarProps> = ({
             style={{ backgroundColor: activeSession.color }}
           />
         </div>
-
-        <span
-          className="mx-2 hidden h-3 w-px sm:inline"
-          style={{ backgroundColor: hexWithAlpha(palette.border, 0.35) }}
-        />
-        <span
-          className="hidden items-center gap-1.5 truncate font-mono text-[10.5px] sm:flex"
-          style={{ color: hexWithAlpha(palette.muted, 0.85) }}
-          title={profileSummary}
-        >
-          <span>{displayCwd}</span>
-          {displayBranch && (
-            <span style={{ color: palette.accent, opacity: 0.85 }}>({displayBranch})</span>
-          )}
-        </span>
       </div>
 
       <div className="flex shrink-0 items-center gap-1">

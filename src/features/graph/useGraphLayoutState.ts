@@ -295,7 +295,7 @@ export function useGraphLayoutState(params: UseGraphLayoutStateParams) {
     if (lastWsKeyRef.current === wsKey) return;
     lastWsKeyRef.current = wsKey;
     const saved = loadGraphPrefs(workspaceRootPath);
-    const nextLayout = saved?.layoutMode ?? 'force';
+    const nextLayout = saved?.layoutMode ?? 'radial';
     prevLayoutModeRef.current = nextLayout;
     setLayoutMode(nextLayout);
     setColorBy(saved?.colorBy ?? 'folder');
@@ -387,54 +387,78 @@ export function useGraphLayoutState(params: UseGraphLayoutStateParams) {
     const vx = new Float32Array(count);
     const vy = new Float32Array(count);
 
-    const folders = fullNodes.map((n, i) => ({ n, i })).filter((x) => x.n.kind === 'folder');
-    // Generous spacing scaled by sqrt(count) prevents large repos from collapsing into one dense cluster
-    const folderRadius = Math.max(210, Math.min(1150, Math.sqrt(Math.max(1, count)) * 46));
-    folders.forEach(({ i }, idx) => {
-      const ang = (idx / Math.max(1, folders.length)) * Math.PI * 2 - Math.PI / 2;
-      px[i] = Math.cos(ang) * folderRadius;
-      py[i] = Math.sin(ang) * folderRadius;
-    });
-
-    const placed = new Set<number>(folders.map((f) => f.i));
-    const childSpread = count > 200 ? 128 : 96;
-    fullNodes.forEach((n, i) => {
-      if (placed.has(i)) return;
-      const parentIdx = n.parentId ? fullTopology.nodeIndex.get(n.parentId) : undefined;
-      if (parentIdx !== undefined && placed.has(parentIdx)) {
-        const ang = (i * 2.39996) % (Math.PI * 2);
-        const rOff = childSpread * (0.65 + ((i % 5) * 0.16));
-        px[i] = px[parentIdx] + Math.cos(ang) * rOff;
-        py[i] = py[parentIdx] + Math.sin(ang) * rOff;
-      } else {
-        const ang = (i / Math.max(1, count)) * Math.PI * 2;
-        const r = 210 + (i % 4) * 58;
-        px[i] = Math.cos(ang) * r;
-        py[i] = Math.sin(ang) * r;
+    // Seed initial coordinates from our untangled radial sector layout (main entry at 0,0)
+    // so force physics relaxes a clean constellation instead of untangling a random hairball.
+    const activeSeed = graphRef.current;
+    const seedLayout = computeStructuredTargets('radial', activeSeed);
+    let seededAny = false;
+    for (let i = 0; i < activeSeed.nodes.length; i++) {
+      const fullIdx = fullTopology.nodeIndex.get(activeSeed.nodes[i].id);
+      if (fullIdx !== undefined) {
+        px[fullIdx] = seedLayout.tx[i];
+        py[fullIdx] = seedLayout.ty[i];
+        seededAny = true;
       }
-      placed.add(i);
-    });
+    }
+    if (!seededAny) {
+      const rFallback = Math.max(180, Math.sqrt(Math.max(1, count)) * 38);
+      for (let i = 0; i < count; i++) {
+        const ang = (i / Math.max(1, count)) * Math.PI * 2 - Math.PI / 2;
+        px[i] = Math.cos(ang) * rFallback;
+        py[i] = Math.sin(ang) * rFallback;
+      }
+    } else {
+      // Place any hidden nodes (e.g. folders/symbols currently toggled off) near their parent
+      for (let i = 0; i < count; i++) {
+        if (px[i] !== 0 || py[i] !== 0 || fullNodes[i].id === activeSeed.entryNodeId) continue;
+        const pIdx = fullNodes[i].parentId ? fullTopology.nodeIndex.get(fullNodes[i].parentId!) : undefined;
+        const ang = (i * 2.39996) % (Math.PI * 2);
+        if (pIdx !== undefined && pIdx !== i) {
+          px[i] = px[pIdx] + Math.cos(ang) * 72;
+          py[i] = py[pIdx] + Math.sin(ang) * 72;
+        } else {
+          px[i] = Math.cos(ang) * 260;
+          py[i] = Math.sin(ang) * 260;
+        }
+      }
+    }
 
     const fullRadii = new Float32Array(count);
     for (let i = 0; i < count; i++) fullRadii[i] = fullNodes[i].radius;
 
-    const bh = barnesHutRef.current!;
-    const preWarmSteps = count > 1000 ? 12 : count > 300 ? 20 : count > 100 ? 26 : 32;
-    const preTheta = count > 600 ? 0.92 : 0.78;
+    // Pre-resolve edges into flat Int32Arrays to eliminate Map lookups in the hot physics loop
     const rawEdges = fullTopology.rawEdges;
+    const eCount = rawEdges.length;
+    const edgeFrom = new Int32Array(eCount);
+    const edgeTo = new Int32Array(eCount);
+    const edgeIdeal = new Float32Array(eCount);
+    const edgeK = new Float32Array(eCount);
+    let validEdges = 0;
+    for (let ei = 0; ei < eCount; ei++) {
+      const e = rawEdges[ei];
+      const fi = fullTopology.nodeIndex.get(e.from);
+      const ti = fullTopology.nodeIndex.get(e.to);
+      if (fi === undefined || ti === undefined || fi === ti) continue;
+      edgeFrom[validEdges] = fi;
+      edgeTo[validEdges] = ti;
+      edgeIdeal[validEdges] = e.kind === 'structure' ? 116 : e.kind === 'sql' ? 136 : 178;
+      edgeK[validEdges] = e.kind === 'structure' ? 0.042 : 0.016;
+      validEdges++;
+    }
+
+    const bh = barnesHutRef.current!;
+    const entryFullIdx = activeSeed.entryNodeId ? (fullTopology.nodeIndex.get(activeSeed.entryNodeId) ?? -1) : -1;
+    const preWarmSteps = count > 1000 ? 10 : count > 300 ? 16 : count > 100 ? 22 : 26;
+    const preTheta = count > 600 ? 0.92 : 0.78;
     for (let step = 0; step < preWarmSteps; step++) {
-      bh.applyRepulsion(px, py, vx, vy, fullRadii, count, 4200, 82, preTheta, 1.0);
-      for (let ei = 0; ei < rawEdges.length; ei++) {
-        const e = rawEdges[ei];
-        const fi = fullTopology.nodeIndex.get(e.from);
-        const ti = fullTopology.nodeIndex.get(e.to);
-        if (fi === undefined || ti === undefined) continue;
+      bh.applyRepulsion(px, py, vx, vy, fullRadii, count, 3400, 74, preTheta, 0.85);
+      for (let ei = 0; ei < validEdges; ei++) {
+        const fi = edgeFrom[ei];
+        const ti = edgeTo[ei];
         const dx = px[ti] - px[fi];
         const dy = py[ti] - py[fi];
         const d = Math.max(1, Math.sqrt(dx * dx + dy * dy));
-        const ideal = e.kind === 'structure' ? 124 : e.kind === 'sql' ? 140 : 196;
-        const k = e.kind === 'structure' ? 0.048 : 0.018;
-        const f = (d - ideal) * k;
+        const f = (d - edgeIdeal[ei]) * edgeK[ei];
         const fx = (dx / d) * f;
         const fy = (dy / d) * f;
         vx[fi] += fx;
@@ -443,10 +467,18 @@ export function useGraphLayoutState(params: UseGraphLayoutStateParams) {
         vy[ti] -= fy;
       }
       for (let i = 0; i < count; i++) {
-        vx[i] = (vx[i] - px[i] * 0.0042) * 0.68;
-        vy[i] = (vy[i] - py[i] * 0.0042) * 0.68;
-        px[i] += Math.max(-24, Math.min(24, vx[i]));
-        py[i] += Math.max(-24, Math.min(24, vy[i]));
+        if (i === entryFullIdx) {
+          // Anchor primary entry file dead center
+          px[i] *= 0.25;
+          py[i] *= 0.25;
+          vx[i] = 0;
+          vy[i] = 0;
+          continue;
+        }
+        vx[i] = (vx[i] - px[i] * 0.0028) * 0.64;
+        vy[i] = (vy[i] - py[i] * 0.0028) * 0.64;
+        px[i] += Math.max(-20, Math.min(20, vx[i]));
+        py[i] += Math.max(-20, Math.min(20, vy[i]));
       }
     }
 
@@ -477,7 +509,12 @@ export function useGraphLayoutState(params: UseGraphLayoutStateParams) {
       actRadii[i] = activeNodes[i].radius;
       labelPriority[i] = i;
     }
-    labelPriority.sort((a, b) => activeNodes[b].degree - activeNodes[a].degree);
+    labelPriority.sort((a, b) => {
+      const ae = activeNodes[a].isEntry ? 1 : 0;
+      const be = activeNodes[b].isEntry ? 1 : 0;
+      if (ae !== be) return be - ae;
+      return activeNodes[b].degree - activeNodes[a].degree;
+    });
 
     const structured = computeStructuredTargets(layoutModeRef.current, graphRef.current);
     if (layoutModeRef.current !== 'force') {
@@ -563,7 +600,12 @@ export function useGraphLayoutState(params: UseGraphLayoutStateParams) {
       radii[i] = nextNodes[i].radius;
       labelPriority[i] = i;
     }
-    labelPriority.sort((a, b) => nextNodes[b].degree - nextNodes[a].degree);
+    labelPriority.sort((a, b) => {
+      const ae = nextNodes[a].isEntry ? 1 : 0;
+      const be = nextNodes[b].isEntry ? 1 : 0;
+      if (ae !== be) return be - ae;
+      return nextNodes[b].degree - nextNodes[a].degree;
+    });
 
     prevGraphNodesRef.current = nextNodes;
     sim.px = px;

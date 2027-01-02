@@ -164,6 +164,8 @@ export const Setting: React.FC<SettingProps> = React.memo(({
     resetSingleKeybinding,
     applyVsCodeSettingsText,
     applyVsCodeKeybindingsText,
+    autoImportVsCodeSettings,
+    autoImportVsCodeKeybindings,
     toggleExcludePattern,
     toggleExcludeWorkspacePath,
     addCustomExcludePattern,
@@ -313,7 +315,7 @@ export const Setting: React.FC<SettingProps> = React.memo(({
       <input
         ref={vscodeSettingsFileRef}
         type="file"
-        accept=".json"
+        accept=".json,.jsonc"
         className="hidden"
         onChange={async (e) => {
           const f = e.target.files?.[0];
@@ -324,7 +326,7 @@ export const Setting: React.FC<SettingProps> = React.memo(({
       <input
         ref={vscodeKeysFileRef}
         type="file"
-        accept=".json"
+        accept=".json,.jsonc"
         className="hidden"
         onChange={async (e) => {
           const f = e.target.files?.[0];
@@ -472,6 +474,7 @@ export const Setting: React.FC<SettingProps> = React.memo(({
               importNote={importNote}
               onClearImportNote={() => setImportNote(null)}
               onPickVsCodeKeysFile={() => vscodeKeysFileRef.current?.click()}
+              onAutoImportVsCodeKeys={() => void autoImportVsCodeKeybindings()}
               onImportVsCodeKeysText={applyVsCodeKeybindingsText}
               onFilterChange={setKbFilter}
               onStartRecording={(id) => {
@@ -552,6 +555,8 @@ export const Setting: React.FC<SettingProps> = React.memo(({
               onPickImportFiles={() => fileRef.current?.click()}
               onPickVsCodeSettings={() => vscodeSettingsFileRef.current?.click()}
               onPickVsCodeKeys={() => vscodeKeysFileRef.current?.click()}
+              onAutoImportVsCodeSettings={() => void autoImportVsCodeSettings()}
+              onAutoImportVsCodeKeys={() => void autoImportVsCodeKeybindings()}
               onPickLuaFile={() => nvimLuaFileRef.current?.click()}
               onApplyPaste={() => {
                 if (pasteMode === 'settings') applyVsCodeSettingsText(pasteDraft);

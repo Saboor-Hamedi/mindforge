@@ -79,6 +79,7 @@ export function drawNodePass(params: DrawNodePassParams): void {
       const glow = nodeGlowScratch[i];
       const isPinned = nodePinScratch[i] > 0.5;
       const isFolder = g.nodes[i].kind === 'folder';
+      const isEntry = Boolean(g.nodes[i].isEntry);
       const isFocus = i === focusIdx;
 
       // 1. Opaque canvas-background knockout ring separates the node cleanly from connecting edges
@@ -129,7 +130,24 @@ export function drawNodePass(params: DrawNodePassParams): void {
         ctx.stroke();
       }
 
-      // 6. Focus / pinned outer halo ring & center pin dot
+      // 6. Entry beacon, focus, or pinned outer halo ring & center pin dot
+      if (isEntry && !isFocus) {
+        ctx.globalAlpha = 0.78;
+        ctx.strokeStyle = `rgb(${r}, ${gr}, ${b})`;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(sx, sy, rad + 5.6, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.save();
+        ctx.globalAlpha = 0.36;
+        ctx.setLineDash([3, 4]);
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.arc(sx, sy, rad + 10.2, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
       if (isFocus || isPinned) {
         ctx.globalAlpha = 0.92;
         ctx.strokeStyle = isFocus ? `rgb(${r}, ${gr}, ${b})` : highlightRim;

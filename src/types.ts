@@ -1,4 +1,4 @@
-export type AppMode = 'normal' | 'graph' | 'schema' | 'marketplace' | 'settings' | 'stats' | 'doc' | 'changelog' | 'help' | 'scan_report' | 'scan_history';
+export type AppMode = 'normal' | 'graph' | 'schema' | 'marketplace' | 'settings' | 'stats' | 'doc' | 'official_docs' | 'changelog' | 'help' | 'scan_report' | 'scan_history';
 
 export type SidebarView = 'explorer' | 'search' | 'db' | 'git' | 'tests';
 

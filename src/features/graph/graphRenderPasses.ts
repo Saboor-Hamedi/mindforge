@@ -453,7 +453,13 @@ export function drawLabelPass(params: {
   };
 
   if (focusIdx !== -1) tryDrawLabel(focusIdx, true, true);
-  if (activeFileId) {
+  if (g.entryNodeId) {
+    const entryIdx = g.idxMap.get(g.entryNodeId);
+    if (entryIdx !== undefined && entryIdx !== focusIdx) {
+      tryDrawLabel(entryIdx, true, true);
+    }
+  }
+  if (activeFileId && activeFileId !== g.entryNodeId) {
     const activeIdx = g.idxMap.get(activeFileId);
     if (activeIdx !== undefined && activeIdx !== focusIdx) tryDrawLabel(activeIdx, true, focusIdx === -1);
   }

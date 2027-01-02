@@ -114,9 +114,9 @@ interface LayoutFilterColorProps {
 }
 
 const LAYOUT_OPTIONS = [
-  { id: 'force', label: 'Force', icon: Compass, key: '1', tip: 'Organic force-clustered map' },
-  { id: 'radial', label: 'Radial', icon: Orbit, key: '2', tip: 'Core hubs in center, modules & leaves on outer rings' },
-  { id: 'hierarchy', label: 'Layers', icon: GitBranch, key: '3', tip: 'Top-to-bottom tiers: Views → Core Logic → Utilities' },
+  { id: 'radial', label: 'Radial', icon: Orbit, key: '1', tip: 'Main entry file dead-center, dependencies fan out in clean wedges' },
+  { id: 'hierarchy', label: 'Layers', icon: GitBranch, key: '2', tip: 'Topological tiers from entry point with crossing minimization' },
+  { id: 'force', label: 'Force', icon: Compass, key: '3', tip: 'Entry-anchored organic physics seeded from radial wedges' },
 ] as const;
 
 const EDGE_LAYER_TIPS: Record<GraphEdgeKind, string> = {

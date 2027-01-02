@@ -309,7 +309,7 @@ export function useGraphPointerInteraction(params: UseGraphPointerInteractionPar
           setBlastMode(false);
           return;
         }
-        onClose();
+        // Graph acts as a true workspace tab — never close it on Escape.
         return;
       }
       if (inInput) return;

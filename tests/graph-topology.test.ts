@@ -4,6 +4,7 @@ import {
   buildActiveGraph,
   buildGraphTopology,
   computeStructuredTargets,
+  detectEntryNodeIdx,
   EDGE_COLORS,
   hexToRgb01,
 } from '../src/features/graph/graphTopology';
@@ -423,5 +424,52 @@ test('workspaceIndexClient async topology and diagnostics match sync fallback in
   assert.equal(typeof diag.warningCount, 'number');
   assert.ok(Array.isArray(diag.problems));
   assert.ok(Array.isArray(diag.fileGroups));
+});
+
+test('detectEntryNodeIdx spots main entry file and centers it at (0, 0) in radial layout with orphans isolated', () => {
+  const now = new Date().toISOString();
+  const nodes: WorkspaceNode[] = [
+    { id: 'd_src', name: 'src', kind: 'folder', parentId: null, createdAt: now, updatedAt: now },
+    { id: 'd_tests', name: 'tests', kind: 'folder', parentId: null, createdAt: now, updatedAt: now },
+    { id: 'f_main', name: 'main.tsx', kind: 'file', language: 'typescript', parentId: 'd_src', content: "import { App } from './App';\nexport const boot = () => App();\n", createdAt: now, updatedAt: now },
+    { id: 'f_app', name: 'App.tsx', kind: 'file', language: 'typescript', parentId: 'd_src', content: "import { utils } from './utils';\nexport const App = () => utils();\n", createdAt: now, updatedAt: now },
+    { id: 'f_utils', name: 'utils.ts', kind: 'file', language: 'typescript', parentId: 'd_src', content: 'export const utils = () => 1;\n', createdAt: now, updatedAt: now },
+    { id: 'f_test', name: 'main.test.ts', kind: 'file', language: 'typescript', parentId: 'd_tests', content: "import { boot } from '../src/main';\nboot();\n", createdAt: now, updatedAt: now },
+    { id: 'f_orphan', name: 'notes.ts', kind: 'file', language: 'typescript', parentId: 'd_src', content: 'export const x = 42;\n', createdAt: now, updatedAt: now },
+  ];
+  const files: FileWithPath[] = [
+    { ...nodes[2], path: 'src/main.tsx', content: nodes[2].content! } as FileWithPath,
+    { ...nodes[3], path: 'src/App.tsx', content: nodes[3].content! } as FileWithPath,
+    { ...nodes[4], path: 'src/utils.ts', content: nodes[4].content! } as FileWithPath,
+    { ...nodes[5], path: 'tests/main.test.ts', content: nodes[5].content! } as FileWithPath,
+    { ...nodes[6], path: 'src/notes.ts', content: nodes[6].content! } as FileWithPath,
+  ];
+
+  const topo = buildGraphTopology(nodes, files, nodes, '#7AA2F7');
+  const active = buildActiveGraph(topo, new Set(['structure', 'symbol']));
+
+  const entryIdx = detectEntryNodeIdx(active);
+  assert.equal(active.nodes[entryIdx].id, 'f_main', 'src/main.tsx must be detected as primary entry');
+  assert.equal(active.entryNodeId, 'f_main');
+  assert.equal(active.nodes[entryIdx].isEntry, true);
+
+  const radial = computeStructuredTargets('radial', active);
+  assert.equal(radial.tx[entryIdx], 0, 'Main file X must be 0');
+  assert.equal(radial.ty[entryIdx], 0, 'Main file Y must be 0');
+
+  const appIdx = active.idxMap.get('f_app')!;
+  const utilsIdx = active.idxMap.get('f_utils')!;
+  const orphanIdx = active.idxMap.get('f_orphan')!;
+  const rApp = Math.hypot(radial.tx[appIdx], radial.ty[appIdx]);
+  const rUtils = Math.hypot(radial.tx[utilsIdx], radial.ty[utilsIdx]);
+  const rOrphan = Math.hypot(radial.tx[orphanIdx], radial.ty[orphanIdx]);
+  assert.ok(rApp > 0 && rUtils > rApp, 'Direct import (App) must be on an inner ring than deeper dep (utils)');
+  assert.ok(rOrphan > rUtils, 'Standalone orphan file must be placed on an outer ring');
+
+  const layers = computeStructuredTargets('hierarchy', active);
+  assert.ok(layers.layerBands[0].label.includes('main.tsx'), 'Top layer band should highlight main.tsx');
+  assert.ok(layers.ty[entryIdx] < layers.ty[appIdx], 'Main file should sit above its imports');
+  assert.ok(layers.ty[appIdx] < layers.ty[utilsIdx], 'App should sit above utils');
+  assert.ok(layers.layerBands.some((b) => b.label === 'Standalone Files'), 'Orphans should get their own bottom band');
 });
 
