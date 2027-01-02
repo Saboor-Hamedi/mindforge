@@ -532,9 +532,6 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
                   setBodyContextMenu(null);
                   setContextMenu({ node, x: e.clientX, y: e.clientY });
                 }}
-                onStartInlineCreate={startInlineCreate}
-                onStartInlineRename={startInlineRename}
-                onRequestDeleteNode={(node) => onRequestDeleteNodes([node])}
               />
             )}
 

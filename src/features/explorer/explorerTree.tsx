@@ -55,9 +55,6 @@ export interface ExplorerTreeProps {
   onRowClick: (e: React.MouseEvent, node: WorkspaceNode) => void;
   onRowPointerDown: (e: React.PointerEvent, node: WorkspaceNode) => void;
   onRowContextMenu: (e: React.MouseEvent, node: WorkspaceNode) => void;
-  onStartInlineCreate: (kind: 'file' | 'folder', parentId: string | null) => void;
-  onStartInlineRename: (node: WorkspaceNode) => void;
-  onRequestDeleteNode: (node: WorkspaceNode) => void;
 }
 
 export const ExplorerTree: React.FC<ExplorerTreeProps> = ({
@@ -96,9 +93,6 @@ export const ExplorerTree: React.FC<ExplorerTreeProps> = ({
   onRowClick,
   onRowPointerDown,
   onRowContextMenu,
-  onStartInlineCreate,
-  onStartInlineRename,
-  onRequestDeleteNode,
 }) => {
   const hasActiveDrag = draggingIds.size > 0;
   // Exact row height = line-height + vertical padding (py-[2.5px] = 5px).
@@ -299,9 +293,6 @@ export const ExplorerTree: React.FC<ExplorerTreeProps> = ({
             onRowClick={onRowClick}
             onRowPointerDown={onRowPointerDown}
             onRowContextMenu={onRowContextMenu}
-            onStartInlineCreate={onStartInlineCreate}
-            onStartInlineRename={onStartInlineRename}
-            onRequestDeleteNode={onRequestDeleteNode}
           />
         );
       })}

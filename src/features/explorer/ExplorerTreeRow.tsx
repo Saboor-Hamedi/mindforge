@@ -7,13 +7,9 @@
  */
 import React from 'react';
 import {
-  Edit3,
   EyeOff,
-  FilePlus2,
-  FolderPlus,
   Minus,
   Plus,
-  Trash2,
 } from 'lucide-react';
 import { ThemePalette, WorkspaceNode } from '../../types';
 import { hexWithAlpha } from '../../data/themes';
@@ -53,9 +49,6 @@ export interface ExplorerTreeRowProps {
   onRowClick: (e: React.MouseEvent, node: WorkspaceNode) => void;
   onRowPointerDown: (e: React.PointerEvent, node: WorkspaceNode) => void;
   onRowContextMenu: (e: React.MouseEvent, node: WorkspaceNode) => void;
-  onStartInlineCreate: (kind: 'file' | 'folder', parentId: string | null) => void;
-  onStartInlineRename: (node: WorkspaceNode) => void;
-  onRequestDeleteNode: (node: WorkspaceNode) => void;
 }
 
 export const ExplorerTreeRow: React.FC<ExplorerTreeRowProps> = React.memo(({
@@ -89,9 +82,6 @@ export const ExplorerTreeRow: React.FC<ExplorerTreeRowProps> = React.memo(({
   onRowClick,
   onRowPointerDown,
   onRowContextMenu,
-  onStartInlineCreate,
-  onStartInlineRename,
-  onRequestDeleteNode,
 }) => {
   const isFolder = node.kind === 'folder';
   const lang = !isFolder ? node.language ?? inferLanguageFromName(node.name) : null;
@@ -258,110 +248,47 @@ export const ExplorerTreeRow: React.FC<ExplorerTreeRowProps> = React.memo(({
       </div>
 
       {!isRenaming && (
-        <div className="ml-1 flex shrink-0 items-center gap-0.5">
+        <div className="ml-1.5 flex shrink-0 items-center gap-1.5">
           {isExcludedNode && (
             <EyeOff
-              className="mr-0.5 h-3 w-3 shrink-0 opacity-75 group-hover:hidden"
+              className="h-3 w-3 shrink-0 opacity-70"
               style={{ color: palette.muted }}
-            />
-          )}
-          {gitBadge && (
-            <span
-              className="mr-1 font-mono text-[10px] font-semibold group-hover:hidden"
-              style={{ color: gitBadgeColor }}
-              title={
-                gitBadge === 'M'
-                  ? 'Git: Modified since last commit'
-                  : gitBadge === 'A'
-                    ? 'Git: Added (staged new file)'
-                    : gitBadge === 'D'
-                      ? 'Git: Deleted'
-                      : 'Git: Untracked (new file)'
-              }
-            >
-              {gitBadge}
-            </span>
-          )}
-          {folderHasGitChanges && (
-            <span
-              aria-label="Git: contains modified or new files"
-              title="Git: contains modified or new files"
-              className="mr-1 h-1.5 w-1.5 shrink-0 rounded-full group-hover:hidden"
-              style={{ backgroundColor: palette.isLight ? '#D97706' : '#FBBF24' }}
             />
           )}
           {isFolder && !isOpen && childCount > 0 && (
             <span
-              className="mr-1 text-[10px] tabular-nums opacity-55 group-hover:hidden"
+              className="text-right text-[10px] tabular-nums opacity-55"
               style={{ color: palette.muted }}
             >
               {childCount}
             </span>
           )}
-          <div
-            className="hidden items-center gap-0.5 group-hover:flex"
-            onPointerDown={(e) => e.stopPropagation()}
-          >
-            {isFolder && (
-              <>
-                <button
-                  type="button"
-                  data-tooltip={`New file in ${node.name}`}
-                  data-tooltip-pos="top"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onStartInlineCreate('file', node.id);
-                  }}
-                  className="cursor-pointer rounded p-0.5 opacity-60 transition-opacity hover:bg-[var(--mf-hover)] hover:opacity-100"
-                  style={{ color: palette.muted }}
-                >
-                  <FilePlus2 className="h-3 w-3" />
-                </button>
-                <button
-                  type="button"
-                  data-tooltip={`New folder in ${node.name}`}
-                  data-tooltip-pos="top"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onStartInlineCreate('folder', node.id);
-                  }}
-                  className="cursor-pointer rounded p-0.5 opacity-60 transition-opacity hover:bg-[var(--mf-hover)] hover:opacity-100"
-                  style={{ color: palette.muted }}
-                >
-                  <FolderPlus className="h-3 w-3" />
-                </button>
-              </>
-            )}
-            <button
-              type="button"
-              data-tooltip="Rename"
-              data-shortcut="F2"
-              data-tooltip-pos="top"
-              onClick={(e) => {
-                e.stopPropagation();
-                onStartInlineRename(node);
-              }}
-              className="cursor-pointer rounded p-0.5 opacity-60 transition-opacity hover:bg-[var(--mf-hover)] hover:opacity-100"
-              style={{ color: palette.muted }}
-            >
-              <Edit3 className="h-3 w-3" />
-            </button>
-            {!isFolder && (
-              <button
-                type="button"
-                data-tooltip="Delete"
-                data-tooltip-pos="top"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onRequestDeleteNode(node);
-                }}
-                className="cursor-pointer rounded p-0.5 opacity-60 transition-opacity hover:bg-[var(--mf-hover)] hover:opacity-100"
-                style={{ color: palette.muted }}
+          <span className="flex w-3.5 shrink-0 items-center justify-center">
+            {gitBadge ? (
+              <span
+                className="font-mono text-[10px] font-semibold leading-none"
+                style={{ color: gitBadgeColor }}
+                title={
+                  gitBadge === 'M'
+                    ? 'Git: Modified since last commit'
+                    : gitBadge === 'A'
+                      ? 'Git: Added (staged new file)'
+                      : gitBadge === 'D'
+                        ? 'Git: Deleted'
+                        : 'Git: Untracked (new file)'
+                }
               >
-                <Trash2 className="h-3 w-3" />
-              </button>
-            )}
-          </div>
+                {gitBadge}
+              </span>
+            ) : folderHasGitChanges ? (
+              <span
+                aria-label="Git: contains modified or new files"
+                title="Git: contains modified or new files"
+                className="h-1.5 w-1.5 shrink-0 rounded-full"
+                style={{ backgroundColor: palette.isLight ? '#D97706' : '#FBBF24' }}
+              />
+            ) : null}
+          </span>
         </div>
       )}
     </div>
