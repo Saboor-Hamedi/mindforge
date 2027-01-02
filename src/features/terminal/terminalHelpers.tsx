@@ -24,13 +24,22 @@ export interface RuntimeSessionState {
   lastExitCode?: number;
 }
 
+export type TerminalPanelTab = 'terminal' | 'problems' | 'debug';
+
+export interface TerminalHeaderTabsVisibility {
+  terminal: boolean;
+  problems: boolean;
+  debug: boolean;
+}
+
 export interface TerminalPrefs {
   activeSessionId: string;
   activeSessionByWorkspace?: Record<string, string>;
   panelHeight: number;
   sessionsOpen: boolean;
   sessionsWidth: number;
-  activeTab?: 'terminal' | 'problems';
+  activeTab?: TerminalPanelTab;
+  visibleTabs?: TerminalHeaderTabsVisibility;
 }
 
 export const DEFAULT_TERMINAL_WORKSPACE_KEY = '__default__';

@@ -38,11 +38,8 @@ import { useExplorerSidebarEffects } from '../features/explorer/useExplorerSideb
 import { ExplorerMenus } from '../features/explorer/explorerMenus';
 import { ExplorerSearchPane } from '../features/explorer/explorerSearch';
 import { buildGitignoredIdSet } from '../features/explorer/explorerPolish';
-import {
-  ExplorerMetadataFooter,
-  ExplorerSubHeader,
-  ExplorerViewSwitcher,
-} from '../features/explorer/ExplorerChrome';
+import { ExplorerHeader } from '../features/explorer/ExplorerHeader';
+import { ExplorerFooter } from '../features/explorer/ExplorerFooter';
 
 export { MINDFORGE_DRAG_MIME };
 
@@ -417,17 +414,13 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
         fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
       }}
     >
-      <ExplorerViewSwitcher
+      <ExplorerHeader
         view={view}
         width={width}
         gitChangedCount={gitChangedCount}
         testsFailedCount={testsFailedCount}
         palette={palette}
         onChangeView={onChangeView}
-      />
-
-      <ExplorerSubHeader
-        view={view}
         focusedFolderName={focusedFolderName}
         workspaceLabel={
           isWorkspaceLoading
@@ -444,7 +437,6 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
         showFilter={showFilter}
         moreActionsOpen={moreActionsOpen}
         moreActionsBtnRef={moreActionsBtnRef}
-        palette={palette}
         onResetFocusedFolder={() => setFocusedFolderId(null)}
         onNewFile={() => startInlineCreate('file', focusedFolderId)}
         onNewFolder={() => startInlineCreate('folder', focusedFolderId)}
@@ -573,16 +565,10 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
             />
           </div>
 
-          <ExplorerMetadataFooter
+          <ExplorerFooter
             workspaceRootPath={workspaceRootPath ?? undefined}
-            visibleFileCount={visibleFiles.length}
-            hiddenCount={hiddenCount}
-            hiddenPathsSample={excludedSummary.hiddenPaths}
             palette={palette}
             onChooseProjectFolder={onChooseProjectFolder}
-            onRefreshFromDisk={onRefreshFromDisk}
-            onOpenExcludeSettings={onOpenExcludeSettings}
-            onOpenInitLua={onOpenInitLua}
           />
 
           <ExplorerMenus

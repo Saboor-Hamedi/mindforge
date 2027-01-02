@@ -6,6 +6,8 @@
  */
 import React, { useRef, useState } from 'react';
 import {
+  AlertCircle,
+  Bug,
   ChevronDown,
   Columns2,
   Eraser,
@@ -26,7 +28,12 @@ import {
   ThemePalette,
 } from '../../types';
 import { hexWithAlpha } from '../../data/themes';
-import { RuntimeSessionState } from './terminalHelpers';
+import { MenuContainer, MenuEntry } from '../../components/ui';
+import {
+  RuntimeSessionState,
+  TerminalHeaderTabsVisibility,
+  TerminalPanelTab,
+} from './terminalHelpers';
 import { TerminalProfileMenu } from './TerminalProfileMenu';
 
 export interface TerminalHeaderBarProps {
@@ -59,8 +66,10 @@ export interface TerminalHeaderBarProps {
   isMaximized: boolean;
   onToggleMaximized: () => void;
   onClose: () => void;
-  activeTab?: 'terminal' | 'problems';
-  onSelectTab?: (tab: 'terminal' | 'problems') => void;
+  activeTab?: TerminalPanelTab;
+  onSelectTab?: (tab: TerminalPanelTab) => void;
+  visibleTabs?: TerminalHeaderTabsVisibility;
+  onToggleHeaderTab?: (tab: TerminalPanelTab) => void;
   problemCount?: number;
 }
 
@@ -96,10 +105,38 @@ export const TerminalHeaderBar: React.FC<TerminalHeaderBarProps> = ({
   onClose,
   activeTab = 'terminal',
   onSelectTab,
+  visibleTabs = { terminal: true, problems: true, debug: true },
+  onToggleHeaderTab,
   problemCount = 0,
 }) => {
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const [tabsMenuPoint, setTabsMenuPoint] = useState<{ x: number; y: number } | null>(null);
   const chevronBtnRef = useRef<HTMLButtonElement | null>(null);
+
+  const tabsMenuItems: MenuEntry[] = [
+    { kind: 'label', id: 'panel-tabs-label', label: 'Panel Tabs' },
+    {
+      id: 'toggle-terminal',
+      label: 'Terminal',
+      icon: <TerminalIcon className="h-3.5 w-3.5" />,
+      checked: visibleTabs.terminal,
+      onSelect: () => onToggleHeaderTab?.('terminal'),
+    },
+    {
+      id: 'toggle-problems',
+      label: 'Problems',
+      icon: <AlertCircle className="h-3.5 w-3.5" />,
+      checked: visibleTabs.problems,
+      onSelect: () => onToggleHeaderTab?.('problems'),
+    },
+    {
+      id: 'toggle-debug',
+      label: 'Debug',
+      icon: <Bug className="h-3.5 w-3.5" />,
+      checked: visibleTabs.debug,
+      onSelect: () => onToggleHeaderTab?.('debug'),
+    },
+  ];
 
   const toggleProfileMenu = () => {
     setProfileMenuOpen((prev) => !prev);
@@ -114,7 +151,14 @@ export const TerminalHeaderBar: React.FC<TerminalHeaderBarProps> = ({
         fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
       }}
     >
-      <div className="flex min-w-0 items-center gap-0.5">
+      <div
+        className="flex min-w-0 items-center gap-0.5"
+        onContextMenu={(e) => {
+          if (!onToggleHeaderTab) return;
+          e.preventDefault();
+          setTabsMenuPoint({ x: e.clientX, y: e.clientY });
+        }}
+      >
         {/* Sessions toggle button — only relevant on the Terminal tab */}
         {activeTab === 'terminal' && (
           <button
@@ -131,13 +175,36 @@ export const TerminalHeaderBar: React.FC<TerminalHeaderBarProps> = ({
           </button>
         )}
 
-        {onSelectTab && (
+        {visibleTabs.terminal && (
+          <button
+            type="button"
+            onClick={() => onSelectTab?.('terminal')}
+            className="relative flex h-8 cursor-pointer items-center gap-1.5 px-2.5 text-[11px] font-medium transition-colors hover:bg-[var(--mf-hover)]"
+            style={{ color: activeTab === 'terminal' ? palette.text : palette.muted }}
+            title={profileSummary}
+          >
+            <TerminalIcon
+              className="h-3 w-3 shrink-0 opacity-80"
+              style={{ color: activeSession.color }}
+            />
+            <span className="truncate">Terminal</span>
+            {activeTab === 'terminal' && (
+              <span
+                className="absolute right-2 bottom-0 left-2 h-[1.5px] rounded-full"
+                style={{ backgroundColor: activeSession.color }}
+              />
+            )}
+          </button>
+        )}
+
+        {onSelectTab && visibleTabs.problems && (
           <button
             type="button"
             onClick={() => onSelectTab('problems')}
             className="relative flex h-8 cursor-pointer items-center gap-1.5 px-2.5 text-[11px] font-medium transition-colors hover:bg-[var(--mf-hover)]"
             style={{ color: activeTab === 'problems' ? palette.text : palette.muted }}
           >
+            <AlertCircle className="h-3 w-3 shrink-0 opacity-80" />
             <span>Problems</span>
             {problemCount > 0 && (
               <span
@@ -159,25 +226,23 @@ export const TerminalHeaderBar: React.FC<TerminalHeaderBarProps> = ({
           </button>
         )}
 
-        <button
-          type="button"
-          onClick={() => onSelectTab?.('terminal')}
-          className="relative flex h-8 cursor-pointer items-center gap-1.5 px-2.5 text-[11px] font-medium transition-colors hover:bg-[var(--mf-hover)]"
-          style={{ color: activeTab === 'terminal' ? palette.text : palette.muted }}
-          title={profileSummary}
-        >
-          <TerminalIcon
-            className="h-3 w-3 opacity-80"
-            style={{ color: activeSession.color }}
-          />
-          <span className="truncate">{activeSession.name}</span>
-          {activeTab === 'terminal' && (
-            <span
-              className="absolute right-2 bottom-0 left-2 h-[1.5px] rounded-full"
-              style={{ backgroundColor: activeSession.color }}
-            />
-          )}
-        </button>
+        {onSelectTab && visibleTabs.debug && (
+          <button
+            type="button"
+            onClick={() => onSelectTab('debug')}
+            className="relative flex h-8 cursor-pointer items-center gap-1.5 px-2.5 text-[11px] font-medium transition-colors hover:bg-[var(--mf-hover)]"
+            style={{ color: activeTab === 'debug' ? palette.text : palette.muted }}
+          >
+            <Bug className="h-3 w-3 shrink-0 opacity-80" />
+            <span>Debug</span>
+            {activeTab === 'debug' && (
+              <span
+                className="absolute right-2 bottom-0 left-2 h-[1.5px] rounded-full"
+                style={{ backgroundColor: palette.accent }}
+              />
+            )}
+          </button>
+        )}
       </div>
 
       <div className="flex shrink-0 items-center gap-1">
@@ -289,6 +354,14 @@ export const TerminalHeaderBar: React.FC<TerminalHeaderBarProps> = ({
           <X className="h-3.5 w-3.5" />
         </button>
       </div>
+
+      <MenuContainer
+        open={Boolean(tabsMenuPoint)}
+        point={tabsMenuPoint}
+        palette={palette}
+        items={tabsMenuItems}
+        onClose={() => setTabsMenuPoint(null)}
+      />
 
       <TerminalProfileMenu
         open={profileMenuOpen}

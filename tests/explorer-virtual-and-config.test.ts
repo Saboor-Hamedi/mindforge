@@ -198,9 +198,9 @@ test('buildGraphTopology extracts Rust mod/use links and pub symbols cleanly', (
 });
 
 test('computeNodeScreenRadius and SpatialHashGrid keep nodes visibly round and clickable at any zoom', () => {
-  // Even at extreme zoom-out, nodes must stay >= 7.5px radius (15px diameter)
-  assert.ok(computeNodeScreenRadius(9, 0.05) >= 7.5);
-  assert.ok(computeNodeScreenRadius(10, 0.15) >= 7.5);
+  // Overview dots stay crisp and non-overlapping at extreme zoom-out, then scale up smoothly
+  assert.ok(computeNodeScreenRadius(9, 0.05) >= 2.6 && computeNodeScreenRadius(9, 0.05) <= 5.5);
+  assert.ok(computeNodeScreenRadius(10, 0.15) >= 2.6 && computeNodeScreenRadius(10, 0.15) <= 6.5);
   assert.ok(computeNodeScreenRadius(14, 1.0) > computeNodeScreenRadius(10, 1.0));
   assert.ok(computeNodeScreenRadius(10, 1.8) > computeNodeScreenRadius(10, 0.5));
 

@@ -34,6 +34,8 @@ import {
   SESSION_COLORS,
   SESSIONS_STORAGE_KEY,
   TerminalEntry,
+  TerminalHeaderTabsVisibility,
+  TerminalPanelTab,
   closeRemoteTerminalSession,
   getSessionsForWorkspace,
   getTerminalWorkspaceKey,
@@ -190,10 +192,30 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
   const [isMaximized, setIsMaximized] = useState(false);
   const [sessionsOpen, setSessionsOpen] = useState<boolean>(initialPrefs.sessionsOpen);
   const [sessionsWidth, setSessionsWidth] = useState<number>(initialPrefs.sessionsWidth);
-  const [activeTab, setActiveTab] = useState<'terminal' | 'problems'>(
-    initialPrefs.activeTab === 'problems' ? 'problems' : 'terminal'
-  );
+  const [visibleTabs, setVisibleTabs] = useState<TerminalHeaderTabsVisibility>(() => ({
+    terminal: initialPrefs.visibleTabs?.terminal ?? true,
+    problems: initialPrefs.visibleTabs?.problems ?? true,
+    debug: initialPrefs.visibleTabs?.debug ?? true,
+  }));
+  const [activeTab, setActiveTab] = useState<TerminalPanelTab>(() => {
+    const saved = initialPrefs.activeTab;
+    if (saved === 'problems' || saved === 'debug' || saved === 'terminal') return saved;
+    return 'terminal';
+  });
   const [problemCount, setProblemCount] = useState(0);
+
+  const handleToggleHeaderTab = useCallback((tab: TerminalPanelTab) => {
+    setVisibleTabs((prev) => {
+      const next = { ...prev, [tab]: !prev[tab] };
+      // Always keep at least one panel tab visible on the header
+      if (!next.terminal && !next.problems && !next.debug) return prev;
+      if (tab === activeTab && !next[tab]) {
+        const fallback = (['terminal', 'problems', 'debug'] as TerminalPanelTab[]).find((t) => next[t]);
+        if (fallback) setActiveTab(fallback);
+      }
+      return next;
+    });
+  }, [activeTab]);
 
   useEffect(() => {
     const onShowProblemsTab = (ev: Event) => {
@@ -328,8 +350,9 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
       sessionsOpen,
       sessionsWidth,
       activeTab,
+      visibleTabs,
     });
-  }, [activeSessionId, activeWorkspaceKey, visibleSessions, panelHeight, sessionsOpen, sessionsWidth, activeTab]);
+  }, [activeSessionId, activeWorkspaceKey, visibleSessions, panelHeight, sessionsOpen, sessionsWidth, activeTab, visibleTabs]);
 
   const activeSession =
     visibleSessions.find((s) => s.id === activeSessionId) ??
@@ -589,6 +612,8 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
         onClose={onClose}
         activeTab={activeTab}
         onSelectTab={setActiveTab}
+        visibleTabs={visibleTabs}
+        onToggleHeaderTab={handleToggleHeaderTab}
         problemCount={problemCount}
       />
 
@@ -695,6 +720,20 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
             }}
             onClose={() => setActiveTab('terminal')}
           />
+        )}
+
+        {activeTab === 'debug' && (
+          <div
+            className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 px-6 text-center text-[12px]"
+            style={{ backgroundColor: palette.bg, color: palette.muted }}
+          >
+            <span className="font-medium" style={{ color: palette.text }}>
+              Debug Console
+            </span>
+            <p className="max-w-sm text-[11.5px] opacity-80">
+              Start a debug session from the active file or run <code className="font-mono">:debug</code> to inspect variables, breakpoints, and call stacks here.
+            </p>
+          </div>
         )}
       </div>
     </div>

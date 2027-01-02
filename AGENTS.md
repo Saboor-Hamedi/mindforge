@@ -32,3 +32,8 @@ description: Core engineering, performance, modularity, and UX rules for MindFor
    - Design all workspace and documentation indexing (`brain/` / FTS5 / Web Workers) to scale smoothly to **thousands of files** with incremental updates, caching, and zero main-thread blocking.
    - The `brain/` docs power the AI Mentor's understanding of MindForge configuration, shortcuts, plugins, and workflows. The Mentor retrieves from them **silently** and explains how to configure/use the app directly — **never** mentioning "the brain", `brain/`, or internal documentation filenames/paths to the user.
    - Keep UI restrained and crisp: avoid duplicate status badges on the same row and cap Release Notes sidebars to the latest 10 releases.
+
+7. **Canonical UI Primitives (No AI-Slop UI) & Clean Panel Anatomy**
+   - Always reuse MindForge's existing shared UI primitives (`MenuContainer`, `DropdownContainer`, `WorkbenchSplitView`, `AppTitleBar`, `LunaLine`, `ScreenLoader`) instead of inventing ad-hoc menus, custom popovers, redundant `⋯` buttons, or glowing decorative clutter.
+   - Use `MenuEntry` contracts strictly (`id`, `kind: 'label' | 'separator'`, `checked`, `icon`, `onSelect`) so every menu gets uniform styling and keyboard navigation automatically.
+   - Separate complex panels into cohesive `Header`, main body, and `Footer` modules (e.g., `ExplorerHeader`, `ExplorerFooter`, and main `Explorer`), keeping each file clean and focused.
