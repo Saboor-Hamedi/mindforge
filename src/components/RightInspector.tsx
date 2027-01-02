@@ -11,8 +11,8 @@
  * freezes or re-renders the Agent transcript.
  */
 
-import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef } from 'react';
-import { AlertTriangle, Bot, Eye, Link2, ListTree, RotateCcw, Square, X } from 'lucide-react';
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, ArrowDown, Bot, Eye, Link2, ListTree, RotateCcw, Square, X } from 'lucide-react';
 import {
   AiMessage,
   AppDataIndexSnapshot,
@@ -112,12 +112,51 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
   const deferredActiveCursorLine = useDeferredValue(activeCursorLine);
 
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
+  const chatContentRef = useRef<HTMLDivElement | null>(null);
   const scrollRafRef = useRef<number | null>(null);
+  const scrollRaf2Ref = useRef<number | null>(null);
   const savedAgentScrollTopRef = useRef<number>(0);
+  const lastScrollTopRef = useRef<number>(0);
+  const lastClientHeightRef = useRef<number>(0);
+  const lastUserMsgIdRef = useRef<string | null>(null);
   const pinnedToBottomRef = useRef<boolean>(true);
+  const programmaticScrollRef = useRef<boolean>(false);
   const wasAgentVisibleRef = useRef<boolean>(false);
   const hasEverOpenedRef = useRef<boolean>(open);
+  const [showJumpToBottom, setShowJumpToBottom] = useState(false);
   if (open) hasEverOpenedRef.current = true;
+
+  const scheduleScrollToBottom = useCallback((forcePin = false) => {
+    if (forcePin) {
+      pinnedToBottomRef.current = true;
+      setShowJumpToBottom(false);
+    }
+    if (!pinnedToBottomRef.current) return;
+    if (scrollRafRef.current !== null) window.cancelAnimationFrame(scrollRafRef.current);
+    if (scrollRaf2Ref.current !== null) window.cancelAnimationFrame(scrollRaf2Ref.current);
+    scrollRafRef.current = window.requestAnimationFrame(() => {
+      scrollRafRef.current = null;
+      const applyScroll = () => {
+        const node = chatScrollRef.current;
+        if (!node || !pinnedToBottomRef.current) return;
+        programmaticScrollRef.current = true;
+        node.scrollTop = node.scrollHeight;
+        lastScrollTopRef.current = node.scrollTop;
+        savedAgentScrollTopRef.current = node.scrollTop;
+        lastClientHeightRef.current = node.clientHeight;
+        window.requestAnimationFrame(() => {
+          programmaticScrollRef.current = false;
+        });
+      };
+      applyScroll();
+      if (forcePin) {
+        scrollRaf2Ref.current = window.requestAnimationFrame(() => {
+          scrollRaf2Ref.current = null;
+          applyScroll();
+        });
+      }
+    });
+  }, []);
 
   const accessibleFiles = useMemo(
     () => filterVisibleFiles(filterWorkspaceUserFiles(deferredFiles), excludePatterns),
@@ -190,27 +229,105 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
     onOpenFileById,
   });
 
-  // Preserve exact scroll position in Agent chat transcript with rAF-throttled auto-scroll.
+  const handleComposerSubmitAndScroll = useCallback(
+    (text: string) => {
+      scheduleScrollToBottom(true);
+      agent.handleComposerSubmit(text);
+    },
+    [agent.handleComposerSubmit, scheduleScrollToBottom]
+  );
+
+  const handleSendPromptAndScroll = useCallback(
+    (prompt: string) => {
+      scheduleScrollToBottom(true);
+      void agent.sendAiPrompt(prompt);
+    },
+    [agent.sendAiPrompt, scheduleScrollToBottom]
+  );
+
+  const handleEditAndResendAndScroll = useCallback(
+    (index: number, nextText: string) => {
+      scheduleScrollToBottom(true);
+      agent.handleEditAndResend(index, nextText);
+    },
+    [agent.handleEditAndResend, scheduleScrollToBottom]
+  );
+
+  const handleRegenerateAndScroll = useCallback(
+    (index: number) => {
+      scheduleScrollToBottom(true);
+      agent.handleRegenerateTurn(index);
+    },
+    [agent.handleRegenerateTurn, scheduleScrollToBottom]
+  );
+
+  const handleRetryAndScroll = useCallback(() => {
+    scheduleScrollToBottom(true);
+    agent.retryLastPrompt();
+  }, [agent.retryLastPrompt, scheduleScrollToBottom]);
+
+  // Preserve exact scroll position in Agent chat transcript; always snap down on new user turns.
   useEffect(() => {
     const isVisible = open && activeTab === 'ai';
     const el = chatScrollRef.current;
+    const lastMsg = aiMessages[aiMessages.length - 1];
+    const isNewUserTurn =
+      Boolean(lastMsg && lastMsg.role === 'user' && lastMsg.id !== lastUserMsgIdRef.current);
+    if (lastMsg && lastMsg.role === 'user') {
+      lastUserMsgIdRef.current = lastMsg.id;
+    } else if (aiMessages.length === 0) {
+      lastUserMsgIdRef.current = null;
+    }
+
     if (isVisible && el) {
-      if (!wasAgentVisibleRef.current) {
+      if (isNewUserTurn) {
+        scheduleScrollToBottom(true);
+      } else if (!wasAgentVisibleRef.current) {
+        programmaticScrollRef.current = true;
         el.scrollTop = pinnedToBottomRef.current ? el.scrollHeight : savedAgentScrollTopRef.current;
-      } else if (pinnedToBottomRef.current && scrollRafRef.current === null) {
-        scrollRafRef.current = window.requestAnimationFrame(() => {
-          scrollRafRef.current = null;
-          const node = chatScrollRef.current;
-          if (node && pinnedToBottomRef.current) node.scrollTop = node.scrollHeight;
+        lastScrollTopRef.current = el.scrollTop;
+        lastClientHeightRef.current = el.clientHeight;
+        window.requestAnimationFrame(() => {
+          programmaticScrollRef.current = false;
         });
+      } else if (pinnedToBottomRef.current) {
+        scheduleScrollToBottom(false);
       }
+    } else if (isNewUserTurn) {
+      pinnedToBottomRef.current = true;
     }
     wasAgentVisibleRef.current = isVisible;
-  }, [open, activeTab, aiMessages, agent.loading, agent.streamingContent]);
+  }, [
+    open,
+    activeTab,
+    aiMessages,
+    agent.loading,
+    agent.streamingContent,
+    agent.toolEvents,
+    agent.error,
+    scheduleScrollToBottom,
+  ]);
+
+  // Keep transcript pinned when Markdown, tool traces, or composer height change dynamically.
+  useEffect(() => {
+    if (!open || activeTab !== 'ai') return;
+    const contentNode = chatContentRef.current;
+    const scrollNode = chatScrollRef.current;
+    if (!contentNode || !scrollNode || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => {
+      if (pinnedToBottomRef.current) {
+        scheduleScrollToBottom(false);
+      }
+    });
+    ro.observe(contentNode);
+    ro.observe(scrollNode);
+    return () => ro.disconnect();
+  }, [open, activeTab, aiMessages.length, scheduleScrollToBottom]);
 
   useEffect(() => {
     return () => {
       if (scrollRafRef.current !== null) window.cancelAnimationFrame(scrollRafRef.current);
+      if (scrollRaf2Ref.current !== null) window.cancelAnimationFrame(scrollRaf2Ref.current);
     };
   }, []);
 
@@ -352,38 +469,54 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
             onOpenAgentSettings={onOpenAgentSettings}
           />
 
-          <div
-            ref={chatScrollRef}
-            onScroll={(e) => {
-              const el = e.currentTarget;
-              savedAgentScrollTopRef.current = el.scrollTop;
-              pinnedToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-            }}
-            className="flex-1 overflow-y-auto px-4 py-4"
-          >
-            {aiMessages.length === 0 ? (
-              <div className="flex h-full min-h-[200px] items-center justify-center px-4">
-                <p
-                  className="text-center text-[14px] font-medium tracking-[-0.01em]"
-                  style={{ color: hexWithAlpha(palette.muted, 0.78) }}
-                >
-                  What can I do for you?
-                </p>
-              </div>
-            ) : (
-              <div className="space-y-7 pb-2">
-                <AgentMessageList
-                  messages={aiMessages}
-                  loading={agent.loading}
-                  palette={palette}
-                  files={accessibleFiles}
-                  onOpenWikilink={onOpenWikilink}
-                  onAskFollowUp={(p) => void agent.sendAiPrompt(p)}
-                  suggestionHandlers={suggestionHandlers}
-                  onEditAndResend={agent.handleEditAndResend}
-                  onRegenerate={agent.handleRegenerateTurn}
-                  onForkFrom={(idx) => void agent.handleForkFromTurn(idx)}
-                />
+          <div className="relative min-h-0 flex-1">
+            <div
+              ref={chatScrollRef}
+              onScroll={(e) => {
+                const el = e.currentTarget;
+                const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+                const shrunk = el.clientHeight < lastClientHeightRef.current - 1;
+                const scrolledUp = el.scrollTop < lastScrollTopRef.current - 2;
+                lastClientHeightRef.current = el.clientHeight;
+                lastScrollTopRef.current = el.scrollTop;
+                savedAgentScrollTopRef.current = el.scrollTop;
+
+                if (programmaticScrollRef.current) return;
+                if (distFromBottom < 96) {
+                  pinnedToBottomRef.current = true;
+                  setShowJumpToBottom(false);
+                } else if (!shrunk && scrolledUp) {
+                  pinnedToBottomRef.current = false;
+                  setShowJumpToBottom(true);
+                } else if (!pinnedToBottomRef.current) {
+                  setShowJumpToBottom(true);
+                }
+              }}
+              className="h-full overflow-y-auto px-4 py-4"
+            >
+              {aiMessages.length === 0 ? (
+                <div className="flex h-full min-h-[200px] items-center justify-center px-4">
+                  <p
+                    className="text-center text-[14px] font-medium tracking-[-0.01em]"
+                    style={{ color: hexWithAlpha(palette.muted, 0.78) }}
+                  >
+                    What can I do for you?
+                  </p>
+                </div>
+              ) : (
+                <div ref={chatContentRef} className="space-y-7 pb-2">
+                  <AgentMessageList
+                    messages={aiMessages}
+                    loading={agent.loading}
+                    palette={palette}
+                    files={accessibleFiles}
+                    onOpenWikilink={onOpenWikilink}
+                    onAskFollowUp={handleSendPromptAndScroll}
+                    suggestionHandlers={suggestionHandlers}
+                    onEditAndResend={handleEditAndResendAndScroll}
+                    onRegenerate={handleRegenerateAndScroll}
+                    onForkFrom={(idx) => void agent.handleForkFromTurn(idx)}
+                  />
 
                 {agent.toolEvents.length > 0 && (
                   <AgentToolActivity
@@ -424,7 +557,7 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
                           palette={palette}
                           files={accessibleFiles}
                           onOpenWikilink={onOpenWikilink}
-                          onAskFollowUp={(p) => void agent.sendAiPrompt(p)}
+                          onAskFollowUp={handleSendPromptAndScroll}
                           suggestionHandlers={suggestionHandlers}
                           fontSize={13.5}
                         />
@@ -435,7 +568,7 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
                           palette={palette}
                           files={accessibleFiles}
                           onOpenWikilink={onOpenWikilink}
-                          onAskFollowUp={(p) => void agent.sendAiPrompt(p)}
+                          onAskFollowUp={handleSendPromptAndScroll}
                           suggestionHandlers={suggestionHandlers}
                           fontSize={13.5}
                         />
@@ -491,7 +624,7 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
                   <AgentFollowUpBar
                     palette={palette}
                     activeFileName={activeFileAccessible?.path ?? null}
-                    onSelectPrompt={(p) => void agent.sendAiPrompt(p)}
+                    onSelectPrompt={handleSendPromptAndScroll}
                   />
                 ) : null}
 
@@ -511,7 +644,7 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
                     {aiMessages.length > 0 && aiMessages[aiMessages.length - 1]?.role === 'user' && (
                       <button
                         type="button"
-                        onClick={agent.retryLastPrompt}
+                        onClick={handleRetryAndScroll}
                         className="flex shrink-0 cursor-pointer items-center gap-1 rounded px-2 py-1 text-[11px] font-medium text-rose-200 hover:underline"
                       >
                         <RotateCcw className="h-3 w-3" />
@@ -520,7 +653,26 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
                     )}
                   </div>
                 )}
-              </div>
+                </div>
+              )}
+            </div>
+
+            {showJumpToBottom && aiMessages.length > 0 && (
+              <button
+                type="button"
+                onClick={() => scheduleScrollToBottom(true)}
+                aria-label="Jump to latest message"
+                className="absolute right-4 bottom-3 z-20 inline-flex cursor-pointer items-center gap-1.5 rounded-full px-2.5 py-1.5 text-[11px] font-medium shadow-md transition-opacity hover:opacity-100"
+                style={{
+                  backgroundColor: palette.surface,
+                  border: `1px solid ${hexWithAlpha(palette.border, 0.72)}`,
+                  color: palette.text,
+                  opacity: 0.94,
+                }}
+              >
+                <ArrowDown className="h-3 w-3" style={{ color: palette.accent }} />
+                <span>Latest</span>
+              </button>
             )}
           </div>
 
@@ -551,7 +703,7 @@ export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
             loading={agent.loading}
             open={open}
             activeTabIsAi={activeTab === 'ai'}
-            onSubmitPrompt={agent.handleComposerSubmit}
+            onSubmitPrompt={handleComposerSubmitAndScroll}
             onStopStreaming={agent.stopStreaming}
           />
 

@@ -4,6 +4,9 @@
  * `server.ts` and `src/features/agent/directAgentTools.ts` so web and desktop builds
  * share full tool parity with zero duplication.
  */
+import { MENTOR_OPEN_AI_TOOL_DEFS, runMentorCodeTool } from './mentorCodeTools';
+
+export { MENTOR_OPEN_AI_TOOL_DEFS, runMentorCodeTool };
 
 export interface SharedWorkspaceFile {
   path: string;
@@ -199,6 +202,7 @@ export const EXTRA_OPEN_AI_TOOL_DEFS = [
       },
     },
   },
+  ...MENTOR_OPEN_AI_TOOL_DEFS,
 ] as const;
 
 function findFile(files: SharedWorkspaceFile[], rawPath: string): SharedWorkspaceFile | undefined {
@@ -410,6 +414,6 @@ export function runExtraWorkspaceTool(
     case 'suggest_code_change':
       return runSuggestCodeChange(args);
     default:
-      return null;
+      return runMentorCodeTool(files, name, args);
   }
 }

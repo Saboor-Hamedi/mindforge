@@ -5,11 +5,15 @@
  */
 import React, { useState } from 'react';
 import {
+  BookOpen,
   ChevronDown,
   ChevronRight,
   Database,
   FileCode2,
+  FlaskConical,
+  Gauge,
   GitCompare,
+  Network,
   Search,
   Sparkles,
   Stethoscope,
@@ -26,7 +30,17 @@ export interface AgentToolEvent {
 function toolIcon(label: string, color: string) {
   const l = label.toLowerCase();
   if (l.includes('sql') || l.includes('schema')) return <Database className="h-3 w-3 shrink-0" style={{ color }} />;
-  if (l.includes('dep') || l.includes('import')) return <Waypoints className="h-3 w-3 shrink-0" style={{ color }} />;
+  if (l.includes('architect')) return <Network className="h-3 w-3 shrink-0" style={{ color }} />;
+  if (l.includes('trace') || l.includes('flow') || l.includes('dep') || l.includes('import')) {
+    return <Waypoints className="h-3 w-3 shrink-0" style={{ color }} />;
+  }
+  if (l.includes('role') || l.includes('definition') || l.includes('brain')) {
+    return <BookOpen className="h-3 w-3 shrink-0" style={{ color }} />;
+  }
+  if (l.includes('complex')) return <Gauge className="h-3 w-3 shrink-0" style={{ color }} />;
+  if (l.includes('test map') || l.includes('coverage')) {
+    return <FlaskConical className="h-3 w-3 shrink-0" style={{ color }} />;
+  }
   if (l.includes('compare')) return <GitCompare className="h-3 w-3 shrink-0" style={{ color }} />;
   if (l.includes('diagnos') || l.includes('hotspot')) {
     return <Stethoscope className="h-3 w-3 shrink-0" style={{ color }} />;

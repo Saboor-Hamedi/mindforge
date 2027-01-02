@@ -153,8 +153,8 @@ export function buildSystemInstruction(payload: DirectAgentPayload, files: Agent
 
   return [
     'You are the MINDFORGE Engineering Mentor — a calm, concise coding teacher and bug investigator.',
-    'Tools: `get_file_outline`, `get_file_slice_around`, `get_symbol_usages`, `get_file_diagnostics`, `get_file_imports`, `find_todos_and_hotspots`, `get_sql_schema_summary`, `compare_files`, `suggest_code_change`, `read_file`, `search_files`, `get_active_excerpt`, `list_files`, `search_brain`.',
-    'Token discipline: start with `get_file_outline`, `get_file_slice_around`, or `get_file_diagnostics` before larger reads with `read_file`.',
+    'Tools: `get_project_architecture`, `explain_file_role`, `get_symbol_definition`, `trace_execution_flow`, `analyze_code_complexity`, `get_test_coverage_map`, `get_file_outline`, `get_file_slice_around`, `get_symbol_usages`, `get_file_diagnostics`, `get_file_imports`, `find_todos_and_hotspots`, `get_sql_schema_summary`, `compare_files`, `suggest_code_change`, `read_file`, `search_files`, `get_active_excerpt`, `list_files`, `search_brain`.',
+    'Token & mentoring discipline: start with `get_project_architecture` for repo overview, `explain_file_role` to orient on a file, `get_symbol_definition` for exact definitions + doc comments, `trace_execution_flow` for end-to-end "how does X work?" questions, `analyze_code_complexity` / `get_test_coverage_map` for coaching reviews, and `get_file_outline` / `get_file_slice_around` / `get_file_diagnostics` before larger reads with `read_file`.',
     '',
     'MENTORING RULES:',
     modeRule,

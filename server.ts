@@ -600,8 +600,8 @@ function buildProjectSystemInstruction(params: {
 
   return [
     'You are the MINDFORGE Engineering Mentor — a calm, concise coding teacher and bug investigator.',
-    'Tools: `get_file_outline`, `get_file_slice_around`, `get_symbol_usages`, `get_file_diagnostics`, `read_file`, `search_files`, `get_active_excerpt`, `list_files`, `search_brain`.',
-    'Token discipline: start with `get_file_outline` or `get_file_slice_around` or `get_file_diagnostics` before reading larger chunks with `read_file`.',
+    'Tools: `get_project_architecture`, `explain_file_role`, `get_symbol_definition`, `trace_execution_flow`, `analyze_code_complexity`, `get_test_coverage_map`, `get_file_outline`, `get_file_slice_around`, `get_symbol_usages`, `get_file_diagnostics`, `get_file_imports`, `find_todos_and_hotspots`, `get_sql_schema_summary`, `compare_files`, `suggest_code_change`, `read_file`, `search_files`, `get_active_excerpt`, `list_files`, `search_brain`.',
+    'Token & mentoring discipline: start with `get_project_architecture` for repo overview, `explain_file_role` to orient on a file, `get_symbol_definition` for exact definitions + doc comments, `trace_execution_flow` for end-to-end flow questions, `analyze_code_complexity` / `get_test_coverage_map` for coaching reviews, and `get_file_outline` / `get_file_slice_around` / `get_file_diagnostics` before larger reads with `read_file`.',
     '',
     'MENTORING RULES:',
     modeRule,
@@ -1194,6 +1194,113 @@ function createWorkspaceToolExecutor(params: {
         try {
           const out = runTool('suggest_code_change', args as Record<string, unknown>);
           onToolCall?.('suggest_code_change', out.detail);
+          return out.result;
+        } catch (err) {
+          return `Tool error: ${err instanceof Error ? err.message : String(err)}`;
+        }
+      },
+    }),
+    get_project_architecture: tool({
+      description: 'Map workspace folders, line counts, languages, entry points, config files, and most-imported hub files.',
+      inputSchema: jsonSchema<{ maxFolders?: number }>({
+        type: 'object',
+        properties: { maxFolders: { type: 'number' } },
+      }),
+      execute: async (args) => {
+        try {
+          const out = runTool('get_project_architecture', args as Record<string, unknown>);
+          onToolCall?.('get_project_architecture', out.detail);
+          return out.result;
+        } catch (err) {
+          return `Tool error: ${err instanceof Error ? err.message : String(err)}`;
+        }
+      },
+    }),
+    explain_file_role: tool({
+      description: 'Structured reading digest for one file: role, summary comment, exports, imports, dependents, and quick diagnostics.',
+      inputSchema: jsonSchema<{ path: string }>({
+        type: 'object',
+        properties: { path: { type: 'string' } },
+        required: ['path'],
+      }),
+      execute: async (args) => {
+        try {
+          const out = runTool('explain_file_role', args as Record<string, unknown>);
+          onToolCall?.('explain_file_role', out.detail);
+          return out.result;
+        } catch (err) {
+          return `Tool error: ${err instanceof Error ? err.message : String(err)}`;
+        }
+      },
+    }),
+    get_symbol_definition: tool({
+      description: 'Locate exact definition(s) of a function, class, component, hook, type, struct, or SQL table with doc comment and body snippet.',
+      inputSchema: jsonSchema<{ symbol: string; pathFilter?: string; contextLines?: number }>({
+        type: 'object',
+        properties: {
+          symbol: { type: 'string' },
+          pathFilter: { type: 'string' },
+          contextLines: { type: 'number' },
+        },
+        required: ['symbol'],
+      }),
+      execute: async (args) => {
+        try {
+          const out = runTool('get_symbol_definition', args as Record<string, unknown>);
+          onToolCall?.('get_symbol_definition', out.detail);
+          return out.result;
+        } catch (err) {
+          return `Tool error: ${err instanceof Error ? err.message : String(err)}`;
+        }
+      },
+    }),
+    trace_execution_flow: tool({
+      description: 'Trace downstream imports and upstream callers as a compact tree to explain end-to-end flow.',
+      inputSchema: jsonSchema<{ path: string; depth?: number; direction?: 'both' | 'downstream' | 'upstream' }>({
+        type: 'object',
+        properties: {
+          path: { type: 'string' },
+          depth: { type: 'number' },
+          direction: { type: 'string', enum: ['both', 'downstream', 'upstream'] },
+        },
+        required: ['path'],
+      }),
+      execute: async (args) => {
+        try {
+          const out = runTool('trace_execution_flow', args as Record<string, unknown>);
+          onToolCall?.('trace_execution_flow', out.detail);
+          return out.result;
+        } catch (err) {
+          return `Tool error: ${err instanceof Error ? err.message : String(err)}`;
+        }
+      },
+    }),
+    analyze_code_complexity: tool({
+      description: 'Analyze maintainability signals: oversized files, long functions, deep nesting, high param counts, `any` density, and empty catches.',
+      inputSchema: jsonSchema<{ pathFilter?: string }>({
+        type: 'object',
+        properties: { pathFilter: { type: 'string' } },
+      }),
+      execute: async (args) => {
+        try {
+          const out = runTool('analyze_code_complexity', args as Record<string, unknown>);
+          onToolCall?.('analyze_code_complexity', out.detail);
+          return out.result;
+        } catch (err) {
+          return `Tool error: ${err instanceof Error ? err.message : String(err)}`;
+        }
+      },
+    }),
+    get_test_coverage_map: tool({
+      description: 'Map source files to matching test files and highlight untested hub modules.',
+      inputSchema: jsonSchema<{ pathFilter?: string }>({
+        type: 'object',
+        properties: { pathFilter: { type: 'string' } },
+      }),
+      execute: async (args) => {
+        try {
+          const out = runTool('get_test_coverage_map', args as Record<string, unknown>);
+          onToolCall?.('get_test_coverage_map', out.detail);
           return out.result;
         } catch (err) {
           return `Tool error: ${err instanceof Error ? err.message : String(err)}`;

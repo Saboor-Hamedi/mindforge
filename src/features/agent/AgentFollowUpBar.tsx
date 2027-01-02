@@ -18,14 +18,16 @@ export const AgentFollowUpBar: React.FC<AgentFollowUpBarProps> = React.memo(
   ({ palette, activeFileName, onSelectPrompt }) => {
     const actions = [
       {
-        label: 'Check dependencies',
+        label: 'Trace flow',
         prompt: activeFileName
-          ? `Use get_file_imports on ${activeFileName} and explain its dependencies and dependents clearly.`
-          : 'Trace the key imports and module dependencies across this project.',
+          ? `Use trace_execution_flow and explain_file_role on ${activeFileName} to walk me through how it connects end-to-end.`
+          : 'Use get_project_architecture to map this project and explain the main entry points and hubs.',
       },
       {
-        label: 'Find hotspots',
-        prompt: 'Use find_todos_and_hotspots to scan the workspace and summarize the top issues worth fixing first.',
+        label: 'Review complexity',
+        prompt: activeFileName
+          ? `Use analyze_code_complexity on ${activeFileName} and coach me on the highest-impact improvement.`
+          : 'Use find_todos_and_hotspots and analyze_code_complexity to summarize the top issues worth fixing first.',
       },
       {
         label: 'Suggest a focused edit',
