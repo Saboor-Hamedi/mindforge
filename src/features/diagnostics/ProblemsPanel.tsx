@@ -27,6 +27,9 @@ export interface ProblemsPanelProps {
   sqlDialect?: 'postgresql' | 'mysql' | 'mariadb' | 'sqlite';
   onJumpToProblem: (fileId: string, offset: number) => void;
   onClose: () => void;
+  /** When embedded inside the unified Terminal drawer, omit outer rounded frame & close button. */
+  embedded?: boolean;
+  onCountChange?: (total: number) => void;
 }
 
 type SeverityFilter = 'all' | 'error' | 'warning';
@@ -39,6 +42,8 @@ export const ProblemsPanel: React.FC<ProblemsPanelProps> = ({
   sqlDialect = 'postgresql',
   onJumpToProblem,
   onClose,
+  embedded = false,
+  onCountChange,
 }) => {
   const [filter, setFilter] = useState<SeverityFilter>('all');
   const [query, setQuery] = useState('');
@@ -58,11 +63,14 @@ export const ProblemsPanel: React.FC<ProblemsPanelProps> = ({
     const seq = ++reqSeqRef.current;
     const timer = window.setTimeout(() => {
       void scanWorkspaceDiagnosticsAsync(files, { enableRuff, sqlDialect }).then((next) => {
-        if (reqSeqRef.current === seq) setReport(next);
+        if (reqSeqRef.current === seq) {
+          setReport(next);
+          onCountChange?.(next.errorCount + next.warningCount);
+        }
       });
     }, 45);
     return () => window.clearTimeout(timer);
-  }, [open, files, enableRuff, sqlDialect]);
+  }, [open, files, enableRuff, sqlDialect, onCountChange]);
 
   const fileMap = useMemo(() => {
     const map = new Map<string, FileWithPath>();
@@ -92,10 +100,16 @@ export const ProblemsPanel: React.FC<ProblemsPanelProps> = ({
   return (
     <div
       data-problems-panel="true"
-      className="mt-1.5 flex h-[220px] shrink-0 flex-col overflow-hidden rounded-[6px]"
+      className={
+        embedded
+          ? 'flex min-h-0 flex-1 flex-col overflow-hidden'
+          : 'mt-1.5 flex h-[220px] shrink-0 flex-col overflow-hidden rounded-[6px]'
+      }
       style={{
-        backgroundColor: palette.sidebarBg,
-        boxShadow: `0 8px 24px -8px rgba(0, 0, 0, 0.42), 0 0 0 1px ${hexWithAlpha(palette.border, 0.28)}`,
+        backgroundColor: embedded ? palette.bg : palette.sidebarBg,
+        boxShadow: embedded
+          ? undefined
+          : `0 8px 24px -8px rgba(0, 0, 0, 0.42), 0 0 0 1px ${hexWithAlpha(palette.border, 0.28)}`,
         fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
       }}
     >
@@ -165,15 +179,17 @@ export const ProblemsPanel: React.FC<ProblemsPanelProps> = ({
               </button>
             )}
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            title="Close Problems panel"
-            className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[4px] opacity-70 transition-colors hover:bg-[var(--mf-hover)] hover:opacity-100"
-            style={{ color: palette.muted }}
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
+          {!embedded && (
+            <button
+              type="button"
+              onClick={onClose}
+              title="Close Problems panel"
+              className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[4px] opacity-70 transition-colors hover:bg-[var(--mf-hover)] hover:opacity-100"
+              style={{ color: palette.muted }}
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
         </div>
       </div>
 

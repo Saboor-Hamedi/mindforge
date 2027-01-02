@@ -36,8 +36,6 @@ export interface TerminalHeaderBarProps {
   activeSession: TerminalSessionConfig;
   activeProfileId?: string;
   activeRuntime: RuntimeSessionState;
-  displayCwd: string;
-  displayBranch?: string;
   profileSummary: string;
   isRunningPython: boolean;
   onStopActive: () => void;
@@ -61,6 +59,9 @@ export interface TerminalHeaderBarProps {
   isMaximized: boolean;
   onToggleMaximized: () => void;
   onClose: () => void;
+  activeTab?: 'terminal' | 'problems';
+  onSelectTab?: (tab: 'terminal' | 'problems') => void;
+  problemCount?: number;
 }
 
 export const TerminalHeaderBar: React.FC<TerminalHeaderBarProps> = ({
@@ -70,8 +71,6 @@ export const TerminalHeaderBar: React.FC<TerminalHeaderBarProps> = ({
   activeSession,
   activeProfileId: _activeProfileId,
   activeRuntime,
-  displayCwd,
-  displayBranch,
   profileSummary,
   isRunningPython,
   onStopActive,
@@ -95,6 +94,9 @@ export const TerminalHeaderBar: React.FC<TerminalHeaderBarProps> = ({
   isMaximized,
   onToggleMaximized,
   onClose,
+  activeTab = 'terminal',
+  onSelectTab,
+  problemCount = 0,
 }) => {
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const chevronBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -113,22 +115,55 @@ export const TerminalHeaderBar: React.FC<TerminalHeaderBarProps> = ({
       }}
     >
       <div className="flex min-w-0 items-center gap-0.5">
+        {/* Sessions toggle button — only relevant on the Terminal tab */}
+        {activeTab === 'terminal' && (
+          <button
+            type="button"
+            onClick={onToggleSessions}
+            data-tooltip={sessionsOpen ? 'Hide sessions' : 'Show sessions'}
+            className="mr-1 flex h-6 w-6 cursor-pointer items-center justify-center rounded-[4px] transition-colors hover:bg-[var(--mf-hover)]"
+            style={{
+              backgroundColor: sessionsOpen ? hexWithAlpha(palette.text, 0.06) : 'transparent',
+              color: sessionsOpen ? palette.text : palette.muted,
+            }}
+          >
+            <PanelLeft className="h-3.5 w-3.5" />
+          </button>
+        )}
+
+        {onSelectTab && (
+          <button
+            type="button"
+            onClick={() => onSelectTab('problems')}
+            className="relative flex h-8 cursor-pointer items-center gap-1.5 px-2.5 text-[11px] font-medium transition-colors hover:bg-[var(--mf-hover)]"
+            style={{ color: activeTab === 'problems' ? palette.text : palette.muted }}
+          >
+            <span>Problems</span>
+            {problemCount > 0 && (
+              <span
+                className="rounded-full px-1.5 py-0 font-mono text-[9.5px] leading-[15px] tabular-nums"
+                style={{
+                  backgroundColor: hexWithAlpha('#FBBF24', 0.18),
+                  color: '#FBBF24',
+                }}
+              >
+                {problemCount}
+              </span>
+            )}
+            {activeTab === 'problems' && (
+              <span
+                className="absolute right-2 bottom-0 left-2 h-[1.5px] rounded-full"
+                style={{ backgroundColor: palette.accent }}
+              />
+            )}
+          </button>
+        )}
+
         <button
           type="button"
-          onClick={onToggleSessions}
-          data-tooltip={sessionsOpen ? 'Hide sessions' : 'Show sessions'}
-          className="mr-1 flex h-6 w-6 cursor-pointer items-center justify-center rounded-[4px] transition-colors hover:bg-[var(--mf-hover)]"
-          style={{
-            backgroundColor: sessionsOpen ? hexWithAlpha(palette.text, 0.06) : 'transparent',
-            color: sessionsOpen ? palette.text : palette.muted,
-          }}
-        >
-          <PanelLeft className="h-3.5 w-3.5" />
-        </button>
-
-        <div
-          className="relative flex h-8 items-center gap-1.5 px-2 font-medium"
-          style={{ color: palette.text }}
+          onClick={() => onSelectTab?.('terminal')}
+          className="relative flex h-8 cursor-pointer items-center gap-1.5 px-2.5 text-[11px] font-medium transition-colors hover:bg-[var(--mf-hover)]"
+          style={{ color: activeTab === 'terminal' ? palette.text : palette.muted }}
           title={profileSummary}
         >
           <TerminalIcon
@@ -136,11 +171,13 @@ export const TerminalHeaderBar: React.FC<TerminalHeaderBarProps> = ({
             style={{ color: activeSession.color }}
           />
           <span className="truncate">{activeSession.name}</span>
-          <span
-            className="absolute right-2 bottom-0 left-2 h-[1.5px] rounded-full"
-            style={{ backgroundColor: activeSession.color }}
-          />
-        </div>
+          {activeTab === 'terminal' && (
+            <span
+              className="absolute right-2 bottom-0 left-2 h-[1.5px] rounded-full"
+              style={{ backgroundColor: activeSession.color }}
+            />
+          )}
+        </button>
       </div>
 
       <div className="flex shrink-0 items-center gap-1">

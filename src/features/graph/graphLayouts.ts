@@ -257,100 +257,103 @@ export function computeRadialSectorLayout(
   secondaryConnected.sort(byFolderAndDeg);
   orphans.sort(byFolderAndDeg);
 
-  // Bucket primary connected nodes by BFS depth
+  // Cap BFS radial depth to 4 crisp architectural shells so deep import chains never force
+  // tiny 9% zoom-outs or 13 overlapping rings on large codebases.
+  const MAX_RADIAL_DEPTH = 4;
   const depthBuckets: number[][] = [];
   for (let i = 1; i < order.length; i++) {
     const u = order[i];
-    const d = depth[u];
+    const d = Math.min(MAX_RADIAL_DEPTH, depth[u]);
     while (depthBuckets.length < d) depthBuckets.push([]);
     depthBuckets[d - 1].push(u);
+    depth[u] = d;
   }
 
-  // Compute adaptive ring radii so each ring has generous clearance from center (0,0) and neighbors
-  const nodeArcSpacing = count > 250 ? 68 : count > 80 ? 78 : 94;
-  const minRingGap = count > 250 ? 128 : count > 80 ? 142 : 158;
+  const shellLabels = ['Core', 'Modules', 'Features', 'Utilities'];
+  const nodeArcSpacing = count > 300 ? 58 : count > 100 ? 70 : 88;
+  const minRingGap = count > 300 ? 155 : count > 100 ? 165 : 170;
   const ringRadii: number[] = [0];
   let prevR = 0;
   for (let d = 0; d < depthBuckets.length; d++) {
     const ringNodes = depthBuckets[d];
-    const minFromGap = d === 0 ? Math.max(210, minRingGap + 56) : prevR + minRingGap;
+    const minFromGap = d === 0 ? Math.max(195, minRingGap + 40) : prevR + minRingGap;
     const minFromCirc = (ringNodes.length * nodeArcSpacing) / (2 * Math.PI);
     const r = Math.max(minFromGap, minFromCirc);
     ringRadii.push(r);
     prevR = r;
     radialRings.push({
       radius: r,
-      label: d === 0 ? 'Direct Imports' : `Depth ${d + 1}`,
+      label: shellLabels[d] ?? `Tier ${d + 1}`,
       count: ringNodes.length,
     });
   }
 
-  // Assign angular wedges top-down so every child stays directly behind its parent
-  const angleStart = new Float32Array(count);
-  const angleEnd = new Float32Array(count);
-  angleStart[entryIdx] = -Math.PI / 2;
-  angleEnd[entryIdx] = -Math.PI / 2 + Math.PI * 2;
+  // Assign evenly-spaced angular positions per shell preserving subtree sector order
+  // so nodes never bunch into tight radial caterpillar clumps.
+  const angleByNode = new Float32Array(count);
+  angleByNode[entryIdx] = -Math.PI / 2;
 
-  for (let i = 0; i < order.length; i++) {
-    const u = order[i];
-    const kids = children[u];
-    if (kids.length === 0) continue;
-
-    const a0 = angleStart[u];
-    const span = angleEnd[u] - a0;
-
-    let totalEffW = 0;
-    const effW = new Float32Array(kids.length);
-    for (let k = 0; k < kids.length; k++) {
-      const w = Math.pow(Math.max(1, weight[kids[k]]), 0.72);
-      effW[k] = w;
-      totalEffW += w;
-    }
-
-    let cursor = a0;
-    for (let k = 0; k < kids.length; k++) {
-      const v = kids[k];
-      const slice = (effW[k] / totalEffW) * span;
-      angleStart[v] = cursor;
-      angleEnd[v] = cursor + slice;
-      const mid = cursor + slice * 0.5;
-      const r = ringRadii[depth[v]];
-      tx[v] = Math.cos(mid) * r;
-      ty[v] = Math.sin(mid) * r;
-      cursor += slice;
+  for (let d = 0; d < depthBuckets.length; d++) {
+    const ringNodes = depthBuckets[d];
+    if (ringNodes.length === 0) continue;
+    // Sort nodes on this ring by their parent's angle (and folder tie-break) to keep edges clean
+    ringNodes.sort((a, b) => {
+      const pa = parent[a];
+      const pb = parent[b];
+      const aa = pa >= 0 ? angleByNode[pa] : 0;
+      const ab = pb >= 0 ? angleByNode[pb] : 0;
+      if (Math.abs(aa - ab) > 0.001) return aa - ab;
+      const fa = g.nodes[a].parentId ?? '';
+      const fb = g.nodes[b].parentId ?? '';
+      if (fa !== fb) return fa.localeCompare(fb);
+      return g.nodes[b].degree - g.nodes[a].degree;
+    });
+    const r = ringRadii[d + 1];
+    const phase = d * 0.29 - Math.PI / 2;
+    const step = (Math.PI * 2) / ringNodes.length;
+    for (let k = 0; k < ringNodes.length; k++) {
+      const u = ringNodes[k];
+      const ang = phase + k * step;
+      angleByNode[u] = ang;
+      tx[u] = Math.cos(ang) * r;
+      ty[u] = Math.sin(ang) * r;
     }
   }
 
-  // Place disconnected connected-components on dedicated outer shell(s)
-  const placeOuterShells = (indices: number[], baseLabel: string, arcSpacing: number, gapAdd: number) => {
+  // Spread disconnected components & standalone orphans cleanly across balanced multi-ring orbits
+  // (never cramming 200+ orphans onto one dense outer ring).
+  const placeOuterShells = (indices: number[], baseLabel: string, maxPerRing: number, gapAdd: number) => {
     if (indices.length === 0) return;
     let cursor = 0;
     let shellIdx = 0;
     while (cursor < indices.length) {
-      const desiredR = prevR + (shellIdx === 0 ? gapAdd : 122);
-      const maxOnRing = Math.max(10, Math.floor((2 * Math.PI * desiredR) / arcSpacing));
-      const take = Math.min(indices.length - cursor, maxOnRing);
-      const r = Math.max(desiredR, (take * arcSpacing) / (2 * Math.PI));
-      const phase = shellIdx * 0.37 - Math.PI / 2;
+      const remaining = indices.length - cursor;
+      const take = Math.min(remaining, maxPerRing);
+      const minSpacing = count > 300 ? 64 : 74;
+      const desiredR = prevR + (shellIdx === 0 ? gapAdd : 135);
+      const r = Math.max(desiredR, (take * minSpacing) / (2 * Math.PI));
+      const phase = shellIdx * 0.41 - Math.PI / 2;
       for (let k = 0; k < take; k++) {
         const ang = (k / take) * Math.PI * 2 + phase;
         const idx = indices[cursor + k];
         tx[idx] = Math.cos(ang) * r;
         ty[idx] = Math.sin(ang) * r;
       }
-      radialRings.push({
-        radius: r,
-        label: shellIdx === 0 ? baseLabel : `${baseLabel} ${shellIdx + 1}`,
-        count: take,
-      });
+      if (shellIdx === 0) {
+        radialRings.push({
+          radius: r,
+          label: baseLabel,
+          count: indices.length,
+        });
+      }
       prevR = r;
       cursor += take;
       shellIdx++;
     }
   };
 
-  placeOuterShells(secondaryConnected, 'Other Modules', nodeArcSpacing * 0.94, 155);
-  placeOuterShells(orphans, 'Standalone', Math.max(54, nodeArcSpacing * 0.8), 145);
+  placeOuterShells(secondaryConnected, 'Other Modules', 48, 175);
+  placeOuterShells(orphans, 'Standalone', 64, 165);
 
   return { tx, ty, radialRings, layerBands };
 }

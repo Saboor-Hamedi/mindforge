@@ -1,38 +1,8 @@
-/* Unified, icon-free global pulse loader shared across MindForge IDE */
+/* Classic, minimal, glow-free hairline spinner shared across MindForge IDE */
 
-@keyframes mf-screenloader-ripple {
-  0% {
-    transform: translate(-50%, -50%) scale(0.55);
-    opacity: 0;
-  }
-  24% {
-    opacity: 0.9;
-  }
-  100% {
-    transform: translate(-50%, -50%) scale(1.65);
-    opacity: 0;
-  }
-}
-
-@keyframes mf-screenloader-core {
-  0%, 100% {
-    transform: translate(-50%, -50%) scale(0.92);
-    opacity: 0.7;
-  }
-  50% {
-    transform: translate(-50%, -50%) scale(1.06);
-    opacity: 1;
-  }
-}
-
-@keyframes mf-screenloader-dot {
-  0%, 80%, 100% {
-    opacity: 0.28;
-    transform: scale(0.76);
-  }
-  40% {
-    opacity: 1;
-    transform: scale(1.12);
+@keyframes mf-screenloader-spin {
+  to {
+    transform: rotate(360deg);
   }
 }
 
@@ -49,60 +19,19 @@
   user-select: none;
 }
 
-.mf-screenloader__pulse {
-  position: relative;
-  width: 120px;
-  height: 120px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  pointer-events: none;
-}
-
-.mf-screenloader__ring {
-  position: absolute;
-  top: 50%;
-  left: 50%;
+.mf-screenloader__spinner {
+  display: block;
+  width: 22px;
+  height: 22px;
   border-radius: 999px;
-  will-change: transform, opacity;
+  border: 1.75px solid var(--mf-loader-ring-soft, rgba(148, 163, 184, 0.22));
+  border-top-color: var(--mf-loader-accent, rgba(148, 163, 184, 0.85));
+  animation: mf-screenloader-spin 0.72s linear infinite;
+  will-change: transform;
 }
 
-.mf-screenloader__ring--outer {
-  width: 84px;
-  height: 84px;
-  border: 1px solid var(--mf-loader-ring, rgba(99, 102, 241, 0.28));
-  animation: mf-screenloader-ripple 2.1s cubic-bezier(0.22, 0.61, 0.36, 1) infinite;
-}
-
-.mf-screenloader__ring--mid {
-  width: 84px;
-  height: 84px;
-  border: 1px solid var(--mf-loader-ring, rgba(99, 102, 241, 0.28));
-  animation: mf-screenloader-ripple 2.1s cubic-bezier(0.22, 0.61, 0.36, 1) 0.7s infinite;
-}
-
-.mf-screenloader__ring--inner {
-  width: 56px;
-  height: 56px;
-  border: 1px solid var(--mf-loader-ring-soft, rgba(148, 163, 184, 0.14));
-  background: radial-gradient(circle, var(--mf-loader-ring, rgba(99, 102, 241, 0.14)) 0%, transparent 72%);
-  animation: mf-screenloader-core 2.1s ease-in-out infinite;
-}
-
-.mf-screenloader__dots {
-  position: relative;
-  z-index: 2;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
-}
-
-.mf-screenloader__dot {
-  width: 5.5px;
-  height: 5.5px;
-  border-radius: 999px;
-  background-color: var(--mf-loader-accent, var(--mf-loader-dot, rgba(148, 163, 184, 0.7)));
-  animation: mf-screenloader-dot 1.25s ease-in-out infinite;
-  will-change: transform, opacity;
+@media (prefers-reduced-motion: reduce) {
+  .mf-screenloader__spinner {
+    animation-duration: 2.2s;
+  }
 }

@@ -24,6 +24,10 @@ interface EditorTabBarProps {
   activeFileId: string | null;
   appMode: AppMode;
   showTabs: boolean;
+  tabClosePosition?: 'right' | 'left';
+  tabStyle?: 'minimal' | 'elevated';
+  tabShowHover?: boolean;
+  tabSelectableTitle?: boolean;
   savedBaselines: Record<string, string>;
   closedTabsCount: number;
   palette: ThemePalette;
@@ -53,6 +57,10 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = React.memo(({
   activeFileId,
   appMode,
   showTabs,
+  tabClosePosition = 'right',
+  tabStyle = 'elevated',
+  tabShowHover = true,
+  tabSelectableTitle = false,
   savedBaselines,
   closedTabsCount,
   palette,
@@ -427,6 +435,10 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = React.memo(({
                   dragTranslateX={isBeingDragged ? dragTranslateX : 0}
                   iconTheme={iconTheme}
                   palette={palette}
+                  closePosition={tabClosePosition}
+                  tabStyle={tabStyle}
+                  showHover={tabShowHover}
+                  selectableTitle={tabSelectableTitle}
                   registerEl={registerTabEl}
                   onPointerDown={startTabPointerDrag}
                   onSelect={handleSelectTabSafe}

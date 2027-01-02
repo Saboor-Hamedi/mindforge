@@ -413,6 +413,7 @@ export const Setting: React.FC<SettingProps> = React.memo(({
               setQuickSearch('');
               setTab(nextTab);
             }}
+            onOpenMarketplace={onOpenMarketplace}
           />
         }
         sidebarFooter={

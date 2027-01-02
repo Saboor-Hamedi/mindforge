@@ -22,3 +22,13 @@ description: Core engineering, performance, modularity, and UX rules for MindFor
    - Views opened as tabs (e.g., Knowledge Graph) behave like real tabs and must not close on `Escape`.
    - Searchable lists, docs, commands, and keymaps must support immediate `ArrowUp` / `ArrowDown` / `Enter` / `Escape` navigation right on open.
    - Support VS Code-compatible workflows (live disk updates, JSONC diagnostics, and direct VS Code settings/keybindings import).
+
+5. **System Identity: Universal Neovim + VS Code Hybrid IDE**
+   - Treat MindForge as an advanced, language-agnostic IDE supporting all languages, extensions/plugins, and live configuration via both Neovim (`init.lua`, `require()`, Vim motions, Ex commands) and VS Code workflows (`settings.json`, `keybindings.json`, JSONC diagnostics, direct import).
+   - Register every new `:command` across `useCommandExecutor.ts`, `COMMAND_CATALOG` (`src/utils/commands.ts`), and `EXTRA_COMMANDS` (`src/features/commandPalette/paletteItems.ts`) with valid `CommandDoc['category']` values (`Files`, `Tools`, `Neovim & Lua`, `Appearance`, `Views`).
+   - Every Vim write command (`:w`, `:wq`, `:x`, `:wa`, `:wqa`, `:xa`) must persist real workspace files via `fsWriteTextFile` and update `savedBaselines`; `:wq` / `:x` closes only the active tab, while `:wa` / `:wqa` / `:xa` operate on all open workspace files.
+
+6. **Scalable Indexing & Silent Mentor Knowledge Base**
+   - Design all workspace and documentation indexing (`brain/` / FTS5 / Web Workers) to scale smoothly to **thousands of files** with incremental updates, caching, and zero main-thread blocking.
+   - The `brain/` docs power the AI Mentor's understanding of MindForge configuration, shortcuts, plugins, and workflows. The Mentor retrieves from them **silently** and explains how to configure/use the app directly — **never** mentioning "the brain", `brain/`, or internal documentation filenames/paths to the user.
+   - Keep UI restrained and crisp: avoid duplicate status badges on the same row and cap Release Notes sidebars to the latest 10 releases.

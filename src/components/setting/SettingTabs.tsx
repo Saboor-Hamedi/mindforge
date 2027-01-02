@@ -4,6 +4,7 @@
  * rounded-[5px] selection states and live summary labels.
  */
 import React from 'react';
+import { Blocks } from 'lucide-react';
 import { AppSettings, ThemePalette } from '../../types';
 import { hexWithAlpha } from '../../data/themes';
 import { SettingNavItem, SettingTabId } from './SettingTypes';
@@ -16,6 +17,7 @@ interface SettingTabsProps {
   settings: AppSettings;
   palette: ThemePalette;
   onSelectTab: (tab: SettingTabId) => void;
+  onOpenMarketplace?: () => void;
 }
 
 const GROUPS: Array<SettingNavItem['group']> = ['Preferences', 'Integrations & System'];
@@ -27,6 +29,7 @@ export const SettingTabs: React.FC<SettingTabsProps> = ({
   settings,
   palette,
   onSelectTab,
+  onOpenMarketplace,
 }) => {
   const getSummary = (id: SettingTabId): string => {
     switch (id) {
@@ -117,6 +120,29 @@ export const SettingTabs: React.FC<SettingTabsProps> = ({
           </div>
         );
       })}
+      {onOpenMarketplace && (
+        <div
+          className="mt-auto px-2 py-2"
+          style={{ borderTop: `1px solid ${hexWithAlpha(palette.border, 0.24)}` }}
+        >
+          <button
+            type="button"
+            onClick={onOpenMarketplace}
+            className="flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-[5px] px-2.5 text-left transition-colors hover:bg-[var(--mf-hover)]"
+            style={{ color: hexWithAlpha(palette.text, 0.78) }}
+          >
+            <span
+              className="flex h-4 w-4 shrink-0 items-center justify-center"
+              style={{ color: hexWithAlpha(palette.muted, 0.85) }}
+            >
+              <Blocks className="h-3.5 w-3.5" />
+            </span>
+            <span className="min-w-0 flex-1 truncate text-[12.5px] font-medium">
+              Extensions
+            </span>
+          </button>
+        </div>
+      )}
     </nav>
   );
 };

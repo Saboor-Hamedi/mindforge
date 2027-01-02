@@ -24,6 +24,7 @@ import { isTauriRuntime } from '../utils/tauriBridge';
 import { TerminalHeaderBar } from '../features/terminal/TerminalHeaderBar';
 import { type XtermRestartRequest } from '../features/terminal/XtermPtyPane';
 import { TerminalPanesViewport } from '../features/terminal/TerminalPanesViewport';
+import { ProblemsPanel } from '../features/diagnostics/ProblemsPanel';
 import { useTerminalResizeHandlers } from '../features/terminal/useTerminalResizeHandlers';
 import { useTerminalSessionActions } from '../features/terminal/useTerminalSessionActions';
 import { MenuEntry } from './ui';
@@ -34,7 +35,6 @@ import {
   SESSIONS_STORAGE_KEY,
   TerminalEntry,
   closeRemoteTerminalSession,
-  formatShortCwd,
   getSessionsForWorkspace,
   getTerminalWorkspaceKey,
   loadSavedPrefs,
@@ -104,7 +104,7 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
   onKillAllTerminals,
   onOpenTerminalSettings,
   panelVisible = true,
-  files: _files,
+  files,
   palette,
   fontFamily,
   fontSize = 13,
@@ -190,6 +190,19 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
   const [isMaximized, setIsMaximized] = useState(false);
   const [sessionsOpen, setSessionsOpen] = useState<boolean>(initialPrefs.sessionsOpen);
   const [sessionsWidth, setSessionsWidth] = useState<number>(initialPrefs.sessionsWidth);
+  const [activeTab, setActiveTab] = useState<'terminal' | 'problems'>(
+    initialPrefs.activeTab === 'problems' ? 'problems' : 'terminal'
+  );
+  const [problemCount, setProblemCount] = useState(0);
+
+  useEffect(() => {
+    const onShowProblemsTab = (ev: Event) => {
+      const explicit = (ev as CustomEvent<{ open?: boolean }>).detail?.open;
+      setActiveTab((prev) => (explicit === false ? 'terminal' : prev === 'problems' && explicit === undefined ? 'terminal' : 'problems'));
+    };
+    window.addEventListener('mindforge:toggle-problems', onShowProblemsTab);
+    return () => window.removeEventListener('mindforge:toggle-problems', onShowProblemsTab);
+  }, []);
 
   // Rename / context menu / color picker state
   const [renamingId, setRenamingId] = useState<string | null>(null);
@@ -314,8 +327,9 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
       panelHeight,
       sessionsOpen,
       sessionsWidth,
+      activeTab,
     });
-  }, [activeSessionId, activeWorkspaceKey, visibleSessions, panelHeight, sessionsOpen, sessionsWidth]);
+  }, [activeSessionId, activeWorkspaceKey, visibleSessions, panelHeight, sessionsOpen, sessionsWidth, activeTab]);
 
   const activeSession =
     visibleSessions.find((s) => s.id === activeSessionId) ??
@@ -474,12 +488,6 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
     [updateRuntime]
   );
 
-  const displayCwd = activeRuntime.cwd
-    ? formatShortCwd(activeRuntime.cwd)
-    : terminalCwd
-      ? `~/${terminalCwd}`
-      : '~';
-  const displayBranch = activeRuntime.gitBranch || terminalProfile?.gitBranch || '';
   const profileSummary = terminalProfile?.profileFiles?.length
     ? `Loaded profile: ${terminalProfile.profileFiles.join(', ')}`
     : terminalProfile?.bashrcExists
@@ -539,93 +547,97 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
         style={{ backgroundColor: isResizingHeight ? hexWithAlpha(palette.accent, 0.55) : undefined }}
       />
 
-      <div className="flex min-h-0 flex-1 overflow-hidden">
-        <TerminalSessionsSidebar
-          sessions={visibleSessions}
-          activeSessionId={activeSession.id}
-          runtimeMap={runtimeMap}
-          ptyProfileMap={ptyProfileMap}
-          unreadActivityMap={unreadActivityMap}
-          palette={palette}
-          sessionsOpen={sessionsOpen}
-          sessionsWidth={sessionsWidth}
-          isResizingSessions={isResizingSessions}
-          onStartResize={startSessionsResize}
-          onResetWidth={() => setSessionsWidth(184)}
-          onSelectSession={(sess) => {
-            activeSessionByWsRef.current[activeWorkspaceKey] = sess.id;
-            setActiveSessionId(sess.id);
-          }}
-          onCloseSession={handleCloseSession}
-          renamingId={renamingId}
-          renameDraft={renameDraft}
-          renameInputRef={renameInputRef}
-          onStartRename={(sess) => {
-            setRenameDraft(sess.name);
-            setRenamingId(sess.id);
-          }}
-          onRenameDraftChange={setRenameDraft}
-          onCommitRename={commitRename}
-          onCancelRename={() => setRenamingId(null)}
-          sessionMenu={sessionMenu}
-          menuSession={menuSession}
-          sessionMenuItems={sessionMenuItems}
-          onOpenSessionMenu={setSessionMenu}
-          onCloseSessionMenu={() => setSessionMenu(null)}
-          colorPickerId={colorPickerId}
-          colorPickerPos={colorPickerPos}
-          onToggleColorPicker={(id, pos) => {
-            setColorPickerPos(pos);
-            setColorPickerId((prev) => (prev === id ? null : id));
-          }}
-          onCloseColorPicker={() => setColorPickerId(null)}
-          onSetSessionColor={handleSetSessionColor}
-        />
+      <TerminalHeaderBar
+        palette={palette}
+        sessionsOpen={sessionsOpen}
+        onToggleSessions={() => setSessionsOpen((v) => !v)}
+        activeSession={activeSession}
+        activeProfileId={ptyMetaMap[activeSession.id]?.profileId || activeSession.profileId}
+        activeRuntime={activeRuntime}
+        profileSummary={profileSummary}
+        isRunningPython={isRunningPython}
+        onStopActive={() => {
+          if (activeRuntime.running) void handleRestartSession(activeSession.id);
+          if (isRunningPython) onStopPython();
+        }}
+        nativePtyMode={nativePtyMode}
+        splitSessionId={splitSessionId}
+        onToggleSplitTerminal={handleToggleSplitTerminal}
+        profiles={profiles}
+        defaultProfile={effectiveDefaultProfile}
+        savedDefaultProfileId={savedDefaultProfileId}
+        onAddDefaultSession={handleAddDefaultSession}
+        onLaunchProfile={handleLaunchProfile}
+        onSetDefaultProfile={handleSetDefaultProfile}
+        onResetDefaultProfile={handleResetDefaultProfile}
+        onResetActiveProfileClean={() => {
+          void handleRestartSession(activeSession.id, { cleanProfile: true });
+          onToast(`Reset ${activeSession.name} with clean shell profile`);
+        }}
+        onRefreshProfiles={handleRefreshProfiles}
+        onOpenTerminalSettings={onOpenTerminalSettings}
+        onOpenSearch={() => {
+          setActiveTab('terminal');
+          const targetId = focusedPane === 'split' && splitSessionId ? splitSessionId : activeSession.id;
+          setSearchSignals((prev) => ({ ...prev, [targetId]: (prev[targetId] ?? 0) + 1 }));
+        }}
+        onClearSession={() => handleClearSession(activeSession.id)}
+        onKillAllTerminals={() => void handleKillAllTerminals()}
+        sessionCount={visibleSessions.length}
+        isMaximized={isMaximized}
+        onToggleMaximized={() => setIsMaximized((m) => !m)}
+        onClose={onClose}
+        activeTab={activeTab}
+        onSelectTab={setActiveTab}
+        problemCount={problemCount}
+      />
 
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-          <TerminalHeaderBar
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        {activeTab === 'terminal' && (
+          <TerminalSessionsSidebar
+            sessions={visibleSessions}
+            activeSessionId={activeSession.id}
+            runtimeMap={runtimeMap}
+            ptyProfileMap={ptyProfileMap}
+            unreadActivityMap={unreadActivityMap}
             palette={palette}
             sessionsOpen={sessionsOpen}
-            onToggleSessions={() => setSessionsOpen((v) => !v)}
-            activeSession={activeSession}
-            activeProfileId={ptyMetaMap[activeSession.id]?.profileId || activeSession.profileId}
-            activeRuntime={activeRuntime}
-            displayCwd={displayCwd}
-            displayBranch={displayBranch}
-            profileSummary={profileSummary}
-            isRunningPython={isRunningPython}
-            onStopActive={() => {
-              if (activeRuntime.running) void handleRestartSession(activeSession.id);
-              if (isRunningPython) onStopPython();
+            sessionsWidth={sessionsWidth}
+            isResizingSessions={isResizingSessions}
+            onStartResize={startSessionsResize}
+            onResetWidth={() => setSessionsWidth(184)}
+            onSelectSession={(sess) => {
+              activeSessionByWsRef.current[activeWorkspaceKey] = sess.id;
+              setActiveSessionId(sess.id);
             }}
-            nativePtyMode={nativePtyMode}
-            splitSessionId={splitSessionId}
-            onToggleSplitTerminal={handleToggleSplitTerminal}
-            profiles={profiles}
-            defaultProfile={effectiveDefaultProfile}
-            savedDefaultProfileId={savedDefaultProfileId}
-            onAddDefaultSession={handleAddDefaultSession}
-            onLaunchProfile={handleLaunchProfile}
-            onSetDefaultProfile={handleSetDefaultProfile}
-            onResetDefaultProfile={handleResetDefaultProfile}
-            onResetActiveProfileClean={() => {
-              void handleRestartSession(activeSession.id, { cleanProfile: true });
-              onToast(`Reset ${activeSession.name} with clean shell profile`);
+            onCloseSession={handleCloseSession}
+            renamingId={renamingId}
+            renameDraft={renameDraft}
+            renameInputRef={renameInputRef}
+            onStartRename={(sess) => {
+              setRenameDraft(sess.name);
+              setRenamingId(sess.id);
             }}
-            onRefreshProfiles={handleRefreshProfiles}
-            onOpenTerminalSettings={onOpenTerminalSettings}
-            onOpenSearch={() => {
-              const targetId = focusedPane === 'split' && splitSessionId ? splitSessionId : activeSession.id;
-              setSearchSignals((prev) => ({ ...prev, [targetId]: (prev[targetId] ?? 0) + 1 }));
+            onRenameDraftChange={setRenameDraft}
+            onCommitRename={commitRename}
+            onCancelRename={() => setRenamingId(null)}
+            sessionMenu={sessionMenu}
+            menuSession={menuSession}
+            sessionMenuItems={sessionMenuItems}
+            onOpenSessionMenu={setSessionMenu}
+            onCloseSessionMenu={() => setSessionMenu(null)}
+            colorPickerId={colorPickerId}
+            colorPickerPos={colorPickerPos}
+            onToggleColorPicker={(id, pos) => {
+              setColorPickerPos(pos);
+              setColorPickerId((prev) => (prev === id ? null : id));
             }}
-            onClearSession={() => handleClearSession(activeSession.id)}
-            onKillAllTerminals={() => void handleKillAllTerminals()}
-            sessionCount={visibleSessions.length}
-            isMaximized={isMaximized}
-            onToggleMaximized={() => setIsMaximized((m) => !m)}
-            onClose={onClose}
+            onCloseColorPicker={() => setColorPickerId(null)}
+            onSetSessionColor={handleSetSessionColor}
           />
+        )}
 
+        <div className={activeTab === 'terminal' ? 'flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden' : 'hidden'}>
           <TerminalPanesViewport
             splitContainerRef={splitContainerRef}
             sessions={sessions}
@@ -636,7 +648,7 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
             isResizingSplit={isResizingSplit}
             focusedPane={focusedPane}
             nativePtyMode={nativePtyMode}
-            panelVisible={panelVisible}
+            panelVisible={panelVisible && activeTab === 'terminal'}
             savedDefaultProfileId={savedDefaultProfileId}
             terminalCwd={terminalCwd}
             fallbackGitBranch={terminalProfile?.gitBranch || ''}
@@ -665,6 +677,25 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
             onClosePanel={onClose}
           />
         </div>
+
+        {activeTab === 'problems' && (
+          <ProblemsPanel
+            open={true}
+            embedded={true}
+            files={files}
+            palette={palette}
+            enableRuff={true}
+            onCountChange={setProblemCount}
+            onJumpToProblem={(fileId, offset) => {
+              const target = files.find((f) => f.id === fileId);
+              if (target) {
+                const line = target.content.slice(0, offset).split('\n').length;
+                onJumpToFileLine(target.path || target.name, line);
+              }
+            }}
+            onClose={() => setActiveTab('terminal')}
+          />
+        )}
       </div>
     </div>
   );

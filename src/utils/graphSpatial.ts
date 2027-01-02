@@ -283,12 +283,14 @@ export class BarnesHutEngine {
 
 /**
  * Computes a node's rendered solid-disc radius in CSS pixels for a given camera scale.
- * Uses a sub-linear zoom curve with an 8.5px minimum radius (17px diameter) so nodes stay
- * unmistakably round, vibrant, and effortless to click even when zoomed out on large repos.
+ * Uses a balanced sub-linear zoom curve so large graphs at overview zoom (e.g. 9%–25%)
+ * read as crisp, airy, non-overlapping constellations instead of bloated stacked discs,
+ * while remaining comfortable and tactile to click up close.
  */
 export function computeNodeScreenRadius(baseRadius: number, scale: number): number {
-  const safeScale = Math.max(0.05, scale);
-  return Math.max(8.5, Math.min(44, baseRadius * Math.pow(safeScale, 0.5) * 1.32));
+  const safeScale = Math.max(0.03, scale);
+  const raw = baseRadius * Math.pow(safeScale, 0.52) * 1.05;
+  return Math.max(2.6, Math.min(28, raw));
 }
 
 /**

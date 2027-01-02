@@ -17,6 +17,7 @@ import type { SettingsSection } from './SettingsStudio';
 import { serializeSettingsToLua } from '../utils/luaEngine';
 import { syncAppDataIndex } from '../utils/appDataIndex';
 import { SEED_WORKSPACE } from '../data/seedWorkspace';
+import { VIEW_TAB_IDS } from '../utils/viewTabs';
 import { loadTabs } from '../utils/storage';
 import { popPreviousAppMode, recordAppModeTransition } from '../utils/appModeHistory';
 import { hexWithAlpha } from '../data/themes';
@@ -166,7 +167,7 @@ export const StudioMainSurface: React.FC<StudioMainSurfaceProps> = ({
   showToast,
   children,
 }) => {
-  const isTwoPaneStudio = appMode === 'settings';
+  const isTwoPaneStudio = false;
   const prevAppModeRef = useRef<AppMode>(appMode);
   const graphSplitRef = useRef<HTMLDivElement | null>(null);
   const [graphSplitRatio, setGraphSplitRatio] = useState(0.56);
@@ -223,6 +224,7 @@ export const StudioMainSurface: React.FC<StudioMainSurfaceProps> = ({
       {/* Code-split on startup, then kept mounted after first open for instant 0ms switching */}
       {showSettings && (
         <div className={appMode === 'settings' ? 'flex min-h-0 min-w-0 flex-1 flex-col' : 'hidden'}>
+          {!settings.zenMode && tabBarNode}
           <Suspense fallback={<GlobalViewLoader palette={palette} />}>
           <SettingsStudio
             isActive={appMode === 'settings'}
@@ -290,6 +292,7 @@ export const StudioMainSurface: React.FC<StudioMainSurfaceProps> = ({
             onStatusToast={showToast}
             onSyncPluginsToLua={syncSettingsToLua}
             onOpenInitLua={() => (initLuaFile ? openFileById(initLuaFile.id) : executeCommand(':lua'))}
+            onOpenSettings={() => setAppMode('settings')}
             onClose={() => setAppMode(popPreviousAppMode('marketplace'))}
           />
           </Suspense>
@@ -333,7 +336,10 @@ export const StudioMainSurface: React.FC<StudioMainSurfaceProps> = ({
                     window.dispatchEvent(new CustomEvent('mindforge:reveal-node', { detail: { nodeId: folderId } }));
                   }, 60);
                 }}
-                onClose={() => setAppMode(popPreviousAppMode('graph'))}
+                onClose={() => {
+                  setTabs((prev) => prev.filter((t) => t.fileId !== VIEW_TAB_IDS.graph));
+                  setAppMode(popPreviousAppMode('graph'));
+                }}
               />
               </Suspense>
             </div>
@@ -380,6 +386,7 @@ export const StudioMainSurface: React.FC<StudioMainSurfaceProps> = ({
             setAppMode('normal');
           }}
           onClose={() => {
+            setTabs((prev) => prev.filter((t) => t.fileId !== VIEW_TAB_IDS.schema));
             onClearSchemaDiagram?.();
             setAppMode('normal');
           }}
@@ -391,7 +398,10 @@ export const StudioMainSurface: React.FC<StudioMainSurfaceProps> = ({
           palette={palette}
           fontFamily={settings.fontFamily}
           onOpenFile={openFileById}
-          onClose={() => setAppMode('normal')}
+          onClose={() => {
+            setTabs((prev) => prev.filter((t) => t.fileId !== VIEW_TAB_IDS.stats));
+            setAppMode('normal');
+          }}
         />
       ) : appMode === 'doc' ? (
         <DocsHubView

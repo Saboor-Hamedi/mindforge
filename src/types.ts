@@ -501,6 +501,11 @@ export interface AppSettings {
   showCmdHud: boolean;
   showTitlebar: boolean;
   showTabs: boolean;
+  tabClosePosition?: 'right' | 'left';
+  tabMode?: 'multiple' | 'single';
+  tabStyle?: 'minimal' | 'elevated';
+  tabShowHover?: boolean;
+  tabSelectableTitle?: boolean;
   sidebarOpen: boolean;
   sidebarWidth: number;
   sidebarFontSize?: number;

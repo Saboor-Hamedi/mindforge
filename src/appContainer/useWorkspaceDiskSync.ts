@@ -594,7 +594,13 @@ export function useWorkspaceDiskSync({
     };
     window.addEventListener('focus', syncFromDiskSilently);
     document.addEventListener('visibilitychange', onVis);
+    // Lightweight live-coding poll while the window is visible so edits from external
+    // agents or terminals appear automatically without requiring a window refocus.
+    const livePollId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') syncFromDiskSilently();
+    }, 4000);
     return () => {
+      window.clearInterval(livePollId);
       window.removeEventListener('focus', syncFromDiskSilently);
       document.removeEventListener('visibilitychange', onVis);
     };

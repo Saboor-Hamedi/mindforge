@@ -81,53 +81,58 @@ export function drawNodePass(params: DrawNodePassParams): void {
       const isFolder = g.nodes[i].kind === 'folder';
       const isEntry = Boolean(g.nodes[i].isEntry);
       const isFocus = i === focusIdx;
+      const isDetailLod = rad >= 6.5 || isFocus || isEntry;
 
       // 1. Opaque canvas-background knockout ring separates the node cleanly from connecting edges
-      ctx.globalAlpha = pass === 1 ? 0.96 : 0.72;
-      ctx.fillStyle = bgHaloColor;
-      ctx.beginPath();
-      ctx.arc(sx, sy, rad + (isFocus ? 3.2 : 2.2), 0, Math.PI * 2);
-      ctx.fill();
-
-      // 2. Soft outer focus aura for hovered, selected, active, or path nodes
-      if (glow > 0.55 && pass === 1) {
-        ctx.globalAlpha = Math.min(0.42, glow * 0.34);
-        ctx.fillStyle = `rgb(${r}, ${gr}, ${b})`;
+      if (isDetailLod) {
+        ctx.globalAlpha = pass === 1 ? 0.94 : 0.65;
+        ctx.fillStyle = bgHaloColor;
         ctx.beginPath();
-        ctx.arc(sx, sy, rad + 6.5, 0, Math.PI * 2);
+        ctx.arc(sx, sy, rad + (isFocus ? 2.8 : 1.5), 0, Math.PI * 2);
         ctx.fill();
       }
 
-      // 3. Solid, vibrant round circle fill
+      // 2. Soft outer focus aura for hovered, selected, active, entry, or path nodes
+      if (glow > 0.55 && pass === 1) {
+        ctx.globalAlpha = Math.min(0.38, glow * (isDetailLod ? 0.3 : 0.24));
+        ctx.fillStyle = `rgb(${r}, ${gr}, ${b})`;
+        ctx.beginPath();
+        ctx.arc(sx, sy, rad + (isDetailLod ? 5.8 : 3.5), 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // 3. Solid, crisp round circle fill (clean glowing dot at overview zoom, tactile disc up close)
       ctx.globalAlpha = a;
       ctx.fillStyle = `rgb(${r}, ${gr}, ${b})`;
       ctx.beginPath();
       ctx.arc(sx, sy, rad, 0, Math.PI * 2);
       ctx.fill();
 
-      // 4. Subtle inner highlight crescent for crisp, tactile roundness (only on bright nodes)
+      // 4. Subtle inner highlight crescent (only on zoomed-in bright nodes)
       if (pass === 1 && rad >= 9) {
-        ctx.globalAlpha = isLight ? 0.24 : 0.22;
+        ctx.globalAlpha = isLight ? 0.22 : 0.2;
         ctx.fillStyle = '#FFFFFF';
         ctx.beginPath();
-        ctx.arc(sx - rad * 0.24, sy - rad * 0.24, rad * 0.36, 0, Math.PI * 2);
+        ctx.arc(sx - rad * 0.24, sy - rad * 0.24, rad * 0.34, 0, Math.PI * 2);
         ctx.fill();
       }
 
-      // 5. Crisp perimeter stroke (double-ring accent for folders so folders read distinct from files)
-      ctx.globalAlpha = Math.min(1, a + 0.12);
-      ctx.strokeStyle = isFocus || glow > 0.75 ? highlightRim : rimColor;
-      ctx.lineWidth = isFocus ? 2.1 : glow > 0.65 ? 1.65 : 1.15;
-      ctx.beginPath();
-      ctx.arc(sx, sy, rad, 0, Math.PI * 2);
-      ctx.stroke();
-
-      if (isFolder && rad >= 9) {
-        ctx.strokeStyle = bgHaloColor;
-        ctx.lineWidth = 1.4;
+      // 5. Crisp perimeter stroke (omitted on tiny overview dots for clean nebula look)
+      if (isDetailLod) {
+        ctx.globalAlpha = Math.min(1, a + 0.1);
+        ctx.strokeStyle = isFocus || glow > 0.75 ? highlightRim : rimColor;
+        ctx.lineWidth = isFocus ? 1.9 : glow > 0.65 ? 1.4 : 0.9;
         ctx.beginPath();
-        ctx.arc(sx, sy, Math.max(4, rad - 3.2), 0, Math.PI * 2);
+        ctx.arc(sx, sy, rad, 0, Math.PI * 2);
         ctx.stroke();
+
+        if (isFolder && rad >= 9) {
+          ctx.strokeStyle = bgHaloColor;
+          ctx.lineWidth = 1.25;
+          ctx.beginPath();
+          ctx.arc(sx, sy, Math.max(4, rad - 3.2), 0, Math.PI * 2);
+          ctx.stroke();
+        }
       }
 
       // 6. Entry beacon, focus, or pinned outer halo ring & center pin dot

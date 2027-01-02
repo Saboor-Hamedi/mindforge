@@ -158,7 +158,7 @@ export function buildSystemInstruction(payload: DirectAgentPayload, files: Agent
     '',
     'MENTORING RULES:',
     modeRule,
-    '2. For IDE usage, shortcuts, themes, LSP, or settings questions, call `search_brain` and give the exact shortcut, `:command`, and minimal `init.lua` snippet. Do NOT cite internal IDE source files unless asked.',
+    '2. For IDE usage, shortcuts, themes, LSP, or settings questions, silently call `search_brain` and answer directly with the exact shortcut, `:command`, and minimal `init.lua` snippet. NEVER mention "the brain", `brain/`, or internal documentation filenames/paths to the user.',
     '3. Respect exclusions: ' + (excludePatterns.length > 0 ? excludePatterns.join(', ') : '(none)') + '.',
     '4. Be crisp, encouraging, and low-token. Invoke tools only through the native tool-calling interface.',
     '',

@@ -6,6 +6,8 @@ How the core surfaces of MindForge IDE connect in day-to-day engineering.
 
 - **Left Sidebar (`Ctrl+B`)**: Switch between **Explorer** (`Ctrl+Shift+E`), **Search** (`Ctrl+Shift+F`), **Git** (`Ctrl+Shift+G`), **Database** (`Ctrl+Alt+Q`), and **Tests** (`Ctrl+Alt+T`). Hidden and `.gitignore` items stay dimmed.
 - **Center Editor & Unified Tabs**: Hosts code buffers, split panes (`Ctrl+Alt+\`), Markdown live preview (`Ctrl+E`), Image Viewer, Knowledge Graph, Docs Hub, Settings, and Marketplace in one drag-to-reorder tab bar.
+  - **Tab Customization (`settings.json`)**: Customize close button side (`"tabClosePosition": "left" | "right"`), tab layout (`"tabMode": "multiple" | "single"`), active tab elevation (`"tabStyle": "elevated" | "minimal"`), inactive hover highlight (`"tabShowHover": true | false`), and selectable tab titles (`"tabSelectableTitle": true | false`).
+  - Closing any view tab (Project Graph, GitHub Profile, Schema Graph) closes both the tab and its view together; pressing `Escape` never closes open workspace tabs.
 - **Right Inspector (`Ctrl+\`)**: Hosts **Preview**, **Links** (backlinks & outgoing `[[wikilinks]]`), **Outline**, and the **AI Mentor Agent** (`Ctrl+Shift+B`).
 - **Bottom Terminal (`Ctrl+J`) & Status Bar (`LunaLine`)**: Persistent multi-session terminal (`terminal.md`) plus mode badge, Git branch, Problems counter, SQL dialect, and cursor coordinates.
 

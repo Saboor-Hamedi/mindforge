@@ -118,6 +118,42 @@ export function useCommandExecutor({
   runWebScan,
   showToast,
 }: UseCommandExecutorOptions) {
+  const persistAllWorkspaceFiles = () => {
+    saveWorkspace(nodes);
+    const nextBaselines: Record<string, string> = {};
+    for (const f of files) {
+      nextBaselines[f.id] = f.content;
+      if (workspaceRootPath && !f.path.startsWith('.mindforge/')) {
+        void fsWriteTextFile(joinDiskPath(workspaceRootPath, f.path), f.content);
+      }
+    }
+    setSavedBaselines((prev) => ({ ...prev, ...nextBaselines }));
+  };
+
+  const persistActiveFile = () => {
+    saveWorkspace(nodes);
+    if (activeFile) {
+      setSavedBaselines((prev) => ({ ...prev, [activeFile.id]: activeFile.content }));
+      if (workspaceRootPath && !activeFile.path.startsWith('.mindforge/')) {
+        void fsWriteTextFile(joinDiskPath(workspaceRootPath, activeFile.path), activeFile.content);
+      }
+    }
+    if (activeFile?.path.toLowerCase().endsWith('init.lua')) {
+      applyLuaConfig(activeFile.content);
+    } else if (
+      activeFile &&
+      activeFile.path.toLowerCase().endsWith('.lua') &&
+      /\b(?:mindforge|vim)\./.test(activeFile.content)
+    ) {
+      applyLuaConfig(activeFile.content, false, true);
+    } else if (activeFile?.path.toLowerCase().endsWith('settings.json')) {
+      const res = importVsCodeSettingsJson(activeFile.content, settings);
+      if (res.ok && Object.keys(res.patch).length > 0) updateSettings(res.patch);
+      return res;
+    }
+    return null;
+  };
+
   return useCallback(
     (rawInput: string) => {
       const clean = rawInput.replace(/^:/, '').trim();
@@ -130,34 +166,16 @@ export function useCommandExecutor({
 
       switch (cmd) {
         case 'w':
-        case 'write':
-          saveWorkspace(nodes);
-          if (activeFile) {
-            setSavedBaselines((prev) => ({ ...prev, [activeFile.id]: activeFile.content }));
-            if (workspaceRootPath && !activeFile.path.startsWith('.mindforge/')) {
-              void fsWriteTextFile(joinDiskPath(workspaceRootPath, activeFile.path), activeFile.content);
-            }
-          }
-          if (activeFile?.path.toLowerCase().endsWith('init.lua')) {
-            applyLuaConfig(activeFile.content);
-          } else if (
-            activeFile &&
-            activeFile.path.toLowerCase().endsWith('.lua') &&
-            /\b(?:mindforge|vim)\./.test(activeFile.content)
-          ) {
-            applyLuaConfig(activeFile.content, false, true);
-          } else if (activeFile?.path.toLowerCase().endsWith('settings.json')) {
-            const res = importVsCodeSettingsJson(activeFile.content, settings);
-            if (res.ok) {
-              if (Object.keys(res.patch).length > 0) updateSettings(res.patch);
-              showToast(
-                res.appliedKeys.length > 0
-                  ? `✓ Applied ${res.appliedKeys.length} setting${res.appliedKeys.length === 1 ? '' : 's'} from ${activeFile.name}`
-                  : `Saved ${activeFile.name}`
-              );
-            } else {
-              showToast(`✗ settings.json error: ${res.error ?? 'Invalid JSON'}`);
-            }
+        case 'write': {
+          const settingsRes = persistActiveFile();
+          if (settingsRes) {
+            showToast(
+              settingsRes.ok
+                ? settingsRes.appliedKeys.length > 0
+                  ? `✓ Applied ${settingsRes.appliedKeys.length} setting${settingsRes.appliedKeys.length === 1 ? '' : 's'} from ${activeFile!.name}`
+                  : `Saved ${activeFile!.name}`
+                : `✗ settings.json error: ${settingsRes.error ?? 'Invalid JSON'}`
+            );
           } else {
             showToast(
               activeFile && workspaceRootPath && !activeFile.path.startsWith('.mindforge/')
@@ -166,6 +184,7 @@ export function useCommandExecutor({
             );
           }
           break;
+        }
         case 'open':
         case 'project':
           void fsPickFolder().then(async (picked) => {
@@ -185,25 +204,25 @@ export function useCommandExecutor({
           break;
         case 'wq':
         case 'x':
-          saveWorkspace(nodes);
-          if (activeFile) {
-            setSavedBaselines((prev) => ({ ...prev, [activeFile.id]: activeFile.content }));
-          }
-          if (activeFile?.path.toLowerCase().endsWith('init.lua')) {
-            applyLuaConfig(activeFile.content);
-          } else if (
-            activeFile &&
-            activeFile.path.toLowerCase().endsWith('.lua') &&
-            /\b(?:mindforge|vim)\./.test(activeFile.content)
-          ) {
-            applyLuaConfig(activeFile.content, false, true);
-          } else if (activeFile?.path.toLowerCase().endsWith('settings.json')) {
-            const res = importVsCodeSettingsJson(activeFile.content, settings);
-            if (res.ok && Object.keys(res.patch).length > 0) {
-              updateSettings(res.patch);
-            }
-          }
+          persistActiveFile();
           if (activeFileId) closeTab(activeFileId);
+          break;
+        case 'wa':
+          persistAllWorkspaceFiles();
+          showToast(`Saved all files (${files.length})`);
+          break;
+        case 'wqa':
+        case 'xa':
+          persistAllWorkspaceFiles();
+          setSplitFileId(null);
+          for (const f of files) closeTab(f.id);
+          setAppMode('normal');
+          showToast(`Saved all files (${files.length}) & closed tabs`);
+          break;
+        case 'qa':
+          setSplitFileId(null);
+          for (const f of files) closeTab(f.id);
+          setAppMode('normal');
           break;
         case 'new':
         case 'create':

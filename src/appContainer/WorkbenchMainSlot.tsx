@@ -17,9 +17,6 @@ import { AppEditorPane, AppEditorPaneProps } from './AppEditorPane';
 const InteractiveTerminal = React.lazy(() =>
   import('../components/InteractiveTerminal').then((m) => ({ default: m.InteractiveTerminal }))
 );
-const ProblemsPanel = React.lazy(() =>
-  import('../features/diagnostics/ProblemsPanel').then((m) => ({ default: m.ProblemsPanel }))
-);
 
 export interface WorkbenchMainSlotProps {
   studioSurfaceProps: Omit<React.ComponentProps<typeof StudioMainSurface>, 'children'>;
@@ -45,17 +42,19 @@ export const WorkbenchMainSlot: React.FC<WorkbenchMainSlotProps> = ({
   // Lazily mount the terminal on first open, OR pre-warm silently ~1.2s after boot in Tauri desktop mode
   // so the very first Ctrl+J opens instantaneously with the shell prompt already ready.
   const [hasOpenedTerminal, setHasOpenedTerminal] = useState<boolean>(terminalOpen);
-  const [problemsOpen, setProblemsOpen] = useState<boolean>(false);
   const killedExplicitlyRef = useRef(false);
 
   useEffect(() => {
     const onToggleProblems = (ev: Event) => {
       const explicit = (ev as CustomEvent<{ open?: boolean }>).detail?.open;
-      setProblemsOpen((prev) => (typeof explicit === 'boolean' ? explicit : !prev));
+      if (explicit !== false && !hasOpenedTerminal) {
+        killedExplicitlyRef.current = false;
+        setHasOpenedTerminal(true);
+      }
     };
     window.addEventListener('mindforge:toggle-problems', onToggleProblems);
     return () => window.removeEventListener('mindforge:toggle-problems', onToggleProblems);
-  }, []);
+  }, [hasOpenedTerminal]);
 
   useEffect(() => {
     if (terminalOpen && !hasOpenedTerminal) {
@@ -98,27 +97,7 @@ export const WorkbenchMainSlot: React.FC<WorkbenchMainSlotProps> = ({
         </PaneErrorBoundary>
       </div>
 
-      {/* Workspace-wide Problems Panel (lazy-loaded only when opened) */}
-      {problemsOpen && (
-        <Suspense fallback={null}>
-          <ProblemsPanel
-            open={problemsOpen}
-            files={editorPaneProps.visibleFiles}
-            palette={editorPaneProps.palette}
-            enableRuff={true}
-            sqlDialect={editorPaneProps.settings.sqlDialect}
-            onJumpToProblem={(fileId, offset) => {
-              editorPaneProps.openFileById(fileId);
-              window.requestAnimationFrame(() => {
-                editorPaneProps.setCursor(offset);
-              });
-            }}
-            onClose={() => setProblemsOpen(false)}
-          />
-        </Suspense>
-      )}
-
-      {/* Persistent Native PTY Terminal Drawer — lazy-loaded on first open, kept alive across all tabs */}
+      {/* Persistent Native PTY Terminal & Unified Problems Drawer — lazy-loaded on first open, kept alive across all tabs */}
       {hasOpenedTerminal && (
         <div
           data-terminal-drawer={terminalVisible ? 'true' : undefined}

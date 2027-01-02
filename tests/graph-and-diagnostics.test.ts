@@ -120,8 +120,8 @@ jobs:
 });
 
 test('Knowledge Graph keeps nodes prominently sized, vividly colored, and preserves hotspots when edge layers are toggled off', () => {
-  // Minimum screen radius stays unmistakable even when zoomed far out
-  assert.ok(computeNodeScreenRadius(11, 0.05) >= 8.5);
+  // Overview dots stay crisp and non-overlapping at extreme zoom-out (5%) and scale smoothly up close
+  assert.ok(computeNodeScreenRadius(11, 0.05) >= 2.6 && computeNodeScreenRadius(11, 0.05) <= 5.5);
   assert.ok(computeNodeScreenRadius(11, 1.5) > computeNodeScreenRadius(11, 0.25));
 
   const now = '2026-01-01T00:00:00.000Z';

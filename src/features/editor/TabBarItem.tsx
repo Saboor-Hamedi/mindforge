@@ -36,7 +36,9 @@ export function getViewTabMeta(mode: AppMode): ViewTabMeta | null {
     case 'marketplace':
       return { label: 'Extensions', subtitle: 'Plugin Marketplace', icon: <Package className="h-3 w-3" /> };
     case 'doc':
-      return { label: 'Docs', subtitle: 'Reference & Guides', icon: <BookOpen className="h-3 w-3" /> };
+      return { label: 'Docs', subtitle: 'Agent Brain & Reference', icon: <BookOpen className="h-3 w-3" /> };
+    case 'official_docs':
+      return { label: 'Official Docs', subtitle: 'Language & Tool Guides', icon: <BookOpen className="h-3 w-3" /> };
     case 'changelog':
       return { label: 'Release Notes.md', subtitle: 'Markdown Preview · Release Notes', icon: <FileText className="h-3 w-3" /> };
     case 'graph':
@@ -76,6 +78,10 @@ interface TabBarItemProps {
   onSelect: (fileId: string) => void;
   onClose: (fileId: string) => void;
   onContextMenu: (e: React.MouseEvent, fileId: string, path: string, index: number) => void;
+  closePosition?: 'right' | 'left';
+  tabStyle?: 'minimal' | 'elevated';
+  showHover?: boolean;
+  selectableTitle?: boolean;
 }
 
 export const TabBarItem: React.FC<TabBarItemProps> = React.memo(
@@ -94,6 +100,10 @@ export const TabBarItem: React.FC<TabBarItemProps> = React.memo(
     onSelect,
     onClose,
     onContextMenu,
+    closePosition = 'right',
+    tabStyle = 'elevated',
+    showHover = true,
+    selectableTitle = false,
   }) => {
     const viewKind = getViewTabKind(tab);
     const tabLang = viewKind ? null : inferLanguageFromName(tab.title);
@@ -104,6 +114,25 @@ export const TabBarItem: React.FC<TabBarItemProps> = React.memo(
         : isDirty
           ? 'Unsaved · Drag to reorder · Middle-click to close'
           : `${(tabLang ?? 'text').toUpperCase()} · Drag to reorder · Middle-click to close`;
+
+    const closeBtn = (
+      <button
+        type="button"
+        aria-label={`Close ${tab.title}`}
+        onClick={(e) => {
+          e.stopPropagation();
+          onClose(tab.fileId);
+        }}
+        className={`flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded transition-all hover:bg-[var(--mf-hover-strong)] hover:opacity-100 ${
+          active ? 'opacity-60 group-hover:opacity-95' : 'opacity-0 group-hover:opacity-65'
+        }`}
+        style={{ color: active ? palette.text : palette.muted }}
+      >
+        <X className="h-3 w-3" />
+      </button>
+    );
+
+    const elevatedActive = tabStyle === 'elevated' && active;
 
     return (
       <div
@@ -132,25 +161,31 @@ export const TabBarItem: React.FC<TabBarItemProps> = React.memo(
         onContextMenu={(e) => onContextMenu(e, tab.fileId, tab.path, index)}
         data-tooltip={anyDragging ? undefined : viewKind ? tab.title : tab.path}
         data-tooltip-sub={tooltipSub}
-        className="group relative flex h-7 max-w-[184px] shrink-0 items-center gap-1.5 rounded-[5px] px-2.5 text-[11.5px] select-none"
+        className={`group relative flex h-7 max-w-[184px] shrink-0 items-center gap-1.5 rounded-[5px] px-2.5 text-[11.5px] ${
+          selectableTitle ? 'select-text' : 'select-none'
+        } ${showHover && !active && !isBeingDragged ? 'hover:bg-[var(--mf-hover)]' : ''}`}
         style={{
           color: active || isBeingDragged ? palette.text : hexWithAlpha(palette.muted, 0.72),
           backgroundColor: isBeingDragged ? palette.surface : active ? palette.bg : 'transparent',
           cursor: isBeingDragged ? 'grabbing' : 'pointer',
-          zIndex: isBeingDragged ? 30 : 1,
+          zIndex: isBeingDragged ? 30 : elevatedActive ? 2 : 1,
           transform: isBeingDragged
             ? `translate3d(${dragTranslateX}px, 0, 0)`
-            : 'translate3d(0, 0, 0)',
+            : elevatedActive
+              ? 'translate3d(0, -1px, 0)'
+              : 'translate3d(0, 0, 0)',
           transition: isBeingDragged
             ? 'background-color 120ms ease, box-shadow 120ms ease'
-            : 'transform 160ms cubic-bezier(0.2, 0, 0, 1), background-color 120ms ease',
+            : 'transform 160ms cubic-bezier(0.2, 0, 0, 1), background-color 120ms ease, box-shadow 120ms ease',
           boxShadow: isBeingDragged
             ? `0 6px 18px rgba(0, 0, 0, 0.35), inset 0 0 0 1px ${hexWithAlpha(palette.accent, 0.5)}`
-            : active
-              ? '0 1px 4px rgba(0, 0, 0, 0.28)'
+            : elevatedActive
+              ? `0 2px 8px rgba(0, 0, 0, 0.3), inset 0 0 0 1px ${hexWithAlpha(palette.border, 0.35)}`
               : 'none',
         }}
       >
+        {closePosition === 'left' && closeBtn}
+
         <span className={active ? 'inline-flex shrink-0' : 'inline-flex shrink-0 opacity-75'}>
           {viewKind ? (
             renderUnifiedViewTabIcon(viewKind, active, palette)
@@ -167,20 +202,7 @@ export const TabBarItem: React.FC<TabBarItemProps> = React.memo(
           />
         )}
 
-        <button
-          type="button"
-          aria-label={`Close ${tab.title}`}
-          onClick={(e) => {
-            e.stopPropagation();
-            onClose(tab.fileId);
-          }}
-          className={`flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded transition-all hover:bg-[var(--mf-hover-strong)] hover:opacity-100 ${
-            active ? 'opacity-55 group-hover:opacity-90' : 'opacity-0 group-hover:opacity-65'
-          }`}
-          style={{ color: active ? palette.text : palette.muted }}
-        >
-          <X className="h-3 w-3" />
-        </button>
+        {closePosition === 'right' && closeBtn}
 
         {active && (
           <span

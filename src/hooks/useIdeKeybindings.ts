@@ -13,6 +13,7 @@ import { SettingsSection } from '../components/SettingsStudio';
 import { eventToKeyCombo, importVsCodeSettingsJson, normalizeKeyCombo } from '../utils/vscodeImport';
 import { saveWorkspace } from '../utils/storage';
 import { popPreviousAppMode } from '../utils/appModeHistory';
+import { VIEW_TAB_IDS } from '../utils/viewTabs';
 import { fsWriteTextFile, joinDiskPath } from '../utils/tauriBridge';
 import { PythonDebugSession } from './usePythonDebugger';
 import { extractStatementAtCursor, isDestructiveSql } from '../features/sql/sqlStatement';
@@ -406,7 +407,10 @@ export function useIdeKeybindings(options: UseIdeKeybindingsOptions) {
             });
             return;
           case 'closeTab':
-            if (appMode !== 'normal') {
+            if (appMode === 'graph' || appMode === 'stats' || appMode === 'schema') {
+              // Remove BOTH the unified view tab and its active view content atomically.
+              closeTab(VIEW_TAB_IDS[appMode]);
+            } else if (appMode !== 'normal') {
               setAppMode('normal');
             } else if (activePane === 'split' && splitFile) {
               // Only close the focused split pane, leaving primary tabs untouched

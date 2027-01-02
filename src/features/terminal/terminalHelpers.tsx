@@ -30,6 +30,7 @@ export interface TerminalPrefs {
   panelHeight: number;
   sessionsOpen: boolean;
   sessionsWidth: number;
+  activeTab?: 'terminal' | 'problems';
 }
 
 export const DEFAULT_TERMINAL_WORKSPACE_KEY = '__default__';

@@ -235,19 +235,7 @@ export const LearnerWelcomeCard: React.FC<LearnerWelcomeCardProps> = ({
                           </span>
                         </span>
                       </button>
-                      {isCurrent && !isOpening ? (
-                        <span
-                          aria-label="Current project"
-                          title="Current project"
-                          className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full"
-                          style={{
-                            backgroundColor: currentGreen,
-                            boxShadow: `0 0 0 2px ${hexWithAlpha(currentGreen, palette.isLight ? 0.18 : 0.22)}`,
-                          }}
-                        >
-                          <Check className="h-3 w-3 text-white" strokeWidth={3} />
-                        </span>
-                      ) : onRemoveRecentProject && !isOpening ? (
+                      {onRemoveRecentProject && !isOpening && !isCurrent ? (
                         <button
                           type="button"
                           onClick={(e) => {

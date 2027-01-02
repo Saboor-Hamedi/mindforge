@@ -155,20 +155,24 @@ export function drawBackgroundGuides(params: {
     }
     if (!isMovingCamera) {
       edgeCtx.setLineDash([]);
-      edgeCtx.font = `600 10px "${fontFamily}", system-ui, sans-serif`;
+      edgeCtx.font = `600 9.5px "${fontFamily}", system-ui, sans-serif`;
       edgeCtx.textAlign = 'center';
       edgeCtx.textBaseline = 'middle';
+      let lastLabelY = Infinity;
       for (const ring of sim.radialRings) {
         const sr = ring.radius * sim.scale;
-        if (sr < 32) continue;
+        if (sr < 36) continue;
         const ly = cy - sr;
-        if (ly < -20 || ly > h + 20) continue;
-        const label = `${ring.label} (${ring.count})`;
+        if (ly < 10 || ly > h - 10) continue;
+        // Never stack consecutive ring labels on top of each other at zoomed-out scales
+        if (Math.abs(lastLabelY - ly) < 28) continue;
+        lastLabelY = ly;
+        const label = `${ring.label} · ${ring.count}`;
         const tw = edgeCtx.measureText(label).width + 12;
-        edgeCtx.fillStyle = hexWithAlpha(pal.sidebarBg, 0.88);
-        drawRoundedRectPath(edgeCtx, cx - tw * 0.5, ly - 8, tw, 16, 5);
+        edgeCtx.fillStyle = hexWithAlpha(pal.sidebarBg, 0.9);
+        drawRoundedRectPath(edgeCtx, cx - tw * 0.5, ly - 8, tw, 16, 4);
         edgeCtx.fill();
-        edgeCtx.fillStyle = hexWithAlpha(pal.muted, 0.95);
+        edgeCtx.fillStyle = hexWithAlpha(pal.muted, 0.92);
         edgeCtx.fillText(label, cx, ly);
       }
     }
