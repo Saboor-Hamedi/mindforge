@@ -355,7 +355,6 @@ export async function fsPickFolder(): Promise<string | null> {
 export async function fsReadWorkspaceDir(rootPath: string): Promise<NativeFsEntry[]> {
   if (isTauriRuntime()) {
     try {
-      await tauriCreateDirPath(rootPath);
       return await tauriReadWorkspaceDir(rootPath);
     } catch {
       // fall through to HTTP bridge

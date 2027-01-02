@@ -343,6 +343,11 @@ export function useCommandExecutor({
         case 'liveserver':
           window.dispatchEvent(new CustomEvent('mindforge:toggle-live-preview'));
           break;
+        case 'record':
+        case 'rec':
+        case 'recorder':
+          window.dispatchEvent(new CustomEvent('mindforge:toggle-recorder'));
+          break;
         case 'icontheme': {
           void import('../features/explorer/iconThemeStore').then(({ getAllIconThemes, getActiveIconTheme, setActiveIconTheme }) => {
             const all = getAllIconThemes();

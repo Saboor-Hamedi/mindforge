@@ -176,6 +176,7 @@ export type KeybindingActionId =
   | 'openInitLua'
   | 'reloadConfig'
   | 'openCommandDock'
+  | 'toggleRecorder'
   | 'openHelp'
   | 'debugStart'
   | 'debugPython'
@@ -506,6 +507,7 @@ export interface AppSettings {
   tabStyle?: 'minimal' | 'elevated';
   tabShowHover?: boolean;
   tabSelectableTitle?: boolean;
+  recordingSaveDir?: string;
   sidebarOpen: boolean;
   sidebarWidth: number;
   sidebarFontSize?: number;

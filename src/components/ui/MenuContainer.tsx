@@ -197,15 +197,11 @@ export const MenuItem: React.FC<MenuItemProps> = ({
           </span>
         )}
         {checked && (
-          <span
-            className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full"
-            style={{
-              backgroundColor: palette.isLight ? '#059669' : '#22C55E',
-              boxShadow: `0 0 0 2px ${hexWithAlpha(palette.isLight ? '#059669' : '#22C55E', palette.isLight ? 0.16 : 0.22)}`,
-            }}
-          >
-            <Check className="h-2.5 w-2.5 text-white" strokeWidth={3.2} />
-          </span>
+          <Check
+            className="h-3 w-3 shrink-0"
+            strokeWidth={2.4}
+            style={{ color: palette.accent }}
+          />
         )}
         {hasSubmenu && (
           <ChevronRight

@@ -17,6 +17,7 @@ import {
   Search,
   Sliders,
   Terminal,
+  Video,
   X,
 } from 'lucide-react';
 import { IdeKeybinding, KeybindingActionId } from '../../types';
@@ -34,6 +35,7 @@ import { useSettingActions } from './useSettingActions';
 import { SettingAppearance } from './tabs/SettingAppearance';
 import { SettingEditor } from './tabs/SettingEditor';
 import { SettingTerminal } from './tabs/SettingTerminal';
+import { SettingRecording } from './tabs/SettingRecording';
 import { SettingKeybindings } from './tabs/SettingKeybindings';
 import { SettingDefaultInitLua } from './tabs/SettingDefaultInitLua';
 import { KeybindingRecorderModal } from './KeybindingRecorderModal';
@@ -205,6 +207,13 @@ export const Setting: React.FC<SettingProps> = React.memo(({
         label: 'Terminal',
         subtitle: 'Default shell profile, cursor style, font size, scrollback, and safety prompts.',
         icon: <Terminal className="h-4 w-4" />,
+        group: 'Preferences',
+      },
+      {
+        id: 'recording',
+        label: 'Recording',
+        subtitle: 'Save folder, microphone input, noise suppression, volume boost, and shortcuts.',
+        icon: <Video className="h-4 w-4" />,
         group: 'Preferences',
       },
       {
@@ -463,6 +472,15 @@ export const Setting: React.FC<SettingProps> = React.memo(({
               settings={settings}
               palette={palette}
               onUpdateSettings={onUpdateSettings}
+              onStatusToast={onStatusToast}
+            />
+          )}
+          {tab === 'recording' && (
+            <SettingRecording
+              settings={settings}
+              palette={palette}
+              onUpdateSettings={onUpdateSettings}
+              onOpenShortcuts={() => setTab('keybindings')}
               onStatusToast={onStatusToast}
             />
           )}

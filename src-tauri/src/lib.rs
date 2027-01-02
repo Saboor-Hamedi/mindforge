@@ -1,6 +1,7 @@
 mod github_auth;
 mod lsp;
 mod pty;
+mod recorder;
 mod watcher;
 
 use serde::{Deserialize, Serialize};
@@ -1393,6 +1394,7 @@ pub fn run() {
     let app = tauri::Builder::default()
         .manage(pty::PtyState::default())
         .manage(lsp::LspState::default())
+        .manage(recorder::RecorderState::default())
         .manage(watcher::WatcherState::default())
         .invoke_handler(tauri::generate_handler![
             get_system_info,
@@ -1448,7 +1450,16 @@ pub fn run() {
             github_auth::github_fetch_profile,
             github_auth::github_list_repos,
             watcher::watch_workspace_start,
-            watcher::watch_workspace_stop
+            watcher::watch_workspace_stop,
+            recorder::recorder_is_available,
+            recorder::recorder_list_audio_devices,
+            recorder::recorder_get_default_save_dir,
+            recorder::recorder_open_folder,
+            recorder::recorder_start,
+            recorder::recorder_pause,
+            recorder::recorder_resume,
+            recorder::recorder_set_mic_enabled,
+            recorder::recorder_stop_and_save
         ])
         .build(tauri::generate_context!())
         .expect("error while building MF IDE Tauri desktop application");
@@ -1466,6 +1477,9 @@ pub fn run() {
             }
             if let Some(watcher_state) = app_handle.try_state::<watcher::WatcherState>() {
                 watcher_state.stop();
+            }
+            if let Some(recorder_state) = app_handle.try_state::<recorder::RecorderState>() {
+                recorder_state.stop_on_exit();
             }
         }
     });

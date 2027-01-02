@@ -526,6 +526,10 @@ export function useIdeKeybindings(options: UseIdeKeybindingsOptions) {
             if (e.repeat) return;
             executeCommand(':minimap');
             return;
+          case 'toggleRecorder':
+            if (e.repeat) return;
+            window.dispatchEvent(new CustomEvent('mindforge:toggle-recorder'));
+            return;
           case 'goToLine':
             if (e.repeat) return;
             setPaletteModal({ open: true, mode: 'line' });

@@ -11,7 +11,7 @@
  *  - src/features/python/PythonEnvPickerModal.tsx
  *  - src/features/sql/DatabaseSchemaDiagram.tsx
  */
-import React, { Suspense, useCallback } from 'react';
+import React, { Suspense, useCallback, useEffect, useState } from 'react';
 import { FolderOpen } from 'lucide-react';
 import { removeAppConfig, setAppConfig } from '../utils/appConfigStore';
 import {
@@ -31,6 +31,7 @@ import {
 } from '../features/commandPalette';
 import { GlobalTooltipLayer } from '../components/IdeTooltip';
 import { NvimCmdlinePopup } from '../features/nvim/NvimCmdlinePopup';
+import { RecorderCountdownHud, RecorderPanel } from '../features/recorder';
 import { ZoomHudOverlay } from '../components/ZoomHudOverlay';
 
 const CommandPalette = React.lazy(() =>
@@ -124,10 +125,28 @@ export const AppModalsLayer: React.FC<AppModalsLayerProps> = ({
   void setSchemaDiagramConn;
   void runQuickSql;
   const handleCloseCmdline = useCallback(() => setCommandDockOpen(false), [setCommandDockOpen]);
+  const [recorderOpen, setRecorderOpen] = useState(false);
+
+  useEffect(() => {
+    const onToggleRecorder = () => setRecorderOpen((v) => !v);
+    window.addEventListener('mindforge:toggle-recorder', onToggleRecorder);
+    return () => window.removeEventListener('mindforge:toggle-recorder', onToggleRecorder);
+  }, []);
+
   return (
     <>
       {/* Transparent Floating Zoom Percentage HUD */}
       <ZoomHudOverlay zoomLevel={settings.zoomLevel} palette={palette} />
+
+      {/* Transparent Round Top-Center 3-2-1 Recorder Countdown HUD */}
+      <RecorderCountdownHud palette={palette} />
+
+      {/* Subtle Floating IDE Screen Recorder Bar (persists outside : cmdline popup) */}
+      {recorderOpen && (
+        <div className="fixed right-4 bottom-9 z-[998] max-w-[92vw]" data-no-drag="true">
+          <RecorderPanel palette={palette} onClose={() => setRecorderOpen(false)} />
+        </div>
+      )}
 
       {/* Dedicated Neovim Bottom Command Line Popup (Shift + :) */}
       <NvimCmdlinePopup

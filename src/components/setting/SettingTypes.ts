@@ -15,6 +15,7 @@ export type SettingsSection =
   | 'appearance'
   | 'editor'
   | 'terminal'
+  | 'recording'
   | 'lsp'
   | 'databases'
   | 'agent'
@@ -32,6 +33,7 @@ export type SettingTabId =
   | 'appearance'
   | 'editor'
   | 'terminal'
+  | 'recording'
   | 'lsp'
   | 'databases'
   | 'agent'
@@ -80,6 +82,7 @@ export function mapSectionToTab(s?: SettingsSection): SettingTabId {
   if (s === 'appearance' || s === 'carets' || s === 'sounds' || s === 'lunaline') return 'appearance';
   if (s === 'editor') return 'editor';
   if (s === 'terminal') return 'terminal';
+  if (s === 'recording') return 'recording';
   if (s === 'lsp') return 'lsp';
   if (s === 'lua') return 'defaultLua';
   if (s === 'databases') return 'databases';

@@ -92,6 +92,25 @@ export function useWorkspaceDiskSync({
 }: UseWorkspaceDiskSyncArgs) {
   const [loadingProjectPath, setLoadingProjectPath] = useState<string | null>(null);
   const loadSeqRef = useRef<number>(0);
+  // Bounded LRU cache of recently loaded disk workspaces for instant 0ms back-and-forth switching.
+  const workspaceCacheRef = useRef<
+    Map<string, { nodes: WorkspaceNode[]; baselines: Record<string, string> }>
+  >(new Map());
+  const MAX_CACHED_WORKSPACES = 6;
+
+  const cacheWorkspaceSnapshot = useCallback(
+    (root: string, snapNodes: WorkspaceNode[], snapBaselines: Record<string, string>) => {
+      const key = root.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+      const cache = workspaceCacheRef.current;
+      cache.delete(key);
+      cache.set(key, { nodes: snapNodes, baselines: snapBaselines });
+      if (cache.size > MAX_CACHED_WORKSPACES) {
+        const oldest = cache.keys().next().value;
+        if (oldest !== undefined) cache.delete(oldest);
+      }
+    },
+    []
+  );
 
   /** Reads a project directory from disk, merges `.mindforge` config nodes, and restores session tabs. */
   const loadDiskWorkspaceFromRoot = useCallback(
@@ -132,11 +151,22 @@ export function useWorkspaceDiskSync({
           splitTabPath: splitTabPath ? normalizeRelWorkspacePath(splitTabPath) : null,
           cursors,
         });
+        cacheWorkspaceSnapshot(workspaceRootPath, nodes, savedBaselines);
       }
 
       const seq = ++loadSeqRef.current;
-      setLoadingProjectPath(rootPath);
-      setIsWorkspaceLoading(true);
+      const cacheKey = rootPath.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+      const cached = !isSameRoot ? workspaceCacheRef.current.get(cacheKey) : undefined;
+      if (cached) {
+        // Instant 0ms paint from cache; disk scan below refreshes silently in the background.
+        setNodes(cached.nodes);
+        setSavedBaselines(cached.baselines);
+        setWorkspaceRootPath(rootPath);
+        setIsWorkspaceLoading(false);
+      } else {
+        setLoadingProjectPath(rootPath);
+        setIsWorkspaceLoading(true);
+      }
       try {
         const entries = await fsReadWorkspaceDir(rootPath);
         // Ignore superseded requests when the user rapidly switches between recent projects
@@ -240,6 +270,7 @@ export function useWorkspaceDiskSync({
         }
 
         hydratedRootRef.current = rootPath;
+        cacheWorkspaceSnapshot(rootPath, merged, nextBaselines);
         setNodes(merged);
         setSavedBaselines(nextBaselines);
         setTabs(restoredTabs);
@@ -281,6 +312,7 @@ export function useWorkspaceDiskSync({
       setRecentProjects,
       setIsWorkspaceLoading,
       onCrossProjectSwitch,
+      cacheWorkspaceSnapshot,
       showToast,
     ]
   );

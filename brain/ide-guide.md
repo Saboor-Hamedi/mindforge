@@ -9,7 +9,8 @@ How the core surfaces of MindForge IDE connect in day-to-day engineering.
   - **Tab Customization (`settings.json`)**: Customize close button side (`"tabClosePosition": "left" | "right"`), tab layout (`"tabMode": "multiple" | "single"`), active tab elevation (`"tabStyle": "elevated" | "minimal"`), inactive hover highlight (`"tabShowHover": true | false`), and selectable tab titles (`"tabSelectableTitle": true | false`).
   - Closing any view tab (Project Graph, GitHub Profile, Schema Graph) closes both the tab and its view together; pressing `Escape` never closes open workspace tabs.
 - **Right Inspector (`Ctrl+\`)**: Hosts **Preview**, **Links** (backlinks & outgoing `[[wikilinks]]`), **Outline**, and the **AI Mentor Agent** (`Ctrl+Shift+B`).
-- **Bottom Terminal (`Ctrl+J`) & Status Bar (`LunaLine`)**: Persistent multi-session terminal (`terminal.md`) plus mode badge, Git branch, Problems counter, SQL dialect, and cursor coordinates.
+- **Bottom Terminal (`Ctrl+J`) & Status Bar (`LunaLine`)**: Persistent multi-session terminal (`terminal.md`) with unified **Terminal | Problems | Debug** header tabs (right-click the terminal header to show/hide tabs, saved to `app_config.json`), plus mode badge, SQL dialect, Python environment, and cursor coordinates.
+- **IDE Screen Recorder (`:record` / `:rec` / `:recorder` or `Ctrl+Shift+R`)**: Lightweight floating recorder bar (also accessible via the video camera icon inside the `:` command bar) that captures the MindForge window natively via `ffmpeg` with **zero browser permission modals**, **0–300% microphone boost**, **85 Hz–14 kHz voice noise filtering + limiting**, a live **bottom-border save progress bar** (`0% → 100%` until `Saved MP4`), crash-safe temp-file recording, and **high-quality H.264/AAC MP4 save-as export**. Rebind its shortcut in **Settings (`Ctrl+,`) → Shortcuts (`Ctrl+?`)** under *Toggle IDE Screen Recorder*.
 
 ## 2. Configuration Ownership
 

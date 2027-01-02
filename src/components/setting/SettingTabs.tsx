@@ -39,6 +39,10 @@ export const SettingTabs: React.FC<SettingTabsProps> = ({
         return `${settings.fontFamily.split(' ')[0]} · ${settings.fontSize}px text`;
       case 'terminal':
         return `${settings.terminalCursorStyle ?? 'block'} · ${settings.terminalFontSize ?? settings.fontSize}px · ${Math.round((settings.terminalScrollback ?? 10000) / 1000)}k lines`;
+      case 'recording':
+        return settings.recordingSaveDir?.trim()
+          ? 'Custom folder · MP4'
+          : 'Videos/MindForge · MP4';
       case 'keybindings':
         return `${settings.keybindings.length} custom shortcuts`;
       case 'defaultLua':

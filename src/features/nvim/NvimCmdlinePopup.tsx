@@ -10,7 +10,7 @@
  *  - src/data/themes.ts (hexWithAlpha)
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Clock, CornerDownLeft, Terminal } from 'lucide-react';
+import { Clock, CornerDownLeft, Terminal, Video } from 'lucide-react';
 import { ThemePalette } from '../../types';
 import { hexWithAlpha } from '../../data/themes';
 import { findCommandDoc, getCommandSuggestions } from '../../utils/commands';
@@ -327,6 +327,20 @@ export const NvimCmdlinePopup: React.FC<NvimCmdlinePopupProps> = React.memo(({
             style={{ color: palette.text }}
           />
         </div>
+        <button
+          type="button"
+          onMouseDown={(e) => {
+            e.preventDefault();
+            window.dispatchEvent(new CustomEvent('mindforge:toggle-recorder'));
+            onClose();
+          }}
+          data-tooltip="IDE Screen Recorder (:record · Ctrl+Shift+R)"
+          aria-label="Toggle screen recorder"
+          className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md opacity-70 transition-opacity hover:bg-[var(--mf-hover)] hover:opacity-100"
+          style={{ color: palette.muted }}
+        >
+          <Video className="h-3 w-3" />
+        </button>
         <button
           type="button"
           onMouseDown={(e) => {

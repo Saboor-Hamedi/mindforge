@@ -54,11 +54,12 @@ On macOS, `Ctrl` automatically maps to `Cmd` and `Alt` maps to `Option`. Rebind 
 | `Ctrl+Alt+,` / `Ctrl+Alt+S` | Open `init.lua` / Reload `init.lua` |
 | `Ctrl+Enter` / `F5` | Run active file or SQL statement / Run & Debug (`F10`/`F11` step) |
 | `Ctrl+Alt+N` / `F1` | New Window / Help & Shortcuts |
+| `Ctrl+Shift+R` | Toggle IDE Screen Recorder (`:record`) |
 | `Alt+Left-Click Drag` | Drag frameless desktop window from anywhere |
 
 ## Common Neovim Ex Commands (`:`)
 
 - **Files & Config**: `:w`, `:q`, `:lua`, `:source`, `:settings`, `:set wrap!`, `:set rnu`, `:set showcmd`
 - **Views**: `:zen`, `:sidebar`, `:tabs`, `:ai`, `:graph`, `:doc`, `:plugins`, `:theme <id>`, `:icontheme [id]`
-- **Editor & Tools**: `:minimap`, `:twilight`, `:format`, `:run`, `:rn`, `:term`, `:scan <url>`
+- **Editor & Tools**: `:minimap`, `:twilight`, `:format`, `:run`, `:rn`, `:term`, `:record` (`:rec` / `:recorder`), `:scan <url>`
 - **LSP & Mason**: `:Mason`, `:MasonInstall <server>`, `:LspInfo`, `:LspRestart`, `:MasonLog`, `:checkhealth`

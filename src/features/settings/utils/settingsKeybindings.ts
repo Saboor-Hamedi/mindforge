@@ -112,6 +112,7 @@ export const DEFAULT_KEYBINDINGS: IdeKeybinding[] = [
   { id: 'openInitLua', label: 'Open init.lua Config', category: 'Tools', keys: 'ctrl+alt+,', vscodeCommand: 'mindforge.openInitLua' },
   { id: 'reloadConfig', label: 'Reload / Source init.lua', category: 'Tools', keys: 'ctrl+alt+s', vscodeCommand: 'mindforge.reloadConfig' },
   { id: 'openCommandDock', label: 'Open Vim Command Line (:)', category: 'Tools', keys: 'ctrl+shift+;', vscodeCommand: 'mindforge.openCommandDock' },
+  { id: 'toggleRecorder', label: 'Toggle IDE Screen Recorder', category: 'Tools', keys: 'ctrl+shift+r', vscodeCommand: 'mindforge.toggleRecorder' },
   { id: 'openHelp', label: 'Open Help & Shortcuts Guide', category: 'Tools', keys: 'f1', vscodeCommand: 'workbench.action.showCommandsHelp' },
   { id: 'debugStart', label: 'Run / Debug Continue', category: 'Tools', keys: 'f5', vscodeCommand: 'workbench.action.debug.start' },
   { id: 'debugPython', label: 'Start Python Debugger', category: 'Tools', keys: 'shift+f5', vscodeCommand: 'python.debugInTerminal' },

@@ -619,6 +619,15 @@ export const COMMAND_CATALOG: CommandCatalogItem[] = [
     examples: [':rn', ':renamesymbol'],
   },
   {
+    cmd: 'record',
+    aliases: ['rec', 'recorder'],
+    usage: ':record',
+    category: 'Tools',
+    description: 'Toggle IDE Screen Recorder (MP4 · 0–300% mic · denoise)',
+    details: 'Opens the lightweight IDE-only screen recorder bar with 0–300% microphone boost, 85Hz–14kHz voice noise filtering, crash-safe chunk capture, and high-quality MP4 save-as export. Rebind the shortcut (default Ctrl+Shift+R) in Settings → Shortcuts.',
+    examples: [':record', ':rec', ':recorder'],
+  },
+  {
     cmd: 'Mason',
     aliases: ['mason'],
     usage: ':Mason',

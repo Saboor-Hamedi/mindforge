@@ -72,6 +72,7 @@ const SHORTCUT_LOOKUP: Record<string, string> = {
   find: 'globalSearch',
   graph: 'toggleGraph',
   rn: 'renameSymbol',
+  record: 'toggleRecorder',
 };
 
 const EXTRA_COMMANDS: Array<{
@@ -217,6 +218,14 @@ const EXTRA_COMMANDS: Array<{
     description: 'Refresh the IDE safely',
     category: 'Window',
     keywords: 'reload refresh restart window',
+  },
+  {
+    cmd: 'record',
+    usage: 'Tools: Toggle IDE Screen Recorder',
+    description: 'Open lightweight MP4 screen recorder (0–300% mic, denoise)',
+    category: 'Tools',
+    keywords: 'record rec recorder screen video mp4 mic audio denoise capture',
+    fallbackShortcut: 'Ctrl+Shift+R',
   },
 ];
 

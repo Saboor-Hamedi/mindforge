@@ -110,7 +110,9 @@ export const TerminalHeaderBar: React.FC<TerminalHeaderBarProps> = ({
   problemCount = 0,
 }) => {
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const [tabsMenuOpen, setTabsMenuOpen] = useState(false);
   const [tabsMenuPoint, setTabsMenuPoint] = useState<{ x: number; y: number } | null>(null);
+  const headerRef = useRef<HTMLDivElement | null>(null);
   const chevronBtnRef = useRef<HTMLButtonElement | null>(null);
 
   const tabsMenuItems: MenuEntry[] = [
@@ -144,21 +146,22 @@ export const TerminalHeaderBar: React.FC<TerminalHeaderBarProps> = ({
 
   return (
     <div
+      ref={headerRef}
       className="flex h-8 shrink-0 items-center justify-between gap-2 px-2.5 text-[11px] select-none"
+      onContextMenu={(e) => {
+        if (!onToggleHeaderTab) return;
+        e.preventDefault();
+        setTabsMenuPoint({ x: e.clientX, y: e.clientY });
+        setTabsMenuOpen(true);
+      }}
       style={{
         backgroundColor: palette.sidebarBg,
-        borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.28)}`,
+        borderTop: `1px solid ${hexWithAlpha(palette.border, 0.34)}`,
+        borderBottom: `1px solid ${hexWithAlpha(palette.border, 0.3)}`,
         fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
       }}
     >
-      <div
-        className="flex min-w-0 items-center gap-0.5"
-        onContextMenu={(e) => {
-          if (!onToggleHeaderTab) return;
-          e.preventDefault();
-          setTabsMenuPoint({ x: e.clientX, y: e.clientY });
-        }}
-      >
+      <div className="flex min-w-0 items-center gap-0.5">
         {/* Sessions toggle button — only relevant on the Terminal tab */}
         {activeTab === 'terminal' && (
           <button
@@ -356,11 +359,15 @@ export const TerminalHeaderBar: React.FC<TerminalHeaderBarProps> = ({
       </div>
 
       <MenuContainer
-        open={Boolean(tabsMenuPoint)}
+        open={tabsMenuOpen}
         point={tabsMenuPoint}
         palette={palette}
+        width={184}
         items={tabsMenuItems}
-        onClose={() => setTabsMenuPoint(null)}
+        onClose={() => {
+          setTabsMenuOpen(false);
+          setTabsMenuPoint(null);
+        }}
       />
 
       <TerminalProfileMenu

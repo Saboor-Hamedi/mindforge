@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { AlertCircle, Check, ChevronDown, Copy, Radio } from 'lucide-react';
+import { Check, ChevronDown, Copy, Radio } from 'lucide-react';
 import {
   AppSettings,
   CodeLanguage,
@@ -397,21 +397,6 @@ export const LunaLine: React.FC<LunaLineProps> = React.memo(
                 </button>
               </>
             )}
-
-          {sep}
-          <button
-            type="button"
-            onClick={() => window.dispatchEvent(new CustomEvent('mindforge:toggle-problems'))}
-            data-tooltip="Toggle Problems panel"
-            data-tooltip-pos="top"
-            className={`flex cursor-pointer items-center gap-1 opacity-75 transition-colors hover:bg-[var(--mf-hover)] hover:opacity-100 ${
-              isPowerline ? 'h-full px-2.5' : chipClass
-            }`}
-            style={{ color: hexWithAlpha(palette.text, 0.78), ...(isPowerline ? undefined : chipSurfaceStyle) }}
-          >
-            <AlertCircle className="h-3 w-3 shrink-0 opacity-80" />
-            <span className="hidden sm:inline">Problems</span>
-          </button>
 
           {sep}
           <span
