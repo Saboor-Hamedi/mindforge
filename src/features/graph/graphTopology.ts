@@ -73,6 +73,10 @@ function buildFileLookupIndex(files: FileWithPath[]): FileLookupIndex {
   return { byLowerPath, byLowerPathNoExt, byLowerName, byLowerStem };
 }
 
+function stripJsEsmExt(p: string): string {
+  return p.replace(/\.(?:[cm]?js|jsx)$/i, '');
+}
+
 function resolveImportTargetFast(
   specifier: string,
   sourceFile: FileWithPath,
@@ -80,6 +84,19 @@ function resolveImportTargetFast(
 ): FileWithPath | undefined {
   const clean = specifier.trim().replace(/['"`]/g, '');
   if (!clean) return undefined;
+
+  const lookupByPath = (rawPath: string): FileWithPath | undefined => {
+    const lp = rawPath.toLowerCase();
+    const lpNoEsm = stripJsEsmExt(lp);
+    const candidates = [
+      index.byLowerPath.get(lp),
+      index.byLowerPathNoExt.get(lp),
+      index.byLowerPathNoExt.get(lpNoEsm),
+      index.byLowerPathNoExt.get(`${lp}/index`),
+      index.byLowerPathNoExt.get(`${lpNoEsm}/index`),
+    ];
+    return candidates.find((c) => c && c.id !== sourceFile.id);
+  };
 
   if (clean.startsWith('.')) {
     const baseParts = sourceFile.path.split('/').slice(0, -1);
@@ -89,16 +106,21 @@ function resolveImportTargetFast(
       if (part === '..') baseParts.pop();
       else baseParts.push(part);
     }
-    const resolvedPath = baseParts.join('/').toLowerCase();
-    const exact =
-      index.byLowerPath.get(resolvedPath) ??
-      index.byLowerPathNoExt.get(resolvedPath) ??
-      index.byLowerPathNoExt.get(`${resolvedPath}/index`);
-    if (exact && exact.id !== sourceFile.id) return exact;
+    const exact = lookupByPath(baseParts.join('/'));
+    if (exact) return exact;
+    return undefined;
+  }
+
+  // Handle common TS/Vite root aliases (@/..., ~/...)
+  if (clean.startsWith('@/') || clean.startsWith('~/')) {
+    const aliased = clean.slice(2);
+    const match = lookupByPath(`src/${aliased}`) ?? lookupByPath(aliased);
+    if (match) return match;
+    return undefined;
   }
 
   const lowerClean = clean.toLowerCase();
-  const slashForm = clean.replace(/\./g, '/').toLowerCase();
+  const slashForm = stripJsEsmExt(clean.replace(/\./g, '/').toLowerCase());
   const lastSeg = slashForm.split('/').pop() ?? slashForm;
 
   const direct = index.byLowerPath.get(lowerClean) ?? index.byLowerPathNoExt.get(slashForm);
@@ -106,8 +128,8 @@ function resolveImportTargetFast(
 
   const byName = index.byLowerName.get(lowerClean);
   if (byName) {
-    const found = byName.find((f) => f.id !== sourceFile.id);
-    if (found) return found;
+    const filtered = byName.filter((f) => f.id !== sourceFile.id);
+    if (filtered.length === 1) return filtered[0];
   }
 
   const byStem = index.byLowerStem.get(lastSeg);
@@ -117,8 +139,12 @@ function resolveImportTargetFast(
       (f) => f.id !== sourceFile.id && stripExt(f.path).toLowerCase().endsWith(suffix)
     );
     if (exactSuffix) return exactSuffix;
-    const anyStem = byStem.find((f) => f.id !== sourceFile.id);
-    if (anyStem) return anyStem;
+    // Only fall back to stem match when the filename is uniquely owned in the workspace
+    // (prevents bogus cross-folder links for generic names like index/types/utils).
+    const candidates = byStem.filter((f) => f.id !== sourceFile.id);
+    if (candidates.length === 1 && lastSeg.length >= 4 && !/^(index|types|utils|main|app|mod|lib|config|constants|helpers?)$/.test(lastSeg)) {
+      return candidates[0];
+    }
   }
 
   return undefined;

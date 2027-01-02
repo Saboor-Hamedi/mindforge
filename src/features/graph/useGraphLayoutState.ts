@@ -378,135 +378,42 @@ export function useGraphLayoutState(params: UseGraphLayoutStateParams) {
 
   // Pre-warm layout ONLY when workspace topology or resetTick changes.
   useEffect(() => {
-    const fullNodes = fullTopology.nodeList;
-    const count = fullNodes.length;
-    const px = new Float32Array(count);
-    const py = new Float32Array(count);
-    const vx = new Float32Array(count);
-    const vy = new Float32Array(count);
-
-    // Seed initial coordinates from our untangled radial sector layout (main entry at 0,0)
-    // so force physics relaxes a clean constellation instead of untangling a random hairball.
-    const activeSeed = graphRef.current;
-    const seedLayout = computeStructuredTargets('radial', activeSeed);
-    let seededAny = false;
-    for (let i = 0; i < activeSeed.nodes.length; i++) {
-      const fullIdx = fullTopology.nodeIndex.get(activeSeed.nodes[i].id);
-      if (fullIdx !== undefined) {
-        px[fullIdx] = seedLayout.tx[i];
-        py[fullIdx] = seedLayout.ty[i];
-        seededAny = true;
-      }
-    }
-    if (!seededAny) {
-      const rFallback = Math.max(180, Math.sqrt(Math.max(1, count)) * 38);
-      for (let i = 0; i < count; i++) {
-        const ang = (i / Math.max(1, count)) * Math.PI * 2 - Math.PI / 2;
-        px[i] = Math.cos(ang) * rFallback;
-        py[i] = Math.sin(ang) * rFallback;
-      }
-    } else {
-      // Place any hidden nodes (e.g. folders/symbols currently toggled off) near their parent
-      for (let i = 0; i < count; i++) {
-        if (px[i] !== 0 || py[i] !== 0 || fullNodes[i].id === activeSeed.entryNodeId) continue;
-        const pIdx = fullNodes[i].parentId ? fullTopology.nodeIndex.get(fullNodes[i].parentId!) : undefined;
-        const ang = (i * 2.39996) % (Math.PI * 2);
-        if (pIdx !== undefined && pIdx !== i) {
-          px[i] = px[pIdx] + Math.cos(ang) * 72;
-          py[i] = py[pIdx] + Math.sin(ang) * 72;
-        } else {
-          px[i] = Math.cos(ang) * 260;
-          py[i] = Math.sin(ang) * 260;
-        }
-      }
-    }
-
-    const fullRadii = new Float32Array(count);
-    for (let i = 0; i < count; i++) fullRadii[i] = fullNodes[i].radius;
-
-    // Pre-resolve edges into flat Int32Arrays to eliminate Map lookups in the hot physics loop
-    const rawEdges = fullTopology.rawEdges;
-    const eCount = rawEdges.length;
-    const edgeFrom = new Int32Array(eCount);
-    const edgeTo = new Int32Array(eCount);
-    const edgeIdeal = new Float32Array(eCount);
-    const edgeK = new Float32Array(eCount);
-    let validEdges = 0;
-    for (let ei = 0; ei < eCount; ei++) {
-      const e = rawEdges[ei];
-      const fi = fullTopology.nodeIndex.get(e.from);
-      const ti = fullTopology.nodeIndex.get(e.to);
-      if (fi === undefined || ti === undefined || fi === ti) continue;
-      edgeFrom[validEdges] = fi;
-      edgeTo[validEdges] = ti;
-      edgeIdeal[validEdges] = e.kind === 'structure' ? 116 : e.kind === 'sql' ? 136 : 178;
-      edgeK[validEdges] = e.kind === 'structure' ? 0.042 : 0.016;
-      validEdges++;
-    }
-
-    const bh = barnesHutRef.current!;
-    const entryFullIdx = activeSeed.entryNodeId ? (fullTopology.nodeIndex.get(activeSeed.entryNodeId) ?? -1) : -1;
-    const preWarmSteps = count > 1000 ? 10 : count > 300 ? 16 : count > 100 ? 22 : 26;
-    const preTheta = count > 600 ? 0.92 : 0.78;
-    for (let step = 0; step < preWarmSteps; step++) {
-      bh.applyRepulsion(px, py, vx, vy, fullRadii, count, 3400, 74, preTheta, 0.85);
-      for (let ei = 0; ei < validEdges; ei++) {
-        const fi = edgeFrom[ei];
-        const ti = edgeTo[ei];
-        const dx = px[ti] - px[fi];
-        const dy = py[ti] - py[fi];
-        const d = Math.max(1, Math.sqrt(dx * dx + dy * dy));
-        const f = (d - edgeIdeal[ei]) * edgeK[ei];
-        const fx = (dx / d) * f;
-        const fy = (dy / d) * f;
-        vx[fi] += fx;
-        vy[fi] += fy;
-        vx[ti] -= fx;
-        vy[ti] -= fy;
-      }
-      for (let i = 0; i < count; i++) {
-        if (i === entryFullIdx) {
-          // Anchor primary entry file dead center
-          px[i] *= 0.25;
-          py[i] *= 0.25;
-          vx[i] = 0;
-          vy[i] = 0;
-          continue;
-        }
-        vx[i] = (vx[i] - px[i] * 0.0028) * 0.64;
-        vy[i] = (vy[i] - py[i] * 0.0028) * 0.64;
-        px[i] += Math.max(-20, Math.min(20, vx[i]));
-        py[i] += Math.max(-20, Math.min(20, vy[i]));
-      }
-    }
-
-    const posMap = new Map<string, { x: number; y: number }>();
-    const savedPositions = resetTick === 0 ? pendingSavedPositionsRef.current : null;
-    for (let i = 0; i < count; i++) {
-      const id = fullNodes[i].id;
-      const saved = savedPositions?.[id];
-      if (saved && Number.isFinite(saved[0]) && Number.isFinite(saved[1])) {
-        posMap.set(id, { x: saved[0], y: saved[1] });
-      } else {
-        posMap.set(id, { x: px[i], y: py[i] });
-      }
-    }
-    pendingSavedPositionsRef.current = null;
-    posByIdRef.current = posMap;
-
+    // Compute deterministic, zero-overlap target positions for all modes (including 'force' / Clusters)
+    // so every node starts in rock-solid static equilibrium (`energy = 0`) with zero jitter.
     const activeNodes = graphRef.current.nodes;
     const actCount = activeNodes.length;
+    const structured = computeStructuredTargets(layoutModeRef.current, graphRef.current);
+    const savedPositions = resetTick === 0 ? pendingSavedPositionsRef.current : null;
+    pendingSavedPositionsRef.current = null;
+
     const actPx = new Float32Array(actCount);
     const actPy = new Float32Array(actCount);
+    const actTx = new Float32Array(actCount);
+    const actTy = new Float32Array(actCount);
     const actRadii = new Float32Array(actCount);
     const labelPriority = new Int32Array(actCount);
+    const posMap = new Map<string, { x: number; y: number }>();
+
     for (let i = 0; i < actCount; i++) {
-      const p = posMap.get(activeNodes[i].id);
-      actPx[i] = p ? p.x : 0;
-      actPy[i] = p ? p.y : 0;
+      const id = activeNodes[i].id;
+      const saved = savedPositions?.[id];
+      const useSaved =
+        layoutModeRef.current === 'force' &&
+        saved &&
+        Number.isFinite(saved[0]) &&
+        Number.isFinite(saved[1]);
+      const x = useSaved ? saved[0] : structured.tx[i];
+      const y = useSaved ? saved[1] : structured.ty[i];
+      actPx[i] = x;
+      actPy[i] = y;
+      actTx[i] = x;
+      actTy[i] = y;
       actRadii[i] = activeNodes[i].radius;
       labelPriority[i] = i;
+      posMap.set(id, { x, y });
     }
+    posByIdRef.current = posMap;
+
     labelPriority.sort((a, b) => {
       const ae = activeNodes[a].isEntry ? 1 : 0;
       const be = activeNodes[b].isEntry ? 1 : 0;
@@ -514,26 +421,19 @@ export function useGraphLayoutState(params: UseGraphLayoutStateParams) {
       return activeNodes[b].degree - activeNodes[a].degree;
     });
 
-    const structured = computeStructuredTargets(layoutModeRef.current, graphRef.current);
-    if (layoutModeRef.current !== 'force') {
-      actPx.set(structured.tx);
-      actPy.set(structured.ty);
-      for (let i = 0; i < actCount; i++) posMap.set(activeNodes[i].id, { x: actPx[i], y: actPy[i] });
-    }
-
     prevGraphNodesRef.current = activeNodes;
     const sim = simRef.current;
     sim.px = actPx;
     sim.py = actPy;
-    sim.tx = structured.tx;
-    sim.ty = structured.ty;
+    sim.tx = actTx;
+    sim.ty = actTy;
     sim.radialRings = structured.radialRings;
     sim.layerBands = structured.layerBands;
     sim.vx = new Float32Array(actCount);
     sim.vy = new Float32Array(actCount);
     sim.radii = actRadii;
     sim.labelPriority = labelPriority;
-    sim.energy = layoutModeRef.current === 'force' && !savedPositions ? 0.1 : 0;
+    sim.energy = 0;
     sim.hoveredIdx = -1;
     sim.dragIdx = -1;
     spatialHashRef.current?.rebuild(actPx, actPy, actCount);
@@ -561,7 +461,7 @@ export function useGraphLayoutState(params: UseGraphLayoutStateParams) {
     } else {
       fitBounds(actPx, actPy, true, 84);
     }
-  }, [fullTopology, resetTick, barnesHutRef, spatialHashRef, layoutModeRef, simRef, fitBounds, wakeLoop]);
+  }, [fullTopology, resetTick, spatialHashRef, layoutModeRef, simRef, fitBounds, wakeLoop]);
 
   useEffect(() => {
     if (!isActive || !needsFitRef.current) return;
@@ -569,7 +469,7 @@ export function useGraphLayoutState(params: UseGraphLayoutStateParams) {
     if (sim.px.length > 0) fitBounds(sim.px, sim.py, true, 84);
   }, [isActive, simRef, fitBounds]);
 
-  // Project layer toggles & folder collapses onto existing coordinates cleanly.
+  // Project layer toggles & folder collapses onto deterministic positions cleanly.
   useEffect(() => {
     const sim = simRef.current;
     const prevNodes = prevGraphNodesRef.current;
@@ -582,19 +482,16 @@ export function useGraphLayoutState(params: UseGraphLayoutStateParams) {
     snapshotPositions();
     const posMap = posByIdRef.current;
     const count = nextNodes.length;
+    const structured = computeStructuredTargets(layoutModeRef.current, graph);
     const px = new Float32Array(count);
     const py = new Float32Array(count);
-    const tx = new Float32Array(count);
-    const ty = new Float32Array(count);
     const radii = new Float32Array(count);
     const labelPriority = new Int32Array(count);
 
     for (let i = 0; i < count; i++) {
       const p = posMap.get(nextNodes[i].id);
-      px[i] = p ? p.x : 0;
-      py[i] = p ? p.y : 0;
-      tx[i] = px[i];
-      ty[i] = py[i];
+      px[i] = p ? p.x : structured.tx[i];
+      py[i] = p ? p.y : structured.ty[i];
       radii[i] = nextNodes[i].radius;
       labelPriority[i] = i;
     }
@@ -608,22 +505,15 @@ export function useGraphLayoutState(params: UseGraphLayoutStateParams) {
     prevGraphNodesRef.current = nextNodes;
     sim.px = px;
     sim.py = py;
-    if (layoutModeRef.current !== 'force') {
-      const structured = computeStructuredTargets(layoutModeRef.current, graph);
-      sim.tx = structured.tx;
-      sim.ty = structured.ty;
-      sim.radialRings = structured.radialRings;
-      sim.layerBands = structured.layerBands;
-      sim.energy = 0.65;
-    } else {
-      sim.tx = tx;
-      sim.ty = ty;
-      sim.energy = 0;
-    }
+    sim.tx = structured.tx;
+    sim.ty = structured.ty;
+    sim.radialRings = structured.radialRings;
+    sim.layerBands = structured.layerBands;
     sim.vx = new Float32Array(count);
     sim.vy = new Float32Array(count);
     sim.radii = radii;
     sim.labelPriority = labelPriority;
+    sim.energy = 0.65;
     sim.dragIdx = -1;
     sim.hoveredIdx = prevHoveredId ? (graph.idxMap.get(prevHoveredId) ?? -1) : -1;
     spatialHashRef.current?.rebuild(px, py, count);
@@ -634,14 +524,6 @@ export function useGraphLayoutState(params: UseGraphLayoutStateParams) {
     if (prevLayoutModeRef.current === layoutMode) return;
     prevLayoutModeRef.current = layoutMode;
     const sim = simRef.current;
-    if (layoutMode === 'force') {
-      sim.radialRings = [];
-      sim.layerBands = [];
-      sim.energy = 0.45;
-      wakeLoop();
-      schedulePersistPrefs();
-      return;
-    }
     const structured = computeStructuredTargets(layoutMode, graphRef.current);
     sim.tx = structured.tx;
     sim.ty = structured.ty;
@@ -650,7 +532,7 @@ export function useGraphLayoutState(params: UseGraphLayoutStateParams) {
     sim.energy = 0.85;
     fitBounds(structured.tx, structured.ty, false, layoutMode === 'hierarchy' ? 110 : 120);
     schedulePersistPrefs();
-  }, [layoutMode, simRef, fitBounds, schedulePersistPrefs, wakeLoop]);
+  }, [layoutMode, simRef, fitBounds, schedulePersistPrefs]);
 
   const isFirstPrefMountRef = useRef(true);
   useEffect(() => {

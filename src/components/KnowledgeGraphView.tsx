@@ -1,15 +1,23 @@
 /**
  * @file src/components/KnowledgeGraphView.tsx
- * @description Lean, high-performance WebGL + Canvas knowledge graph orchestrator.
- * Features a full-bleed canvas with an on-demand GPU render loop, Web Worker topology
- * indexing, right-click node quick actions, and a floating right overlay sidebar
- * that NEVER pushes or resizes the canvas.
+ * @description Clean, zero-shake, high-performance WebGL + Canvas knowledge graph.
+ * Full-bleed canvas with a slim top-left layout/search bar, instant bottom-left node
+ * surfing card on selection, quiet bottom-right metrics, and an optional slim filter
+ * & minimap panel on the right.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { PanelRightOpen, Route, X } from 'lucide-react';
+import {
+  Compass,
+  GitFork,
+  Maximize2,
+  Network,
+  Route,
+  Search,
+  SlidersHorizontal,
+  X,
+} from 'lucide-react';
 import { FileWithPath, ThemePalette, WorkspaceNode } from '../types';
 import { hexWithAlpha } from '../data/themes';
-import { extractFileSymbols } from '../utils/workspace';
 import { BarnesHutEngine, LabelOccupancyGrid, SpatialHashGrid } from '../utils/graphSpatial';
 import { GraphEdgeKind, GraphLayoutMode, GraphNode } from '../features/graph/graphTopology';
 import {
@@ -26,8 +34,9 @@ import { exportGraphPng, exportGraphSvg, loadGraphPrefs } from '../features/grap
 import { GraphRenderLoopHandle, GraphSimState, startGraphRenderLoop } from '../features/graph/graphRenderLoop';
 import { createInitialGraphSimState } from '../features/graph/graphRenderTypes';
 import { GraphSidebar, GraphSidebarTab } from '../features/graph/GraphSidebar';
+import { GraphSelectionCard } from '../features/graph/GraphSelectionCard';
 import { GraphContextMenu, GraphContextMenuState } from '../features/graph/GraphContextMenu';
-import { GRAPH_MAX_SCALE, GRAPH_MIN_SCALE, useGraphLayoutState } from '../features/graph/useGraphLayoutState';
+import { useGraphLayoutState } from '../features/graph/useGraphLayoutState';
 import { useGraphPointerInteraction } from '../features/graph/useGraphPointerInteraction';
 import '../features/graph/css/graph.css';
 
@@ -50,6 +59,12 @@ interface KnowledgeGraphViewProps {
   onClose: () => void;
 }
 
+const LAYOUT_MODES = [
+  { id: 'radial', label: 'Orbit', icon: Compass, key: '1', tip: 'Concentric dependency rings from entry point' },
+  { id: 'hierarchy', label: 'Flow', icon: GitFork, key: '2', tip: 'Layered top-to-bottom dependency flow' },
+  { id: 'force', label: 'Clusters', icon: Network, key: '3', tip: 'Grouped module islands in static equilibrium' },
+] as const;
+
 export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
   isActive = true,
   nodes,
@@ -70,11 +85,9 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
   const initialPrefs = useMemo(() => loadGraphPrefs(workspaceRootPath), [workspaceRootPath]);
 
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(() => initialPrefs?.sidebarOpen ?? false);
-  const [sidebarTab, setSidebarTab] = useState<GraphSidebarTab>('controls');
+  const [, setSidebarTab] = useState<GraphSidebarTab>('controls');
   const [search, setSearch] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  // Start with clean file-to-file dependency links (Imports/Links/Schema) so first open is
-  // crisp and readable; Folders & Calls can be toggled on at any time without burying nodes.
   const [disabledLayers, setDisabledLayers] = useState<Set<GraphEdgeKind>>(
     () => new Set<GraphEdgeKind>(['structure', 'symbol'])
   );
@@ -83,7 +96,7 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
   const [nodeFilter, setNodeFilter] = useState<GraphNodeFilter>('all');
   const [flowEnabled, setFlowEnabled] = useState(false);
   const [showHulls, setShowHulls] = useState(true);
-  const [hopDepth, setHopDepth] = useState<1 | 2>(1);
+  const [hopDepth] = useState<1 | 2>(1);
   const [pinnedIds, setPinnedIds] = useState<Set<string>>(() => new Set(initialPrefs?.pinnedIds ?? []));
   const [collapsedFolderIds, setCollapsedFolderIds] = useState<Set<string>>(
     () => new Set(initialPrefs?.collapsedFolderIds ?? [])
@@ -173,7 +186,7 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
     wakeLoop();
   }, [
     isActive, graph, palette, fontFamily, search, selectedId, activeFileId,
-    layoutMode, colorBy, nodeFilter, flowEnabled, showHulls, hopDepth,
+    layoutMode, colorBy, nodeFilter, flowEnabled, showHulls,
     pinnedIds, blastMode, pathResult, gitStatusByPath, sidebarOpen, wakeLoop,
   ]);
 
@@ -219,7 +232,7 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
 
   const fitCamera = useCallback(() => {
     const sim = simRef.current;
-    fitBounds(sim.px, sim.py, false, layoutModeRef.current === 'hierarchy' ? 110 : 120);
+    fitBounds(sim.px, sim.py, false, layoutModeRef.current === 'hierarchy' ? 96 : 108);
     schedulePersistPrefs();
   }, [fitBounds, schedulePersistPrefs]);
 
@@ -230,7 +243,7 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
     setSelectedId(id);
     sim.targetCamX = sim.px[idx];
     sim.targetCamY = sim.py[idx];
-    sim.targetScale = Math.max(sim.targetScale, 1.25);
+    sim.targetScale = Math.max(sim.targetScale, 1.15);
     wakeLoop();
   }, [graphRef, wakeLoop]);
 
@@ -247,7 +260,7 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
   const handleToggleFlow = useCallback(() => setFlowEnabled((v) => !v), []);
   const handleToggleHulls = useCallback(() => setShowHulls((v) => !v), []);
   const handleToggleBlastMode = useCallback(() => setBlastMode((v) => !v), []);
-  const handleOpenSidebar = useCallback(() => setSidebarOpen(true), []);
+  const handleToggleSidebar = useCallback(() => setSidebarOpen((v) => !v), []);
   const handleCloseSidebar = useCallback(() => setSidebarOpen(false), []);
   const handleCloseContextMenu = useCallback(() => setContextMenu(null), []);
   const handleClearPath = useCallback(() => { setPathStartId(null); setPathEndId(null); }, []);
@@ -258,16 +271,6 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
     setPathEndId(null);
   }, [selectedId]);
   const handleClearSelection = useCallback(() => { setSelectedId(null); setBlastMode(false); }, []);
-  const handleZoomIn = useCallback(() => {
-    simRef.current.targetScale = Math.min(GRAPH_MAX_SCALE, simRef.current.targetScale * 1.26);
-    wakeLoop();
-    schedulePersistPrefs();
-  }, [schedulePersistPrefs, wakeLoop]);
-  const handleZoomOut = useCallback(() => {
-    simRef.current.targetScale = Math.max(GRAPH_MIN_SCALE, simRef.current.targetScale * 0.76);
-    wakeLoop();
-    schedulePersistPrefs();
-  }, [schedulePersistPrefs, wakeLoop]);
   const handleResetLayout = useCallback(() => {
     setPinnedIds(new Set());
     setCollapsedFolderIds(new Set());
@@ -360,40 +363,43 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
   const selectedConnections = useMemo(() => {
     const outgoing: Array<{ node: GraphNode; relation: string; kind: GraphEdgeKind }> = [];
     const incoming: Array<{ node: GraphNode; relation: string; kind: GraphEdgeKind }> = [];
-    if (!sidebarOpen || !selectedNode) return { outgoing, incoming };
+    if (!selectedNode) return { outgoing, incoming };
     for (const e of graph.edges) {
       if (e.from === selectedNode.id) outgoing.push({ node: graph.nodes[e.toIdx], relation: e.relation, kind: e.kind });
       else if (e.to === selectedNode.id) incoming.push({ node: graph.nodes[e.fromIdx], relation: e.relation, kind: e.kind });
     }
     return { outgoing, incoming };
-  }, [sidebarOpen, selectedNode, graph]);
-
-  const selectedSymbols = useMemo(
-    () => (sidebarOpen && selectedNode?.file ? extractFileSymbols(selectedNode.file.content, selectedNode.file.language).slice(0, 8) : []),
-    [sidebarOpen, selectedNode]
-  );
+  }, [selectedNode, graph]);
 
   const pathBanner = useMemo<{ text: string; active: boolean } | null>(() => {
     if (!pathStartId) return null;
     const startLabel = graph.nodes.find((n) => n.id === pathStartId)?.label ?? 'node';
-    if (!pathEndId) return { text: `Path from ${startLabel} — click a target node`, active: false };
+    if (!pathEndId) return { text: `Path from ${startLabel} — click target node`, active: false };
     const endLabel = graph.nodes.find((n) => n.id === pathEndId)?.label ?? 'target';
-    if (!pathResult) return { text: `No path found between ${startLabel} and ${endLabel}`, active: false };
+    if (!pathResult) return { text: `No path between ${startLabel} and ${endLabel}`, active: false };
     const hops = Math.max(0, pathResult.orderedNodeIds.length - 1);
     return { text: `${startLabel} → ${endLabel} · ${hops} hop${hops === 1 ? '' : 's'}`, active: true };
   }, [pathStartId, pathEndId, pathResult, graph.nodes]);
 
   const availableLayerOrder = useMemo<GraphEdgeKind[]>(
-    () => (['structure', 'import', 'symbol', 'wikilink', 'sql'] as GraphEdgeKind[]).filter((k) => fullTopology.availableKinds.has(k)),
+    () => (['import', 'wikilink', 'sql', 'symbol', 'structure'] as GraphEdgeKind[]).filter((k) => fullTopology.availableKinds.has(k)),
     [fullTopology.availableKinds]
   );
+
+  const panelChromeStyle: React.CSSProperties = {
+    backgroundColor: hexWithAlpha(palette.sidebarBg, palette.isLight ? 0.94 : 0.9),
+    border: `1px solid ${hexWithAlpha(palette.border, 0.5)}`,
+    boxShadow: palette.isLight
+      ? '0 8px 24px -8px rgba(15, 23, 42, 0.14)'
+      : '0 10px 28px -8px rgba(0, 0, 0, 0.5)',
+    backdropFilter: 'blur(12px)',
+  };
 
   return (
     <div
       className="relative flex min-h-0 flex-1 overflow-hidden select-none"
       style={{ backgroundColor: palette.bg, fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif" }}
     >
-      {/* Full-Bleed Canvas Container (sidebar floats over it and NEVER pushes/resizes it) */}
       <div className="relative flex min-h-0 min-w-0 flex-1">
         <div
           ref={containerRef}
@@ -407,7 +413,7 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
           onDoubleClick={pointer.handleDoubleClick}
           className="mf-graph-stage relative h-full w-full flex-1 cursor-grab active:cursor-grabbing"
           style={{
-            backgroundImage: `radial-gradient(${hexWithAlpha(palette.border, 0.28)} 1px, transparent 1px)`,
+            backgroundImage: `radial-gradient(${hexWithAlpha(palette.border, 0.24)} 1px, transparent 1px)`,
             backgroundSize: '28px 28px',
           }}
         >
@@ -431,9 +437,93 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
           )}
         </div>
 
+        {/* Minimal Floating Top-Left Bar: Layout Switcher + Inline Search + Fit */}
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          onWheel={(e) => e.stopPropagation()}
+          className="absolute top-3 left-3 z-20 flex items-center gap-1 rounded-[7px] px-1.5 py-1"
+          style={panelChromeStyle}
+        >
+          <div className="flex items-center gap-0.5">
+            {LAYOUT_MODES.map((m) => {
+              const Icon = m.icon;
+              const active = layoutMode === m.id;
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => setLayoutMode(m.id)}
+                  data-tooltip={m.tip}
+                  data-shortcut={m.key}
+                  className="flex cursor-pointer items-center gap-1 rounded-[5px] px-2 py-1 text-[11px] font-medium whitespace-nowrap transition-colors hover:bg-[var(--mf-hover)]"
+                  style={{
+                    backgroundColor: active ? hexWithAlpha(palette.accent, 0.16) : 'transparent',
+                    color: active ? palette.accent : palette.muted,
+                  }}
+                >
+                  <Icon className="h-3 w-3 shrink-0" />
+                  <span>{m.label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="mx-0.5 h-4 w-px shrink-0" style={{ backgroundColor: hexWithAlpha(palette.border, 0.45) }} />
+
+          <div className="flex w-[144px] items-center gap-1.5 rounded-[5px] px-1.5 py-0.5">
+            <Search className="h-3 w-3 shrink-0 opacity-65" style={{ color: palette.muted }} />
+            <input
+              ref={searchInputRef}
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') handleSearchSubmit();
+              }}
+              placeholder="Find node (/)"
+              aria-label="Find node in graph"
+              className="min-w-0 flex-1 bg-transparent text-[11px] outline-none"
+              style={{ color: palette.text }}
+            />
+            {search.trim().length > 0 && (
+              <span
+                className="shrink-0 font-mono text-[9.5px] tabular-nums"
+                style={{ color: searchMatches.length > 0 ? palette.muted : palette.isLight ? '#B91C1C' : '#F87171' }}
+              >
+                {searchMatches.length}
+              </span>
+            )}
+            {search && (
+              <button
+                type="button"
+                onClick={() => setSearch('')}
+                aria-label="Clear search"
+                className="cursor-pointer opacity-70 hover:opacity-100"
+                style={{ color: palette.muted }}
+              >
+                <X className="h-3 w-3" />
+              </button>
+            )}
+          </div>
+
+          <div className="mx-0.5 h-4 w-px shrink-0" style={{ backgroundColor: hexWithAlpha(palette.border, 0.45) }} />
+
+          <button
+            type="button"
+            onClick={fitCamera}
+            data-tooltip="Fit view"
+            data-shortcut="F"
+            aria-label="Fit graph to view"
+            className="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-[5px] transition-colors hover:bg-[var(--mf-hover)]"
+            style={{ color: palette.muted }}
+          >
+            <Maximize2 className="h-3 w-3" />
+          </button>
+        </div>
+
+        {/* Active Path Tracing Banner */}
         {pathBanner && (
           <div
-            className="pointer-events-auto absolute top-3 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2 rounded-[5px] px-3 py-1.5 text-[11px] font-medium"
+            className="pointer-events-auto absolute top-14 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2 rounded-[6px] px-3 py-1 text-[11px] font-medium"
             style={{
               backgroundColor: hexWithAlpha(palette.sidebarBg, 0.94),
               border: `1px solid ${hexWithAlpha('#0891B2', 0.48)}`,
@@ -454,28 +544,74 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
           </div>
         )}
 
+        {/* Top-Right Slim Filter Toggle */}
         {!sidebarOpen && (
           <button
             type="button"
-            onClick={handleOpenSidebar}
-            data-tooltip="Open graph sidebar"
-            aria-label="Open graph sidebar"
-            className="absolute top-3 right-3 z-20 flex h-8 w-8 cursor-pointer items-center justify-center rounded-[5px] transition-colors hover:bg-[var(--mf-hover)]"
-            style={{
-              backgroundColor: hexWithAlpha(palette.sidebarBg, 0.94),
-              border: `1px solid ${hexWithAlpha(palette.border, 0.5)}`,
-              color: palette.text,
-            }}
+            onClick={handleToggleSidebar}
+            data-tooltip="Filters, colors & minimap"
+            aria-label="Open graph filters"
+            className="absolute top-3 right-3 z-20 flex h-8 cursor-pointer items-center gap-1.5 rounded-[7px] px-2.5 text-[11px] font-medium transition-colors hover:bg-[var(--mf-hover)]"
+            style={{ ...panelChromeStyle, color: palette.text }}
           >
-            <PanelRightOpen className="h-4 w-4" />
+            <SlidersHorizontal className="h-3.5 w-3.5" style={{ color: palette.muted }} />
+            <span>Filters</span>
           </button>
         )}
 
+        {/* Bottom-Left Instant Node Surfing Card (appears on click) */}
+        {selectedNode && (
+          <GraphSelectionCard
+            node={selectedNode}
+            isPinned={pinnedIds.has(selectedNode.id)}
+            isInCycle={cycleInfo.nodeIds.has(selectedNode.id)}
+            isFolderCollapsed={collapsedFolderIds.has(selectedNode.id)}
+            blastMode={blastMode}
+            blastCount={Math.max(0, (blastResult?.affectedNodeIds.size ?? 1) - 1)}
+            isPathStart={pathStartId === selectedNode.id && !pathEndId}
+            incoming={selectedConnections.incoming}
+            outgoing={selectedConnections.outgoing}
+            palette={palette}
+            fontFamily={fontFamily}
+            onOpenFile={onOpenFile}
+            onFocusNode={focusNodeById}
+            onTogglePin={togglePinNode}
+            onToggleBlastMode={handleToggleBlastMode}
+            onStartPath={handleStartPathFromSelected}
+            onToggleCollapseFolder={toggleCollapseFolder}
+            onExcludePath={onExcludePath}
+            onClose={handleClearSelection}
+          />
+        )}
+
+        {/* Bottom-Right Quiet Status Line */}
+        {graph.nodes.length > 0 && (
+          <div
+            onPointerDown={(e) => e.stopPropagation()}
+            className="pointer-events-auto absolute right-3 bottom-2.5 z-10 flex items-center gap-1.5 font-mono text-[10px] tabular-nums"
+            style={{ color: hexWithAlpha(palette.muted, 0.85) }}
+          >
+            <span>{graph.nodes.length} nodes</span>
+            <span aria-hidden="true">·</span>
+            <span>{graph.edges.length} links</span>
+            <span aria-hidden="true">·</span>
+            <button
+              ref={zoomLabelRef}
+              type="button"
+              onClick={fitCamera}
+              data-tooltip="Click to fit view"
+              className="cursor-pointer rounded px-1 py-0.5 transition-colors hover:bg-[var(--mf-hover)]"
+              style={{ color: palette.text }}
+            >
+              100%
+            </button>
+          </div>
+        )}
+
+        {/* Slim Floating Right Panel (Filters, Layers, Color, Export & Minimap) */}
         {sidebarOpen && (
           <GraphSidebar
             projectProfile={projectProfile}
-            activeTab={sidebarTab}
-            onSetActiveTab={setSidebarTab}
             nodeCount={graph.nodes.length}
             edgeCount={graph.edges.length}
             excludedCount={excludedCount}
@@ -483,11 +619,7 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
             hotspotCount={depMetrics.hotspotIds.size}
             orphanCount={depMetrics.orphanIds.size}
             collapsedCount={collapsedFolderIds.size}
-            search={search}
-            searchMatchCount={searchMatches.length}
-            searchInputRef={searchInputRef}
             minimapCanvasRef={minimapCanvasRef}
-            zoomLabelRef={zoomLabelRef}
             layoutMode={layoutMode}
             colorBy={colorBy}
             nodeFilter={nodeFilter}
@@ -495,50 +627,23 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
             disabledLayers={disabledLayers}
             flowEnabled={flowEnabled}
             showHulls={showHulls}
-            hopDepth={hopDepth}
             hasActiveFileNode={Boolean(activeFileId && graph.idxMap.has(activeFileId))}
             graphSplitOpen={graphSplitOpen}
             onToggleGraphSplit={onToggleGraphSplit}
-            selectedNode={selectedNode}
-            isSelectedPinned={Boolean(selectedNode && pinnedIds.has(selectedNode.id))}
-            isSelectedInCycle={Boolean(selectedNode && cycleInfo.nodeIds.has(selectedNode.id))}
-            isSelectedFolderCollapsed={Boolean(selectedNode && collapsedFolderIds.has(selectedNode.id))}
-            blastMode={blastMode}
-            blastCount={Math.max(0, (blastResult?.affectedNodeIds.size ?? 1) - 1)}
-            isPathStart={Boolean(selectedNode && pathStartId === selectedNode.id && !pathEndId)}
-            outgoing={selectedConnections.outgoing}
-            incoming={selectedConnections.incoming}
-            symbols={selectedSymbols}
             palette={palette}
-            fontFamily={fontFamily}
             onCloseSidebar={handleCloseSidebar}
-            onCloseGraph={onClose}
-            onSearchChange={setSearch}
-            onSearchSubmit={handleSearchSubmit}
-            onSetLayoutMode={setLayoutMode}
             onSetColorBy={setColorBy}
             onSetNodeFilter={setNodeFilter}
             onExpandAllFolders={handleExpandAllFolders}
             onToggleLayer={toggleLayer}
             onToggleFlow={handleToggleFlow}
             onToggleHulls={handleToggleHulls}
-            onSetHopDepth={setHopDepth}
             onExportPng={handleExportPng}
             onExportSvg={handleExportSvg}
             onMinimapPan={handleMinimapPan}
             onFocusActiveFile={handleFocusActiveFile}
-            onZoomIn={handleZoomIn}
-            onZoomOut={handleZoomOut}
             onFitCamera={fitCamera}
             onResetLayout={handleResetLayout}
-            onTogglePin={togglePinNode}
-            onToggleBlastMode={handleToggleBlastMode}
-            onStartPathFromSelected={handleStartPathFromSelected}
-            onToggleCollapseFolder={toggleCollapseFolder}
-            onClearSelection={handleClearSelection}
-            onOpenFile={onOpenFile}
-            onFocusNode={focusNodeById}
-            onExcludePath={onExcludePath}
             onSidebarBodyChange={wakeLoop}
           />
         )}

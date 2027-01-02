@@ -139,133 +139,45 @@ export function drawBackgroundGuides(params: {
     toScreenY,
   } = params;
 
-  if (mode === 'radial' && sim.radialRings.length >= 2) {
+  if (mode === 'radial' && sim.radialRings.length > 0) {
     const cx = toScreenX(0);
     const cy = toScreenY(0);
-    const rx = sim.radialRings[0].radius * sim.scale;
-    const ry = sim.radialRings[1].radius * sim.scale;
-    const gap = 36 * sim.scale;
-    if (rx >= 24 && ry >= 24) {
-      edgeCtx.save();
-      edgeCtx.fillStyle = hexWithAlpha(pal.surface, pal.isLight ? 0.36 : 0.2);
-      edgeCtx.strokeStyle = hexWithAlpha(pal.border, pal.isLight ? 0.44 : 0.34);
-      edgeCtx.lineWidth = 1.25;
-
-      // Draw unmistakable bilateral Brain hemispheres with scalloped cortical gyri folds
-      for (const side of [-1, 1] as const) {
-        const innerX = cx + side * gap;
-        const lobeW = rx * 1.04;
-        edgeCtx.beginPath();
-        // Top of longitudinal fissure -> Frontal -> Parietal -> Temporal -> Occipital scalloped cortex
-        edgeCtx.moveTo(innerX, cy - ry * 0.84);
-        // Frontal lobe fold
-        edgeCtx.bezierCurveTo(
-          innerX + side * lobeW * 0.36,
-          cy - ry * 1.06,
-          innerX + side * lobeW * 0.78,
-          cy - ry * 0.92,
-          innerX + side * lobeW * 0.88,
-          cy - ry * 0.56
-        );
-        // Superior temporal / parietal bulge fold
-        edgeCtx.bezierCurveTo(
-          innerX + side * lobeW * 1.08,
-          cy - ry * 0.36,
-          innerX + side * lobeW * 1.1,
-          cy + ry * 0.04,
-          innerX + side * lobeW * 0.98,
-          cy + ry * 0.28
-        );
-        // Lower temporal -> occipital lobe fold
-        edgeCtx.bezierCurveTo(
-          innerX + side * lobeW * 1.04,
-          cy + ry * 0.62,
-          innerX + side * lobeW * 0.74,
-          cy + ry * 1.02,
-          innerX + side * lobeW * 0.32,
-          cy + ry * 0.98
-        );
-        // Occipital pole back into bottom longitudinal fissure
-        edgeCtx.bezierCurveTo(
-          innerX + side * lobeW * 0.14,
-          cy + ry * 0.96,
-          innerX + side * lobeW * 0.02,
-          cy + ry * 0.9,
-          innerX,
-          cy + ry * 0.82
-        );
-        // Inner medial longitudinal fissure wall
-        edgeCtx.bezierCurveTo(
-          innerX + side * (rx * 0.05),
-          cy + ry * 0.32,
-          innerX + side * (rx * 0.05),
-          cy - ry * 0.32,
-          innerX,
-          cy - ry * 0.84
-        );
-        edgeCtx.closePath();
-        edgeCtx.fill();
-        edgeCtx.stroke();
-
-        // Subtle interior cortical sulci curves (delicate, never distracting from nodes)
-        if (ry >= 72) {
-          edgeCtx.save();
-          edgeCtx.strokeStyle = hexWithAlpha(pal.border, pal.isLight ? 0.22 : 0.16);
-          edgeCtx.lineWidth = 1;
-          edgeCtx.beginPath();
-          // Central sulcus arc
-          edgeCtx.moveTo(innerX + side * lobeW * 0.16, cy - ry * 0.18);
-          edgeCtx.quadraticCurveTo(
-            innerX + side * lobeW * 0.52,
-            cy - ry * 0.06,
-            innerX + side * lobeW * 0.84,
-            cy - ry * 0.28
-          );
-          // Sylvian / lateral sulcus arc
-          edgeCtx.moveTo(innerX + side * lobeW * 0.22, cy + ry * 0.36);
-          edgeCtx.quadraticCurveTo(
-            innerX + side * lobeW * 0.56,
-            cy + ry * 0.26,
-            innerX + side * lobeW * 0.86,
-            cy + ry * 0.42
-          );
-          edgeCtx.stroke();
-          edgeCtx.restore();
-        }
-      }
-
-      // Subtle central Corpus Callosum bridge line between hemispheres
-      edgeCtx.setLineDash([3, 5]);
-      edgeCtx.strokeStyle = hexWithAlpha(pal.border, 0.3);
+    edgeCtx.save();
+    edgeCtx.font = `500 9.5px "${fontFamily}", system-ui, sans-serif`;
+    edgeCtx.textAlign = 'center';
+    edgeCtx.textBaseline = 'bottom';
+    for (let i = 0; i < sim.radialRings.length; i++) {
+      const ring = sim.radialRings[i];
+      const sr = ring.radius * sim.scale;
+      if (sr < 18) continue;
+      const isOuterStandalone = ring.label === 'Standalone';
+      edgeCtx.setLineDash(isOuterStandalone ? [2, 6] : [4, 6]);
+      edgeCtx.lineWidth = isOuterStandalone ? 0.85 : 1;
+      edgeCtx.strokeStyle = hexWithAlpha(pal.border, isOuterStandalone ? 0.22 : pal.isLight ? 0.34 : 0.26);
       edgeCtx.beginPath();
-      edgeCtx.moveTo(cx, cy - ry * 0.72);
-      edgeCtx.lineTo(cx, cy + ry * 0.72);
+      edgeCtx.arc(cx, cy, sr, 0, Math.PI * 2);
       edgeCtx.stroke();
 
-      if (!isMovingCamera && ry >= 64) {
-        edgeCtx.setLineDash([]);
-        edgeCtx.font = `600 10px "${fontFamily}", system-ui, sans-serif`;
-        edgeCtx.textAlign = 'center';
-        edgeCtx.textBaseline = 'middle';
-        edgeCtx.fillStyle = hexWithAlpha(pal.muted, 0.78);
-        const leftLbl = `${sim.radialRings[0].label} · ${sim.radialRings[0].count}`;
-        const rightLbl = `${sim.radialRings[1].label} · ${sim.radialRings[1].count}`;
-        edgeCtx.fillText(leftLbl, cx - gap - rx * 0.48, cy - ry * 1.02 - 10);
-        edgeCtx.fillText(rightLbl, cx + gap + rx * 0.48, cy - ry * 1.02 - 10);
+      if (!isMovingCamera && sr >= 48 && sim.scale >= 0.22) {
+        const labelY = cy - sr - 4;
+        if (labelY > 12 && labelY < h - 12) {
+          edgeCtx.setLineDash([]);
+          edgeCtx.fillStyle = hexWithAlpha(pal.muted, isOuterStandalone ? 0.56 : 0.72);
+          edgeCtx.fillText(`${ring.label} · ${ring.count}`, cx, labelY);
+        }
       }
-      edgeCtx.restore();
     }
+    edgeCtx.restore();
   }
 
   if (mode === 'hierarchy' && sim.layerBands.length > 0) {
     edgeCtx.save();
-    edgeCtx.font = `600 10px "${fontFamily}", system-ui, sans-serif`;
+    edgeCtx.font = `500 9.5px "${fontFamily}", system-ui, sans-serif`;
     edgeCtx.textAlign = 'left';
     edgeCtx.textBaseline = 'middle';
-    // Clean monochrome blueprint bands — zero neon rainbow boxes
-    const bandFill = hexWithAlpha(pal.surface, pal.isLight ? 0.45 : 0.28);
-    const bandStroke = hexWithAlpha(pal.border, pal.isLight ? 0.36 : 0.26);
-    const bandTitle = hexWithAlpha(pal.muted, 0.88);
+    const bandFill = hexWithAlpha(pal.surface, pal.isLight ? 0.3 : 0.16);
+    const bandLine = hexWithAlpha(pal.border, pal.isLight ? 0.28 : 0.2);
+    const bandTitle = hexWithAlpha(pal.muted, 0.78);
     for (const band of sim.layerBands) {
       const sx0 = toScreenX(band.xLeft);
       const sx1 = toScreenX(band.xRight);
@@ -275,13 +187,16 @@ export function drawBackgroundGuides(params: {
       const bw = Math.max(40, sx1 - sx0);
       const bhPx = Math.max(24, sy1 - sy0);
       edgeCtx.fillStyle = bandFill;
-      edgeCtx.strokeStyle = bandStroke;
-      edgeCtx.lineWidth = 1;
-      drawRoundedRectPath(edgeCtx, sx0, sy0, bw, bhPx, 6);
+      drawRoundedRectPath(edgeCtx, sx0, sy0, bw, bhPx, 8);
       edgeCtx.fill();
+      edgeCtx.strokeStyle = bandLine;
+      edgeCtx.lineWidth = 1;
+      edgeCtx.beginPath();
+      edgeCtx.moveTo(sx0 + 12, sy0);
+      edgeCtx.lineTo(sx1 - 12, sy0);
       edgeCtx.stroke();
       edgeCtx.fillStyle = bandTitle;
-      edgeCtx.fillText(`${band.label} · ${band.count}`, sx0 + 12, sy0 + 15);
+      edgeCtx.fillText(`${band.label} · ${band.count}`, sx0 + 14, sy0 + 14);
     }
     edgeCtx.restore();
   }
@@ -519,7 +434,7 @@ export function drawLabelPass(params: {
     const padX = withPill ? 7 : 3;
     const boxW = textW + padX * 2;
     const boxH = labelFontSize + (withPill ? 7 : 4);
-    const nodeScreenR = computeNodeScreenRadius(n.radius * (isFocus ? 1.24 : 1.0), sim.scale);
+    const nodeScreenR = computeNodeScreenRadius(n.radius * (isFocus ? 1.12 : 1.0), sim.scale);
     const gap = nodeScreenR + 6;
 
     // Smart 4-quadrant outward placement: prefer placing labels away from center/edges

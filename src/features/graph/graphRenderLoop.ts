@@ -441,15 +441,20 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): GraphRender
     const geometryDirty = graphReplaced || positionsChanged || geoSig !== lastGeoSig;
     const cameraDirty = resized || camMoved || movementJustStopped || camSig !== lastCamSig;
 
+    const allowMotion =
+      typeof window !== 'undefined' &&
+      !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    const hasPulses = allowMotion && Boolean(gl && glRes && flowEdgeCache.length > 0);
+
     if (!geometryDirty && !cameraDirty) {
       minimap.syncIfNewlyMounted(sim, g, pal, w, h, dpr, focusIdx);
-      if (flowOn && gl && glRes && flowEdgeCache.length > 0) {
-        if (nowMs - lastPulseDrawMs >= 36) {
+      if (hasPulses) {
+        if (nowMs - lastPulseDrawMs >= 32) {
           lastPulseDrawMs = nowMs;
           drawGlScene(w, h, dpr, sim, buildPulses(sim, nowMs * 0.001));
         }
         scheduleNextFrame();
-      } else if (sim.energy > 0.003 || camSettling) {
+      } else if (sim.energy > 0.002 || camSettling) {
         scheduleNextFrame();
       }
       return;
@@ -529,9 +534,9 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): GraphRender
       toScreenX, toScreenY,
     });
 
-    // Layer 2 (middle): batched WebGL straight background edges + optional flow pulses
+    // Layer 2 (middle): batched WebGL straight background edges + subtle directional pulses
     if (canDrawGlEdges && gl && glRes) {
-      drawGlScene(w, h, dpr, sim, flowOn ? buildPulses(sim, nowMs * 0.001) : 0);
+      drawGlScene(w, h, dpr, sim, allowMotion && flowEdgeCache.length > 0 ? buildPulses(sim, nowMs * 0.001) : 0);
     }
 
     // Layer 3 (top): ALWAYS render crisp 2D vector round nodes strictly ON TOP of all edges, then labels
@@ -564,7 +569,7 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): GraphRender
 
     minimap.draw(sim, g, pal, w, h, dpr, focusIdx, graphReplaced || positionsChanged || dragJustEnded);
 
-    if (sim.energy > 0.003 || camSettling || sim.isPanning || sim.dragIdx !== -1 || (flowOn && flowEdgeCache.length > 0)) {
+    if (sim.energy > 0.002 || camSettling || sim.isPanning || sim.dragIdx !== -1 || (allowMotion && flowEdgeCache.length > 0)) {
       scheduleNextFrame();
     }
   };

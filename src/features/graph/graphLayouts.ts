@@ -1,13 +1,17 @@
 /**
  * @file src/features/graph/graphLayouts.ts
- * @description Next-generation, untangled, entry-point-aware graph layout engine:
- *  - Automatic Main File / Entry-Point detection (`detectEntryNodeIdx`)
- *  - Sector-based Radial Tree layout (`computeRadialSectorLayout`): places the main file
- *    dead-center at (0, 0) and fans dependencies outward in non-crossing angular wedges
- *    with adaptive ring radii and a clean outer orbit for standalone/orphan files.
- *  - Sugiyama-lite Topological Layered layout (`computeLayeredSugiyamaLayout`): assigns
- *    real BFS depth layers from the entry point and runs 4-pass barycenter crossing
- *    minimization so edges flow cleanly top-to-bottom.
+ * @description Clean, deterministic, non-overlapping graph layout engine:
+ *  - Automatic Entry-Point detection (`detectEntryNodeIdx`)
+ *  - Concentric Orbit / Radial Architecture (`computeRadialSectorLayout`): entry file dead
+ *    center at (0, 0), real BFS dependency rings ordered outward in folder-grouped angular
+ *    wedges with inter-wedge barycenter sorting so cross-links stay short and clean, plus
+ *    a quiet outer ring for standalone files.
+ *  - Layered Dependency Flow (`computeLayeredSugiyamaLayout`): BFS topological layers from
+ *    entry points with 6-pass barycenter crossing minimization, folder grouping inside tiers,
+ *    clean un-staggered aligned rows, and a dedicated bottom band for standalone files.
+ *  - Pre-Settled Cluster Force (`computeClusterForceLayout`): fully cooled deterministic
+ *    community layout with folder cohesion, entry centrality, and overlap separation so
+ *    nodes start in rock-solid static equilibrium (`energy = 0`) with zero jitter.
  */
 import type {
   ActiveGraph,
@@ -60,35 +64,28 @@ export function scoreEntryCandidate(node: GraphNode): number {
 
   let score = PRIMARY_ENTRY_NAMES.get(lowerName) ?? 0;
 
-  // Shallow paths (root, src/main.tsx, src-tauri/src/main.rs) strongly beat deep barrel files
   if (depth === 0) score += 34;
   else if (depth === 1 && (segments[0] === 'src' || segments[0] === 'app' || segments[0] === 'lib')) score += 30;
   else if (depth === 1) score += 16;
   else if (depth === 2 && segments[0] === 'src-tauri' && segments[1] === 'src') score += 26;
   else score -= Math.min(48, depth * 12);
 
-  // Heavy penalty for tests, mocks, stories, scripts, and type declarations
   if (NON_ENTRY_PATH_RE.test(lowerPath)) score -= 95;
   if (NON_ENTRY_FILE_RE.test(lowerName)) score -= 95;
   if (node.language === 'markdown' || node.language === 'json' || node.language === 'css' || node.language === 'text') {
     score -= 70;
   }
 
-  // Architectural root topology: entry points import others (high outDegree) and are rarely imported
   const rootFlow = node.outDegree * 3.8 - node.inDegree * 2.1;
   score += Math.max(-25, Math.min(55, rootFlow));
 
-  // Small tie-breaker for total connectivity so connected files always beat isolated files
   if (node.degree > 0) score += Math.min(18, node.degree * 1.4);
   else score -= 40;
 
   return score;
 }
 
-/**
- * Deterministically spot the main entry file index for a graph.
- * Returns -1 if the graph has no nodes.
- */
+/** Deterministically spot the main entry file index for a graph. Returns -1 if empty. */
 export function detectEntryNodeIdx(g: ActiveGraph, preferredId?: string | null): number {
   const n = g.nodes.length;
   if (n === 0) return -1;
@@ -104,9 +101,7 @@ export function detectEntryNodeIdx(g: ActiveGraph, preferredId?: string | null):
     const s = scoreEntryCandidate(g.nodes[i]);
     if (
       s > bestScore ||
-      (s === bestScore &&
-        bestIdx !== -1 &&
-        g.nodes[i].degree > g.nodes[bestIdx].degree) ||
+      (s === bestScore && bestIdx !== -1 && g.nodes[i].degree > g.nodes[bestIdx].degree) ||
       (s === bestScore &&
         bestIdx !== -1 &&
         g.nodes[i].degree === g.nodes[bestIdx].degree &&
@@ -118,7 +113,6 @@ export function detectEntryNodeIdx(g: ActiveGraph, preferredId?: string | null):
   }
 
   if (bestIdx !== -1) return bestIdx;
-  // Fallback: highest-degree node
   let fallback = 0;
   for (let i = 1; i < n; i++) {
     if (g.nodes[i].degree > g.nodes[fallback].degree) fallback = i;
@@ -150,24 +144,74 @@ function buildDirectedDepAdj(g: ActiveGraph): { outAdj: number[][]; inAdj: numbe
   return { outAdj, inAdj };
 }
 
-function getFolderSectorKey(path: string): string {
+function getModuleKey(path: string): string {
   const norm = path.replace(/\\/g, '/').toLowerCase();
   const parts = norm.split('/').filter(Boolean);
-  if (parts.length <= 1) return '';
-  if (parts[0] === 'src' && parts.length >= 3) {
-    return `${parts[0]}/${parts[1]}/${parts[2]}`;
+  if (parts.length <= 1) return 'root';
+  if ((parts[0] === 'src' || parts[0] === 'app' || parts[0] === 'lib') && parts.length >= 3) {
+    return `${parts[0]}/${parts[1]}`;
   }
   return parts.slice(0, Math.min(2, parts.length - 1)).join('/');
 }
 
 /**
- * True Top-Down Anatomical Brain / Neural Cortex Layout:
- *  - Entry point sits dead-center at the Corpus Callosum `(0, 0)`.
- *  - Connected files split into balanced Left & Right Hemispheres grouped by folder lobe
- *    and distributed organically via Golden-Angle Fermat phyllotaxis inside a genuine
- *    brain contour (narrower frontal lobe at top, fuller temporal/parietal lobes, rounded
- *    occipital lobes, crisp central longitudinal fissure — ZERO concentric bullseye rings).
- *  - Standalone / orphan files sit neatly below as a compact Cerebellum / Brainstem cluster.
+ * Fast, deterministic pairwise separation pass so no two nodes overlap.
+ * Caps iterations for very large graphs so initial layout stays instantaneous.
+ */
+function resolveNodeOverlaps(
+  tx: Float32Array,
+  ty: Float32Array,
+  nodes: GraphNode[],
+  minGap: number,
+  maxPasses: number
+): void {
+  const n = nodes.length;
+  if (n <= 1 || n > 600) return;
+  for (let pass = 0; pass < maxPasses; pass++) {
+    let moved = false;
+    for (let i = 0; i < n; i++) {
+      const ri = nodes[i].radius;
+      const fixI = Boolean(nodes[i].isEntry);
+      for (let j = i + 1; j < n; j++) {
+        const dx = tx[j] - tx[i];
+        const dy = ty[j] - ty[i];
+        const needed = ri + nodes[j].radius + minGap;
+        if (Math.abs(dx) >= needed || Math.abs(dy) >= needed) continue;
+        const dist = Math.hypot(dx, dy);
+        if (dist >= needed) continue;
+        const safeDist = Math.max(0.01, dist);
+        const push = (needed - dist) * 0.52;
+        const nx = dist < 0.01 ? Math.cos((i + j) * 2.39996) : dx / safeDist;
+        const ny = dist < 0.01 ? Math.sin((i + j) * 2.39996) : dy / safeDist;
+        const fixJ = Boolean(nodes[j].isEntry);
+        if (!fixI && !fixJ) {
+          tx[i] -= nx * push;
+          ty[i] -= ny * push;
+          tx[j] += nx * push;
+          ty[j] += ny * push;
+        } else if (fixI && !fixJ) {
+          tx[j] += nx * push * 2;
+          ty[j] += ny * push * 2;
+        } else if (!fixI && fixJ) {
+          tx[i] -= nx * push * 2;
+          ty[i] -= ny * push * 2;
+        }
+        moved = true;
+      }
+    }
+    if (!moved) break;
+  }
+}
+
+/**
+ * True Concentric Orbit / Radial Architecture Layout:
+ *  - Entry file sits dead center at `(0, 0)`.
+ *  - Real BFS depth rings radiate outward: Ring 1 = direct dependencies,
+ *    Ring 2 = secondary dependencies, Ring 3+ = deeper leaves & utilities.
+ *  - Inside each ring, nodes are grouped by module folder and ordered by circular
+ *    barycenter angle of their inner-ring neighbors so edges flow cleanly outward
+ *    without hairball crossings.
+ *  - Standalone / orphan files sit quietly on the outermost ring.
  */
 export function computeRadialSectorLayout(
   g: ActiveGraph,
@@ -180,11 +224,11 @@ export function computeRadialSectorLayout(
   const layerBands: LayerBandGuide[] = [];
   if (count === 0) return { tx, ty, radialRings, layerBands };
 
-  const entryIdx = entryIdxInput !== undefined && entryIdxInput >= 0 && entryIdxInput < count
-    ? entryIdxInput
-    : detectEntryNodeIdx(g);
+  const entryIdx =
+    entryIdxInput !== undefined && entryIdxInput >= 0 && entryIdxInput < count
+      ? entryIdxInput
+      : detectEntryNodeIdx(g);
 
-  // Entry point dead center at the Corpus Callosum bridge
   tx[entryIdx] = 0;
   ty[entryIdx] = 0;
   if (count === 1) return { tx, ty, radialRings, layerBands };
@@ -192,161 +236,184 @@ export function computeRadialSectorLayout(
   const { outAdj } = buildDirectedDepAdj(g);
   const undirected = buildUndirectedAdj(g);
 
-  // BFS from entryIdx to rank architectural proximity from core -> outer cortex
+  // BFS from entry node: follow directed dependency edges first, then undirected bridges
+  const MAX_CORE_RINGS = 4;
   const depth = new Int32Array(count).fill(-1);
-  const order: number[] = [];
   depth[entryIdx] = 0;
-  order.push(entryIdx);
+  const queue: number[] = [entryIdx];
   let head = 0;
-  while (head < order.length) {
-    const u = order[head++];
+  while (head < queue.length) {
+    const u = queue[head++];
     const nextD = depth[u] + 1;
-    const outList = outAdj[u];
-    const uList = undirected[u];
-    for (let i = 0; i < outList.length; i++) {
-      const v = outList[i];
+    const outs = outAdj[u];
+    for (let i = 0; i < outs.length; i++) {
+      const v = outs[i];
       if (depth[v] === -1) {
         depth[v] = nextD;
-        order.push(v);
+        queue.push(v);
       }
     }
-    for (let i = 0; i < uList.length; i++) {
-      const v = uList[i];
+  }
+  // Reach any remaining connected nodes (e.g., files importing entry or separate components)
+  head = 0;
+  while (head < queue.length) {
+    const u = queue[head++];
+    const nextD = depth[u] + 1;
+    const nbrs = undirected[u];
+    for (let i = 0; i < nbrs.length; i++) {
+      const v = nbrs[i];
       if (depth[v] === -1) {
         depth[v] = nextD;
-        order.push(v);
+        queue.push(v);
       }
     }
   }
 
-  // Partition into connected cortex neurons vs standalone cerebellum/brainstem nodes
-  const connected: number[] = [];
+  const rings: number[][] = Array.from({ length: MAX_CORE_RINGS }, () => []);
   const orphans: number[] = [];
   for (let i = 0; i < count; i++) {
     if (i === entryIdx) continue;
-    if (depth[i] !== -1 || g.nodes[i].degree > 0) connected.push(i);
-    else orphans.push(i);
-  }
-
-  // Group connected nodes by folder lobe so related modules live in the same cortical region
-  const sectorGroups = new Map<string, number[]>();
-  for (const idx of connected) {
-    const key = getFolderSectorKey(g.nodes[idx].path) || 'root';
-    let list = sectorGroups.get(key);
-    if (!list) {
-      list = [];
-      sectorGroups.set(key, list);
+    const d = depth[i];
+    if (d === -1 && g.nodes[i].degree === 0) {
+      orphans.push(i);
+    } else if (d === -1) {
+      // Disconnected small island — place on outer connected ring
+      rings[Math.min(MAX_CORE_RINGS - 1, 2)].push(i);
+    } else {
+      const rIdx = Math.max(0, Math.min(MAX_CORE_RINGS - 1, d - 1));
+      rings[rIdx].push(i);
     }
-    list.push(idx);
   }
 
-  // Sort nodes inside each lobe by architectural proximity then degree
-  for (const list of sectorGroups.values()) {
-    list.sort((a, b) => {
-      const da = depth[a] === -1 ? 99 : depth[a];
-      const db = depth[b] === -1 ? 99 : depth[b];
-      if (da !== db) return da - db;
-      return g.nodes[b].degree - g.nodes[a].degree;
+  // Collapse empty core rings while preserving order
+  const activeRings: Array<{ label: string; items: number[] }> = [];
+  const ringNames = ['Direct', 'Core', 'Modules', 'Leaves'];
+  for (let r = 0; r < rings.length; r++) {
+    if (rings[r].length > 0) {
+      activeRings.push({ label: ringNames[r] ?? `Ring ${r + 1}`, items: rings[r] });
+    }
+  }
+
+  const angleOf = new Float32Array(count);
+  angleOf[entryIdx] = -Math.PI / 2;
+  const placed = new Uint8Array(count);
+  placed[entryIdx] = 1;
+
+  // Compact adaptive ring radii — guarantees every node stays crisp and total radius < 920
+  const totalNonEmpty = activeRings.length + (orphans.length > 0 ? 1 : 0);
+  const maxAllowedR = 880;
+  let currentR = 0;
+  const radii: number[] = [];
+
+  for (let k = 0; k < activeRings.length; k++) {
+    const items = activeRings[k].items;
+    const minStep = activeRings.length === 1 ? 150 : 128;
+    // Circumference needed to space nodes smoothly without touching
+    const minCircumR = (items.length * 46) / (Math.PI * 2);
+    const maxStepR =
+      totalNonEmpty > 0
+        ? Math.max(currentR + 96, (maxAllowedR * (k + 1)) / totalNonEmpty)
+        : currentR + minStep;
+    const rawR = Math.max(currentR + (k === 0 ? 142 : minStep), minCircumR);
+    currentR = Math.min(maxStepR, Math.min(760, rawR));
+    radii.push(currentR);
+  }
+
+  // Order nodes around each ring by folder grouping + circular barycenter of already-placed neighbors
+  for (let k = 0; k < activeRings.length; k++) {
+    const items = activeRings[k].items;
+    const ringR = radii[k];
+
+    // Group by module key first to keep siblings together
+    const moduleOrder = new Map<string, number>();
+    const scored = items.map((idx) => {
+      const nbrs = undirected[idx];
+      let sumSin = 0;
+      let sumCos = 0;
+      let hits = 0;
+      for (let m = 0; m < nbrs.length; m++) {
+        const v = nbrs[m];
+        if (!placed[v] || v === entryIdx) continue;
+        sumSin += Math.sin(angleOf[v]);
+        sumCos += Math.cos(angleOf[v]);
+        hits++;
+      }
+      const modKey = getModuleKey(g.nodes[idx].path);
+      if (!moduleOrder.has(modKey)) moduleOrder.set(modKey, moduleOrder.size);
+      const ang = hits > 0 ? Math.atan2(sumSin / hits, sumCos / hits) : null;
+      return { idx, ang, modKey };
+    });
+
+    scored.sort((a, b) => {
+      if (a.ang !== null && b.ang !== null) {
+        if (Math.abs(a.ang - b.ang) > 0.08) return a.ang - b.ang;
+      } else if (a.ang !== null) {
+        return -1;
+      } else if (b.ang !== null) {
+        return 1;
+      }
+      const cmp = a.modKey.localeCompare(b.modKey);
+      if (cmp !== 0) return cmp;
+      return g.nodes[b.idx].degree - g.nodes[a.idx].degree;
+    });
+
+    // If a ring has more nodes than comfortably fit on one circle, split into subtle staggered twin sub-rings
+    const maxPerSubRing = Math.max(12, Math.floor((Math.PI * 2 * ringR) / 52));
+    const useTwin = scored.length > maxPerSubRing && k > 0;
+    const n = scored.length;
+    for (let i = 0; i < n; i++) {
+      const idx = scored[i].idx;
+      const theta = (i / Math.max(1, n)) * Math.PI * 2 - Math.PI / 2;
+      const subOffset = useTwin ? (i % 2 === 0 ? -24 : 24) : 0;
+      const r = Math.max(90, ringR + subOffset);
+      tx[idx] = Math.cos(theta) * r;
+      ty[idx] = Math.sin(theta) * r;
+      angleOf[idx] = theta;
+      placed[idx] = 1;
+    }
+
+    radialRings.push({
+      radius: ringR,
+      label: activeRings[k].label,
+      count: n,
     });
   }
 
-  // Balance folder lobes across Left Hemisphere (UI/components/views) and Right Hemisphere (core/utils/data)
-  const leftNodes: number[] = [];
-  const rightNodes: number[] = [];
-  const sortedSectors = Array.from(sectorGroups.entries()).sort((a, b) => b[1].length - a[1].length);
-  for (const [sectorKey, list] of sortedSectors) {
-    const isLeftSemantic = /(?:component|ui|view|page|screen|layout|theme|style|css|editor|sidebar|panel)/i.test(sectorKey);
-    const isRightSemantic = /(?:util|hook|store|api|worker|data|service|engine|db|sql|server|rust|tauri|lib)/i.test(sectorKey);
-    if (isLeftSemantic && leftNodes.length <= rightNodes.length + 18) {
-      leftNodes.push(...list);
-    } else if (isRightSemantic && rightNodes.length <= leftNodes.length + 18) {
-      rightNodes.push(...list);
-    } else if (leftNodes.length <= rightNodes.length) {
-      leftNodes.push(...list);
-    } else {
-      rightNodes.push(...list);
-    }
-  }
-
-  // Scale brain dimensions cleanly to node count (compact enough to stay crisp & readable)
-  const hemiMax = Math.max(1, leftNodes.length, rightNodes.length);
-  const brainRx = Math.min(460, Math.max(240, Math.sqrt(hemiMax) * 44));
-  const brainRy = Math.min(540, Math.max(290, brainRx * 1.22));
-  const fissureHalfGap = 54;
-  const GOLDEN_ANGLE = 2.399963229728653; // ~137.508 deg
-
-  // Fill one hemisphere organically inside an anatomical D-shaped brain lobe contour
-  const placeHemisphere = (nodes: number[], side: -1 | 1) => {
-    const n = nodes.length;
-    if (n === 0) return;
-    const lobeCenterX = side * (fissureHalfGap + brainRx * 0.46);
-    const halfSpanX = brainRx * 0.46;
-
-    for (let k = 0; k < n; k++) {
-      const idx = nodes[k];
-      // Golden-angle phyllotaxis fills the lobe with organic, non-overlapping neuron spacing
-      const frac = (k + 0.65) / (n + 0.35);
-      const rad = Math.sqrt(frac);
-      const theta = k * GOLDEN_ANGLE + (side === -1 ? 0.5 : 0);
-
-      // Base unit disk point mapped into anatomical top-down hemisphere contour:
-      // narrower frontal lobe at top (ny < 0), fuller temporal bulge in lower-middle (ny ~ 0.2)
-      const ux = Math.cos(theta) * rad;
-      const uy = Math.sin(theta) * rad;
-      const frontalTaper = uy < 0 ? 1 + uy * 0.2 : 1 + Math.sin(uy * Math.PI * 0.65) * 0.12;
-      const xRaw = lobeCenterX + ux * halfSpanX * frontalTaper;
-      // Keep strict central longitudinal fissure clear around x = 0
-      const minAbsX = fissureHalfGap + 14;
-      const x = side * Math.max(minAbsX, Math.abs(xRaw));
-      const y = uy * brainRy * 0.88;
-
-      tx[idx] = x;
-      ty[idx] = y;
-    }
-  };
-
-  placeHemisphere(leftNodes, -1);
-  placeHemisphere(rightNodes, 1);
-
-  // Place standalone / orphan files neatly below the cortex as a compact Cerebellum cluster
+  // Place standalone / orphan files on a calm outermost ring sorted by parent folder
   if (orphans.length > 0) {
     orphans.sort((a, b) => {
       const pa = g.nodes[a].parentId ?? '';
       const pb = g.nodes[b].parentId ?? '';
-      return pa.localeCompare(pb);
+      if (pa !== pb) return pa.localeCompare(pb);
+      return g.nodes[a].label.localeCompare(g.nodes[b].label);
     });
-    const cerebCenterY = brainRy + Math.min(220, Math.max(135, Math.sqrt(orphans.length) * 14));
-    const cerebRx = Math.min(brainRx * 0.92, Math.max(170, Math.sqrt(orphans.length) * 24));
-    const cerebRy = Math.min(180, Math.max(70, Math.sqrt(orphans.length) * 11));
-    for (let k = 0; k < orphans.length; k++) {
-      const idx = orphans[k];
-      const frac = (k + 0.5) / orphans.length;
-      const rad = Math.sqrt(frac);
-      const theta = k * GOLDEN_ANGLE;
-      tx[idx] = Math.cos(theta) * rad * cerebRx;
-      ty[idx] = cerebCenterY + Math.sin(theta) * rad * cerebRy;
+    const orphanBaseR = Math.min(890, Math.max(currentR + 128, 260));
+    const n = orphans.length;
+    const capSingle = Math.max(16, Math.floor((Math.PI * 2 * orphanBaseR) / 48));
+    const splitOrphans = n > capSingle;
+    for (let i = 0; i < n; i++) {
+      const idx = orphans[i];
+      const theta = (i / n) * Math.PI * 2 - Math.PI / 2;
+      const r = splitOrphans ? orphanBaseR + (i % 2 === 0 ? -22 : 22) : orphanBaseR;
+      tx[idx] = Math.cos(theta) * r;
+      ty[idx] = Math.sin(theta) * r;
     }
-  }
-
-  // Emit lobe metadata used by the Brain silhouette guide renderer
-  radialRings.push({ radius: brainRx, label: 'Left Cortex', count: leftNodes.length });
-  radialRings.push({ radius: brainRy, label: 'Right Cortex', count: rightNodes.length });
-  if (orphans.length > 0) {
     radialRings.push({
-      radius: Math.min(920, brainRy + 160),
-      label: 'Cerebellum',
-      count: orphans.length,
+      radius: orphanBaseR,
+      label: 'Standalone',
+      count: n,
     });
   }
 
+  // Guarantee a minimum of 2 subtle rings if only entry + 1 ring exist? No, real rings only.
   return { tx, ty, radialRings, layerBands };
 }
 
 /**
- * Sugiyama-lite Topological Layered Layout:
- * Assigns real BFS depth from the main entry point, runs 4-pass barycenter crossing
- * minimization across adjacent layers, wraps wide layers cleanly, and isolates orphans
- * in a dedicated bottom band.
+ * Sugiyama-lite Topological Layered Flow Layout:
+ * Assigns real BFS depth from the main entry point, runs 6-pass barycenter crossing
+ * minimization across adjacent tiers, keeps rows crisp & centered (no awkward stagger),
+ * and isolates standalone files in a quiet bottom band.
  */
 export function computeLayeredSugiyamaLayout(
   g: ActiveGraph,
@@ -359,9 +426,10 @@ export function computeLayeredSugiyamaLayout(
   const layerBands: LayerBandGuide[] = [];
   if (count === 0) return { tx, ty, radialRings, layerBands };
 
-  const entryIdx = entryIdxInput !== undefined && entryIdxInput >= 0 && entryIdxInput < count
-    ? entryIdxInput
-    : detectEntryNodeIdx(g);
+  const entryIdx =
+    entryIdxInput !== undefined && entryIdxInput >= 0 && entryIdxInput < count
+      ? entryIdxInput
+      : detectEntryNodeIdx(g);
 
   const { outAdj, inAdj } = buildDirectedDepAdj(g);
   const layerOf = new Int32Array(count).fill(-1);
@@ -375,7 +443,6 @@ export function computeLayeredSugiyamaLayout(
     queue.push(entryIdx);
   }
 
-  // BFS along dependency edges from entry point
   let qHead = 0;
   while (qHead < queue.length) {
     const u = queue[qHead++];
@@ -391,7 +458,6 @@ export function computeLayeredSugiyamaLayout(
     }
   }
 
-  // Second pass: catch nodes that import INTO the main tree or belong to secondary components
   const secondarySeeds: number[] = [];
   for (let i = 0; i < count; i++) {
     const n = g.nodes[i];
@@ -424,19 +490,18 @@ export function computeLayeredSugiyamaLayout(
     }
   }
 
-  // Any remaining cyclic/unreached connected nodes go into middle core layer
   for (let i = 0; i < count; i++) {
     if (g.nodes[i].kind === 'folder' || layerOf[i] !== -1 || g.nodes[i].degree === 0) continue;
     layerOf[i] = 2;
   }
 
   const tierColors: Array<[number, number, number]> = [
-    [0.22, 0.74, 0.97], // Entry (Sky)
-    [0.38, 0.66, 0.96], // Layer 1 (Blue)
-    [0.51, 0.55, 0.97], // Layer 2 (Indigo)
-    [0.64, 0.54, 0.96], // Layer 3 (Violet)
-    [0.20, 0.82, 0.74], // Layer 4 (Teal)
-    [0.20, 0.83, 0.60], // Leaves / Shared (Emerald)
+    [0.22, 0.74, 0.97],
+    [0.38, 0.66, 0.96],
+    [0.51, 0.55, 0.97],
+    [0.64, 0.54, 0.96],
+    [0.20, 0.82, 0.74],
+    [0.20, 0.83, 0.60],
   ];
 
   const tiers: Array<{ label: string; rgb: [number, number, number]; items: number[] }> = [];
@@ -458,11 +523,11 @@ export function computeLayeredSugiyamaLayout(
   for (const l of activeDepIndices) {
     const label =
       l === 0 && depBuckets[l].length === 1
-        ? `Main Entry (${g.nodes[depBuckets[l][0]].label})`
+        ? `Entry · ${g.nodes[depBuckets[l][0]].label}`
         : l === 0
           ? 'Entry Points'
           : l === lastDep && activeDepIndices.length >= 2
-            ? 'Shared Utilities & Leaves'
+            ? 'Core & Leaves'
             : `Layer ${l}`;
     tiers.push({ label, rgb: tierColors[l % tierColors.length], items: depBuckets[l] });
   }
@@ -470,7 +535,6 @@ export function computeLayeredSugiyamaLayout(
     tiers.push({ label: 'Standalone Files', rgb: [0.54, 0.62, 0.74], items: orphanItems });
   }
 
-  // Initial deterministic sort inside each tier by folder path then degree
   for (const tier of tiers) {
     tier.items.sort((a, b) => {
       const pa = g.nodes[a].parentId ?? '';
@@ -480,7 +544,6 @@ export function computeLayeredSugiyamaLayout(
     });
   }
 
-  // 4-pass Barycenter Crossing Minimization across adjacent tiers
   const posInTier = new Float32Array(count);
   const syncTierPositions = () => {
     for (const tier of tiers) {
@@ -522,21 +585,20 @@ export function computeLayeredSugiyamaLayout(
     syncTierPositions();
   };
 
-  for (let pass = 0; pass < 4; pass++) {
+  for (let pass = 0; pass < 6; pass++) {
     for (let t = 1; t < tiers.length; t++) sortByBarycenter(t, inAdj);
     for (let t = tiers.length - 2; t >= 0; t--) sortByBarycenter(t, outAdj);
   }
 
-  // Assign crisp wrapped swimlane coordinates
-  const colGap = 132;
-  const subRowGap = 92;
+  const colGap = 128;
+  const subRowGap = 86;
   const padX = 72;
   const padTop = 58;
   const padBottom = 42;
-  const bandGap = 48;
+  const bandGap = 44;
 
   const maxTierLen = Math.max(1, ...tiers.map((t) => t.items.length));
-  const maxCols = Math.max(6, Math.min(15, Math.ceil(Math.sqrt(maxTierLen * 2.5))));
+  const maxCols = Math.max(6, Math.min(14, Math.ceil(Math.sqrt(maxTierLen * 2.4))));
 
   let maxRowWidth = 0;
   const layouts = tiers.map((tier) => {
@@ -550,7 +612,7 @@ export function computeLayeredSugiyamaLayout(
   const totalHeight =
     layouts.reduce((sum, t) => sum + padTop + (t.rows - 1) * subRowGap + padBottom, 0) +
     Math.max(0, layouts.length - 1) * bandGap;
-  const halfBandW = Math.max(280, maxRowWidth * 0.5 + padX);
+  const halfBandW = Math.max(260, maxRowWidth * 0.5 + padX);
 
   let yCursor = -totalHeight * 0.5;
   for (const tier of layouts) {
@@ -560,8 +622,7 @@ export function computeLayeredSugiyamaLayout(
       const start = r * maxCols;
       const end = Math.min(tier.items.length, start + maxCols);
       const rowLen = end - start;
-      const staggerX = tier.rows > 1 && r % 2 === 1 ? 26 : 0;
-      const rowStartX = -((rowLen - 1) * colGap) * 0.5 + staggerX;
+      const rowStartX = -((rowLen - 1) * colGap) * 0.5;
       const y = firstRowY + r * subRowGap;
       for (let c = 0; c < rowLen; c++) {
         const nodeIdx = tier.items[start + c];
@@ -585,7 +646,238 @@ export function computeLayeredSugiyamaLayout(
   return { tx, ty, radialRings, layerBands };
 }
 
-/** Unified dispatcher for structured layouts (Radial Sector & Layered Sugiyama). */
+/**
+ * Deterministic Pre-Settled Module Cluster Layout (used for `'force'` / "Clusters" mode):
+ *  - Groups connected nodes into real folder/module islands positioned around the hub
+ *    according to inter-island edge affinity so related modules sit adjacent.
+ *  - Places internal nodes using Golden-Angle phyllotaxis ordered by connectivity (hubs near
+ *    island center) and runs a short deterministic relaxation + overlap separation pass so
+ *    every node lands in crisp, rock-solid static equilibrium (`energy = 0`).
+ *  - Standalone / orphan nodes rest on a clean quiet shelf below the clusters.
+ */
+export function computeClusterForceLayout(
+  g: ActiveGraph,
+  entryIdxInput?: number
+): StructuredLayoutResult {
+  const count = g.nodes.length;
+  const tx = new Float32Array(count);
+  const ty = new Float32Array(count);
+  const radialRings: RadialRingGuide[] = [];
+  const layerBands: LayerBandGuide[] = [];
+  if (count === 0) return { tx, ty, radialRings, layerBands };
+
+  const entryIdx =
+    entryIdxInput !== undefined && entryIdxInput >= 0 && entryIdxInput < count
+      ? entryIdxInput
+      : detectEntryNodeIdx(g);
+
+  if (count === 1) return { tx, ty, radialRings, layerBands };
+
+  const connected: number[] = [];
+  const orphans: number[] = [];
+  for (let i = 0; i < count; i++) {
+    if (i === entryIdx || g.nodes[i].degree > 0) connected.push(i);
+    else orphans.push(i);
+  }
+
+  // Group connected nodes by module folder key
+  const groups = new Map<string, number[]>();
+  const keyOf = new Array<string>(count).fill('root');
+  for (const idx of connected) {
+    const key = getModuleKey(g.nodes[idx].path);
+    keyOf[idx] = key;
+    let list = groups.get(key);
+    if (!list) {
+      list = [];
+      groups.set(key, list);
+    }
+    list.push(idx);
+  }
+
+  const groupKeys = Array.from(groups.keys()).sort((a, b) => {
+    const la = groups.get(a)!.length;
+    const lb = groups.get(b)!.length;
+    if (lb !== la) return lb - la;
+    return a.localeCompare(b);
+  });
+
+  // Sort nodes inside each island by degree (entry / hubs at the island center)
+  for (const key of groupKeys) {
+    const list = groups.get(key)!;
+    list.sort((a, b) => {
+      if (a === entryIdx) return -1;
+      if (b === entryIdx) return 1;
+      return g.nodes[b].degree - g.nodes[a].degree;
+    });
+  }
+
+  // Order islands around the circle so strongly-coupled islands sit adjacent
+  const entryKey = keyOf[entryIdx];
+  const orderedKeys: string[] = [];
+  if (groups.has(entryKey)) orderedKeys.push(entryKey);
+  const remaining = groupKeys.filter((k) => k !== entryKey);
+
+  const interCount = (a: string, b: string): number => {
+    let total = 0;
+    for (let i = 0; i < g.edges.length; i++) {
+      const e = g.edges[i];
+      if (e.kind === 'structure') continue;
+      const ka = keyOf[e.fromIdx];
+      const kb = keyOf[e.toIdx];
+      if ((ka === a && kb === b) || (ka === b && kb === a)) total++;
+    }
+    return total;
+  };
+
+  while (remaining.length > 0) {
+    const anchor = orderedKeys[orderedKeys.length - 1] ?? remaining[0];
+    let bestIdx = 0;
+    let bestAffinity = -1;
+    for (let i = 0; i < remaining.length; i++) {
+      const aff = interCount(anchor, remaining[i]);
+      if (aff > bestAffinity) {
+        bestAffinity = aff;
+        bestIdx = i;
+      }
+    }
+    orderedKeys.push(remaining.splice(bestIdx, 1)[0]);
+  }
+
+  const islandRadius = new Map<string, number>();
+  for (const key of orderedKeys) {
+    const n = groups.get(key)!.length;
+    islandRadius.set(key, Math.max(58, Math.sqrt(n) * 34 + 26));
+  }
+
+  // Place entry island at center (0, 0); arrange remaining islands in a balanced non-overlapping ring
+  const islandCenters = new Map<string, { x: number; y: number }>();
+  if (orderedKeys.length > 0) {
+    const centerKey = orderedKeys[0];
+    islandCenters.set(centerKey, { x: 0, y: 0 });
+    const outer = orderedKeys.slice(1);
+    if (outer.length > 0) {
+      const totalOuterArc = outer.reduce((s, k) => s + islandRadius.get(k)! * 2 + 64, 0);
+      const centerR = islandRadius.get(centerKey)!;
+      const maxOuterR = Math.max(...outer.map((k) => islandRadius.get(k)!));
+      const ringR = Math.max(centerR + maxOuterR + 82, totalOuterArc / (Math.PI * 2));
+      let angleCursor = -Math.PI / 2;
+      for (const k of outer) {
+        const span = ((islandRadius.get(k)! * 2 + 64) / Math.max(1, totalOuterArc)) * Math.PI * 2;
+        const midAngle = angleCursor + span * 0.5;
+        islandCenters.set(k, { x: Math.cos(midAngle) * ringR, y: Math.sin(midAngle) * ringR });
+        angleCursor += span;
+      }
+    }
+  }
+
+  const GOLDEN_ANGLE = 2.399963229728653;
+  for (const key of orderedKeys) {
+    const center = islandCenters.get(key)!;
+    const list = groups.get(key)!;
+    const rMax = islandRadius.get(key)! - 18;
+    for (let k = 0; k < list.length; k++) {
+      const idx = list[k];
+      if (k === 0 && list.length === 1) {
+        tx[idx] = center.x;
+        ty[idx] = center.y;
+        continue;
+      }
+      if (idx === entryIdx) {
+        tx[idx] = 0;
+        ty[idx] = 0;
+        continue;
+      }
+      const frac = list.length <= 2 ? 0.65 : (k + 0.35) / list.length;
+      const r = Math.sqrt(frac) * rMax;
+      const theta = k * GOLDEN_ANGLE;
+      tx[idx] = center.x + Math.cos(theta) * r;
+      ty[idx] = center.y + Math.sin(theta) * r;
+    }
+  }
+
+  // Deterministic edge-spring polish within/between islands while preserving clean cluster separation
+  const vx = new Float32Array(count);
+  const vy = new Float32Array(count);
+  const isOrphan = new Uint8Array(count);
+  for (const idx of orphans) isOrphan[idx] = 1;
+
+  if (connected.length <= 450) {
+    const steps = 28;
+    for (let s = 0; s < steps; s++) {
+      const damp = 1 - s / steps;
+      // Gentle cohesion toward module island center
+      for (let i = 0; i < connected.length; i++) {
+        const idx = connected[i];
+        if (idx === entryIdx) continue;
+        const c = islandCenters.get(keyOf[idx])!;
+        vx[idx] += (c.x - tx[idx]) * 0.045;
+        vy[idx] += (c.y - ty[idx]) * 0.045;
+      }
+      // Dependency spring pull
+      for (let ei = 0; ei < g.edges.length; ei++) {
+        const e = g.edges[ei];
+        if (e.kind === 'structure') continue;
+        const dx = tx[e.toIdx] - tx[e.fromIdx];
+        const dy = ty[e.toIdx] - ty[e.fromIdx];
+        const d = Math.max(1, Math.hypot(dx, dy));
+        const sameMod = keyOf[e.fromIdx] === keyOf[e.toIdx];
+        const ideal = sameMod ? 78 : 165;
+        const k = sameMod ? 0.032 : 0.008;
+        const f = (d - ideal) * k;
+        const fx = (dx / d) * f;
+        const fy = (dy / d) * f;
+        if (e.fromIdx !== entryIdx) {
+          vx[e.fromIdx] += fx;
+          vy[e.fromIdx] += fy;
+        }
+        if (e.toIdx !== entryIdx) {
+          vx[e.toIdx] -= fx;
+          vy[e.toIdx] -= fy;
+        }
+      }
+      for (let i = 0; i < connected.length; i++) {
+        const idx = connected[i];
+        if (idx === entryIdx || isOrphan[idx]) continue;
+        vx[idx] *= 0.56;
+        vy[idx] *= 0.56;
+        tx[idx] += Math.max(-14, Math.min(14, vx[idx] * damp));
+        ty[idx] += Math.max(-14, Math.min(14, vy[idx] * damp));
+      }
+    }
+  }
+
+  // Place standalone / orphan files on a neat quiet horizontal shelf beneath the clusters
+  if (orphans.length > 0) {
+    let maxY = 120;
+    for (const idx of connected) {
+      if (ty[idx] > maxY) maxY = ty[idx];
+    }
+    orphans.sort((a, b) => {
+      const pa = g.nodes[a].parentId ?? '';
+      const pb = g.nodes[b].parentId ?? '';
+      if (pa !== pb) return pa.localeCompare(pb);
+      return g.nodes[a].label.localeCompare(g.nodes[b].label);
+    });
+    const cols = Math.max(6, Math.min(16, Math.ceil(Math.sqrt(orphans.length * 3.2))));
+    const gapX = 96;
+    const gapY = 64;
+    const shelfTop = maxY + 120;
+    for (let k = 0; k < orphans.length; k++) {
+      const r = Math.floor(k / cols);
+      const c = k % cols;
+      const rowLen = Math.min(cols, orphans.length - r * cols);
+      const startX = -((rowLen - 1) * gapX) * 0.5;
+      tx[orphans[k]] = startX + c * gapX;
+      ty[orphans[k]] = shelfTop + r * gapY;
+    }
+  }
+
+  resolveNodeOverlaps(tx, ty, g.nodes, 28, 12);
+
+  return { tx, ty, radialRings, layerBands };
+}
+
+/** Unified dispatcher for all 3 deterministic, zero-jitter layouts. */
 export function computeStructuredTargets(
   mode: GraphLayoutMode,
   g: ActiveGraph,
@@ -602,10 +894,5 @@ export function computeStructuredTargets(
   const entryIdx = detectEntryNodeIdx(g, preferredEntryId);
   if (mode === 'radial') return computeRadialSectorLayout(g, entryIdx);
   if (mode === 'hierarchy') return computeLayeredSugiyamaLayout(g, entryIdx);
-  return {
-    tx: new Float32Array(g.nodes.length),
-    ty: new Float32Array(g.nodes.length),
-    radialRings: [],
-    layerBands: [],
-  };
+  return computeClusterForceLayout(g, entryIdx);
 }

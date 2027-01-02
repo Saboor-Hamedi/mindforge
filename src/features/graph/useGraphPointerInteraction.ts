@@ -150,9 +150,13 @@ export function useGraphPointerInteraction(params: UseGraphPointerInteractionPar
       const wy = (e.clientY - rect.top - rect.height * 0.5) / sim.scale + sim.camY;
       sim.px[sim.dragIdx] = wx;
       sim.py[sim.dragIdx] = wy;
-      // Preserve home targets (`sim.tx`/`sim.ty`) so releasing an unpinned node springs it smoothly back home.
+      // Keep the node strictly where the user places it — zero snap-back or neighbor shake.
+      if (sim.tx.length === graphRef.current.nodes.length) {
+        sim.tx[sim.dragIdx] = wx;
+        sim.ty[sim.dragIdx] = wy;
+      }
       if (spatialHashRef.current) spatialHashRef.current.dirty = true;
-      if (Math.hypot(e.clientX - sim.panStartX, e.clientY - sim.panStartY) > 5) sim.dragMoved = true;
+      if (Math.hypot(e.clientX - sim.panStartX, e.clientY - sim.panStartY) > 7) sim.dragMoved = true;
       wakeLoop();
       return;
     }
@@ -179,12 +183,12 @@ export function useGraphPointerInteraction(params: UseGraphPointerInteractionPar
       const moved = sim.dragMoved;
       sim.dragIdx = -1;
       if (moved) {
-        // Elastic snap-back: wake physics so the released node smoothly returns to its place.
-        sim.energy = Math.max(sim.energy, 0.78);
+        // Save the dropped position cleanly — NEVER wake physics or shake any other node.
+        snapshotPositions();
         if (spatialHashRef.current) spatialHashRef.current.dirty = true;
+        schedulePersistPrefs();
         wakeLoop();
       } else {
-        snapshotPositions();
         wakeLoop();
         const node = graphRef.current.nodes[idx];
         if (node) {
@@ -200,15 +204,10 @@ export function useGraphPointerInteraction(params: UseGraphPointerInteractionPar
               setPathEndId(null);
             }
             setSelectedId(node.id);
-          } else if (node.kind === 'file' && node.file) {
-            if (onOpenFileInBackground) {
-              onOpenFileInBackground(node.file.id);
-            } else {
-              onOpenFile(node.file.id);
-            }
-            setSelectedId(node.id);
           } else {
+            // Single click selects & highlights cleanly; double-click opens the file.
             setSelectedId((prev) => (prev === node.id ? null : node.id));
+            setBlastMode(false);
           }
         }
       }
@@ -315,15 +314,13 @@ export function useGraphPointerInteraction(params: UseGraphPointerInteractionPar
       if (inInput) return;
       if (e.key === '/') {
         e.preventDefault();
-        setSidebarOpen(true);
-        setSidebarTab('controls');
         window.requestAnimationFrame(() => searchInputRef.current?.focus());
       } else if (e.key.toLowerCase() === 'f') {
         e.preventDefault();
         fitCamera();
-      } else if (e.key === '1') setLayoutMode('force');
-      else if (e.key === '2') setLayoutMode('radial');
-      else if (e.key === '3') setLayoutMode('hierarchy');
+      } else if (e.key === '1') setLayoutMode('radial');
+      else if (e.key === '2') setLayoutMode('hierarchy');
+      else if (e.key === '3') setLayoutMode('force');
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);

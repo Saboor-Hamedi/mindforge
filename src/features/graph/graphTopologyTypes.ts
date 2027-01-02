@@ -207,6 +207,7 @@ export function computeControlPoint(
 }
 
 export {
+  computeClusterForceLayout,
   computeLayeredSugiyamaLayout,
   computeRadialSectorLayout,
   computeStructuredTargets,
