@@ -71,10 +71,39 @@ export interface TabCloseResolution {
   adjacentTab: OpenTab | null;
   adjacentViewKind: UnifiedViewTabKind | null;
   fallbackFileTab: OpenTab | null;
+  /** View tab to switch back to when the file was opened directly from an open view tab. */
+  returnViewKind: UnifiedViewTabKind | null;
+}
+
+const originViewByFileId = new Map<string, UnifiedViewTabKind>();
+
+export function recordFileOriginView(fileId: string, viewKind: UnifiedViewTabKind): void {
+  if (!fileId) return;
+  originViewByFileId.set(fileId, viewKind);
+}
+
+export function clearFileOriginView(fileId: string): void {
+  if (!fileId) return;
+  originViewByFileId.delete(fileId);
+}
+
+export function clearAllFileOriginViews(): void {
+  originViewByFileId.clear();
+}
+
+export function consumeFileOriginView(fileId: string): UnifiedViewTabKind | null {
+  if (!fileId) return null;
+  const view = originViewByFileId.get(fileId) ?? null;
+  originViewByFileId.delete(fileId);
+  return view;
 }
 
 /** Compute surviving tabs and next active target when closing any tab (file or view). */
-export function resolveNextTabAfterClose(prevTabs: OpenTab[], closingFileId: string): TabCloseResolution {
+export function resolveNextTabAfterClose(
+  prevTabs: OpenTab[],
+  closingFileId: string,
+  originViewKind?: UnifiedViewTabKind | null
+): TabCloseResolution {
   const idx = prevTabs.findIndex((t) => t.fileId === closingFileId);
   const nextTabs = prevTabs.filter((t) => t.fileId !== closingFileId);
   if (idx === -1) {
@@ -83,6 +112,7 @@ export function resolveNextTabAfterClose(prevTabs: OpenTab[], closingFileId: str
       adjacentTab: null,
       adjacentViewKind: null,
       fallbackFileTab: null,
+      returnViewKind: null,
     };
   }
   const clampedIdx = Math.min(idx, nextTabs.length);
@@ -93,11 +123,17 @@ export function resolveNextTabAfterClose(prevTabs: OpenTab[], closingFileId: str
     [...nextTabs.slice(0, clampedIdx)].reverse().find((t) => !isViewTab(t)) ??
     null;
 
+  const originStillOpen =
+    Boolean(originViewKind) && nextTabs.some((t) => getViewTabKind(t) === originViewKind);
+  const returnViewKind = originStillOpen ? (originViewKind ?? null) : adjacentViewKind;
+
   return {
     nextTabs,
     adjacentTab,
     adjacentViewKind,
     fallbackFileTab,
+    returnViewKind,
   };
 }
+
 

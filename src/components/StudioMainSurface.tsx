@@ -107,6 +107,7 @@ interface StudioMainSurfaceProps {
   handleUninstallPlugin: (plugin: PluginManifest) => void;
   handleTogglePluginEnabled: (plugin: PluginManifest) => void;
   openFileById: (fileId: string) => void;
+  onOpenFileFromStats?: (fileId: string) => void;
   onOpenFileInBackground?: (fileId: string) => void;
   executeCommand: (cmd: string) => void;
   runWebScan: (url: string, opts: { full: boolean; probeForms: boolean; note: string }) => Promise<void>;
@@ -162,6 +163,7 @@ export const StudioMainSurface: React.FC<StudioMainSurfaceProps> = ({
   handleUninstallPlugin,
   handleTogglePluginEnabled,
   openFileById,
+  onOpenFileFromStats,
   onOpenFileInBackground,
   executeCommand,
   runWebScan,
@@ -175,6 +177,7 @@ export const StudioMainSurface: React.FC<StudioMainSurfaceProps> = ({
   const [hasOpenedSettings, setHasOpenedSettings] = useState(appMode === 'settings');
   const [hasOpenedMarketplace, setHasOpenedMarketplace] = useState(appMode === 'marketplace');
   const [hasOpenedGraph, setHasOpenedGraph] = useState(appMode === 'graph');
+  const [hasOpenedStats, setHasOpenedStats] = useState(appMode === 'stats');
 
   const startGraphSplitResize = (e: React.MouseEvent) => {
     e.preventDefault();
@@ -201,13 +204,19 @@ export const StudioMainSurface: React.FC<StudioMainSurfaceProps> = ({
     if (appMode === 'settings') setHasOpenedSettings(true);
     if (appMode === 'marketplace') setHasOpenedMarketplace(true);
     if (appMode === 'graph') setHasOpenedGraph(true);
+    if (appMode === 'stats') setHasOpenedStats(true);
   }, [appMode]);
 
   const showSettings = hasOpenedSettings || appMode === 'settings';
   const showMarketplace = hasOpenedMarketplace || appMode === 'marketplace';
   const showGraph = hasOpenedGraph || appMode === 'graph';
+  const showStats = hasOpenedStats || appMode === 'stats';
   const isSecondaryStudio =
-    appMode !== 'normal' && appMode !== 'settings' && appMode !== 'marketplace' && appMode !== 'graph';
+    appMode !== 'normal' &&
+    appMode !== 'settings' &&
+    appMode !== 'marketplace' &&
+    appMode !== 'graph' &&
+    appMode !== 'stats';
 
   return (
     <main
@@ -369,6 +378,25 @@ export const StudioMainSurface: React.FC<StudioMainSurfaceProps> = ({
         </div>
       )}
 
+      {showStats && (
+        <div className={appMode === 'stats' ? 'flex min-h-0 min-w-0 flex-1 flex-col' : 'hidden'}>
+          {!settings.zenMode && tabBarNode}
+          <Suspense fallback={<GlobalViewLoader palette={palette} />}>
+            <StatsView
+              files={files}
+              activity={activity}
+              palette={palette}
+              fontFamily={settings.fontFamily}
+              onOpenFile={onOpenFileFromStats ?? openFileById}
+              onClose={() => {
+                setTabs((prev) => prev.filter((t) => t.fileId !== VIEW_TAB_IDS.stats));
+                setAppMode(popPreviousAppMode('stats'));
+              }}
+            />
+          </Suspense>
+        </div>
+      )}
+
       {isSecondaryStudio && (
         <Suspense fallback={<GlobalViewLoader palette={palette} />}>
         <>
@@ -389,18 +417,6 @@ export const StudioMainSurface: React.FC<StudioMainSurfaceProps> = ({
           onClose={() => {
             setTabs((prev) => prev.filter((t) => t.fileId !== VIEW_TAB_IDS.schema));
             onClearSchemaDiagram?.();
-            setAppMode('normal');
-          }}
-        />
-      ) : appMode === 'stats' ? (
-        <StatsView
-          files={files}
-          activity={activity}
-          palette={palette}
-          fontFamily={settings.fontFamily}
-          onOpenFile={openFileById}
-          onClose={() => {
-            setTabs((prev) => prev.filter((t) => t.fileId !== VIEW_TAB_IDS.stats));
             setAppMode('normal');
           }}
         />

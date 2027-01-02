@@ -23,6 +23,7 @@ import {
   sanitizeNodeName,
 } from '../utils/workspace';
 import { createInitialVimState, type VimState } from '../utils/vimEngine';
+import { clearFileOriginView } from '../utils/viewTabs';
 import { appendFileSnapshot, type FileSnapshot } from '../utils/fileHistory';
 import { todayKey } from '../utils/storage';
 import { fsCreateDir, fsPickFolder, fsWriteBinaryFile, fsWriteTextFile, joinDiskPath } from '../utils/tauriBridge';
@@ -129,6 +130,7 @@ export function useWorkspaceNodeActions({
     (id: string, jumpOffset?: number) => {
       const found = files.find((f) => f.id === id);
       if (!found) return;
+      clearFileOriginView(id);
       if (activeFileId) cursorByFileRef.current[activeFileId] = cursor;
       setTabs((prev) =>
         prev.some((t) => t.fileId === id)

@@ -28,6 +28,7 @@ import { formatKeyComboDisplay } from '../utils/vscodeImport';
 import { createInitialVimState, VimState } from '../utils/vimEngine';
 import { emitAppEvent } from '../utils/appEventBus';
 import { setEditorSelectionSnapshot } from '../features/agent/editorSelectionStore';
+import { clearAllFileOriginViews } from '../utils/viewTabs';
 import {
   loadTerminalOpenForWorkspace,
   saveTerminalOpenForWorkspace,
@@ -271,6 +272,7 @@ export function AppContainer() {
     if (outgoingRoot) saveTerminalOpenForWorkspace(outgoingRoot, terminalOpenControlRef.current.open);
     terminalOpenControlRef.current.setOpen(loadTerminalOpenForWorkspace(nextRootPath));
 
+    clearAllFileOriginViews();
     setClosedTabsHistory([]);
     setReferencesPeek(null);
     navHistoryRef.current = [];

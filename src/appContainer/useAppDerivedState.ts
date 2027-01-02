@@ -12,7 +12,13 @@ import { getAllFilesWithPaths } from '../utils/workspace';
 import { countExcludedNodes, filterVisibleFiles } from '../utils/excludeFilter';
 import { resolveEffectiveExcludePatterns } from '../utils/gitignoreParser';
 import { createInitialVimState, VimState } from '../utils/vimEngine';
-import { getViewTabKind, makeViewTab, VIEW_TAB_IDS } from '../utils/viewTabs';
+import {
+  getViewTabKind,
+  makeViewTab,
+  recordFileOriginView,
+  UnifiedViewTabKind,
+  VIEW_TAB_IDS,
+} from '../utils/viewTabs';
 
 interface UseAppDerivedStateArgs {
   nodes: WorkspaceNode[];
@@ -167,43 +173,48 @@ export function useAppDerivedState({
   tabsRefForGraph.current = tabs;
 
   const openFileAfterGraphTab = useCallback(
-    (fileId: string, opts?: { switchToEditor?: boolean }) => {
+    (fileId: string, opts?: { switchToEditor?: boolean; originView?: UnifiedViewTabKind }) => {
       const found = files.find((f) => f.id === fileId);
       if (!found) return;
       const switchToEditor = opts?.switchToEditor ?? false;
+      const originView: UnifiedViewTabKind = opts?.originView ?? 'graph';
+      const anchorTabId = VIEW_TAB_IDS[originView];
+      const anchorLabel =
+        originView === 'stats' ? 'GitHub Profile' : originView === 'schema' ? 'Schema Graph' : 'Project Graph';
 
-      let alreadyAfterGraph = false;
+      let alreadyAfterAnchor = false;
       setTabs((prev) => {
-        const graphIdx = prev.findIndex((t) => t.fileId === VIEW_TAB_IDS.graph);
+        const anchorIdx = prev.findIndex((t) => t.fileId === anchorTabId);
         const existingIdx = prev.findIndex((t) => t.fileId === fileId);
         const newTab: OpenTab = { fileId, title: found.name, path: found.path, isDirty: false };
 
-        if (graphIdx === -1) {
+        if (anchorIdx === -1) {
           if (existingIdx !== -1) {
-            alreadyAfterGraph = true;
+            alreadyAfterAnchor = true;
             return prev;
           }
           return [...prev, newTab];
         }
 
         if (existingIdx !== -1) {
-          if (existingIdx > graphIdx) {
-            alreadyAfterGraph = true;
+          if (existingIdx > anchorIdx) {
+            alreadyAfterAnchor = true;
             return prev;
           }
-          // Move existing tab to sit immediately after the Project Graph tab
+          // Move existing tab to sit immediately after the origin view tab
           const moved = prev[existingIdx];
           const without = [...prev.slice(0, existingIdx), ...prev.slice(existingIdx + 1)];
-          const nextGraphIdx = without.findIndex((t) => t.fileId === VIEW_TAB_IDS.graph);
-          const insertAt = nextGraphIdx === -1 ? without.length : nextGraphIdx + 1;
+          const nextAnchorIdx = without.findIndex((t) => t.fileId === anchorTabId);
+          const insertAt = nextAnchorIdx === -1 ? without.length : nextAnchorIdx + 1;
           return [...without.slice(0, insertAt), moved, ...without.slice(insertAt)];
         }
 
-        const insertAt = graphIdx + 1;
+        const insertAt = anchorIdx + 1;
         return [...prev.slice(0, insertAt), newTab, ...prev.slice(insertAt)];
       });
 
       if (switchToEditor) {
+        recordFileOriginView(fileId, originView);
         if (activeFileId) cursorByFileRef.current[activeFileId] = cursor;
         setActiveFileId(fileId);
         setAppMode('normal');
@@ -215,7 +226,7 @@ export function useAppDerivedState({
       } else {
         setActiveFileId(fileId);
         showToast(
-          alreadyAfterGraph ? `${found.name} is already open` : `Opened ${found.name} after Project Graph`
+          alreadyAfterAnchor ? `${found.name} is already open` : `Opened ${found.name} after ${anchorLabel}`
         );
       }
     },

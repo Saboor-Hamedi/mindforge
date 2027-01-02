@@ -347,6 +347,10 @@ export function startGraphRenderLoop(params: GraphRenderLoopParams): GraphRender
     if (isActiveRef && !isActiveRef.current) return;
 
     if (rectDirty) syncContainerRect();
+    if (container.clientWidth === 0 || container.clientHeight === 0) {
+      rectDirty = true;
+      return;
+    }
     const w = cachedW;
     const h = cachedH;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);

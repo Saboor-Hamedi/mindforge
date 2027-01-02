@@ -117,7 +117,10 @@ export interface BuildAppWorkbenchPropsArgs {
   setSplitFileId: React.Dispatch<React.SetStateAction<string | null>>;
   setAppMode: React.Dispatch<React.SetStateAction<AppMode>>;
   setGraphSplitOpen: React.Dispatch<React.SetStateAction<boolean>>;
-  openFileAfterGraphTab: (fileId: string, opts?: { switchToEditor?: boolean }) => void;
+  openFileAfterGraphTab: (
+    fileId: string,
+    opts?: { switchToEditor?: boolean; originView?: 'graph' | 'stats' | 'schema' }
+  ) => void;
   setSidebarView: (view: SidebarView) => void;
   setRightPaneOpen: React.Dispatch<React.SetStateAction<boolean>>;
   setRightPaneTab: React.Dispatch<React.SetStateAction<RightPaneTab>>;

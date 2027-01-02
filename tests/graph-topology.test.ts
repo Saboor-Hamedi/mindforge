@@ -33,10 +33,14 @@ import {
   resolveEffectiveExcludePatterns,
 } from '../src/utils/gitignoreParser';
 import {
+  clearAllFileOriginViews,
+  clearFileOriginView,
+  consumeFileOriginView,
   getViewTabKind,
   isAppModeMatchingViewTab,
   isViewTab,
   makeViewTab,
+  recordFileOriginView,
   resolveNextTabAfterClose,
 } from '../src/utils/viewTabs';
 import {
@@ -445,6 +449,33 @@ test('resolveNextTabAfterClose returns to open graph/view tab when closing the f
   assert.deepEqual(afterGraph.nextTabs, [fileA]);
   assert.equal(afterGraph.adjacentViewKind, null);
   assert.equal(afterGraph.adjacentTab?.fileId, fileA.fileId);
+  assert.equal(afterGraph.returnViewKind, null);
+
+  // [Project Graph, fileA, fileB] when fileA was opened from Project Graph -> returns to Project Graph!
+  const afterGraphOrigin = resolveNextTabAfterClose([graphTab, fileA, fileB], fileA.fileId, 'graph');
+  assert.deepEqual(afterGraphOrigin.nextTabs, [graphTab, fileB]);
+  assert.equal(afterGraphOrigin.returnViewKind, 'graph');
+  assert.equal(afterGraphOrigin.fallbackFileTab?.fileId, fileB.fileId);
+
+  // [GitHub Profile, fileA, fileB] when fileA was opened from GitHub Profile -> returns to GitHub Profile!
+  const statsTab = makeViewTab('stats');
+  const afterStatsOrigin = resolveNextTabAfterClose([statsTab, fileA, fileB], fileA.fileId, 'stats');
+  assert.deepEqual(afterStatsOrigin.nextTabs, [statsTab, fileB]);
+  assert.equal(afterStatsOrigin.returnViewKind, 'stats');
+
+  // If the origin view tab was closed first, do NOT reopen it when closing the file tab
+  const afterOriginClosed = resolveNextTabAfterClose([fileA, fileB], fileA.fileId, 'graph');
+  assert.equal(afterOriginClosed.returnViewKind, null);
+  assert.equal(afterOriginClosed.fallbackFileTab?.fileId, fileB.fileId);
+
+  // Origin-view map helpers record, consume once, and clear cleanly
+  clearAllFileOriginViews();
+  recordFileOriginView('file_a', 'stats');
+  assert.equal(consumeFileOriginView('file_a'), 'stats');
+  assert.equal(consumeFileOriginView('file_a'), null);
+  recordFileOriginView('file_b', 'graph');
+  clearFileOriginView('file_b');
+  assert.equal(consumeFileOriginView('file_b'), null);
 });
 
 test('workspaceIndexClient async topology and diagnostics match sync fallback in Node', async () => {
